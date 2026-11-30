@@ -1060,7 +1060,9 @@ test('v3 조상 재진입·token 재진입은 새 줄이 없고 중첩·중복·
   assert.equal(await f.finish(stale), 6);
   assert.equal(read(f.q), '');
   assert.equal(releaseLease(f, next).status, 0);
-  assert.deepEqual(events(f).map(e => e.event), ['enqueue', 'start', 'end', 'enqueue', 'start', 'end']);
+  const log = events(f);
+  assert.deepEqual(log.map(e => e.event), ['enqueue', 'start', 'end', 'enqueue', 'start', 'end']);
+  assert.deepEqual(log.map(e => e.peakRssBytes), [undefined, undefined, null, undefined, undefined, null]);
 });
 
 test('v3 run은 자식에게 token을 넘기고 직렬 중첩 run을 빌리며 실패 코드를 기록한다', async t => {
@@ -1077,6 +1079,178 @@ exit "$rc"`;
   assert.deepEqual(log.map(e => e.event), ['enqueue', 'start', 'end']);
   assert.equal(log[2].exitCode, '7');
   assert.doesNotMatch(read(f.env.YW_HEAVY_EVENTS), /token|lease|YW_HEAVY|INNER|exit 7/);
+});
+
+const rssFile = f => readdirSync(f.dir).find(name => name.startsWith('q.rss.'));
+const rssSampler = f => {
+  const file = rssFile(f);
+  if (!file) return 0;
+  return Number(spawnSync('/usr/bin/pgrep', ['-f', file.replaceAll('.', '[.]')], { encoding: 'utf8' }).stdout.trim());
+};
+const processGone = pid => { try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
+
+test('v3 run은 별도 세션의 자식 네 개를 합산하고 샘플러를 정리한다', async t => {
+  const f = fixture(t); enable(f);
+  f.env.YW_HEAVY_RSS_POLL = '.1';
+  const bytes = 200 * 1024 * 1024;
+  const worker = 'const mem = Buffer.alloc(Number(process.argv[1]), 0xa5); process.on("SIGTERM", () => process.exit(0)); console.log("worker", process.pid); setTimeout(() => process.exit(mem[0] === 0xa5 ? 0 : 1), 15000);';
+  const launcher = `const { spawn } = require('node:child_process');
+    const children = Array.from({ length: 4 }, () => spawn(process.execPath, ['-e', ...process.argv.slice(1)], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }));
+    process.on('SIGTERM', () => children.forEach(child => child.kill('SIGTERM')));`;
+  const shell = `"$@" & pid=$!
+    read -r line
+    kill "$pid"
+    wait "$pid"
+    printf '%s\n' "$line"
+    echo child-finished >&2
+    exit 23`;
+  const p = f.cli('run', 'RSS', 'w', 'S', '--', '/bin/bash', '-c', shell, '_', process.execPath, '-e', launcher, worker, String(bytes));
+  const workers = () => [...p.out.matchAll(/^worker (\d+)$/gm)].map(m => m[1]);
+  try {
+    await f.wait(() => workers().length === 4, '4 detached workers allocated');
+    const sampler = rssSampler(f);
+    assert.ok(sampler, 'sampler exists during run');
+    const rows = spawnSync('/bin/ps', ['-o', 'pid=,pgid=,rss=', '-p', workers().join(',')], { encoding: 'utf8' })
+      .stdout.trim().split('\n').map(line => line.trim().split(/\s+/).map(Number));
+    assert.equal(rows.length, 4);
+    assert.ok(rows.every(([pid, pgid, kib]) => pid === pgid && pgid !== p.pid && kib * 1024 >= bytes));
+    const sum = rows.reduce((total, [, , kib]) => total + kib * 1024, 0);
+    await f.wait(() => read(join(f.dir, rssFile(f))).trim().split('\n').some(line => Number(line) >= .95 * sum), 'combined RSS sampled', 3000);
+    p.stdin.end('input\n');
+    assert.equal(await f.finish(p), 23, p.err);
+    assert.match(p.out, /\ninput\n$/);
+    assert.match(p.err, /^yw-heavy: ACQUIRED RSS\nchild-finished\n$/);
+    const end = events(f).find(e => e.event === 'end');
+    assert.equal(end.exitCode, '23');
+    assert.ok(Number.isSafeInteger(end.peakRssBytes) && end.peakRssBytes >= .95 * sum && end.peakRssBytes <= 1.15 * sum,
+      `peak=${end.peakRssBytes}, worker sum=${sum}`);
+    await f.wait(() => processGone(sampler) && !rssFile(f), 'sampler and sample file gone', 2000);
+  } finally {
+    for (const pid of workers()) { try { process.kill(Number(pid), 'SIGTERM'); } catch {} }
+  }
+});
+
+test('v3 샘플러는 호출자 파이프를 닫고 명령의 FD 목록은 compat와 같다', async t => {
+  const f = fixture(t);
+  const start = () => f.start(['-c', 'exec 41<&0 42>&2; exec "$@"', '_', '/bin/bash', script, 'run', 'FD', 'w', 'S', '--',
+    '/bin/bash', '-c', '/bin/ls /dev/fd; echo ready; read -r _']);
+  const baseline = start();
+  await f.wait(() => baseline.out.includes('ready'), 'compat command ready');
+  baseline.stdin.end('done\n');
+  assert.equal(await f.finish(baseline), 0, baseline.err);
+  assert.match(baseline.out, /^41$/m);
+  assert.match(baseline.out, /^42$/m);
+  enable(f);
+  const measured = start();
+  await f.wait(() => measured.out.includes('ready'), 'round-robin command ready');
+  assert.equal(measured.out, baseline.out);
+  const sampler = rssSampler(f);
+  assert.ok(sampler);
+  let files;
+  await f.wait(() => {
+    files = spawnSync('/usr/sbin/lsof', ['-a', '-p', String(sampler), '-d', '0-255', '-Fn'], { encoding: 'utf8' }).stdout;
+    return (files.match(/^n\/dev\/null$/gm) || []).length === 3;
+  }, 'sampler standard FDs are /dev/null', 2000);
+  assert.doesNotMatch(files, /^f(?:41|42|63)$/m);
+  assert.doesNotMatch(files, /PIPE|unix/i);
+  measured.stdin.end('done\n');
+  assert.equal(await f.finish(measured), 0, measured.err);
+});
+
+test('yw-heavy만 SIGKILL해도 compat와 같은 대기 시간 안에 파이프 EOF가 오고 샘플러는 자발 종료한다', async t => {
+  const f = fixture(t);
+  f.env.YW_HEAVY_RSS_POLL = '4';
+  async function killHolder() {
+    const p = f.cli('run', 'EOF', 'w', 'S', '--', '/bin/sh', '-c', 'echo ready; /bin/sleep 1.2');
+    await f.wait(() => p.out.includes('ready'), 'command ready');
+    const sampler = rssSampler(f);
+    process.kill(p.pid, 'SIGKILL');
+    assert.equal(await f.finish(p, 2700), null, p.err);
+    assert.equal(p.result.signal, 'SIGKILL');
+    return sampler;
+  }
+  assert.equal(await killHolder(), 0);
+  assert.equal(f.sync('reclaim').status, 0);
+  enable(f);
+  const sampler = await killHolder();
+  assert.ok(sampler, 'round-robin sampler exists');
+  await f.wait(() => processGone(sampler) && !rssFile(f), 'orphan sampler and sample file gone', 5000);
+});
+
+test('SIGSTOP된 샘플러도 run 해제와 종료를 지연시키지 않는다', async t => {
+  const f = fixture(t); enable(f);
+  f.env.YW_HEAVY_RSS_POLL = '.1';
+  const p = await holding(f, 'STOP', 'S');
+  await f.wait(() => rssFile(f) && read(join(f.dir, rssFile(f))).trim(), 'first sample');
+  const sampler = rssSampler(f);
+  assert.ok(sampler);
+  process.kill(sampler, 'SIGSTOP');
+  try {
+    p.stdin.end('done\n');
+    assert.equal(await f.finish(p, 2000), 0, p.err);
+    assert.equal(existsSync(f.x), false);
+    assert.ok(events(f).find(e => e.event === 'end').peakRssBytes > 0);
+    await f.wait(() => processGone(sampler) && !rssFile(f), 'stopped sampler and sample file gone', 2000);
+  } finally {
+    if (!processGone(sampler)) process.kill(sampler, 'SIGCONT');
+  }
+});
+
+test('v3 run은 표본 수집 중 그룹 TERM과 자식 SIGKILL의 종료 코드와 진단을 유지한다', async t => {
+  const f = fixture(t); enable(f);
+  const p = f.cli('run', 'TERM', 'w', 'S', '--', '/bin/sh', '-c',
+    'trap "echo term" TERM; echo ready; /bin/sleep 5; read -r _; exit 23');
+  await f.wait(() => p.out.includes('ready\n'), 'ready');
+  process.kill(-p.pid, 'SIGTERM');
+  await f.wait(() => p.out.includes('term\n'), 'target received TERM');
+  assert.equal(JSON.parse(f.ownerText()).task, 'TERM');
+  p.stdin.end('done\n');
+  assert.equal(await f.finish(p), 143, p.err);
+  const killed = f.cliEnv({ LC_ALL: 'C' }, 'run', 'KILL', 'w', 'S', '--', '/bin/sh', '-c', 'kill -KILL $$');
+  assert.equal(await f.finish(killed), 137, killed.err);
+  assert.match(killed.err, /Killed: 9/);
+  const ends = events(f).filter(e => e.event === 'end');
+  assert.deepEqual(ends.map(e => [e.exitCode, e.signal]), [['23', 'TERM'], ['137', 'unknown']]);
+});
+
+test('v3 run은 표본이 없으면 null을 남긴다', async t => {
+  const f = fixture(t); enable(f);
+  assert.equal(f.sync('run', 'RSS-NULL', 'w', 'S', '--', ':').status, 0);
+  assert.equal(events(f).find(e => e.event === 'end').peakRssBytes, null);
+});
+
+test('v3 run은 호출자가 무시한 HUP, INT, TERM, QUIT을 명령에 물려준다', async t => {
+  const f = fixture(t); enable(f);
+  for (const signal of ['HUP', 'INT', 'TERM', 'QUIT']) {
+    const p = f.start(['-c', `trap '' ${signal}; exec "$@"`, '_', '/bin/bash', script, 'run', signal, 'w', 'S', '--',
+      '/bin/sh', '-c', 'kill -s "$1" "$$"; echo survived', '_', signal]);
+    assert.equal(await f.finish(p), 0, `${signal}: ${p.err}`);
+    assert.equal(p.out, 'survived\n', signal);
+  }
+});
+
+test('v3 run은 env -i 환경과 잘못된 shebang을 기존 compat 실행과 같은 방식으로 전달한다', async t => {
+  const f = fixture(t);
+  f.env.BASH_ENV = f.hookWith('sample_exported() { :; }; export -f sample_exported');
+  const clean = Object.entries(f.env).filter(([k]) => statePaths.includes(k) || ['HOME', 'PATH', 'XDG_CONFIG_HOME', 'BASH_ENV'].includes(k))
+    .map(([k, v]) => `${k}=${v}`);
+  clean.push('dash-name=kept', 'ARGV0=kept', 'USERNAME=kept', 'IFS=custom', 'OSTYPE=custom');
+  const bad = join(f.dir, 'bad-shebang');
+  writeFileSync(bad, `#!${join(f.dir, 'missing')}\n`, { mode: 0o700 });
+  async function environment() {
+    const p = f.start(['-c', 'exec /usr/bin/env -i "$@"', '_', ...clean, '/bin/bash', script, 'run', 'ENV', 'w', 'S', '--', '/usr/bin/env']);
+    assert.equal(await f.finish(p), 0, p.err);
+    return p.out.split('\n').filter(line => !/^YW_HEAVY_(GENERATION|TOKEN)=/.test(line)).sort();
+  }
+  const compat = await environment();
+  assert.ok(compat.includes('dash-name=kept'));
+  assert.ok(compat.some(line => line.startsWith('sample_exported=') || line.startsWith('BASH_FUNC_sample_exported')));
+  assert.equal(f.sync('run', 'BAD', 'w', 'S', '--', bad).status, 126);
+  enable(f);
+  assert.deepEqual(await environment(), compat);
+  const failed = f.sync('run', 'BAD', 'w', 'S', '--', bad);
+  assert.equal(failed.status, 126, failed.stderr);
+  assert.match(failed.stderr, /bad interpreter/);
 });
 
 async function holding(f, id = 'H', sup = 'H', extra = {}) {
@@ -1163,20 +1337,23 @@ test('모드 전환에서 순환 파일을 지우지 못하면 실패 코드를 
   assert.doesNotMatch(read(f.env.YW_HEAVY_LOG), /mode-change/);
 });
 
-test('run 갱신 프로세스는 run이 SIGKILL되면 갱신 주기와 상관없이 곧 끝난다', async t => {
-  const f = fixture(t);
-  f.env.YW_HEAVY_KEEP_CHECK = '.2'; // 갱신 주기는 기본 3600초 그대로
-  const h = await holding(f, 'H', 'H');
-  const kids = pid => spawnSync('/usr/bin/pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(Number);
-  const comm = pid => spawnSync('ps', ['-o', 'ucomm=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
-  let keeper = [];
-  // 명령 /bin/sh도 bash로 보이므로 sleep 자식이 있는 bash가 갱신 프로세스다.
-  await f.wait(() => { keeper = kids(h.pid).filter(p => comm(p) === 'bash' && kids(p).some(c => comm(c) === 'sleep')); return keeper.length === 1; }, 'keeper와 sleep', 5000);
-  const procs = [keeper[0], ...kids(keeper[0])];
-  process.kill(h.pid, 'SIGKILL');
-  const gone = p => { try { process.kill(p, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
-  await f.wait(() => procs.every(gone), `갱신 셸·sleep 종료 ${procs}`, 3000);
-});
+for (const mode of ['compat', 'round-robin']) {
+  test(`run 갱신 프로세스 (${mode})는 run이 SIGKILL되면 갱신 주기와 상관없이 곧 끝난다`, async t => {
+    const f = fixture(t);
+    if (mode === 'round-robin') enable(f);
+    f.env.YW_HEAVY_KEEP_CHECK = '.2'; // 갱신 주기는 기본 3600초 그대로
+    const h = await holding(f, 'H', 'H');
+    const kids = pid => spawnSync('/usr/bin/pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean).map(Number);
+    const comm = pid => spawnSync('ps', ['-o', 'ucomm=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+    let keeper = [];
+    // 명령 /bin/sh도 bash로 보이므로 sleep 자식이 있는 bash가 갱신 프로세스다.
+    await f.wait(() => { keeper = kids(h.pid).filter(p => comm(p) === 'bash' && kids(p).some(c => comm(c) === 'sleep')); return keeper.length === 1; }, 'keeper와 sleep', 5000);
+    const procs = [keeper[0], ...kids(keeper[0])];
+    process.kill(h.pid, 'SIGKILL');
+    const gone = p => { try { process.kill(p, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
+    await f.wait(() => procs.every(gone), `갱신 셸·sleep 종료 ${procs}`, 3000);
+  });
+}
 
 test('모드 경로가 FIFO여도 읽다가 멈추지 않고 v3 흔적으로 판단해 되살린다', async t => {
   const f = fixture(t); enable(f);

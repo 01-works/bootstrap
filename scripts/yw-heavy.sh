@@ -13,6 +13,7 @@
 #   v3 사용 시간 비교 구간 3600초. 격리 대기열(테스트)만 YW_HEAVY_FAIR_WINDOW로 바꾼다 (0이면 순환 순서만)
 #   v3 pending 한도 YW_HEAVY_MAX_PENDING_SUPERVISOR (128), YW_HEAVY_MAX_PENDING (1024)
 #   /tmp 정리 방지 mtime 갱신 주기 YW_HEAVY_KEEP_EVERY (3600초), run 갱신 프로세스의 부모 확인 YW_HEAVY_KEEP_CHECK (20초)
+#   v3 run RSS 표본 주기 5초. 격리 대기열에서는 YW_HEAVY_RSS_POLL로 바꿀 수 있다
 #   owner 없는 실행 lock 회수까지 YW_HEAVY_OWNERLESS_AGE (60초), 구형식 편집 lock 경고까지 YW_HEAVY_EDIT_WARN (120초)
 #   검증 자리 (verifier --shared) 대기열 $Q.verifier, 실행 lock $XL.verifier, 순환 $Q.verifier.rotation. 나머지 파일은 같이 쓴다
 
@@ -55,7 +56,7 @@ init() {
   MODE="$Q.mode" PAUSED="$Q.paused" RING="$Q.rotation" EVENTS="${YW_HEAVY_EVENTS:-$Q.events}"
   FAST_POLL="${YW_HEAVY_FAST_POLL:-.2}"
   MAX_SUP="${YW_HEAVY_MAX_PENDING_SUPERVISOR:-128}" MAX_ALL="${YW_HEAVY_MAX_PENDING:-1024}"
-  GEN='' TOKEN='' LEASE='' BORROWED=false JSON=0 EXIT_CODE=unknown
+  GEN='' TOKEN='' LEASE='' BORROWED=false JSON=0 EXIT_CODE=unknown PEAK_RSS_BYTES=null
   OVERRIDE_REASON=''
   IN_GEN="${YW_HEAVY_GENERATION:-}" IN_TOKEN="${YW_HEAVY_TOKEN:-}"
   EDIT_WARN="${YW_HEAVY_EDIT_WARN:-120}"
@@ -63,6 +64,7 @@ init() {
   KEEP_EVERY="${YW_HEAVY_KEEP_EVERY:-3600}"
   KEEP_SECS="${KEEP_EVERY%.*}"
   KEEP_CHECK="${YW_HEAVY_KEEP_CHECK:-20}"
+  RSS_POLL=5 RSS_FILE='' RSS_SAMPLER='' RSS_SAMPLER_START=''
   # 구버전 편집 lock이 풀리기를 기다리는 주기. 1초보다 짧은 대기 주기(테스트)면 그것을 쓴다.
   case "$POLL" in 0* | .*) EDIT_POLL="$POLL" ;; *) EDIT_POLL=1 ;; esac
   LOCKF=/usr/bin/lockf
@@ -72,6 +74,7 @@ init() {
   # 기본 대기열(경로로 판정: helper는 기본 경로를 YW_HEAVY_QUEUE로 넘긴다)에만 쓴다. 테스트·격리 대기열은 읽지도 쓰지도 않는다.
   # YW_HEAVY_DEFAULT_QUEUE는 테스트가 기본 대기열을 흉내 낼 때만 쓴다. 호출자마다 다를 수 있는 XDG_CONFIG_HOME 대신 $HOME 아래 고정 경로를 쓴다.
   case "$Q" in "${YW_HEAVY_DEFAULT_QUEUE:-/tmp/yw-heavy-queue}" | "/private${YW_HEAVY_DEFAULT_QUEUE:-/tmp/yw-heavy-queue}") SAVED="$HOME/.config/bootstrap/heavy-mode" ;; *) SAVED= ;; esac
+  [ -n "$SAVED" ] || RSS_POLL="${YW_HEAVY_RSS_POLL:-5}"
   # 차례 계산의 구간·이벤트 파일이 대기자마다 다르면 서로 상대를 첫 차례로 계산해 빈 자리에서 아무도 시작하지 않는다.
   # 그래서 기본 대기열은 두 값을 호출자 환경에서 읽지 않는다.
   FAIR_WINDOW=3600
@@ -370,6 +373,78 @@ keeper_start() {
 }
 keeper_stop() { [ -z "$KEEPER" ] || kill "$KEEPER" 2>/dev/null; KEEPER=''; }
 
+# 표본만 임시 파일에 남긴다. 명령 실행 셸에는 샘플러의 FD나 백그라운드 작업을 추가하지 않는다.
+rss_start() {
+  local sampler
+  [ -n "$GEN" ] && [ "$BORROWED" = false ] || return 0
+  RSS_FILE="$(/usr/bin/mktemp "$Q.rss.XXXXXXXX" 2>/dev/null)" || return 0
+  sampler="$(
+    /usr/bin/env -i /usr/bin/perl -f -e '
+      use strict;
+      use POSIX ();
+      my ($root, $keeper, $poll, $file) = @ARGV;
+      my $launcher = getppid();
+      $poll = 5 unless $poll =~ /\A(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\z/ && $poll > 0;
+      $SIG{$_} = "IGNORE" for qw(HUP INT QUIT TERM);
+      opendir(my $fds, "/dev/fd") or exit;
+      my @inherited = grep { /\A[0-9]+\z/ && $_ > 2 } readdir($fds);
+      closedir($fds);
+      POSIX::close($_) for @inherited;
+      open(my $out, "+<", $file) or exit;
+      my $peak = 0;
+      while (1) {
+        select(undef, undef, undef, $poll);
+        last unless kill 0, $root;
+        my (%parent, %rss);
+        if (open(my $ps, "-|", "/bin/ps", "-axo", "pid=,ppid=,rss=")) {
+          while (<$ps>) {
+            next unless /^\s*([0-9]+)\s+([0-9]+)\s+([0-9]+)\s*$/;
+            ($parent{$1}, $rss{$1}) = ($2, $3);
+          }
+          if (close($ps) && exists $parent{$root}) {
+            my $total = 0;
+            for my $pid (keys %rss) {
+              next if $pid == $root;
+              my $ancestor = $pid;
+              while ($ancestor > 0 && $ancestor != $root && $ancestor != $$ &&
+                     $ancestor != $keeper && $ancestor != $launcher &&
+                     exists $parent{$ancestor} && $parent{$ancestor} != $ancestor) {
+                $ancestor = $parent{$ancestor};
+              }
+              $total += $rss{$pid} if $ancestor == $root;
+            }
+            if ($total > $peak) {
+              my $line = ($total * 1024) . "\n";
+              my $written = syswrite($out, $line);
+              last unless defined $written && $written == length $line;
+              $peak = $total;
+            }
+          }
+        }
+      }
+      # I/O 실패로 루프를 끝냈다면 run이 기존 표본을 회수한다.
+      unlink $file unless kill 0, $root;
+    ' "$$" "$KEEPER" "$RSS_POLL" "$RSS_FILE" </dev/null >/dev/null 2>&1 &
+    printf '%s %s\n' "$!" "$(proc_start "$!")"
+  )"
+  RSS_SAMPLER="${sampler%% *}" RSS_SAMPLER_START="${sampler#* }"
+}
+rss_stop() {
+  local peak
+  [ -n "$RSS_FILE" ] || return 0
+  # PID 재사용을 확인한 뒤 정지된 샘플러에도 종료를 요청한다. 응답은 기다리지 않는다.
+  if [ -n "$RSS_SAMPLER_START" ] && [ "$(proc_start "$RSS_SAMPLER")" = "$RSS_SAMPLER_START" ]; then
+    kill -KILL "$RSS_SAMPLER" 2>/dev/null || true
+  fi
+  if [ -f "$RSS_FILE" ]; then
+    while IFS= read -r peak; do
+      case "$peak" in '' | 0* | *[!0-9]*) ;; *) PEAK_RSS_BYTES="$peak" ;; esac
+    done <"$RSS_FILE"
+  fi
+  /bin/rm -f "$RSS_FILE" 2>/dev/null || true
+  RSS_FILE='' RSS_SAMPLER='' RSS_SAMPLER_START=''
+}
+
 # 구버전(mkdir 편집 lock)이 같은 경로를 쓰지 못하게 표지 파일을 만든다. 표지 파일은 flock을 가진 쪽만 만든다.
 # set -C는 O_EXCL로 열어 경로에 무엇이든(디렉터리 포함) 있으면 실패한다. ln -s는 경로가 디렉터리면 그 안에 링크를 만들어 쓰지 않는다.
 edit_mark() { (set -C; printf '%s\n' "$MYMARK" >"$EL") 2>/dev/null; }
@@ -661,7 +736,7 @@ do_run() {
   trap 'SIG=TERM' TERM
   trap 'SIG=INT' INT
   trap 'SIG=HUP' HUP
-  trap 'keeper_stop; [ "$HELD" = 0 ] || finish_release' EXIT
+  trap 'rss_stop; keeper_stop; [ "$HELD" = 0 ] || finish_release' EXIT
   HOLDER="$$"
   HOLDER_START="$MYSTART"
   do_acquire || return $?
@@ -673,12 +748,14 @@ do_run() {
     return
   fi
   keeper_start
+  rss_start
   if [ -n "$GEN" ]; then
     YW_HEAVY_GENERATION="$GEN" YW_HEAVY_TOKEN="$TOKEN" "$@" 9>&-
   else
     "$@" 9>&-
   fi
   rc=$?
+  rss_stop
   keeper_stop
   EXIT_CODE="$rc"
   finish_release
@@ -1048,14 +1125,15 @@ try_borrow() {
 }
 # 기록에는 token·lease·환경·명령·worker·cwd를 넣지 않는다. 시간 단위는 초다.
 event() {
-  local kind="$1" id="$2" gen="$3" sup="$4" queued="$5" started="$6" code="${7:-unknown}" signal="${8:-unknown}" now wait=0 held=0
+  local kind="$1" id="$2" gen="$3" sup="$4" queued="$5" started="$6" code="${7:-unknown}" signal="${8:-unknown}" now wait=0 held=0 rss=''
   now="$(date +%s)"
   case "$queued:$started" in *[!0-9:]*) ;; *)
     if [ "$started" -gt 0 ]; then wait=$((started - queued)); held=$((now - started)); else wait=$((now - queued)); fi ;;
   esac
   [ "$wait" -ge 0 ] || wait=0; [ "$held" -ge 0 ] || held=0
-  (umask 077; printf '{"event":"%s","at":%s,"requestId":"%s","generation":"%s","supervisor":"%s","waitSeconds":%s,"heldSeconds":%s,"exitCode":"%s","signal":"%s"}\n' \
-      "$kind" "$now" "$(json_esc "$id")" "$gen" "$(json_esc "$sup")" "$wait" "$held" "$code" "$signal" >>"$EVENTS") 2>/dev/null || say "작업 이벤트를 기록하지 못했습니다"
+  [ "$kind" != end ] || rss=",\"peakRssBytes\":$PEAK_RSS_BYTES"
+  (umask 077; printf '{"event":"%s","at":%s,"requestId":"%s","generation":"%s","supervisor":"%s","waitSeconds":%s,"heldSeconds":%s,"exitCode":"%s","signal":"%s"%s}\n' \
+      "$kind" "$now" "$(json_esc "$id")" "$gen" "$(json_esc "$sup")" "$wait" "$held" "$code" "$signal" "$rss" >>"$EVENTS") 2>/dev/null || say "작업 이벤트를 기록하지 못했습니다"
 }
 line_event() { event "$1" "$(line_id "$2")" "$(lf "$2" generation)" "$(lf "$2" supervisor)" "$(lf "$2" queued)" 0 unknown "${3:-unknown}"; }
 owner_event() { event "$1" "$(json_str "$2" task)" "$(json_str "$2" generation)" "$(json_str "$2" supervisor)" "$(json_num "$2" queued)" "$(json_num "$2" started)" "${3:-unknown}" "${4:-unknown}"; }
