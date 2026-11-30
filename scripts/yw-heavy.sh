@@ -55,7 +55,7 @@ init() {
   MODE="$Q.mode" PAUSED="$Q.paused" RING="$Q.rotation" EVENTS="${YW_HEAVY_EVENTS:-$Q.events}"
   FAST_POLL="${YW_HEAVY_FAST_POLL:-.2}"
   MAX_SUP="${YW_HEAVY_MAX_PENDING_SUPERVISOR:-128}" MAX_ALL="${YW_HEAVY_MAX_PENDING:-1024}"
-  GEN='' TOKEN='' LEASE='' BORROWED=false JSON=0 EXIT_CODE=unknown
+  GEN='' TOKEN='' LEASE='' BORROWED=false JSON=0 EXIT_CODE=unknown MAX_RSS_BYTES=null
   OVERRIDE_REASON=''
   IN_GEN="${YW_HEAVY_GENERATION:-}" IN_TOKEN="${YW_HEAVY_TOKEN:-}"
   EDIT_WARN="${YW_HEAVY_EDIT_WARN:-120}"
@@ -655,6 +655,24 @@ do_enqueue_legacy() {
   echo "enqueued $ID"
 }
 
+run_measured() {
+  local rss_kib rc
+  # macOS zsh의 time %M은 wait로 회수된 자식까지 포함한 최대 RSS(KiB)를 읽는다.
+  # 같은 프로세스 그룹의 신호는 명령이 직접 받는다. 측정 셸은 명령이 끝날 때까지 기다린다.
+  # timing 출력만 캡처한다. 명령에는 원래 stdout·stderr를 돌려주고 측정용 FD를 닫는다.
+  {
+    rss_kib="$(exec /bin/zsh -f -c '
+      trap ":" HUP INT QUIT TERM
+      exec {err}>&2
+      TIMEFMT=%M
+      { time command -- "$@" >&9 2>&$err 9>&- {err}>&-; } 2>&1
+    ' yw-heavy "$@")"
+  } 9>&1
+  rc=$?
+  case "$rss_kib" in '' | 0* | *[!0-9]*) ;; *) MAX_RSS_BYTES=$((rss_kib * 1024)) ;; esac
+  return "$rc"
+}
+
 do_run() {
   local rc
   # bash는 전경 자식이 끝난 뒤에 trap을 실행한다. 신호를 받아도 명령이 끝날 때까지 차례를 유지한다.
@@ -673,7 +691,11 @@ do_run() {
     return
   fi
   keeper_start
-  if [ -n "$GEN" ]; then
+  # Bash 내장 명령·함수와 명령을 찾을 수 없는 경우는 기존 Bash 실행 경로를 쓴다.
+  if [ -n "$GEN" ] && [ "$BORROWED" = false ] && [ -x /bin/zsh ] &&
+     [ -e /dev/fd/1 ] && [ -e /dev/fd/2 ] && [ -n "$(type -p -- "$1")" ]; then
+    YW_HEAVY_GENERATION="$GEN" YW_HEAVY_TOKEN="$TOKEN" run_measured "$@"
+  elif [ -n "$GEN" ]; then
     YW_HEAVY_GENERATION="$GEN" YW_HEAVY_TOKEN="$TOKEN" "$@" 9>&-
   else
     "$@" 9>&-
@@ -1048,14 +1070,15 @@ try_borrow() {
 }
 # 기록에는 token·lease·환경·명령·worker·cwd를 넣지 않는다. 시간 단위는 초다.
 event() {
-  local kind="$1" id="$2" gen="$3" sup="$4" queued="$5" started="$6" code="${7:-unknown}" signal="${8:-unknown}" now wait=0 held=0
+  local kind="$1" id="$2" gen="$3" sup="$4" queued="$5" started="$6" code="${7:-unknown}" signal="${8:-unknown}" now wait=0 held=0 rss=''
   now="$(date +%s)"
   case "$queued:$started" in *[!0-9:]*) ;; *)
     if [ "$started" -gt 0 ]; then wait=$((started - queued)); held=$((now - started)); else wait=$((now - queued)); fi ;;
   esac
   [ "$wait" -ge 0 ] || wait=0; [ "$held" -ge 0 ] || held=0
-  (umask 077; printf '{"event":"%s","at":%s,"requestId":"%s","generation":"%s","supervisor":"%s","waitSeconds":%s,"heldSeconds":%s,"exitCode":"%s","signal":"%s"}\n' \
-      "$kind" "$now" "$(json_esc "$id")" "$gen" "$(json_esc "$sup")" "$wait" "$held" "$code" "$signal" >>"$EVENTS") 2>/dev/null || say "작업 이벤트를 기록하지 못했습니다"
+  [ "$kind" != end ] || rss=",\"maxRssBytes\":$MAX_RSS_BYTES"
+  (umask 077; printf '{"event":"%s","at":%s,"requestId":"%s","generation":"%s","supervisor":"%s","waitSeconds":%s,"heldSeconds":%s,"exitCode":"%s","signal":"%s"%s}\n' \
+      "$kind" "$now" "$(json_esc "$id")" "$gen" "$(json_esc "$sup")" "$wait" "$held" "$code" "$signal" "$rss" >>"$EVENTS") 2>/dev/null || say "작업 이벤트를 기록하지 못했습니다"
 }
 line_event() { event "$1" "$(line_id "$2")" "$(lf "$2" generation)" "$(lf "$2" supervisor)" "$(lf "$2" queued)" 0 unknown "${3:-unknown}"; }
 owner_event() { event "$1" "$(json_str "$2" task)" "$(json_str "$2" generation)" "$(json_str "$2" supervisor)" "$(json_num "$2" queued)" "$(json_num "$2" started)" "${3:-unknown}" "${4:-unknown}"; }

@@ -1060,7 +1060,9 @@ test('v3 조상 재진입·token 재진입은 새 줄이 없고 중첩·중복·
   assert.equal(await f.finish(stale), 6);
   assert.equal(read(f.q), '');
   assert.equal(releaseLease(f, next).status, 0);
-  assert.deepEqual(events(f).map(e => e.event), ['enqueue', 'start', 'end', 'enqueue', 'start', 'end']);
+  const log = events(f);
+  assert.deepEqual(log.map(e => e.event), ['enqueue', 'start', 'end', 'enqueue', 'start', 'end']);
+  assert.deepEqual(log.map(e => e.maxRssBytes), [undefined, undefined, null, undefined, undefined, null]);
 });
 
 test('v3 run은 자식에게 token을 넘기고 직렬 중첩 run을 빌리며 실패 코드를 기록한다', async t => {
@@ -1077,6 +1079,45 @@ exit "$rc"`;
   assert.deepEqual(log.map(e => e.event), ['enqueue', 'start', 'end']);
   assert.equal(log[2].exitCode, '7');
   assert.doesNotMatch(read(f.env.YW_HEAVY_EVENTS), /token|lease|YW_HEAVY|INNER|exit 7/);
+});
+
+test('v3 run은 회수한 자식의 최대 RSS를 바이트로 기록하고 표준 입출력과 종료 코드를 전달한다', async t => {
+  const f = fixture(t); enable(f);
+  const bytes = 64 * 1024 * 1024;
+  const code = 'Buffer.alloc(Number(process.argv[1]), 0xa5); process.stdin.pipe(process.stdout);';
+  const p = f.cli('run', 'RSS', 'w', 'S', '--', '/bin/sh', '-c',
+    '"$@"; printf "child finished\\n" >&2; exit 23', '_', process.execPath, '-e', code, String(bytes));
+  p.stdin.end('input\n');
+  assert.equal(await f.finish(p), 23, p.err);
+  assert.equal(p.out, 'input\n');
+  assert.equal(p.err, 'yw-heavy: ACQUIRED RSS\nchild finished\n');
+  const end = events(f).find(e => e.event === 'end');
+  assert.equal(end.exitCode, '23');
+  assert.ok(Number.isSafeInteger(end.maxRssBytes) && end.maxRssBytes >= bytes, JSON.stringify(end));
+});
+
+test('v3 run은 측정 셸이 있어도 그룹 TERM과 자식 SIGKILL의 종료 코드를 유지한다', async t => {
+  const f = fixture(t); enable(f);
+  const p = f.cli('run', 'TERM', 'w', 'S', '--', '/bin/sh', '-c',
+    'trap "echo term" TERM; echo ready; /bin/sleep 5; read -r _; exit 23');
+  await f.wait(() => p.out.includes('ready\n'), 'ready');
+  process.kill(-p.pid, 'SIGTERM');
+  await f.wait(() => p.out.includes('term\n'), 'target received TERM');
+  assert.equal(JSON.parse(f.ownerText()).task, 'TERM');
+  p.stdin.end('done\n');
+  assert.equal(await f.finish(p), 143, p.err);
+  const killed = f.cli('run', 'KILL', 'w', 'S', '--', '/bin/sh', '-c', 'kill -KILL $$');
+  assert.equal(await f.finish(killed), 137, killed.err);
+  const ends = events(f).filter(e => e.event === 'end');
+  assert.deepEqual(ends.map(e => [e.exitCode, e.signal]), [['23', 'TERM'], ['137', 'unknown']]);
+});
+
+test('v3 run은 측정에 필요한 FD가 닫혀 있어도 실행하고 null을 남긴다', async t => {
+  const f = fixture(t); enable(f);
+  const p = f.start(['-c', `exec 2>&-; exec ${quote(script)} run RSS-NULL w S -- /bin/sh -c 'echo ran; exit 17'`]);
+  assert.equal(await f.finish(p), 17);
+  assert.equal(p.out, 'ran\n');
+  assert.equal(events(f).find(e => e.event === 'end').maxRssBytes, null);
 });
 
 async function holding(f, id = 'H', sup = 'H', extra = {}) {
