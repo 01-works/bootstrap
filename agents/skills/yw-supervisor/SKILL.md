@@ -118,7 +118,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 - 완료 알림은 첫 응답 종료에 한 번만 온다. (제거 조건: getpaseo/paseo#6346 해결) 제거 전 설치 버전에서도 해결됐는지 확인한다. 작업자가 백그라운드 작업을 남기고 응답을 마쳤다면 `백그라운드 대기`로 기록하고 직접 보고를 기다린다.
 - 매 턴 진행·대기 작업을 한 번 대조한다. idle·closed·error의 미기록 결과를 읽어 조치하고 closed는 후속 요청으로 재개한다. 결과 대기(리뷰어·작업자·백그라운드·nightly)가 남으면 `maxRuns` 또는 `expiresIn`을 지정한 대조용 heartbeat를 둔다.
 - **이어받은 작업자:** closed·error 재개 전 같은 workspace의 `list_agents`에서 `zerosub.continued-from`·`handoff.from`이 해당 ID인 후임을 끝까지 찾는다. 마지막 담당과 이전 ID를 기록하고 옛 작업자는 재개하지 않는다. 인계 시 완료 알림은 옮겨지지 않는다(ZeroSub 1.5부터 부모 라벨은 이동). idle 후임은 결과를 읽고 후속 요청에 알림을 켜며, running은 다음 턴 대조로 확인한다. 후임이 여럿이면 계약 3번으로 처리한다.
-- 총괄의 요청도 자기 lane의 계약으로 판단한다. 요청 식별자·수신 `{serverId, agentId}`를 기록하고 위임 뒤에도 조치별 최종 근거·차단·결정을 총괄에게 직접 보고한다. lane 전체 종료를 기다리지 않으며 `activeTurnBehavior: "steer"`, `notifyOnFinish: false`를 쓴다.
+- 총괄의 요청도 자기 lane의 계약으로 판단한다. 요청 식별자·수신 `{serverId, agentId}`를 기록하고 위임 뒤에도 요청별 최종 결과·차단·결정 필요를 총괄에게 직접 보고하며, 중간 경과는 자기 원장에만 남긴다. lane 전체 종료를 기다리지 않으며 `activeTurnBehavior: "steer"`, `notifyOnFinish: false`를 쓴다.
 - 완료 알림마다 결과·오류·대기를 기록하고 리뷰·수정·의존 작업 해제 등 다음 조치를 실행한다. 작업자 요청은 목표·브리프 범위와 기존 권한 안에서 처리하되 에스컬레이션 계약을 적용한다.
 - 새 Reviewer에게 요구사항·기준/대상 변경·관련 코드·검증 결과를 주고 작성자 결론을 정답으로 주지 않는다. 계획 모드 리뷰어의 구현 전환 권한 요청은 거부한다.
 - 리뷰어는 코드 위치·발생 조건·영향·재현/검증 근거를 제시하고 결함/가설을 구분한다. 취향만으로 재작업을 요구하지 않는다. 리뷰 대상 변경을 고정하고 이후 수정분은 필요한 검증·리뷰를 다시 맡긴다.
