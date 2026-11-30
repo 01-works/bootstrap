@@ -95,7 +95,7 @@ yw-heavy release --generation GENERATION --token TOKEN --lease LEASE
 
 이벤트는 `enqueue`, `start`, `end`, `cancel`, `reclaim`이다. 초 단위 대기·보유 시간은 음수가 되지 않으며, 아직 시작하지 않은 항목의 보유 시간은 0이다. 종료 코드는 문자열이며 `run`의 명령 종료 코드, 신호는 `TERM`·`INT`·`HUP`를 기록한다. 수동 해제·죽은 프로세스처럼 알 수 없으면 `unknown`이다. 대기 중 신호 취소는 `cancel`, 확정 사망·PID 재사용 회수는 `reclaim`이다. 중첩 차례는 별도 작업이 아니므로 추가 이벤트를 남기지 않는다. token·lease·환경·명령 인자는 기록하지 않는다. 기록 실패는 진단하고 실행을 계속한다. 파일 순환·집계는 이번 범위가 아니다.
 
-`end`의 `peakRssBytes`는 `run` 명령과 같은 프로세스 그룹에 남은 자손의 RSS 합을 기본 5초마다 표본으로 읽어 바이트 단위 최댓값을 기록하며, 유효한 표본이 없으면 `null`이고, 그룹을 벗어난 자손과 Colima VM 내부 메모리는 집계에서 빠지며, 표본 사이의 짧은 피크는 놓칠 수 있다.
+`end`의 `peakRssBytes`는 부모 사슬로 연결된 `run` 명령과 살아 있는 자손의 RSS 합을 기본 5초마다 표본으로 읽어 바이트 단위 최댓값을 기록하며, 유효한 표본이 없으면 `null`이고, 중간 부모가 끝나 launchd로 넘어간 자손과 Colima VM 내부 메모리는 집계에서 빠지며, 표본 사이의 짧은 피크는 놓칠 수 있다.
 
 ### 설치본 갱신: spin 대기에서 backoff 대기로
 

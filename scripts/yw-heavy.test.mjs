@@ -1081,42 +1081,119 @@ exit "$rc"`;
   assert.doesNotMatch(read(f.env.YW_HEAVY_EVENTS), /token|lease|YW_HEAVY|INNER|exit 7/);
 });
 
-test('v3 run은 동시에 살아 있는 네 자식의 RSS를 합산하고 샘플러를 정리한다', async t => {
+const rssFile = f => readdirSync(f.dir).find(name => name.startsWith('q.rss.'));
+const rssSampler = f => {
+  const file = rssFile(f);
+  if (!file) return 0;
+  return Number(spawnSync('/usr/bin/pgrep', ['-f', file.replaceAll('.', '[.]')], { encoding: 'utf8' }).stdout.trim());
+};
+const processGone = pid => { try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } };
+
+test('v3 run은 별도 세션의 자식 네 개를 합산하고 샘플러를 정리한다', async t => {
   const f = fixture(t); enable(f);
   f.env.YW_HEAVY_RSS_POLL = '.1';
   const bytes = 200 * 1024 * 1024;
-  const worker = 'const mem = Buffer.alloc(Number(process.argv[1]), 0xa5); process.on("SIGTERM", () => process.exit(0)); console.log("worker", process.pid); setInterval(() => mem[0], 1000);';
-  const shell = `printf 'shell %s\n' "$$"
-    for i in 1 2 3 4; do "$@" & done
+  const worker = 'const mem = Buffer.alloc(Number(process.argv[1]), 0xa5); process.on("SIGTERM", () => process.exit(0)); console.log("worker", process.pid); setTimeout(() => process.exit(mem[0] === 0xa5 ? 0 : 1), 15000);';
+  const launcher = `const { spawn } = require('node:child_process');
+    const children = Array.from({ length: 4 }, () => spawn(process.execPath, ['-e', ...process.argv.slice(1)], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }));
+    process.on('SIGTERM', () => children.forEach(child => child.kill('SIGTERM')));`;
+  const shell = `"$@" & pid=$!
     read -r line
-    for pid in $(jobs -p); do kill "$pid"; done
-    wait
+    kill "$pid"
+    wait "$pid"
     printf '%s\n' "$line"
     echo child-finished >&2
     exit 23`;
-  const p = f.cli('run', 'RSS', 'w', 'S', '--', '/bin/bash', '-c', shell, '_', process.execPath, '-e', worker, String(bytes));
+  const p = f.cli('run', 'RSS', 'w', 'S', '--', '/bin/bash', '-c', shell, '_', process.execPath, '-e', launcher, worker, String(bytes));
   const workers = () => [...p.out.matchAll(/^worker (\d+)$/gm)].map(m => m[1]);
-  await f.wait(() => workers().length === 4, '4 workers allocated');
-  const shellPid = Number(p.out.match(/^shell (\d+)$/m)[1]);
-  const kids = pid => spawnSync('/usr/bin/pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout.trim().split(/\s+/).filter(Boolean).map(Number);
-  const keeper = kids(p.pid).find(pid => pid !== shellPid);
-  assert.ok(keeper, 'sampler exists during run');
-  await pause(350); // 모든 자식이 메모리를 보유한 상태에서 표본을 얻는다.
-  const workerRss = spawnSync('/bin/ps', ['-o', 'rss=', '-p', workers().join(',')], { encoding: 'utf8' }).stdout.trim().split(/\s+/).map(Number);
-  assert.equal(workerRss.length, 4);
-  assert.ok(workerRss.every(kib => kib * 1024 >= bytes));
-  const sum = workerRss.reduce((total, kib) => total + kib * 1024, 0);
-  const helpers = [keeper, ...kids(keeper)];
-  p.stdin.end('input\n');
-  assert.equal(await f.finish(p), 23, p.err);
-  assert.match(p.out, /\ninput\n$/);
-  assert.match(p.err, /^yw-heavy: ACQUIRED RSS\nchild-finished\n$/);
-  const end = events(f).find(e => e.event === 'end');
-  assert.equal(end.exitCode, '23');
-  assert.ok(Number.isSafeInteger(end.peakRssBytes) && end.peakRssBytes >= .95 * sum && end.peakRssBytes <= 1.1 * sum,
-    `peak=${end.peakRssBytes}, worker sum=${sum}`);
-  await f.wait(() => helpers.every(pid => { try { process.kill(pid, 0); return false; } catch (e) { return e.code === 'ESRCH'; } }),
-    'sampler and its children are gone', 2000);
+  try {
+    await f.wait(() => workers().length === 4, '4 detached workers allocated');
+    const sampler = rssSampler(f);
+    assert.ok(sampler, 'sampler exists during run');
+    const rows = spawnSync('/bin/ps', ['-o', 'pid=,pgid=,rss=', '-p', workers().join(',')], { encoding: 'utf8' })
+      .stdout.trim().split('\n').map(line => line.trim().split(/\s+/).map(Number));
+    assert.equal(rows.length, 4);
+    assert.ok(rows.every(([pid, pgid, kib]) => pid === pgid && pgid !== p.pid && kib * 1024 >= bytes));
+    const sum = rows.reduce((total, [, , kib]) => total + kib * 1024, 0);
+    await f.wait(() => read(join(f.dir, rssFile(f))).trim().split('\n').some(line => Number(line) >= .95 * sum), 'combined RSS sampled', 3000);
+    p.stdin.end('input\n');
+    assert.equal(await f.finish(p), 23, p.err);
+    assert.match(p.out, /\ninput\n$/);
+    assert.match(p.err, /^yw-heavy: ACQUIRED RSS\nchild-finished\n$/);
+    const end = events(f).find(e => e.event === 'end');
+    assert.equal(end.exitCode, '23');
+    assert.ok(Number.isSafeInteger(end.peakRssBytes) && end.peakRssBytes >= .95 * sum && end.peakRssBytes <= 1.15 * sum,
+      `peak=${end.peakRssBytes}, worker sum=${sum}`);
+    await f.wait(() => processGone(sampler) && !rssFile(f), 'sampler and sample file gone', 2000);
+  } finally {
+    for (const pid of workers()) { try { process.kill(Number(pid), 'SIGTERM'); } catch {} }
+  }
+});
+
+test('v3 샘플러는 호출자 파이프를 닫고 명령의 FD 목록은 compat와 같다', async t => {
+  const f = fixture(t);
+  const start = () => f.start(['-c', 'exec 41<&0 42>&2; exec "$@"', '_', '/bin/bash', script, 'run', 'FD', 'w', 'S', '--',
+    '/bin/bash', '-c', '/bin/ls /dev/fd; echo ready; read -r _']);
+  const baseline = start();
+  await f.wait(() => baseline.out.includes('ready'), 'compat command ready');
+  baseline.stdin.end('done\n');
+  assert.equal(await f.finish(baseline), 0, baseline.err);
+  assert.match(baseline.out, /^41$/m);
+  assert.match(baseline.out, /^42$/m);
+  enable(f);
+  const measured = start();
+  await f.wait(() => measured.out.includes('ready'), 'round-robin command ready');
+  assert.equal(measured.out, baseline.out);
+  const sampler = rssSampler(f);
+  assert.ok(sampler);
+  let files;
+  await f.wait(() => {
+    files = spawnSync('/usr/sbin/lsof', ['-a', '-p', String(sampler), '-d', '0-255', '-Fn'], { encoding: 'utf8' }).stdout;
+    return (files.match(/^n\/dev\/null$/gm) || []).length === 3;
+  }, 'sampler standard FDs are /dev/null', 2000);
+  assert.doesNotMatch(files, /^f(?:41|42|63)$/m);
+  assert.doesNotMatch(files, /PIPE|unix/i);
+  measured.stdin.end('done\n');
+  assert.equal(await f.finish(measured), 0, measured.err);
+});
+
+test('yw-heavy만 SIGKILL해도 compat와 같은 대기 시간 안에 파이프 EOF가 오고 샘플러는 자발 종료한다', async t => {
+  const f = fixture(t);
+  f.env.YW_HEAVY_RSS_POLL = '4';
+  async function killHolder() {
+    const p = f.cli('run', 'EOF', 'w', 'S', '--', '/bin/sh', '-c', 'echo ready; /bin/sleep 1.2');
+    await f.wait(() => p.out.includes('ready'), 'command ready');
+    const sampler = rssSampler(f);
+    process.kill(p.pid, 'SIGKILL');
+    assert.equal(await f.finish(p, 2700), null, p.err);
+    assert.equal(p.result.signal, 'SIGKILL');
+    return sampler;
+  }
+  assert.equal(await killHolder(), 0);
+  assert.equal(f.sync('reclaim').status, 0);
+  enable(f);
+  const sampler = await killHolder();
+  assert.ok(sampler, 'round-robin sampler exists');
+  await f.wait(() => processGone(sampler) && !rssFile(f), 'orphan sampler and sample file gone', 5000);
+});
+
+test('SIGSTOP된 샘플러도 run 해제와 종료를 지연시키지 않는다', async t => {
+  const f = fixture(t); enable(f);
+  f.env.YW_HEAVY_RSS_POLL = '.1';
+  const p = await holding(f, 'STOP', 'S');
+  await f.wait(() => rssFile(f) && read(join(f.dir, rssFile(f))).trim(), 'first sample');
+  const sampler = rssSampler(f);
+  assert.ok(sampler);
+  process.kill(sampler, 'SIGSTOP');
+  try {
+    p.stdin.end('done\n');
+    assert.equal(await f.finish(p, 2000), 0, p.err);
+    assert.equal(existsSync(f.x), false);
+    assert.ok(events(f).find(e => e.event === 'end').peakRssBytes > 0);
+    await f.wait(() => processGone(sampler) && !rssFile(f), 'stopped sampler and sample file gone', 2000);
+  } finally {
+    if (!processGone(sampler)) process.kill(sampler, 'SIGCONT');
+  }
 });
 
 test('v3 run은 표본 수집 중 그룹 TERM과 자식 SIGKILL의 종료 코드와 진단을 유지한다', async t => {

@@ -64,7 +64,7 @@ init() {
   KEEP_EVERY="${YW_HEAVY_KEEP_EVERY:-3600}"
   KEEP_SECS="${KEEP_EVERY%.*}"
   KEEP_CHECK="${YW_HEAVY_KEEP_CHECK:-20}"
-  RSS_POLL=5 KEEPER_MEASURING=0
+  RSS_POLL=5 RSS_FILE='' RSS_SAMPLER='' RSS_SAMPLER_START=''
   # 구버전 편집 lock이 풀리기를 기다리는 주기. 1초보다 짧은 대기 주기(테스트)면 그것을 쓴다.
   case "$POLL" in 0* | .*) EDIT_POLL="$POLL" ;; *) EDIT_POLL=1 ;; esac
   LOCKF=/usr/bin/lockf
@@ -353,82 +353,96 @@ state_keep() {
   KEPT_AT="$SECONDS"
   keep_paths
 }
-# 같은 그룹의 명령 자손만 합산한다. 호출자의 다른 작업과 이 갱신 프로세스의 자손은 제외한다.
-rss_sample() {
-  LC_ALL=C /bin/ps -axo pid=,ppid=,pgid=,rss= | LC_ALL=C /usr/bin/awk -v root="$1" -v keeper="$2" '
-    NF == 4 && $4 ~ /^[0-9]+$/ { parent[$1]=$2; group[$1]=$3; rss[$1]=$4 }
-    END {
-      if (!(root in group)) exit
-      for (pid in rss) {
-        if (pid == root || group[pid] != group[root]) continue
-        p=pid
-        while (p > 0 && p != root && p != keeper && p in parent && parent[p] != p) p=parent[p]
-        if (p == root) total+=rss[pid]
-      }
-      if (total > 0) printf "%.0f\n", total * 1024
-    }'
-}
-
-# 대기자가 없어도 명령 실행 중 상태 파일을 갱신한다. 부모가 사라지면 다음 주기에 끝난다.
-keeper_loop() {
-  local parent="$$" last="$SECONDS" tick="$KEEP_CHECK" self='' s='' sample peak=0 stop=0
-  trap - INT HUP EXIT
-  if [ "$1" = measure ]; then
-    # 그룹 신호는 명령이 직접 받는다. run은 측정 루프만 USR1으로 깨워 결과를 회수한다.
-    trap '' HUP INT QUIT TERM
-    trap 'stop=1; [ -z "$s" ] || kill -KILL "$s" 2>/dev/null || true' USR1
-    set -o pipefail
-    self="$(exec /bin/sh -c 'printf "%s\n" "$PPID"')"
-    tick="$(LC_ALL=C /usr/bin/awk -v poll="$RSS_POLL" -v check="$KEEP_CHECK" 'BEGIN {
-      if (poll !~ /^([0-9]+([.][0-9]+)?|[.][0-9]+)$/ || poll <= 0) poll=5
-      print (check > 0 && check < poll ? check : poll)
-    }')"
-  else
-    trap 'kill "$s" 2>/dev/null; exit 0' TERM
-  fi
-  kill -0 "$parent" 2>/dev/null || return 0
-  while [ "$stop" = 0 ]; do
-    if [ -n "$self" ] && sample="$(rss_sample "$parent" "$self")" && [ "${sample:-0}" -gt "$peak" ]; then
-      peak="$sample"
-    fi
-    [ "$stop" = 0 ] || break
-    /bin/sleep "$tick" & s=$!
-    # 정지 신호가 sleep 시작과 PID 대입 사이에 들어와도 이 자식을 회수한다.
-    [ "$stop" = 0 ] || kill -KILL "$s" 2>/dev/null || true
-    wait "$s" || true
-    if [ "$stop" != 0 ]; then wait "$s" 2>/dev/null || true; break; fi
-    s=''
-    kill -0 "$parent" 2>/dev/null || return 0
-    [ $((SECONDS - last)) -ge "${KEEP_SECS:-0}" ] || continue
-    last="$SECONDS"
-    keep_paths
-  done
-  [ "$peak" = 0 ] || printf '%s\n' "$peak"
-}
+# 대기자가 없으면 run 동안 아무도 잠금을 잡지 않는다. 명령이 끝날 때까지 별도 프로세스가 갱신한다.
+# 부모 확인은 YW_HEAVY_KEEP_CHECK(20초)마다 따로 한다. run이 SIGKILL되면 그 안에 끝난다.
 keeper_start() {
-  # 상속으로 USR1이 무시된 셸에서는 측정 결과를 요청할 수 없다. 기존 갱신은 계속한다.
-  if [ -n "$GEN" ] && [ "$BORROWED" = false ] && (trap ':' USR1; [ -n "$(trap -p USR1)" ]) &&
-     { exec 9< <(keeper_loop measure </dev/null 2>/dev/null 9<&-); } 2>/dev/null; then
-    KEEPER=$!
-    KEEPER_MEASURING=1
-  else
-    keeper_loop plain </dev/null >/dev/null 2>&1 9>&- &
-    KEEPER=$!
-  fi
+  local parent="$$" last="$SECONDS"
+  (
+    trap 'kill "$s" 2>/dev/null; exit 0' TERM
+    trap - INT HUP EXIT
+    while :; do
+      /bin/sleep "$KEEP_CHECK" & s=$!
+      wait "$s"
+      kill -0 "$parent" 2>/dev/null || exit 0
+      [ $((SECONDS - last)) -ge "${KEEP_SECS:-0}" ] || continue
+      last="$SECONDS"
+      keep_paths
+    done
+  ) </dev/null >/dev/null 2>&1 9>&- &
+  KEEPER=$!
 }
-keeper_stop() {
+keeper_stop() { [ -z "$KEEPER" ] || kill "$KEEPER" 2>/dev/null; KEEPER=''; }
+
+# 표본만 임시 파일에 남긴다. 명령 실행 셸에는 샘플러의 FD나 백그라운드 작업을 추가하지 않는다.
+rss_start() {
+  local sampler
+  [ -n "$GEN" ] && [ "$BORROWED" = false ] || return 0
+  RSS_FILE="$(/usr/bin/mktemp "$Q.rss.XXXXXXXX" 2>/dev/null)" || return 0
+  sampler="$(
+    /usr/bin/env -i /usr/bin/perl -f -e '
+      use strict;
+      use POSIX ();
+      my ($root, $keeper, $poll, $file) = @ARGV;
+      my $launcher = getppid();
+      $poll = 5 unless $poll =~ /\A(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)\z/ && $poll > 0;
+      $SIG{$_} = "IGNORE" for qw(HUP INT QUIT TERM);
+      opendir(my $fds, "/dev/fd") or exit;
+      my @inherited = grep { /\A[0-9]+\z/ && $_ > 2 } readdir($fds);
+      closedir($fds);
+      POSIX::close($_) for @inherited;
+      open(my $out, "+<", $file) or exit;
+      my $peak = 0;
+      while (1) {
+        select(undef, undef, undef, $poll);
+        last unless kill 0, $root;
+        my (%parent, %rss);
+        if (open(my $ps, "-|", "/bin/ps", "-axo", "pid=,ppid=,rss=")) {
+          while (<$ps>) {
+            next unless /^\s*([0-9]+)\s+([0-9]+)\s+([0-9]+)\s*$/;
+            ($parent{$1}, $rss{$1}) = ($2, $3);
+          }
+          if (close($ps) && exists $parent{$root}) {
+            my $total = 0;
+            for my $pid (keys %rss) {
+              next if $pid == $root;
+              my $ancestor = $pid;
+              while ($ancestor > 0 && $ancestor != $root && $ancestor != $$ &&
+                     $ancestor != $keeper && $ancestor != $launcher &&
+                     exists $parent{$ancestor} && $parent{$ancestor} != $ancestor) {
+                $ancestor = $parent{$ancestor};
+              }
+              $total += $rss{$pid} if $ancestor == $root;
+            }
+            if ($total > $peak) {
+              my $line = ($total * 1024) . "\n";
+              my $written = syswrite($out, $line);
+              last unless defined $written && $written == length $line;
+              $peak = $total;
+            }
+          }
+        }
+      }
+      # I/O 실패로 루프를 끝냈다면 run이 기존 표본을 회수한다.
+      unlink $file unless kill 0, $root;
+    ' "$$" "$KEEPER" "$RSS_POLL" "$RSS_FILE" </dev/null >/dev/null 2>&1 &
+    printf '%s %s\n' "$!" "$(proc_start "$!")"
+  )"
+  RSS_SAMPLER="${sampler%% *}" RSS_SAMPLER_START="${sampler#* }"
+}
+rss_stop() {
   local peak
-  [ -n "$KEEPER" ] || return 0
-  if [ "$KEEPER_MEASURING" = 1 ]; then
-    kill -USR1 "$KEEPER" 2>/dev/null || true
-    if IFS= read -r peak <&9; then
-      case "$peak" in '' | 0* | *[!0-9]*) ;; *) PEAK_RSS_BYTES="$peak" ;; esac
-    fi
-    exec 9<&-
-  else
-    kill "$KEEPER" 2>/dev/null
+  [ -n "$RSS_FILE" ] || return 0
+  # PID 재사용을 확인한 뒤 정지된 샘플러에도 종료를 요청한다. 응답은 기다리지 않는다.
+  if [ -n "$RSS_SAMPLER_START" ] && [ "$(proc_start "$RSS_SAMPLER")" = "$RSS_SAMPLER_START" ]; then
+    kill -KILL "$RSS_SAMPLER" 2>/dev/null || true
   fi
-  KEEPER=''
+  if [ -f "$RSS_FILE" ]; then
+    while IFS= read -r peak; do
+      case "$peak" in '' | 0* | *[!0-9]*) ;; *) PEAK_RSS_BYTES="$peak" ;; esac
+    done <"$RSS_FILE"
+  fi
+  /bin/rm -f "$RSS_FILE" 2>/dev/null || true
+  RSS_FILE='' RSS_SAMPLER='' RSS_SAMPLER_START=''
 }
 
 # 구버전(mkdir 편집 lock)이 같은 경로를 쓰지 못하게 표지 파일을 만든다. 표지 파일은 flock을 가진 쪽만 만든다.
@@ -722,7 +736,7 @@ do_run() {
   trap 'SIG=TERM' TERM
   trap 'SIG=INT' INT
   trap 'SIG=HUP' HUP
-  trap 'keeper_stop; [ "$HELD" = 0 ] || finish_release' EXIT
+  trap 'rss_stop; keeper_stop; [ "$HELD" = 0 ] || finish_release' EXIT
   HOLDER="$$"
   HOLDER_START="$MYSTART"
   do_acquire || return $?
@@ -734,12 +748,14 @@ do_run() {
     return
   fi
   keeper_start
+  rss_start
   if [ -n "$GEN" ]; then
     YW_HEAVY_GENERATION="$GEN" YW_HEAVY_TOKEN="$TOKEN" "$@" 9>&-
   else
     "$@" 9>&-
   fi
   rc=$?
+  rss_stop
   keeper_stop
   EXIT_CODE="$rc"
   finish_release
