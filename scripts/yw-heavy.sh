@@ -13,6 +13,7 @@
 #   v3 사용 시간 비교 구간 3600초. 격리 대기열(테스트)만 YW_HEAVY_FAIR_WINDOW로 바꾼다 (0이면 순환 순서만)
 #   v3 pending 한도 YW_HEAVY_MAX_PENDING_SUPERVISOR (128), YW_HEAVY_MAX_PENDING (1024)
 #   /tmp 정리 방지 mtime 갱신 주기 YW_HEAVY_KEEP_EVERY (3600초), run 갱신 프로세스의 부모 확인 YW_HEAVY_KEEP_CHECK (20초)
+#   v3 run RSS 표본 주기 5초. 격리 대기열에서는 YW_HEAVY_RSS_POLL로 바꿀 수 있다
 #   owner 없는 실행 lock 회수까지 YW_HEAVY_OWNERLESS_AGE (60초), 구형식 편집 lock 경고까지 YW_HEAVY_EDIT_WARN (120초)
 #   검증 자리 (verifier --shared) 대기열 $Q.verifier, 실행 lock $XL.verifier, 순환 $Q.verifier.rotation. 나머지 파일은 같이 쓴다
 
@@ -55,7 +56,7 @@ init() {
   MODE="$Q.mode" PAUSED="$Q.paused" RING="$Q.rotation" EVENTS="${YW_HEAVY_EVENTS:-$Q.events}"
   FAST_POLL="${YW_HEAVY_FAST_POLL:-.2}"
   MAX_SUP="${YW_HEAVY_MAX_PENDING_SUPERVISOR:-128}" MAX_ALL="${YW_HEAVY_MAX_PENDING:-1024}"
-  GEN='' TOKEN='' LEASE='' BORROWED=false JSON=0 EXIT_CODE=unknown MAX_RSS_BYTES=null
+  GEN='' TOKEN='' LEASE='' BORROWED=false JSON=0 EXIT_CODE=unknown PEAK_RSS_BYTES=null
   OVERRIDE_REASON=''
   IN_GEN="${YW_HEAVY_GENERATION:-}" IN_TOKEN="${YW_HEAVY_TOKEN:-}"
   EDIT_WARN="${YW_HEAVY_EDIT_WARN:-120}"
@@ -63,6 +64,7 @@ init() {
   KEEP_EVERY="${YW_HEAVY_KEEP_EVERY:-3600}"
   KEEP_SECS="${KEEP_EVERY%.*}"
   KEEP_CHECK="${YW_HEAVY_KEEP_CHECK:-20}"
+  RSS_POLL=5 KEEPER_MEASURING=0
   # 구버전 편집 lock이 풀리기를 기다리는 주기. 1초보다 짧은 대기 주기(테스트)면 그것을 쓴다.
   case "$POLL" in 0* | .*) EDIT_POLL="$POLL" ;; *) EDIT_POLL=1 ;; esac
   LOCKF=/usr/bin/lockf
@@ -72,6 +74,7 @@ init() {
   # 기본 대기열(경로로 판정: helper는 기본 경로를 YW_HEAVY_QUEUE로 넘긴다)에만 쓴다. 테스트·격리 대기열은 읽지도 쓰지도 않는다.
   # YW_HEAVY_DEFAULT_QUEUE는 테스트가 기본 대기열을 흉내 낼 때만 쓴다. 호출자마다 다를 수 있는 XDG_CONFIG_HOME 대신 $HOME 아래 고정 경로를 쓴다.
   case "$Q" in "${YW_HEAVY_DEFAULT_QUEUE:-/tmp/yw-heavy-queue}" | "/private${YW_HEAVY_DEFAULT_QUEUE:-/tmp/yw-heavy-queue}") SAVED="$HOME/.config/bootstrap/heavy-mode" ;; *) SAVED= ;; esac
+  [ -n "$SAVED" ] || RSS_POLL="${YW_HEAVY_RSS_POLL:-5}"
   # 차례 계산의 구간·이벤트 파일이 대기자마다 다르면 서로 상대를 첫 차례로 계산해 빈 자리에서 아무도 시작하지 않는다.
   # 그래서 기본 대기열은 두 값을 호출자 환경에서 읽지 않는다.
   FAIR_WINDOW=3600
@@ -350,25 +353,83 @@ state_keep() {
   KEPT_AT="$SECONDS"
   keep_paths
 }
-# 대기자가 없으면 run 동안 아무도 잠금을 잡지 않는다. 명령이 끝날 때까지 별도 프로세스가 갱신한다.
-# 부모 확인은 YW_HEAVY_KEEP_CHECK(20초)마다 따로 한다. run이 SIGKILL되면 그 안에 끝난다.
-keeper_start() {
-  local parent="$$" last="$SECONDS"
-  (
-    trap 'kill "$s" 2>/dev/null; exit 0' TERM
-    trap - INT HUP EXIT
-    while :; do
-      /bin/sleep "$KEEP_CHECK" & s=$!
-      wait "$s"
-      kill -0 "$parent" 2>/dev/null || exit 0
-      [ $((SECONDS - last)) -ge "${KEEP_SECS:-0}" ] || continue
-      last="$SECONDS"
-      keep_paths
-    done
-  ) </dev/null >/dev/null 2>&1 9>&- &
-  KEEPER=$!
+# 같은 그룹의 명령 자손만 합산한다. 호출자의 다른 작업과 이 갱신 프로세스의 자손은 제외한다.
+rss_sample() {
+  LC_ALL=C /bin/ps -axo pid=,ppid=,pgid=,rss= | LC_ALL=C /usr/bin/awk -v root="$1" -v keeper="$2" '
+    NF == 4 && $4 ~ /^[0-9]+$/ { parent[$1]=$2; group[$1]=$3; rss[$1]=$4 }
+    END {
+      if (!(root in group)) exit
+      for (pid in rss) {
+        if (pid == root || group[pid] != group[root]) continue
+        p=pid
+        while (p > 0 && p != root && p != keeper && p in parent && parent[p] != p) p=parent[p]
+        if (p == root) total+=rss[pid]
+      }
+      if (total > 0) printf "%.0f\n", total * 1024
+    }'
 }
-keeper_stop() { [ -z "$KEEPER" ] || kill "$KEEPER" 2>/dev/null; KEEPER=''; }
+
+# 대기자가 없어도 명령 실행 중 상태 파일을 갱신한다. 부모가 사라지면 다음 주기에 끝난다.
+keeper_loop() {
+  local parent="$$" last="$SECONDS" tick="$KEEP_CHECK" self='' s='' sample peak=0 stop=0
+  trap - INT HUP EXIT
+  if [ "$1" = measure ]; then
+    # 그룹 신호는 명령이 직접 받는다. run은 측정 루프만 USR1으로 깨워 결과를 회수한다.
+    trap '' HUP INT QUIT TERM
+    trap 'stop=1; [ -z "$s" ] || kill -KILL "$s" 2>/dev/null || true' USR1
+    set -o pipefail
+    self="$(exec /bin/sh -c 'printf "%s\n" "$PPID"')"
+    tick="$(LC_ALL=C /usr/bin/awk -v poll="$RSS_POLL" -v check="$KEEP_CHECK" 'BEGIN {
+      if (poll !~ /^([0-9]+([.][0-9]+)?|[.][0-9]+)$/ || poll <= 0) poll=5
+      print (check > 0 && check < poll ? check : poll)
+    }')"
+  else
+    trap 'kill "$s" 2>/dev/null; exit 0' TERM
+  fi
+  kill -0 "$parent" 2>/dev/null || return 0
+  while [ "$stop" = 0 ]; do
+    if [ -n "$self" ] && sample="$(rss_sample "$parent" "$self")" && [ "${sample:-0}" -gt "$peak" ]; then
+      peak="$sample"
+    fi
+    [ "$stop" = 0 ] || break
+    /bin/sleep "$tick" & s=$!
+    # 정지 신호가 sleep 시작과 PID 대입 사이에 들어와도 이 자식을 회수한다.
+    [ "$stop" = 0 ] || kill -KILL "$s" 2>/dev/null || true
+    wait "$s" || true
+    if [ "$stop" != 0 ]; then wait "$s" 2>/dev/null || true; break; fi
+    s=''
+    kill -0 "$parent" 2>/dev/null || return 0
+    [ $((SECONDS - last)) -ge "${KEEP_SECS:-0}" ] || continue
+    last="$SECONDS"
+    keep_paths
+  done
+  [ "$peak" = 0 ] || printf '%s\n' "$peak"
+}
+keeper_start() {
+  # 상속으로 USR1이 무시된 셸에서는 측정 결과를 요청할 수 없다. 기존 갱신은 계속한다.
+  if [ -n "$GEN" ] && [ "$BORROWED" = false ] && (trap ':' USR1; [ -n "$(trap -p USR1)" ]) &&
+     { exec 9< <(keeper_loop measure </dev/null 2>/dev/null 9<&-); } 2>/dev/null; then
+    KEEPER=$!
+    KEEPER_MEASURING=1
+  else
+    keeper_loop plain </dev/null >/dev/null 2>&1 9>&- &
+    KEEPER=$!
+  fi
+}
+keeper_stop() {
+  local peak
+  [ -n "$KEEPER" ] || return 0
+  if [ "$KEEPER_MEASURING" = 1 ]; then
+    kill -USR1 "$KEEPER" 2>/dev/null || true
+    if IFS= read -r peak <&9; then
+      case "$peak" in '' | 0* | *[!0-9]*) ;; *) PEAK_RSS_BYTES="$peak" ;; esac
+    fi
+    exec 9<&-
+  else
+    kill "$KEEPER" 2>/dev/null
+  fi
+  KEEPER=''
+}
 
 # 구버전(mkdir 편집 lock)이 같은 경로를 쓰지 못하게 표지 파일을 만든다. 표지 파일은 flock을 가진 쪽만 만든다.
 # set -C는 O_EXCL로 열어 경로에 무엇이든(디렉터리 포함) 있으면 실패한다. ln -s는 경로가 디렉터리면 그 안에 링크를 만들어 쓰지 않는다.
@@ -655,24 +716,6 @@ do_enqueue_legacy() {
   echo "enqueued $ID"
 }
 
-run_measured() {
-  local rss_kib rc
-  # macOS zsh의 time %M은 wait로 회수된 자식까지 포함한 최대 RSS(KiB)를 읽는다.
-  # 같은 프로세스 그룹의 신호는 명령이 직접 받는다. 측정 셸은 명령이 끝날 때까지 기다린다.
-  # timing 출력만 캡처한다. 명령에는 원래 stdout·stderr를 돌려주고 측정용 FD를 닫는다.
-  {
-    rss_kib="$(exec /bin/zsh -f -c '
-      trap ":" HUP INT QUIT TERM
-      exec {err}>&2
-      TIMEFMT=%M
-      { time command -- "$@" >&9 2>&$err 9>&- {err}>&-; } 2>&1
-    ' yw-heavy "$@")"
-  } 9>&1
-  rc=$?
-  case "$rss_kib" in '' | 0* | *[!0-9]*) ;; *) MAX_RSS_BYTES=$((rss_kib * 1024)) ;; esac
-  return "$rc"
-}
-
 do_run() {
   local rc
   # bash는 전경 자식이 끝난 뒤에 trap을 실행한다. 신호를 받아도 명령이 끝날 때까지 차례를 유지한다.
@@ -691,11 +734,7 @@ do_run() {
     return
   fi
   keeper_start
-  # Bash 내장 명령·함수와 명령을 찾을 수 없는 경우는 기존 Bash 실행 경로를 쓴다.
-  if [ -n "$GEN" ] && [ "$BORROWED" = false ] && [ -x /bin/zsh ] &&
-     [ -e /dev/fd/1 ] && [ -e /dev/fd/2 ] && [ -n "$(type -p -- "$1")" ]; then
-    YW_HEAVY_GENERATION="$GEN" YW_HEAVY_TOKEN="$TOKEN" run_measured "$@"
-  elif [ -n "$GEN" ]; then
+  if [ -n "$GEN" ]; then
     YW_HEAVY_GENERATION="$GEN" YW_HEAVY_TOKEN="$TOKEN" "$@" 9>&-
   else
     "$@" 9>&-
@@ -1076,7 +1115,7 @@ event() {
     if [ "$started" -gt 0 ]; then wait=$((started - queued)); held=$((now - started)); else wait=$((now - queued)); fi ;;
   esac
   [ "$wait" -ge 0 ] || wait=0; [ "$held" -ge 0 ] || held=0
-  [ "$kind" != end ] || rss=",\"maxRssBytes\":$MAX_RSS_BYTES"
+  [ "$kind" != end ] || rss=",\"peakRssBytes\":$PEAK_RSS_BYTES"
   (umask 077; printf '{"event":"%s","at":%s,"requestId":"%s","generation":"%s","supervisor":"%s","waitSeconds":%s,"heldSeconds":%s,"exitCode":"%s","signal":"%s"%s}\n' \
       "$kind" "$now" "$(json_esc "$id")" "$gen" "$(json_esc "$sup")" "$wait" "$held" "$code" "$signal" "$rss" >>"$EVENTS") 2>/dev/null || say "작업 이벤트를 기록하지 못했습니다"
 }
