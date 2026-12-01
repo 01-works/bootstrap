@@ -177,7 +177,10 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 3. [01-software runbook의 termination-unconfirmed 복구 절차](https://github.com/01-office/01-software/blob/dev/docs/runbooks/verifier-machine.md#9-recover-a-termination-unconfirmed-marker)를 확인한다. marker가 있으면 lane·프로세스 종료 확인과 복구 조건을 따른다. 살아 있거나 소유자를 모르는 작업은 정리하지 않는다.
 4. `docker --host "unix://${COLIMA_HOME:-$HOME/.colima}/default/docker.sock" ps`로 남은 `console-<uuid>-*` lane 컨테이너를 확인하고, 종료된 run의 잔여물임을 확인한 이름만 같은 소켓의 `docker rm -f <확인한 컨테이너 이름...>`로 삭제한다.
 5. `fseventsd` 메모리가 큰 경우 `sudo killall fseventsd`로 재시작한다. 사람이 직접 실행하며 관리자 인증이 필요하다.
-6. swap 대부분을 colima VM이 차지하면(`top -o cmprs`에서 `com.apple.Virtualization.VirtualMachine`) `brew services restart colima`로 VM을 다시 띄운다. 오래 켜 둔 VM은 게스트 메모리를 놓지 않아 호스트에서 압축·swap으로 쌓인다. 데이터 볼륨은 유지되며, 같은 VM의 다른 컨테이너도 잠시 멈췄다가 다시 뜬다.
+6. swap 대부분을 colima VM이 차지하면(`top -o cmprs`에서 `com.apple.Virtualization.VirtualMachine`) VM을 다시 띄운다. 오래 켜 둔 VM은 게스트 메모리를 놓지 않아 호스트에서 압축·swap으로 쌓인다. 데이터 볼륨은 유지되며, 같은 VM의 다른 컨테이너도 잠시 멈췄다가 다시 뜬다.
+   - `colima stop`(실패할 때만 `--force`) → `brew services start colima` 순서로 한다. `brew services restart colima`는 쓰지 않는다. host agent와 VM 상태가 어긋난 채 `Broken`으로 남아 복원한 설정으로도 다시 뜨지 않은 적이 있다(2026-12-01).
+   - start가 실패 상태로 등록된 서비스 때문에 거절되면 `brew services stop colima`로 등록을 풀고 다시 start한다. `colima delete`는 데이터 볼륨을 지우므로 쓰지 않는다.
+   - 다시 뜬 뒤 `docker context use colima`를 실행하고, 플래그·`DOCKER_HOST` 없이 `docker ps`가 성공하는지 확인한다. stop 과정에서 기본 context가 풀려 lane의 docker 호출이 실패한 적이 있다.
 7. loop를 다시 올린다: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.01-software.verifier-loop.plist`.
 
 **`~/Library/Caches/pnpm`은 지우지 않는다.** 이 절차의 정리 대상이 아니며 다음 run에서 의존성을 다시 받는 부담을 만든다. nightly 실행·복구·대기열의 자세한 절차는 위 runbook을 따른다.
