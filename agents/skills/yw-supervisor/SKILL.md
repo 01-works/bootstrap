@@ -78,7 +78,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 - **heavy:** 전체 검사·설치·빌드·dev 서버·앱 설정 전체 로딩은 기기별 `yw-heavy` 차례로 직렬 실행한다. 자체 잠금 명령(예: pre-push의 push)은 대기열 대상에서 명시적으로 제외한다. 메모리 확인 없이 병렬을 늘리거나 새 잠금·대기열을 만들지 않으며 검증 뒤 dev 서버를 종료한다. 검증 대상 SHA를 고정하고, 전제가 깨진 후속 검사는 중단하되 독립 검사는 정한 시간 한도 안에서 실패를 모은다. 짧은 연속 검증 단계는 한 차례로 묶되 설치부터 push까지 묶지 않는다. 전체 검사는 rebase와 리뷰를 마친 뒤 제출하고, 실패·중단 뒤에는 로그를 확인해 가능한 범위부터 검증한 뒤 다시 제출한다. 전체 검사를 통과한 SHA와 range-diff상 패치가 같은 rebase는 새 base의 영향 검사와 PR CI로 대신한다. 결제·계약 코드가 겹치는 PR과 영향이 불명확한 경우는 제외하고, 대상 저장소 규칙이 더 엄격하면 그것을 따른다.
 - `yw-heavy capabilities`의 **mode**와 `agents/heavy-queue.md`를 따른다. 모드별 한도·해제는 그 문서대로 하고 pending 한도 초과로 등록이 거절되면 backoff 뒤 재시도한다. token/빌린 lease는 직렬 중첩만, 자체 잠금의 위임 지원 확인 뒤 허용한다. 프로토콜 지원만으로 자체 잠금 제외를 없애지 않는다. 자동 갱신은 설치뿐이며 전환은 그 문서의 절차로 모든 소유 세션과 조율하고 작업자에게 맡기지 않는다. 제출 지시 직전 적용 중인 감독별 대기 한도를 확인한다.
 - 작업자 `<supervisor>`는 감독의 **전체 Paseo agent ID**로 같은 세션·동일 ID 재시도에 유지한다. 새 작업부터 적용하고 기존 실행·대기·재시도는 등록 값을 유지해 종료한다. 큐 파일은 직접 고치지 않으며 이행 중 이전/새 값을 합쳐 compat 2줄 한도를 지킨다. (제거 조건: 모든 기기의 이전 값 작업·재시도 종료)
-- 브라우저 작업은 `agents/browser.md`(공유 연결, 작업자별 own target, 조작 차례), 기기 GUI 작업은 `agents/computer-use.md`를 따른다. Paseo 작업자에게 GUI 작업을 기본으로 배정하지 않는다.
+- 브라우저 작업은 `agents/browser.md`(작업자별 daemon·창, 공유 로그인 조율, 끝나면 daemon 종료), 기기 GUI 작업은 `agents/computer-use.md`를 따른다. Paseo 작업자에게 GUI 작업을 기본으로 배정하지 않는다.
 - 작업자는 Paseo 에이전트로 만든다. 내장 서브에이전트는 판단 직전의 짧은 읽기 전용 조사에만 더 가벼운 모델로 쓴다.
 - Frontend Builder에게 사용자·목적, 디자인 시스템·참고 화면, 레이아웃·폰트·색상 제약, 화면 크기·상호작용 상태를 준다. 실제 브라우저의 렌더링·반응형·키보드 검증 결과와 미검증을 받는다.
 - 프로필 notes는 선택 지침이다. 감독 대화를 모르는 작업자에게 아래 브리프를 `initialPrompt`로 주고, 확정된 교정은 다음 배정 전 이 공통 브리프와 동기화한다. 이슈 완료 조건을 만족하는 최소 변경을 기본으로 하며 새 스크립트·schedule·문서·계약 버전은 꼭 필요할 때만 만든다.
@@ -90,7 +90,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 요구사항·파일·선행 결과:
 수정 범위·작업자 간 경계:
 검증 동작·방법과 기기에서 허용된 실행 범위:
-브라우저·GUI면 대상·Chrome/Computer Use 도구·own target·조작 차례:
+브라우저·GUI면 대상·Chrome/Computer Use 도구:
 반환: 변경 요약·diff/commit·검증 결과·지시/스킬 불일치·미해결·필요 결정.
 결과는 최종 응답에 남긴다(완료 알림으로 전달된다). 응답을 마친 뒤에도 백그라운드 작업이 남으면 응답에 대기 대상과 최종 결과 확인 위치를 적는다. 그 백그라운드 작업이 끝나면, 자기 `list_hosts`에 감독자 {serverId: <감독자 serverId>, agentId: <감독자 agent ID>}의 serverId가 있을 때만 그 결과를 send_agent_prompt로 직접 보고하고, 없거나 Unknown host이면 작업자 세션 응답에 남긴다. 도구 없는 Codex는 같은 호스트에서만 `paseo send <감독자 agent ID>`를 쓴다.
 작업자로서 다른 작업의 총괄·재위임은 하지 않는다.

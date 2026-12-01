@@ -71,10 +71,12 @@ export function definitions({ home, laptop, env = {}, root = REPO_ROOT, roles = 
   const upgradeState = join(stateHome, 'paseo-upgrade');
   const stateEnv = env.XDG_STATE_HOME ? { XDG_STATE_HOME: env.XDG_STATE_HOME } : undefined;
   const defs = {
+    // 여러 에이전트가 각자 창을 쓰므로, 가려진 창의 렌더링과 백그라운드 타이머를 멈추지 않게 한다 (측정: agents/browser.md).
     'agent-chrome': {
       label: LABELS['agent-chrome'],
       args: [CHROME_BETA, `--user-data-dir=${profile}`, `--remote-debugging-port=${AGENT_CHROME_PORT}`,
-        '--no-first-run', '--no-default-browser-check'],
+        '--no-first-run', '--no-default-browser-check',
+        '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'],
       runAtLoad: !laptop, keepAlive: !laptop, processType: 'Interactive', dirs: [profile],
     },
     // 노트북의 Paseo 자동 시작은 선택 사항이라 만들지 않는다 (시스템 설정 > 일반 > 로그인 항목).

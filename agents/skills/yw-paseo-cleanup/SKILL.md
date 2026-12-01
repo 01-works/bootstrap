@@ -1,6 +1,6 @@
 ---
 name: yw-paseo-cleanup
-description: 이 기기(또는 사용자가 지정한 Paseo 호스트)의 끝난 에이전트 세션·workspace·연결이 끊긴 Paseo worktree를 조사해 안전하게 정리한다. 사용자가 Paseo 세션·workspace·worktree를 한 번에 정리하거나 오래된 대화·잔재를 정돈해 달라고 할 때 쓴다. 실행 중이거나 사용자 답·백그라운드·예약을 기다리는 작업은 남긴다. 감독 lane 운영·감사(yw-supervisor, yw-chief-supervisor)와 진행 중 작업 중단에는 쓰지 않는다.
+description: 이 기기(또는 사용자가 지정한 Paseo 호스트)의 끝난 에이전트 세션·workspace·연결이 끊긴 Paseo worktree와 남은 Browser Use daemon을 조사해 안전하게 정리한다. 사용자가 Paseo 세션·workspace·worktree를 한 번에 정리하거나 오래된 대화·잔재를 정돈해 달라고 할 때 쓴다. 실행 중이거나 사용자 답·백그라운드·예약을 기다리는 작업은 남긴다. 감독 lane 운영·감사(yw-supervisor, yw-chief-supervisor)와 진행 중 작업 중단에는 쓰지 않는다.
 ---
 
 # YW Paseo Cleanup
@@ -181,6 +181,16 @@ archive하면 그 에이전트의 heartbeat에 완료 처리가 시도되고 PR�
 - git이 아닌 산출물 디렉터리
 - 상위 저장소 안에 중첩된 경로
 
+### Browser Use daemon
+
+에이전트별 daemon([브라우저 작업](https://github.com/01-works/bootstrap/blob/main/agents/browser.md#에이전트별-daemon))은 스스로 종료하지 않는다. 그래서 끝난 에이전트의 daemon이 남는다. 대상은 Browser Use runtime 폴더(기본 `~/.config/browser-harness/runtime`)의 `bu-<이름>.pid`다. 프로세스는 PID와 실행 파일 이름만 확인하고, 연결 상태는 그 PID의 TCP `ESTABLISHED` 연결로 본다.
+
+- **A 후보:** 이름이 이 계획에서 완료와 archive 적용을 함께 확인한 에이전트의 전체 ID이거나 `<그 ID>-<접미사>`인 daemon. 이미 보관돼 있던 에이전트는 이 스킬의 완료 근거가 있을 때만 넣는다. 보관만으로는 완료가 아니다. 근거가 없으면 B로 보낸다. 이름이 비보관 에이전트의 것이면 남긴다.
+- A에는 CDP 연결이 에이전트 Chrome(9333)으로 가 있거나 연결이 없는 daemon만 넣는다. 다른 포트(개인 Chrome 9222 등)에 연결된 daemon은 B로 보낸다.
+- **B:** 이름으로 소유자를 알 수 없는 daemon(`default`, `personal`, 예전 작업 이름 등). PID 생존 여부, 시작 시각, CDP 연결 여부를 함께 보여 준다. `personal`은 개인 Chrome 연결이므로 사용자에게 묻는다.
+- 프로세스가 이미 없는 pid·socket 파일은 목록에만 넣는다. 다음 실행 때 browser-use가 다시 쓴다.
+- daemon을 내리면 그 daemon이 처음 만든 전용 탭이 닫힌다. 에이전트가 그 탭에서 작업했다면 그 페이지도 함께 닫히므로, 사용자가 보던 화면이 아닌지 계획에 적는다. 에이전트가 따로 연 창·탭은 닫지 않고 보고에 적는다.
+
 ### 디렉터리 제거 공통 조건
 
 Paseo 소유 workspace worktree와 연결이 끊긴 worktree에 모두 적용한다.
@@ -199,7 +209,7 @@ Paseo 소유 workspace worktree와 연결이 끊긴 worktree에 모두 적용한
 
 **A. 배치 승인 후보**
 
-완료와 영향 범위가 확인된 에이전트 archive, 조건을 통과한 workspace archive, 정상 worktree 제거가 여기에 들어간다. 항목마다 다음을 적는다.
+완료와 영향 범위가 확인된 에이전트 archive, 조건을 통과한 workspace archive, 정상 worktree 제거, 끝난 에이전트의 Browser Use daemon 종료가 여기에 들어간다. 항목마다 다음을 적는다.
 
 - 호스트와 전체 ID, 실제 경로
 - 동작과 영향받는 후손·관계
@@ -254,12 +264,19 @@ B의 결정은 보존할지, 추가 작업을 어디까지 할지를 정하는 �
    - 그 밖의 거절이나 안전에 영향을 주는 상태 변화가 있으면 보존하고, 사유와 실제 상태를 `result.md`에 기록한다.
 3. **workspace:** 구성원 단계가 모두 적용 확인된 workspace만 MCP `archive_workspace`로 처리한다. 호출 **직전에** git 상태(ignored 포함), 구성원, workspace ID 기준 터미널, teardown을 다시 읽는다. 1단계 재확인 뒤 에이전트를 처리하는 동안 바뀌었을 수 있기 때문이다. workspace archive는 구성원 archive가 하나 실패해도 계속 진행하고 디렉터리를 지울 수 있다. 그래서 구성원 확인을 먼저 끝낸다.
 4. **연결이 끊긴 worktree:** 호출 직전에 git 상태(ignored 포함)와 경로 사용을 다시 읽는다. `--force` 없는 `git worktree remove`도 ignored 파일은 막지 않고 함께 지우기 때문이다. 그런 다음 `git -C <소유 저장소> worktree remove <경로>`를 `--force` 없이 실행한다. 거절되면 거기서 멈춘다. 다음 방법으로 우회하지 않는다: ignored 파일 선삭제, `--force`, `rm`, `worktree prune`.
+5. **Browser Use daemon:** 호출 직전에 다음을 다시 확인한다.
+   - 이름의 소유 에이전트 상태
+   - `bu-<이름>.pid`의 PID가 계획에 적은 PID와 같은지, 연결 대상이 계획과 같은지
+   - 실행 셸에 `BH_HOME`·`BH_RUNTIME_DIR`·`BH_TMP_DIR`이 설정돼 있지 않은지. 이 값이 있으면 `--reload`가 이름과 다른 socket으로 가서 다른 daemon을 내릴 수 있다.
+
+   그런 다음 `BU_NAME=<이름> browser-use --reload`로 하나씩 내린다. 하나라도 다르면 그 항목은 보류한다. `pkill`이나 PID 지정 kill은 쓰지 않는다.
 
 ## 결과 확인과 부분 실패
 
 - **에이전트:** 공통 절의 readback(`Archived`·`ArchivedAt`·`ParentAgentId`)을 대상과 영향받는 후손에서 확인한다. 걸려 있던 heartbeat의 실제 상태도 확인한다.
 - **workspace:** 다음을 확인한다: `list_workspaces`, 구성원 각각의 보관 상태, 터미널, 디렉터리 존재 여부.
 - **worktree:** 다음을 확인한다: 경로가 없어졌는지, `git worktree list`에서 등록이 사라졌는지, 보존하기로 한 브랜치·태그가 남았는지.
+- **Browser Use daemon:** 해당 PID가 종료됐는지, `bu-<이름>.pid`·`.sock`이 사라졌는지 확인한다.
 
 성공 반환이나 목록에서 사라진 것만으로 완료 처리하지 않는다. 적용·보류·부분 실패를 나눠 기록한다.
 
