@@ -56,6 +56,35 @@ test('empty integrated clean workspace candidate; member reviews prevent batch',
   assert.equal(scan({ workspaces: [w()] }).workspaces[0].verdict, 'batch_candidate');
   assert.equal(scan({ agents: [a('member')], workspaces: [w()] }).workspaces[0].verdict, 'review');
 });
+test('workspace with only archived members stays eligible with an absent parent unless a member is protected', () => {
+  const archived = {
+    archivedAt: '2026-01-02T00:00:00Z',
+    labels: { 'paseo.parent-agent-id': '22222222-2222-4222-8222-222222222222' },
+  };
+  const fixture = {
+    agents: [a('builder', archived), a('reviewer', archived)],
+    workspaces: [w({
+      git: {
+        ...base.fixtureGit,
+        mergedIntoDefault: false,
+        prs: [{ state: 'MERGED', headRefOid: base.fixtureGit.head }],
+      },
+    })],
+  };
+  const [candidate] = scan(fixture).workspaces;
+  assert.equal(candidate.verdict, 'batch_candidate');
+  assert.deepEqual(candidate.hold, ['none']);
+
+  for (const [reason, signal] of [
+    ['pending', { pendingCount: 1 }],
+    ['new request', { lastUserMessageAt: '2026-01-10T11:00:00Z' }],
+  ]) {
+    const [builder, reviewer] = fixture.agents;
+    const [workspace] = scan({ ...fixture, agents: [builder, { ...reviewer, ...signal }] }).workspaces;
+    assert.notEqual(workspace.verdict, 'batch_candidate', reason);
+    assert.ok(workspace.hold.includes('active_lane'), reason);
+  }
+});
 for (const git of [{ dirtyCount: 1 }, { untrackedCount: 1 }, { prs: [{ state: 'OPEN', headRefOid: 'abcdef1234' }] }, { mergedIntoDefault: false, prs: [{ state: 'MERGED', headRefOid: 'different' }] }, { errors: [{ command: 'status', code: 'exit:1' }] }]) test(`workspace data hold ${JSON.stringify(git)}`, () => {
   const r = scan({ workspaces: [w({ git: { ...base.fixtureGit, ...git } })] }).workspaces[0]; assert.ok(r.hold.includes('data')); assert.equal(r.verdict, 'review');
 });
