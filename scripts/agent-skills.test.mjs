@@ -50,6 +50,12 @@ test('archive 공통 절: 후손 재귀 조회·보류·강제 및 MCP 우회 �
   assert.match(safety, /`--force`나 MCP로 우회하지 않는다/);
   const archivePath = safety.split('- **에이전트 archive 경로:** ')[1]?.split('\n- ')[0] ?? '';
   assert.match(archivePath, /이미 archive된 응답은[^\n]*그 밖의 거절 시 보존하고 거절 사유와 실제 상태를 기록한다/);
+  const cleanup = readFileSync(new URL('../agents/skills/yw-paseo-cleanup/SKILL.md', import.meta.url), 'utf8');
+  const workspace = supervisor.match(/^- \*\*새 workspace:\*\* .+/m)?.[0] ?? '';
+  assert.ok(safety.includes('](../yw-paseo-cleanup/SKILL.md#디렉터리-제거-공통-조건)'), '공통 안전 대조에 cleanup 디렉터리 제거 조건 링크 필요');
+  assert.equal([...cleanup.matchAll(/^#{1,6} 디렉터리 제거 공통 조건[ \t]*$/gm)].length, 1, 'cleanup 디렉터리 제거 조건 제목은 하나여야 한다');
+  assert.match(workspace, /그 턴에 \[[^\]\n]+\]\(#archive-전-공통-안전-대조\)를 시작한다/, 'workspace 정리 시점 문장에 공통 안전 대조 링크 필요');
+  assert.match(workspace, /다른 호스트에서는 에이전트 대조를 통과한 구성원 에이전트만 archive하고/, '다른 호스트에서는 대조를 통과한 구성원만 archive');
 });
 
 test('교훈 경로: 설치 원본 직접 수정 금지와 bootstrap 단일 수신 경로를 유지한다', () => {
