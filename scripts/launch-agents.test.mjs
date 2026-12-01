@@ -43,6 +43,9 @@ test('기기 종류별 정의: 데스크톱은 로그인 시 시작, 노트북�
   assert.match(plist(desktop['agent-chrome']), /<key>RunAtLoad<\/key><true\/>/);
   assert.match(plist(desktop['agent-chrome']), /SuccessfulExit/);
   assert.match(plist(desktop['agent-chrome']), /--user-data-dir=\/h\/.local\/share\/bootstrap\/agent-chrome/);
+  for (const flag of ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']) {
+    assert.ok(desktop['agent-chrome'].args.includes(flag), `가려진 창·백그라운드 페이지를 멈추지 않는 플래그: ${flag}`);
+  }
   assert.match(plist(desktop.paseo), /<string>\/Applications\/Paseo\.app\/Contents\/Resources\/bin\/paseo<\/string>\s*<string>daemon<\/string>\s*<string>start<\/string>/);
   assert.match(plist(desktop.paseo), /<key>PATH<\/key><string>\/h\/.local\/bin:\/h\/.opencode\/bin:/);
   const upgrade = plist(desktop['paseo-upgrade']);
