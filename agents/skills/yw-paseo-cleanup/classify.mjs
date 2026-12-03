@@ -18,7 +18,7 @@ function scopedGap(gap) {
 }
 function gapAffects(gap, { id, path, workspaceId, memberIds = [], directory = false, agent = false }) {
   // An absent workspace's directory is unknown, so anything that can remove a directory stays blocked.
-  if (gap.directoryGlobal && directory) return true;
+  if (gap.directoryGlobal && (directory || !gap.scope)) return directory;
   // Agents whose workspace is unknown or prefix-matches the absent reference may belong to it.
   if (gap.absentWorkspaceRef && agent && (typeof workspaceId !== 'string' || !workspaceId || workspaceId.startsWith(gap.absentWorkspaceRef))) return true;
   const scope = gap.scope;
@@ -78,11 +78,11 @@ export function scanSummary(snapshot) {
   const terminals = { total: paths.size, confirmed_none: 0, present: 0, unchecked: 0 };
   for (const state of paths.values()) terminals[state]++;
   const globalBlockers = {};
-  for (const gap of protectionContext(snapshot).gaps) if (!gap.scope || !(gap.scope.agentIds?.length || gap.scope.workspaceIds?.length || gap.scope.paths?.length)) globalBlockers[gap.reason ?? 'unknown'] = (globalBlockers[gap.reason ?? 'unknown'] ?? 0) + 1;
-  else if (gap.directoryGlobal) globalBlockers[`${gap.reason ?? 'unknown'}:directories`] = (globalBlockers[`${gap.reason ?? 'unknown'}:directories`] ?? 0) + 1;
+  for (const gap of protectionContext(snapshot).gaps) if (gap.directoryGlobal) globalBlockers[`${gap.reason ?? 'unknown'}:directories`] = (globalBlockers[`${gap.reason ?? 'unknown'}:directories`] ?? 0) + 1;
+  else if (!gap.scope || !(gap.scope.agentIds?.length || gap.scope.workspaceIds?.length || gap.scope.paths?.length)) globalBlockers[gap.reason ?? 'unknown'] = (globalBlockers[gap.reason ?? 'unknown'] ?? 0) + 1;
   return { live: { activeTotal: active.length, observed: live, storedFallback: active.length - live }, terminals, globalBlockers };
 }
-export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHours = 72, selfAgentId, declaredSelfAgentId, selfCwd, reviewAgentIds = [], fallbackAgentCwd } = {}) {
+export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHours = 72, selfAgentId, declaredSelfAgentId, selfCwd, runtimeCwd, reviewAgentIds = [], fallbackAgentCwd } = {}) {
   const agents = snapshot.agents ?? [], byId = new Map(agents.map(a => [a.id, a]));
   const result = { agents: [], workspaces: [], orphans: [] }, records = new Map();
   const { supervisors, gaps: protectionGaps } = protectionContext(snapshot);
@@ -112,7 +112,7 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     expanded = false;
     for (const a of agents) if (descendants.has(a.labels?.[parentKey]) && !descendants.has(a.id)) { descendants.add(a.id); self.add(a.id); expanded = true; }
   }
-  const selfPaths = [selfCwd, fallbackAgentCwd];
+  const selfPaths = [selfCwd, runtimeCwd, fallbackAgentCwd];
   for (const id of selfRoots) {
     const runner = byId.get(id);
     const workspace = runner?.workspaceId && (snapshot.workspaces ?? []).find(w => w.workspaceId === runner.workspaceId);

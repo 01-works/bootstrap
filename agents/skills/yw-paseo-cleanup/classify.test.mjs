@@ -189,6 +189,23 @@ test('orphan unknown modification time is review, composite recent time excludes
 test('workspace parent directory contains self cwd and must be protected', () => {
   const r = scan({ workspaces: [w()] }, { selfCwd: '/fake/worktrees/project/lane/sub' }); assert.ok(r.workspaces[0].hold.includes('self')); assert.equal(r.workspaces[0].verdict, 'exclude');
 });
+test('unresolved self workspace protects potential worktree removals only', () => {
+  const gap = { domain: 'protection', source: 'self', reason: 'self_workspace_unresolved', workspaceId: 'wks_missing', directoryGlobal: true };
+  const agents = [a('runner', { cwd: '/fake/outside', workspaceId: 'wks_missing' }), a('other', { cwd: '/fake/other', workspaceId: null })];
+  const local = w({ workspaceId: 'wks_local', cwd: '/fake/local', kind: 'directory', isPaseoOwnedWorktree: false });
+  const fixtures = { agents, workspaces: [w(), local], orphans: [o()] };
+  const options = { selfAgentId: 'runner', selfCwd: '/fake/outside' };
+  const baseline = scan(fixtures, options);
+  assert.equal(baseline.orphans[0].verdict, 'batch_candidate');
+  assert.equal(baseline.workspaces[0].verdict, 'batch_candidate');
+  const r = scan({ ...fixtures, meta: { ...base.meta, gaps: [gap] } }, options);
+  assert.deepEqual(r.agents, baseline.agents);
+  assert.deepEqual(r.workspaces[1], baseline.workspaces[1]);
+  for (const x of [r.orphans[0], r.workspaces[0]]) {
+    assert.equal(x.verdict, 'review');
+    assert.ok(x.reasons.includes('protection_gap:self_workspace_unresolved'));
+  }
+});
 
 // Review regressions: incomplete evidence may never become absence.
 for (const source of ['agents/fake/record.json', 'finish-subscriptions.json', 'schedules/fake.json', 'projects/workspaces.json', '/fake/tasks.md', 'live']) test(`P1 protection gap blocks every unscoped candidate: ${source}`, () => {

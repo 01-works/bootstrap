@@ -127,6 +127,12 @@ function cleanupScope(snapshot, options) {
   const runner = !remote && knownAgent(runnerId) ? snapshot.agents.find(a => a.id === runnerId) : undefined;
   const identified = Boolean(runnerId && runnerId === selfAgentId && (remote || runner));
   if (!identified) gap('self_identity_unverified');
+  const membership = runner && snapshot.meta.gaps.find(g => g.reason === 'live membership mismatch' && g.scope?.agentIds?.includes(runner.id));
+  for (const workspaceId of new Set([runner?.workspaceId, ...(membership?.scope.workspaceIds ?? [])])) {
+    if (workspaceId && !snapshot.workspaces.some(w => w.workspaceId === workspaceId)) {
+      snapshot.meta.gaps.push({ domain: 'protection', source: 'self', reason: 'self_workspace_unresolved', workspaceId, directoryGlobal: true });
+    }
+  }
 
   let cwd;
   if (typeof selfCwd === 'string' && selfCwd.startsWith('/') && !selfCwd.includes('\0')) {
@@ -136,14 +142,14 @@ function cleanupScope(snapshot, options) {
       if (statSync(path).isDirectory()) cwd = path;
     } catch { /* An unresolved cwd cannot establish cleanup scope. */ }
   }
-  if (!cwd || (runner && !within(cwd, runner.cwd))) gap('self_cwd_unverified');
+  if (!cwd || (runner && !within(cwd, runner.cwd) && !within(cwd, runtime?.cwd))) gap('self_cwd_unverified');
 
   const reviews = Array.isArray(reviewAgentIds) ? reviewAgentIds.filter(knownAgent) : [];
   if (reviewAgentIds !== undefined && (!Array.isArray(reviewAgentIds) || reviewAgentIds.length !== reviews.length)) gap('review_agent_unverified');
   return {
     selfAgentId: runnerId, declaredSelfAgentId: runnerId !== selfAgentId && knownAgent(selfAgentId) ? selfAgentId : undefined,
-    selfCwd: cwd, reviewAgentIds: reviews,
-    fallbackAgentCwd: remote ? cwd ?? runtime.cwd : runtime && (!identified || !origin || !target) ? runtime.cwd : undefined,
+    selfCwd: cwd, runtimeCwd: !remote && origin && target ? runtime?.cwd : undefined, reviewAgentIds: reviews,
+    fallbackAgentCwd: remote ? cwd ?? runtime.fallbackCwd : runtime && (!identified || !origin || !target) ? runtime.fallbackCwd : undefined,
   };
 }
 export function validRefName(ref) {
@@ -626,7 +632,9 @@ Classification uses original canonical paths/IDs. Output free text is redacted; 
 Only pending counts are retained. No daemon calls. Outputs: scan.json, plan-draft.md; meta.inputObservations separates input observedAt from scan collectedAt. Existing outputs are never overwritten.`); return;
   }
   const out = resolve(options.out ?? join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local/state'), 'yw-paseo-cleanup', new Date().toISOString().replaceAll(':', '-')));
-  const runtime = { home: process.env.PASEO_HOME || join(homedir(), '.paseo'), agentId: process.env.PASEO_AGENT_ID, cwd: canonical(process.env.PASEO_AGENT_CWD || process.cwd()) };
+  const agentCwd = process.env.PASEO_AGENT_CWD;
+  const runtimeCwd = agentCwd?.startsWith('/') ? canonical(agentCwd) : undefined;
+  const runtime = { home: process.env.PASEO_HOME || join(homedir(), '.paseo'), agentId: process.env.PASEO_AGENT_ID, cwd: runtimeCwd, fallbackCwd: runtimeCwd ?? canonical(process.cwd()) };
   const snapshot = await collect({ ...options, runtime });
   writeOutputs(out, snapshot);
   const counts = Object.fromEntries(Object.entries(snapshot.classification).map(([kind, list]) => [kind, list.reduce((acc, r) => ({ ...acc, [r.verdict]: (acc[r.verdict] ?? 0) + 1 }), {})]));

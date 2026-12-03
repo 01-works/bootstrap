@@ -269,6 +269,16 @@ test('CLI reconciles cleanup identities and canonical cwd before allowing batch 
     }
     writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all', daemonVersion: '0.17.1' }));
 
+    for (const [name, flags] of [['stored-cwd', scoped], ['runtime-cwd', ['--self-agent', 'runner', '--self-cwd', claimed]]]) {
+      const runtimeCwd = scan(name, flags, { PASEO_AGENT_CWD: claimed });
+      assert.ok(!runtimeCwd.meta.gaps.some(g => g.source === 'self'), name);
+      assert.equal(agent(runtimeCwd, 'target-peer').work, 'candidate', name);
+      assert.deepEqual(agent(runtimeCwd, 'target-peer').hold, ['none'], name);
+      assert.equal(runtimeCwd.classification.workspaces[1].verdict, 'batch_candidate', name);
+      assert.ok(runtimeCwd.classification.workspaces[2].hold.includes('self'), name);
+      assert.equal(runtimeCwd.classification.workspaces[2].verdict, 'exclude', name);
+    }
+
     const untrusted = scan('no-runtime-id', ['--self-agent', 'peer', '--self-cwd', cwd], { PASEO_AGENT_ID: '' });
     assert.ok(untrusted.meta.gaps.some(g => g.reason === 'self_identity_unverified'));
     assert.ok(agent(untrusted, 'runner').hold.includes('self'));
@@ -300,6 +310,17 @@ test('CLI reconciles cleanup identities and canonical cwd before allowing batch 
     assert.ok(agent(remote, 'peer').hold.includes('self'));
     assert.equal(remote.classification.workspaces[0].verdict, 'exclude');
     assert.equal(remote.classification.workspaces[1].verdict, 'batch_candidate');
+
+    agents.runner.workspaceId = 'wks_missing';
+    writeFileSync(join(dir, 'agents/fake/runner.json'), JSON.stringify({
+      id: 'runner', cwd, workspaceId: 'wks_missing', lastStatus: 'closed', lastActivityAt: oldWorkspace.updatedAt, labels: {},
+    }));
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all', daemonVersion: '0.17.1' }));
+    const missingWorkspace = scan('runner-workspace-record-missing', scoped);
+    const gaps = missingWorkspace.meta.gaps.filter(g => g.source === 'self');
+    assert.deepEqual(gaps, [{ domain: 'protection', source: 'self', reason: 'self_workspace_unresolved', workspaceId: 'wks_missing', directoryGlobal: true }]);
+    assert.equal(agent(missingWorkspace, 'target-peer').work, 'candidate');
+    assert.equal(missingWorkspace.classification.workspaces[1].verdict, 'batch_candidate');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 const invalidStoreCases = [
