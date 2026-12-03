@@ -311,6 +311,23 @@ test('CLI reconciles cleanup identities and canonical cwd before allowing batch 
     assert.equal(remote.classification.workspaces[0].verdict, 'exclude');
     assert.equal(remote.classification.workspaces[1].verdict, 'batch_candidate');
 
+    const archivedRoot = join(dir, 'worktrees/sample/archived');
+    mkdirSync(archivedRoot, { recursive: true });
+    workspaces.push({
+      ...oldWorkspace, workspaceId: 'wks_live_archived', cwd: '/fake/live-cwd', kind: 'worktree',
+      isPaseoOwnedWorktree: true, worktreeRoot: archivedRoot, mainRepoRoot: '/fake/main', archivedAt: oldWorkspace.updatedAt,
+    });
+    writeFileSync(workspacesFile, JSON.stringify(workspaces));
+    agents.runner.workspaceId = 'wks_live_archived';
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all', daemonVersion: '0.17.1' }));
+    const splitMembership = scan('different-resolved-workspaces', scoped);
+    assert.ok(splitMembership.meta.gaps.some(g => g.reason === 'live membership mismatch'));
+    assert.ok(!splitMembership.meta.gaps.some(g => g.reason === 'self_workspace_unresolved'));
+    for (const w of [0, 3]) assert.ok(splitMembership.classification.workspaces[w].hold.includes('self'));
+    assert.ok(splitMembership.classification.orphans[0].hold.includes('self'));
+    assert.equal(agent(splitMembership, 'target-peer').work, 'candidate');
+    assert.equal(splitMembership.classification.workspaces[1].verdict, 'batch_candidate');
+
     agents.runner.workspaceId = 'wks_missing';
     writeFileSync(join(dir, 'agents/fake/runner.json'), JSON.stringify({
       id: 'runner', cwd, workspaceId: 'wks_missing', lastStatus: 'closed', lastActivityAt: oldWorkspace.updatedAt, labels: {},

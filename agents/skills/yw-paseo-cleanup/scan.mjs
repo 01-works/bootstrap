@@ -128,8 +128,12 @@ function cleanupScope(snapshot, options) {
   const identified = Boolean(runnerId && runnerId === selfAgentId && (remote || runner));
   if (!identified) gap('self_identity_unverified');
   const membership = runner && snapshot.meta.gaps.find(g => g.reason === 'live membership mismatch' && g.scope?.agentIds?.includes(runner.id));
-  for (const workspaceId of new Set([runner?.workspaceId, ...(membership?.scope.workspaceIds ?? [])])) {
-    if (workspaceId && !snapshot.workspaces.some(w => w.workspaceId === workspaceId)) {
+  const selfWorkspaceIds = [...new Set([runner?.workspaceId, ...(membership?.scope.workspaceIds ?? [])].filter(Boolean))];
+  for (const workspaceId of selfWorkspaceIds) {
+    const matches = snapshot.workspaces.filter(w => w.workspaceId === workspaceId);
+    const workspace = matches[0];
+    const invalid = snapshot.meta.gaps.some(g => g.reason === 'invalid workspace ownership schema' && g.scope?.workspaceIds?.includes(workspaceId));
+    if (matches.length !== 1 || invalid || (!isLocalWorkspace(workspace) && !workspace.worktreeRoot)) {
       snapshot.meta.gaps.push({ domain: 'protection', source: 'self', reason: 'self_workspace_unresolved', workspaceId, directoryGlobal: true });
     }
   }
@@ -148,7 +152,7 @@ function cleanupScope(snapshot, options) {
   if (reviewAgentIds !== undefined && (!Array.isArray(reviewAgentIds) || reviewAgentIds.length !== reviews.length)) gap('review_agent_unverified');
   return {
     selfAgentId: runnerId, declaredSelfAgentId: runnerId !== selfAgentId && knownAgent(selfAgentId) ? selfAgentId : undefined,
-    selfCwd: cwd, runtimeCwd: !remote && origin && target ? runtime?.cwd : undefined, reviewAgentIds: reviews,
+    selfCwd: cwd, runtimeCwd: !remote && origin && target ? runtime?.cwd : undefined, reviewAgentIds: reviews, selfWorkspaceIds,
     fallbackAgentCwd: remote ? cwd ?? runtime.fallbackCwd : runtime && (!identified || !origin || !target) ? runtime.fallbackCwd : undefined,
   };
 }

@@ -206,6 +206,23 @@ test('unresolved self workspace protects potential worktree removals only', () =
     assert.ok(x.reasons.includes('protection_gap:self_workspace_unresolved'));
   }
 });
+test('all resolved self workspaces protect their own roots without holding an unrelated peer', () => {
+  const archived = w({ workspaceId: 'wks_live', cwd: '/fake/live-cwd', worktreeRoot: '/fake/worktrees/live-root', archivedAt: '2026-01-02' });
+  const agents = [a('runner', { cwd: '/fake/runner-cwd' }), a('peer', { cwd: '/fake/peer', workspaceId: null })];
+  const gap = { domain: 'protection', source: 'live', reason: 'live membership mismatch', scope: {
+    agentIds: ['runner'], paths: ['/fake/runner-cwd', '/fake/live-cwd'], workspaceIds: ['wks_fake', 'wks_live'],
+  } };
+  const fixtures = { meta: { ...base.meta, gaps: [gap] }, agents, workspaces: [w(), archived], orphans: [o({ path: archived.worktreeRoot }), o()] };
+  const options = { selfAgentId: 'runner', selfCwd: '/fake/runner-cwd' };
+  assert.equal(scan(fixtures, options).orphans[0].verdict, 'batch_candidate');
+  const r = scan(fixtures, { ...options, selfWorkspaceIds: gap.scope.workspaceIds });
+  assert.ok(r.workspaces.every(ws => ws.hold.includes('self')));
+  assert.ok(r.orphans[0].hold.includes('self'));
+  assert.equal(r.orphans[0].verdict, 'exclude');
+  assert.equal(r.orphans[1].verdict, 'batch_candidate');
+  assert.equal(record(r, 'peer').work, 'candidate');
+  assert.deepEqual(record(r, 'peer').hold, ['none']);
+});
 
 // Review regressions: incomplete evidence may never become absence.
 for (const source of ['agents/fake/record.json', 'finish-subscriptions.json', 'schedules/fake.json', 'projects/workspaces.json', '/fake/tasks.md', 'live']) test(`P1 protection gap blocks every unscoped candidate: ${source}`, () => {

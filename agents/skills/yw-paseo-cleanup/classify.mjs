@@ -82,7 +82,7 @@ export function scanSummary(snapshot) {
   else if (!gap.scope || !(gap.scope.agentIds?.length || gap.scope.workspaceIds?.length || gap.scope.paths?.length)) globalBlockers[gap.reason ?? 'unknown'] = (globalBlockers[gap.reason ?? 'unknown'] ?? 0) + 1;
   return { live: { activeTotal: active.length, observed: live, storedFallback: active.length - live }, terminals, globalBlockers };
 }
-export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHours = 72, selfAgentId, declaredSelfAgentId, selfCwd, runtimeCwd, reviewAgentIds = [], fallbackAgentCwd } = {}) {
+export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHours = 72, selfAgentId, declaredSelfAgentId, selfCwd, runtimeCwd, selfWorkspaceIds = [], reviewAgentIds = [], fallbackAgentCwd } = {}) {
   const agents = snapshot.agents ?? [], byId = new Map(agents.map(a => [a.id, a]));
   const result = { agents: [], workspaces: [], orphans: [] }, records = new Map();
   const { supervisors, gaps: protectionGaps } = protectionContext(snapshot);
@@ -113,10 +113,14 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     for (const a of agents) if (descendants.has(a.labels?.[parentKey]) && !descendants.has(a.id)) { descendants.add(a.id); self.add(a.id); expanded = true; }
   }
   const selfPaths = [selfCwd, runtimeCwd, fallbackAgentCwd];
+  const selfWorkspaces = new Set(selfWorkspaceIds);
   for (const id of selfRoots) {
     const runner = byId.get(id);
-    const workspace = runner?.workspaceId && (snapshot.workspaces ?? []).find(w => w.workspaceId === runner.workspaceId);
-    selfPaths.push(runner?.cwd, ...(workspace ? workspacePaths(workspace) : []));
+    if (runner?.workspaceId) selfWorkspaces.add(runner.workspaceId);
+    if (runner?.cwd) selfPaths.push(runner.cwd);
+  }
+  for (const workspace of snapshot.workspaces ?? []) {
+    if (selfWorkspaces.has(workspace.workspaceId)) selfPaths.push(...workspacePaths(workspace));
   }
   for (const a of agents) {
     const age = ageHours(a.lastUserMessageAt ?? a.lastActivityAt, now), activityAge = ageHours(a.lastActivityAt, now);
@@ -221,7 +225,7 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     result.workspaces.push(r);
     const ages = [ageHours(w.createdAt, now), ageHours(w.updatedAt, now)];
     if (ages.some(age => age === null || age < minAgeHours)) hold(r, 'recent', 'recent or unknown workspace time');
-    if (workspacePaths(w).some(path => selfPaths.some(selfPath => overlaps(path, selfPath))) || members.some(a => records.get(a.id).hold.includes('self'))) hold(r, 'self', 'current cleanup workspace');
+    if (selfWorkspaces.has(w.workspaceId) || workspacePaths(w).some(path => selfPaths.some(selfPath => overlaps(path, selfPath))) || members.some(a => records.get(a.id).hold.includes('self'))) hold(r, 'self', 'current cleanup workspace');
     if (members.some(a => {
       const record = records.get(a.id);
       const signals = waiting.includes(record.work) || record.hold.some(h => ['self', 'recent', 'active_lane', 'schedule_dependency', 'supervisor_scope'].includes(h));
