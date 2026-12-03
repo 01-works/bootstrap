@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { assertReadOnlyCommand, run } from './scan.mjs';
 
 // Restrict the actual subprocess and filesystem entry points, not command-name substrings.
@@ -60,4 +63,28 @@ test('P2 runtime guard rejects destructive commands, writable query flags and ot
   assert.throws(() => assertReadOnlyCommand('gh', ['api', '--method', 'POST', '/fake']));
   assert.doesNotThrow(() => assertReadOnlyCommand('git', ['-C', '/fake', 'status', '--porcelain=v2', '-z', '--untracked-files=all']));
   assert.doesNotThrow(() => assertReadOnlyCommand('git', ['-C', '/fake', 'branch', '-a', '--contains', 'HEAD', '--format=%(refname)']));
+});
+test('#80 documented Browser Use PID reader accepts only positive integers', () => {
+  const skill = readFileSync(new URL('./SKILL.md', import.meta.url), 'utf8');
+  const reader = skill.match(/node -e '([^']+)' -- "\$pidfile"/)?.[1];
+  assert.ok(reader);
+  const dir = mkdtempSync(join(tmpdir(), 'cleanup-pid-'));
+  const pidfile = join(dir, 'bu-example.pid');
+  try {
+    const read = () => spawnSync(process.execPath, ['-e', reader, '--', pidfile], { encoding: 'utf8' });
+    assert.equal(read().status, 1);
+    for (const input of [' 42\n', '{"pid":42,"started":"example"}', '43']) {
+      writeFileSync(pidfile, input);
+      const result = read();
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout, input === '43' ? '43\n' : '42\n');
+      assert.equal(result.stderr, '');
+    }
+    for (const input of ['', '{', '0', '-42', '4.2', '"42"', '42 extra', '{"pid":0}', '{"pid":"42"}', '{"pid":4.2}', '{"pid":9007199254740992}', '[]', '{}']) {
+      writeFileSync(pidfile, input);
+      const result = read();
+      assert.equal(result.status, 1, input);
+      assert.equal(result.stdout + result.stderr, '', input);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
