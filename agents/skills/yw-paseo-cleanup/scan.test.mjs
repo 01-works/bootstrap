@@ -189,6 +189,60 @@ function syntheticStore() {
   for (const [name, value] of [['live', {}], ['pending', []], ['terminals', { observations: [{ cwd, terminals: [] }] }]]) writeFileSync(join(dir, `${name}.json`), JSON.stringify(observation(name, value)));
   return { dir, cwd, options: { paseoHome: dir, paseoInfoPlist: join(dir, 'missing.plist'), stateHome, live: join(dir, 'live.json'), pending: join(dir, 'pending.json'), terminals: join(dir, 'terminals.json'), minAgeHours: 72 } };
 }
+test('CLI reconciles cleanup identities and canonical cwd before allowing batch candidates', () => {
+  const { dir, cwd, options } = syntheticStore();
+  try {
+    const alias = join(dir, 'alias'), spare = join(dir, 'spare');
+    symlinkSync(cwd, alias); mkdirSync(spare);
+    const ids = ['runner', 'peer', 'review-one', 'review-two'];
+    for (const id of ids) writeFileSync(join(dir, 'agents/fake', `${id}.json`), JSON.stringify({
+      id, cwd, workspaceId: 'wks_fake', lastStatus: 'closed', lastActivityAt: oldWorkspace.updatedAt, labels: {},
+    }));
+    writeFileSync(join(dir, 'projects/workspaces.json'), JSON.stringify([
+      { ...oldWorkspace, workspaceId: 'wks_fake', cwd, kind: 'directory' },
+      { ...oldWorkspace, workspaceId: 'wks_spare', cwd: spare, kind: 'directory' },
+    ]));
+    const agents = Object.fromEntries(ids.map(id => [id, { status: 'closed', cwd, workspaceId: 'wks_fake', labels: {}, pendingPermissions: [], backgroundWork: null }]));
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all', daemonVersion: '0.17.1' }));
+    writeFileSync(options.terminals, JSON.stringify(observation('terminals', { terminals: [] })));
+    const cli = new URL('./scan.mjs', import.meta.url).pathname;
+    const scan = (name, flags) => {
+      const out = join(dir, name);
+      const args = [cli, '--paseo-home', dir, '--out', out, '--live', options.live, '--pending', options.pending, '--terminals', options.terminals, ...flags];
+      const result = spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...process.env, PASEO_AGENT_ID: 'runner', XDG_STATE_HOME: options.stateHome } });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8'));
+    };
+    const scoped = ['--self-agent', 'runner', '--self-cwd', alias, '--review-agent', 'review-one', '--review-agent', 'review-two'];
+    const verified = scan('verified', scoped);
+    assert.deepEqual(verified.meta.options.reviewAgentIds, ['review-one', 'review-two']);
+    const agent = (snapshot, id) => snapshot.classification.agents.find(a => a.id === id);
+    for (const id of ['runner', 'review-one', 'review-two']) assert.ok(agent(verified, id).hold.includes('self'), id);
+    assert.equal(agent(verified, 'peer').work, 'candidate');
+    assert.deepEqual(agent(verified, 'peer').hold, ['none']);
+    assert.equal(verified.classification.workspaces[0].verdict, 'exclude');
+    assert.equal(verified.classification.workspaces[1].verdict, 'batch_candidate');
+    for (const [name, flags, reason] of [
+      ['omitted', [], 'self_identity_unverified'],
+      ['prefix', ['--self-agent', 'run', '--self-cwd', cwd], 'self_identity_unverified'],
+      ['different-agent', ['--self-agent', 'peer', '--self-cwd', cwd], 'self_identity_unverified'],
+      ['relative-cwd', ['--self-agent', 'runner', '--self-cwd', 'directory'], 'self_cwd_unverified'],
+      ['different-cwd', ['--self-agent', 'runner', '--self-cwd', spare], 'self_cwd_unverified'],
+      ['unknown-reviewer', [...scoped, '--review-agent', 'review'], 'review_agent_unverified'],
+    ]) {
+      const blocked = scan(name, flags);
+      assert.ok(blocked.meta.gaps.some(g => g.reason === reason), name);
+      assert.notEqual(blocked.classification.workspaces[1].verdict, 'batch_candidate', name);
+      assert.equal(agent(blocked, 'peer').work, 'unknown', name);
+      assert.ok(agent(blocked, 'runner').hold.includes('self'), name);
+    }
+    agents.runner.cwd = spare;
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all', daemonVersion: '0.17.1' }));
+    const mismatch = scan('live-mismatch', scoped);
+    assert.ok(mismatch.meta.gaps.some(g => g.reason === 'self_live_membership_unverified'));
+    assert.notEqual(mismatch.classification.workspaces[1].verdict, 'batch_candidate');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 const invalidStoreCases = [
   ...[null, [], {}, false, 0, 'schema-change'].map(value => ['agents/fake/bad.json', value, 'invalid agent schema']),
   ...[null, [], {}, false, 0, 'schema-change'].map(value => ['schedules/bad.json', value, 'invalid schedule schema']),

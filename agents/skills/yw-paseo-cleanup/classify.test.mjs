@@ -15,9 +15,54 @@ test('pure classification does not mutate snapshot; self idle finished, ancestor
   for (const x of r.agents) { assert.equal(x.verdict, 'exclude'); assert.ok(x.hold.includes('self')); }
   assert.deepEqual(data, before);
 });
-test('self cwd containment is component aware', () => {
-  const r = scan({ agents: [a('inside', { cwd: '/fake/lane/nested' }), a('other', { cwd: '/fake/lane-other' })] }, { selfCwd: '/fake/lane' });
-  assert.ok(record(r, 'inside').hold.includes('self')); assert.ok(!record(r, 'other').hold.includes('self'));
+test('shared cwd and hub keep ordinary sessions reviewable while cleanup sessions stay protected', () => {
+  const cwd = base.fixtureAgent.cwd;
+  const childOf = id => ({ 'paseo.parent-agent-id': id });
+  const agents = [
+    a('self', { labels: childOf('parent') }), a('parent', { labels: childOf('root') }), a('root'),
+    a('child', { labels: childOf('self') }), a('grandchild', { labels: childOf('child') }),
+    a('reviewer'), a('review-child', { labels: childOf('reviewer') }),
+    a('sibling', { labels: childOf('parent') }), a('ordinary'), a('nested', { cwd: `${cwd}/nested` }),
+    a('running', { lastStatus: 'running', labels: childOf('running-parent') }), a('running-parent'),
+    a('scheduled'), a('pending', { pendingCount: 1 }), a('background', { backgroundWorkCount: 1 }),
+    a('predecessor'),
+  ];
+  agents.find(agent => agent.id === 'self').labels['handoff.from'] = 'predecessor';
+  const schedules = [{ id: 'heartbeat', status: 'paused', target: { type: 'agent', agentId: 'scheduled' } }];
+  const r = scan({ agents, workspaces: [w()], schedules }, { selfAgentId: 'self', selfCwd: cwd, reviewAgentIds: ['reviewer'] });
+  for (const id of ['self', 'parent', 'root', 'child', 'grandchild', 'reviewer', 'review-child']) {
+    assert.equal(record(r, id).verdict, 'exclude', id);
+    assert.ok(record(r, id).hold.includes('self'), id);
+  }
+  for (const id of ['ordinary', 'nested', 'sibling']) {
+    assert.equal(record(r, id).work, 'candidate', id);
+    assert.deepEqual(record(r, id).hold, ['none'], id);
+    assert.equal(record(r, id).verdict, 'review', id);
+    assert.ok(record(r, id).remainingChecks.includes('completion_evidence'), id);
+  }
+  for (const [id, state] of Object.entries({
+    running: 'active', 'running-parent': 'waiting_work', scheduled: 'waiting_schedule',
+    pending: 'waiting_user', background: 'waiting_work', predecessor: 'waiting_work',
+  })) {
+    assert.equal(record(r, id).work, state, id);
+    assert.equal(record(r, id).verdict, 'exclude', id);
+    assert.ok(!record(r, id).hold.includes('self'), id);
+  }
+  assert.equal(r.workspaces[0].verdict, 'exclude');
+  assert.ok(r.workspaces[0].hold.includes('self'));
+  assert.ok(r.workspaces[0].hold.includes('hub'));
+});
+test('self membership protects workspace paths even when the session cwd is elsewhere', () => {
+  const cwd = '/fake/elsewhere', path = base.fixtureAgent.cwd;
+  const r = scan({
+    agents: [a('self', { cwd }), a('ordinary-other-workspace', { cwd, workspaceId: 'other' })],
+    workspaces: [w({ archivedAt: '2026-01-02' })],
+    orphans: [o({ path }), o({ path: `${path}/nested` }), o({ path: cwd }), o({ path: `${path}-other` })],
+  }, { selfAgentId: 'self', selfCwd: cwd });
+  assert.ok(r.workspaces[0].hold.includes('self'));
+  assert.equal(record(r, 'ordinary-other-workspace').work, 'candidate');
+  assert.ok(r.orphans.slice(0, 3).every(x => x.verdict === 'exclude' && x.hold.includes('self')));
+  assert.equal(r.orphans[3].verdict, 'batch_candidate');
 });
 test('idle and historical pending both wait for user; historical pending blocks workspace', () => {
   const r = scan({ agents: [a('idle', { lastStatus: 'idle', pendingCount: 1 }), a('historical', { archivedAt: '2026-01-02', pendingCount: 1 })], workspaces: [w()] });
