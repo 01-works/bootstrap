@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { classify, protectionContext, scanSummary, isOwnedWorkspace, isLocalWorkspace } from './classify.mjs';
+import { classify, protectionContext, scanSummary, isOwnedWorkspace, isLocalWorkspace, within } from './classify.mjs';
 
 const labelKeys = new Set(['paseo.parent-agent-id', 'paseo.parent-server-id', 'zerosub.continued-from', 'handoff.from', 'handoff.profile', 'agent-list.continued-from', 'agent-list.original-title', 'supervisor', 'role', 'lane', 'issue', 'pr', 'task']);
 const agentFields = ['id', 'provider', 'cwd', 'workspaceId', 'createdAt', 'updatedAt', 'lastActivityAt', 'lastUserMessageAt', 'title', 'lastStatus', 'archivedAt', 'requiresAttention', 'attentionReason', 'internal'];
@@ -109,29 +109,42 @@ export function readPaseoVersion(paseoHome, infoPlist = '/Applications/Paseo.app
 }
 function canonical(path) { try { return realpathSync(path); } catch { return resolve(path); } }
 function cleanupScope(snapshot, options) {
-  const { selfAgentId, selfCwd, reviewAgentIds } = options;
-  if (!options.requireSelfScope && selfAgentId === undefined && selfCwd === undefined && reviewAgentIds === undefined) return {};
+  const { selfAgentId, selfCwd, reviewAgentIds, runtime } = options;
+  if (!runtime && selfAgentId === undefined && selfCwd === undefined && reviewAgentIds === undefined) return {};
 
   const gap = reason => snapshot.meta.gaps.push({ domain: 'protection', source: 'self', reason });
+  let origin = snapshot.meta.serverId;
+  if (runtime && canonical(runtime.home) !== canonical(snapshot.meta.paseoHome)) {
+    try { origin = readFileSync(join(runtime.home, 'server-id'), 'utf8').trim(); }
+    catch { origin = null; }
+  }
+  const target = snapshot.meta.serverId;
+  if (runtime && (!origin || !target)) gap('self_host_unverified');
+  const remote = Boolean(origin && target && origin !== target);
+
   const knownAgent = id => typeof id === 'string' && id.length > 0 && snapshot.agents.filter(a => a.id === id).length === 1;
-  const runnerId = options.expectedSelfAgentId || selfAgentId;
-  const runner = knownAgent(runnerId) ? snapshot.agents.find(a => a.id === runnerId) : undefined;
-  if (!runner || runnerId !== selfAgentId) gap('self_identity_unverified');
-  if (runner?.workspaceId && snapshot.workspaces.filter(w => w.workspaceId === runner.workspaceId).length !== 1) gap('self_workspace_unverified');
-  if (runner && snapshot.meta.gaps.some(g => g.reason === 'live membership mismatch' && g.scope?.agentIds?.includes(runner.id))) gap('self_live_membership_unverified');
+  const runnerId = runtime ? runtime.agentId : selfAgentId;
+  const runner = !remote && knownAgent(runnerId) ? snapshot.agents.find(a => a.id === runnerId) : undefined;
+  const identified = Boolean(runnerId && runnerId === selfAgentId && (remote || runner));
+  if (!identified) gap('self_identity_unverified');
 
   let cwd;
-  if (typeof selfCwd === 'string' && selfCwd.startsWith('/')) {
-    try {
+  if (typeof selfCwd === 'string' && selfCwd.startsWith('/') && !selfCwd.includes('\0')) {
+    if (remote) cwd = canonical(selfCwd);
+    else try {
       const path = realpathSync(selfCwd);
       if (statSync(path).isDirectory()) cwd = path;
     } catch { /* An unresolved cwd cannot establish cleanup scope. */ }
   }
-  if (!cwd || (runner && runner.cwd !== cwd)) gap('self_cwd_unverified');
+  if (!cwd || (runner && !within(cwd, runner.cwd))) gap('self_cwd_unverified');
 
   const reviews = Array.isArray(reviewAgentIds) ? reviewAgentIds.filter(knownAgent) : [];
   if (reviewAgentIds !== undefined && (!Array.isArray(reviewAgentIds) || reviewAgentIds.length !== reviews.length)) gap('review_agent_unverified');
-  return { selfAgentId: runner?.id, selfCwd: cwd, reviewAgentIds: reviews };
+  return {
+    selfAgentId: runnerId, declaredSelfAgentId: runnerId !== selfAgentId && knownAgent(selfAgentId) ? selfAgentId : undefined,
+    selfCwd: cwd, reviewAgentIds: reviews,
+    fallbackAgentCwd: remote ? cwd ?? runtime.cwd : runtime && (!identified || !origin || !target) ? runtime.cwd : undefined,
+  };
 }
 export function validRefName(ref) {
   if (typeof ref !== 'string' || !ref.startsWith('refs/') || ref.endsWith('.') || ref.includes('..') || ref.includes('@{')) return false;
@@ -599,7 +612,7 @@ async function main() {
   const options = parseOptions(process.argv.slice(2));
   if (options.help) {
     console.log(`Usage: node scan.mjs [--out DIR] [--paseo-home DIR] [--self-agent ID] [--self-cwd PATH] [--review-agent ID]... [--min-age-hours 72] [--max-input-age-minutes 30] [--gh] [--excerpts] [--excerpt-ids FILE] [--live FILE] [--pending FILE] [--terminals FILE]
-Planning requires the running agent's full ID and absolute cwd. Use --review-agent once per investigation/review session created for this cleanup, even without parent labels. Unverified cleanup scope blocks batch candidates.
+Planning requires the runtime PASEO_AGENT_ID, the matching --self-agent and an absolute --self-cwd. For a different verified host, use --paseo-home for the target store and keep PASEO_HOME for the running agent's daemon. Use --review-agent once per investigation/review session in the target store, even without parent labels. Unverified cleanup scope blocks batch candidates.
 Every observation requires serverId matching the local server-id, observedAt (ISO 8601 with Z or an explicit UTC offset), and scope. Inputs older than --max-input-age-minutes (default 30), over one minute in the future, or missing metadata are unchecked.
 --live: {"serverId":"srv_example","observedAt":"2026-01-01T00:00:00Z","scope":"all","agents":{"full-agent-id":{"status":"closed","cwd":"/absolute/path","workspaceId":"wks_example","labels":{},"pendingPermissions":[],"backgroundWork":null}}}
 Use the verified same-host global CLI list for membership and status. Replace the leading ~ in cwd from that CLI with the CLI process's literal HOME (bare ~, ~/..., and ~suffix/...). Do not use shell expansion. Copy only observed MCP signals: backgroundWork.count or explicit null from closed detail paired with its pendingPermissions array. Missing signals block affected candidates. Legacy listed_agents scope is accepted as partial.
@@ -613,7 +626,8 @@ Classification uses original canonical paths/IDs. Output free text is redacted; 
 Only pending counts are retained. No daemon calls. Outputs: scan.json, plan-draft.md; meta.inputObservations separates input observedAt from scan collectedAt. Existing outputs are never overwritten.`); return;
   }
   const out = resolve(options.out ?? join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local/state'), 'yw-paseo-cleanup', new Date().toISOString().replaceAll(':', '-')));
-  const snapshot = await collect({ ...options, requireSelfScope: true, expectedSelfAgentId: process.env.PASEO_AGENT_ID });
+  const runtime = { home: process.env.PASEO_HOME || join(homedir(), '.paseo'), agentId: process.env.PASEO_AGENT_ID, cwd: canonical(process.env.PASEO_AGENT_CWD || process.cwd()) };
+  const snapshot = await collect({ ...options, runtime });
   writeOutputs(out, snapshot);
   const counts = Object.fromEntries(Object.entries(snapshot.classification).map(([kind, list]) => [kind, list.reduce((acc, r) => ({ ...acc, [r.verdict]: (acc[r.verdict] ?? 0) + 1 }), {})]));
   console.log(JSON.stringify(serializeSnapshot({ out, counts, gaps: snapshot.meta.gaps.length })));

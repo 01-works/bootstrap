@@ -82,7 +82,7 @@ export function scanSummary(snapshot) {
   else if (gap.directoryGlobal) globalBlockers[`${gap.reason ?? 'unknown'}:directories`] = (globalBlockers[`${gap.reason ?? 'unknown'}:directories`] ?? 0) + 1;
   return { live: { activeTotal: active.length, observed: live, storedFallback: active.length - live }, terminals, globalBlockers };
 }
-export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHours = 72, selfAgentId, selfCwd, reviewAgentIds = [] } = {}) {
+export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHours = 72, selfAgentId, declaredSelfAgentId, selfCwd, reviewAgentIds = [], fallbackAgentCwd } = {}) {
   const agents = snapshot.agents ?? [], byId = new Map(agents.map(a => [a.id, a]));
   const result = { agents: [], workspaces: [], orphans: [] }, records = new Map();
   const { supervisors, gaps: protectionGaps } = protectionContext(snapshot);
@@ -102,17 +102,22 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
       if (r.work === 'candidate') r.work = 'unknown';
     }
   };
-  const descendants = new Set([selfAgentId, ...reviewAgentIds].filter(Boolean));
+  const selfRoots = [selfAgentId, declaredSelfAgentId].filter(Boolean);
+  const descendants = new Set([...selfRoots, ...reviewAgentIds]);
   const self = new Set(descendants), seen = new Set();
-  let cursor = selfAgentId;
-  while (cursor && !seen.has(cursor)) { seen.add(cursor); self.add(cursor); cursor = byId.get(cursor)?.labels?.[parentKey]; }
+  for (let cursor of selfRoots) {
+    while (cursor && !seen.has(cursor)) { seen.add(cursor); self.add(cursor); cursor = byId.get(cursor)?.labels?.[parentKey]; }
+  }
   for (let expanded = true; expanded;) {
     expanded = false;
     for (const a of agents) if (descendants.has(a.labels?.[parentKey]) && !descendants.has(a.id)) { descendants.add(a.id); self.add(a.id); expanded = true; }
   }
-  const runner = byId.get(selfAgentId), selfWorkspaceId = runner?.workspaceId;
-  const selfWorkspace = (snapshot.workspaces ?? []).find(w => w.workspaceId === selfWorkspaceId);
-  const selfPaths = [selfCwd, runner?.cwd, ...(selfWorkspace ? workspacePaths(selfWorkspace) : [])].filter(Boolean);
+  const selfPaths = [selfCwd, fallbackAgentCwd];
+  for (const id of selfRoots) {
+    const runner = byId.get(id);
+    const workspace = runner?.workspaceId && (snapshot.workspaces ?? []).find(w => w.workspaceId === runner.workspaceId);
+    selfPaths.push(runner?.cwd, ...(workspace ? workspacePaths(workspace) : []));
+  }
   for (const a of agents) {
     const age = ageHours(a.lastUserMessageAt ?? a.lastActivityAt, now), activityAge = ageHours(a.lastActivityAt, now);
     const r = make(a.id, age), status = a.status ?? a.lastStatus;
@@ -123,7 +128,7 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     if (a.pendingCount > 0) r.work = 'waiting_user';
     if (a.backgroundWorkCount > 0) waitingForWork(r);
     r.recentActivityOnly = age !== null && age >= minAgeHours && activityAge !== null && activityAge < minAgeHours;
-    if (self.has(a.id)) hold(r, 'self', 'current cleanup scope');
+    if (self.has(a.id) || within(a.cwd, fallbackAgentCwd)) hold(r, 'self', 'current cleanup scope');
     if (age === null || activityAge === null || age < minAgeHours || activityAge < minAgeHours) hold(r, 'recent', 'recent or unknown activity time');
     if (a.archivedAt) r.reasons.push('historical record; not a cleanup target');
   }

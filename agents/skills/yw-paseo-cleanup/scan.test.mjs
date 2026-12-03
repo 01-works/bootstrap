@@ -58,9 +58,10 @@ test('collector records malformed schemas and strips live permission payload', a
     const out = join(dir, 'out');
     const script = new URL('./scan.mjs', import.meta.url).pathname;
     const args = [script, '--paseo-home', dir, '--out', out];
-    const child = spawnSync(process.execPath, args, { encoding: 'utf8' }); assert.equal(child.status, 0, child.stderr);
+    const env = { ...process.env, PASEO_HOME: dir, PASEO_AGENT_ID: '', PASEO_AGENT_CWD: dir };
+    const child = spawnSync(process.execPath, args, { encoding: 'utf8', env }); assert.equal(child.status, 0, child.stderr);
     assert.equal(statSync(out).mode & 0o777, 0o700); assert.equal(statSync(join(out, 'scan.json')).mode & 0o777, 0o600); assert.equal(statSync(join(out, 'plan-draft.md')).mode & 0o777, 0o600);
-    assert.notEqual(spawnSync(process.execPath, args).status, 0, 'never overwrite original scan');
+    assert.notEqual(spawnSync(process.execPath, args, { env }).status, 0, 'never overwrite original scan');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('collector source restricts subprocesses to read commands, classifier has no I/O', () => {
@@ -206,10 +207,11 @@ test('CLI reconciles cleanup identities and canonical cwd before allowing batch 
     writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all', daemonVersion: '0.17.1' }));
     writeFileSync(options.terminals, JSON.stringify(observation('terminals', { terminals: [] })));
     const cli = new URL('./scan.mjs', import.meta.url).pathname;
-    const scan = (name, flags) => {
+    const scan = (name, flags, runtime = {}) => {
       const out = join(dir, name);
       const args = [cli, '--paseo-home', dir, '--out', out, '--live', options.live, '--pending', options.pending, '--terminals', options.terminals, ...flags];
-      const result = spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...process.env, PASEO_AGENT_ID: 'runner', XDG_STATE_HOME: options.stateHome } });
+      const env = { ...process.env, PASEO_HOME: dir, PASEO_AGENT_ID: 'runner', PASEO_AGENT_CWD: cwd, XDG_STATE_HOME: options.stateHome, ...runtime };
+      const result = spawnSync(process.execPath, args, { encoding: 'utf8', env });
       assert.equal(result.status, 0, result.stderr);
       return JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8'));
     };
@@ -222,6 +224,13 @@ test('CLI reconciles cleanup identities and canonical cwd before allowing batch 
     assert.deepEqual(agent(verified, 'peer').hold, ['none']);
     assert.equal(verified.classification.workspaces[0].verdict, 'exclude');
     assert.equal(verified.classification.workspaces[1].verdict, 'batch_candidate');
+    const nested = join(cwd, 'nested');
+    mkdirSync(nested);
+    const nestedCwd = scan('nested-cwd', ['--self-agent', 'runner', '--self-cwd', nested]);
+    assert.ok(!nestedCwd.meta.gaps.some(g => g.source === 'self'));
+    assert.equal(agent(nestedCwd, 'peer').work, 'candidate');
+    assert.equal(nestedCwd.classification.workspaces[0].verdict, 'exclude');
+    assert.equal(nestedCwd.classification.workspaces[1].verdict, 'batch_candidate');
     for (const [name, flags, reason] of [
       ['omitted', [], 'self_identity_unverified'],
       ['prefix', ['--self-agent', 'run', '--self-cwd', cwd], 'self_identity_unverified'],
@@ -239,8 +248,58 @@ test('CLI reconciles cleanup identities and canonical cwd before allowing batch 
     agents.runner.cwd = spare;
     writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all', daemonVersion: '0.17.1' }));
     const mismatch = scan('live-mismatch', scoped);
-    assert.ok(mismatch.meta.gaps.some(g => g.reason === 'self_live_membership_unverified'));
+    assert.ok(mismatch.meta.gaps.some(g => g.reason === 'live membership mismatch' && g.scope?.agentIds.includes('runner')));
+    assert.ok(!mismatch.meta.gaps.some(g => g.source === 'self'));
     assert.notEqual(mismatch.classification.workspaces[1].verdict, 'batch_candidate');
+
+    agents.runner.cwd = cwd;
+    const claimed = join(dir, 'claimed');
+    mkdirSync(claimed);
+    const workspacesFile = join(dir, 'projects/workspaces.json');
+    const workspaces = JSON.parse(readFileSync(workspacesFile, 'utf8'));
+    workspaces.push({ ...oldWorkspace, workspaceId: 'wks_claimed', cwd: claimed, kind: 'directory' });
+    writeFileSync(workspacesFile, JSON.stringify(workspaces));
+    for (const [id, targetCwd, workspaceId, labels] of [
+      ['target-child', '/fake/target-child', null, { 'paseo.parent-agent-id': 'source-runner', 'paseo.parent-server-id': 'srv_source' }],
+      ['target-peer', claimed, 'wks_claimed', {}],
+      ['declared-child', '/fake/declared-child', null, { 'paseo.parent-agent-id': 'target-peer' }],
+    ]) {
+      writeFileSync(join(dir, 'agents/fake', `${id}.json`), JSON.stringify({ id, cwd: targetCwd, workspaceId, lastStatus: 'closed', lastActivityAt: oldWorkspace.updatedAt, labels }));
+      agents[id] = { status: 'closed', cwd: targetCwd, workspaceId, labels, pendingPermissions: [], backgroundWork: null };
+    }
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all', daemonVersion: '0.17.1' }));
+
+    const untrusted = scan('no-runtime-id', ['--self-agent', 'peer', '--self-cwd', cwd], { PASEO_AGENT_ID: '' });
+    assert.ok(untrusted.meta.gaps.some(g => g.reason === 'self_identity_unverified'));
+    assert.ok(agent(untrusted, 'runner').hold.includes('self'));
+    assert.notEqual(untrusted.classification.workspaces[1].verdict, 'batch_candidate');
+
+    const missingRuntimeAgent = scan('runtime-id-not-in-store', ['--self-agent', 'target-peer', '--self-cwd', cwd], { PASEO_AGENT_ID: 'source-runner' });
+    assert.ok(missingRuntimeAgent.meta.gaps.some(g => g.reason === 'self_identity_unverified'));
+    for (const id of ['target-peer', 'declared-child', 'target-child']) assert.ok(agent(missingRuntimeAgent, id).hold.includes('self'), id);
+    assert.equal(missingRuntimeAgent.classification.workspaces[2].verdict, 'exclude');
+
+    const source = join(dir, 'source');
+    mkdirSync(source);
+    const remoteFlags = ['--self-agent', 'source-runner', '--self-cwd', cwd];
+    const remoteRuntime = { PASEO_HOME: source, PASEO_AGENT_ID: 'source-runner' };
+    const unknownHost = scan('unverified-host', remoteFlags, remoteRuntime);
+    assert.ok(unknownHost.meta.gaps.some(g => g.reason === 'self_host_unverified'));
+    assert.equal(agent(unknownHost, 'declared-child').work, 'unknown');
+
+    writeFileSync(join(source, 'server-id'), 'srv_fixture');
+    const sameHost = scan('same-host-other-home', remoteFlags, remoteRuntime);
+    assert.ok(sameHost.meta.gaps.some(g => g.reason === 'self_identity_unverified'));
+    assert.equal(agent(sameHost, 'declared-child').work, 'unknown');
+
+    writeFileSync(join(source, 'server-id'), 'srv_source');
+    const remote = scan('verified-remote-host', remoteFlags, remoteRuntime);
+    assert.ok(!remote.meta.gaps.some(g => g.source === 'self'));
+    assert.equal(agent(remote, 'target-peer').work, 'candidate');
+    assert.ok(agent(remote, 'target-child').hold.includes('self'));
+    assert.ok(agent(remote, 'peer').hold.includes('self'));
+    assert.equal(remote.classification.workspaces[0].verdict, 'exclude');
+    assert.equal(remote.classification.workspaces[1].verdict, 'batch_candidate');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 const invalidStoreCases = [
