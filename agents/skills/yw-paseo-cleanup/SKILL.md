@@ -37,15 +37,15 @@ description: 이 기기(또는 사용자가 지정한 Paseo 호스트)의 끝난
 
 ## 읽기 전용 수집
 
-수집기 `scan.mjs`(이 스킬 폴더)는 다음 자료를 **읽기만** 하고 분류 초안까지 만든다: Paseo 저장 레코드, git, gh, 감독 기록, provider 이력 파일. Paseo 데몬 API는 부르지 않는다. live 상태는 모델이 MCP로 조회해 파일로 넘긴다.
+이 폴더의 `scan.mjs`는 저장 레코드·git·gh·감독 기록·provider 이력과 전달받은 관측 파일을 읽어 분류 초안을 만든다. 데몬은 모델이 조회한다.
 
-1. **저장소 일치 확인:** `list_hosts`로 현재 `serverId`를 확인한다. MCP 대상 호스트와 저장 파일을 읽는 호스트, 현재 데몬의 Paseo home(기본 `~/.paseo`, `PASEO_HOME`이 있으면 그 값)이 일치하는지 확인하고 경로와 시각을 기록한다. 저장소의 소속과 완전성을 확인하지 못하면, 그 자료만으로 관계·예약이 없다고 판정하지 않는다.
-2. **MCP 조회:** `list_workspaces(includeBackground: true)`, `list_pending_permissions`, `list_terminals(all: true)`를 부르고 결과를 실행 디렉터리에 저장한다. 터미널은 전역 조회 한 번으로 모든 cwd를 관측한 것으로 넘긴다.
-3. **live 상태 수집:**
-   - workspace마다 cwd를 지정해 `list_agents(cwd, includeBackground: true, limit: 200)`를 부른다. `cwd`는 하위 경로를 포함하며, 생략하면 호출자 cwd가 기본값이다. `includeBackground: true`는 background workspace와 개별 background 에이전트를 포함한다. 결과가 200개면 누락이 있다고 기록한다.
-   - 보관된 workspace나 등록되지 않은 cwd에 남은 비보관 에이전트는 수집기가 저장 레코드에서 찾는다. 이들은 live 관측이 없어 판단 불가로 남고, 그 보호가 관계를 따라 조상·소속 workspace·경로로 전파된다.
-   - 후보로 좁혀진 에이전트는 `get_agent_status`로 상태와 pending을 확인한다. 목록과 상세 조회에서 `backgroundWork`가 있으면 관측한 값을 live 입력에 남긴다. 상세 조회는 런타임이 없으면 저장값으로 답하므로, 결과가 "저장값 응답"일 수 있다고 기록한다.
-   - 조회 결과를 실행 디렉터리에 저장한다. 형식은 `node scan.mjs --help`에 나온다. live·pending·terminals 입력에는 조회한 `serverId`, 관측 시각, 범위를 함께 적는다. `live.json`의 `daemonVersion`에는 같은 호스트에 대한 `paseo daemon status --json` 응답의 `daemonVersion`을 보고용으로 기록한다. 수집기는 호스트가 다르거나, 관측 시각이 없거나, 오래된 입력(기본 30분 초과)을 미확인으로 처리한다. 이전 실행의 입력을 다시 쓰지 말고, 실행할 때마다 새로 조회한다.
+1. **호스트 대조:** `list_hosts`와 `paseo daemon status --json`의 `serverId`, 데몬 home과 읽을 저장소를 대조한다. 저장소 소속·완전성이 미확인이면 관계·예약도 미확인으로 둔다.
+2. **MCP 조회:** `list_workspaces(includeBackground: true)`, `list_pending_permissions`, `list_terminals(all: true)`를 부른다. 전역 터미널 목록은 모든 cwd를 관측한 것으로 넘긴다.
+3. **live 수집**
+   - 같은 호스트임을 확인한 `paseo ls -g --background --json`의 비보관 목록에서 ID별 `status`·`workspaceId`·`cwd`·`labels`를 넘긴다. CLI가 출력한 `cwd`의 선행 `~`는 CLI 프로세스의 `HOME`으로 문자 치환한다(`~`, `~/…`, `~suffix/…` 모두 해당). 셸 확장은 쓰지 않는다. 저장 레코드와 누락·불일치가 있으면 해당 에이전트와 영향받는 관계·workspace·경로를 보류한다.
+   - 전역 pending은 별도 입력에 둔다. `backgroundWork`는 MCP `list_agents`와 후보별 `get_agent_status`에서 같은 ID·상태를 대조해 보강한다. MCP 목록은 최대 200개다. CLI만 관측됐거나 필드가 빠지면 해당 항목을 미확인으로 둔다. 양수 count나 pending이 관측되면 보호한다.
+   - `closed` 후보는 같은 상태의 상세 `snapshot.pendingPermissions`와 `snapshot.backgroundWork`를 기록한다. 상세는 저장값을 돌려줄 수 있다. 양수 관측을 유지하고, 상세의 명시적 `backgroundWork: null`은 0으로 바꾸지 않는다. 전역 pending과 대기·예약·감시·구독·소유 대조까지 통과해야 완료를 검토한다.
+   - 매 실행에서 새로 조회하고 `node scan.mjs --help` 형식으로 실행 디렉터리에 저장한다. 입력마다 `serverId`·관측 시각·범위를, live 입력에는 `daemonVersion`도 적는다. 다른 호스트, 시각 누락, 기본 30분 초과 입력은 미확인이다.
 4. **수집기 실행:**
 
    ```sh
@@ -154,7 +154,7 @@ archive하면 그 에이전트의 heartbeat에 완료 처리가 시도되고 PR�
 다음을 모두 충족해야 한다.
 
 - [공통 안전 대조](../yw-supervisor/SKILL.md#archive-전-공통-안전-대조)의 workspace 추가 조건을 통과한다.
-- 구성원은 MCP 목록과 저장 레코드의 `workspaceId`를 대조해 확정한다. 보관된 구성원도 보호 대조에 포함한다.
+- 수집에는 전역 CLI 목록과 저장 레코드의 `workspaceId`를 대조하고 보관된 구성원도 보호한다. archive 직전 공통 MCP 구성원 조회가 200개면 보류한다.
 - 비보관 구성원이 모두 이번 계획에서 archive되고 readback까지 끝났다. 또는 비보관 구성원이 없다.
 - 허브, schedule cwd, 감독 관리 범위가 아니다.
 - 터미널과 실행 중인 workspace script가 없다. workspace archive는 cwd가 아니라 **workspaceId에 속한 터미널을 모두 종료**하며, 에이전트가 만든 터미널은 cwd와 상관없이 그 에이전트의 workspace에 속한다. 그래서 전역 `list_terminals`의 cwd 목록은 터미널이 없다는 근거가 되지 않는다. archive 직전에 workspace ID 기준(`paseo terminal ls --workspace <workspace ID> --json`)으로 확인한다. 이 조회를 쓸 수 없으면 그 workspace는 보류한다.
@@ -183,13 +183,22 @@ archive하면 그 에이전트의 heartbeat에 완료 처리가 시도되고 PR�
 
 ### Browser Use daemon
 
-에이전트별 daemon([브라우저 작업](https://github.com/01-works/bootstrap/blob/main/agents/browser.md#에이전트별-daemon))은 스스로 종료하지 않는다. 그래서 끝난 에이전트의 daemon이 남는다. 대상은 Browser Use runtime 폴더(기본 `~/.config/browser-harness/runtime`)의 `bu-<이름>.pid`다. 프로세스는 PID와 실행 파일 이름만 확인하고, 연결 상태는 그 PID의 TCP `ESTABLISHED` 연결로 본다.
+runtime 폴더(기본 `~/.config/browser-harness/runtime`)의 `bu-<이름>.pid` 경로를 `pidfile`에 넣는다. 양의 정수나 JSON 객체의 양의 정수 `pid`만 유효하다. 읽기 실패나 실행 파일 이름 불일치 시 보존한다. PID·실행 파일 이름과 해당 PID의 TCP `ESTABLISHED`만 확인한다. [에이전트별 daemon](https://github.com/01-works/bootstrap/blob/main/agents/browser.md#에이전트별-daemon)
 
-- **A 후보:** 이름이 이 계획에서 완료와 archive 적용을 함께 확인한 에이전트의 전체 ID이거나 `<그 ID>-<접미사>`인 daemon. 이미 보관돼 있던 에이전트는 이 스킬의 완료 근거가 있을 때만 넣는다. 보관만으로는 완료가 아니다. 근거가 없으면 B로 보낸다. 이름이 비보관 에이전트의 것이면 남긴다.
+```sh
+node -e 'try {
+  const raw = require("node:fs").readFileSync(process.argv[1], "utf8").trim()
+  const pid = /^\d+$/.test(raw) ? Number(raw) : JSON.parse(raw)?.pid
+  if (!Number.isSafeInteger(pid) || pid <= 0) process.exit(1)
+  console.log(pid)
+} catch { process.exit(1) }' -- "$pidfile"
+```
+
+- **A 후보:** 완료와 archive 적용을 확인한 에이전트의 전체 ID 또는 `<그 ID>-<접미사>` 이름을 가진 daemon. 이미 보관된 에이전트도 완료 근거가 있어야 한다. 근거가 없으면 B로, 비보관 에이전트의 daemon은 보존한다.
 - A에는 CDP 연결이 에이전트 Chrome(9333)으로 가 있거나 연결이 없는 daemon만 넣는다. 다른 포트(개인 Chrome 9222 등)에 연결된 daemon은 B로 보낸다.
-- **B:** 이름으로 소유자를 알 수 없는 daemon(`default`, `personal`, 예전 작업 이름 등). PID 생존 여부, 시작 시각, CDP 연결 여부를 함께 보여 준다. `personal`은 개인 Chrome 연결이므로 사용자에게 묻는다.
-- 프로세스가 이미 없는 pid·socket 파일은 목록에만 넣는다. 다음 실행 때 browser-use가 다시 쓴다.
-- daemon을 내리면 그 daemon이 처음 만든 전용 탭이 닫힌다. 에이전트가 그 탭에서 작업했다면 그 페이지도 함께 닫히므로, 사용자가 보던 화면이 아닌지 계획에 적는다. 에이전트가 따로 연 창·탭은 닫지 않고 보고에 적는다.
+- **B:** 소유자를 모르는 이름(`default`, `personal`, 예전 작업 이름 등)은 PID 생존·시작 시각·CDP 연결을 보고한다. `personal`은 사용자에게 묻는다.
+- 유효한 PID의 프로세스가 없으면 pid·socket 파일은 목록에만 넣는다. 다음 실행 때 browser-use가 다시 쓴다.
+- 종료하면 daemon이 만든 전용 탭이 닫힌다. 사용자가 보던 화면인지 계획에 적고, 따로 열린 창·탭은 보존하고 보고한다.
 
 ### 디렉터리 제거 공통 조건
 
@@ -248,7 +257,7 @@ B의 결정은 보존할지, 추가 작업을 어디까지 할지를 정하는 �
 ## 실행 순서와 직전 재확인
 
 1. **실행 직전 재확인:** 승인된 계획과 현재 상태를 다시 대조한다.
-   - 새 요청, 턴, pending, 오류
+   - 새 요청, 턴, 오류, 같은 호스트의 CLI 상태·소속과 MCP pending·backgroundWork
    - 후손·이어받기·구독의 추가와 변경
    - heartbeat·schedule, PR·MR 감시(대상과 영향받는 후손)
    - workspace 구성원과 터미널
@@ -267,7 +276,7 @@ B의 결정은 보존할지, 추가 작업을 어디까지 할지를 정하는 �
 4. **연결이 끊긴 worktree:** 호출 직전에 git 상태(ignored 포함)와 경로 사용을 다시 읽는다. `--force` 없는 `git worktree remove`도 ignored 파일은 막지 않고 함께 지우기 때문이다. 그런 다음 `git -C <소유 저장소> worktree remove <경로>`를 `--force` 없이 실행한다. 거절되면 거기서 멈춘다. 다음 방법으로 우회하지 않는다: ignored 파일 선삭제, `--force`, `rm`, `worktree prune`.
 5. **Browser Use daemon:** 호출 직전에 다음을 다시 확인한다.
    - 이름의 소유 에이전트 상태
-   - `bu-<이름>.pid`의 PID가 계획에 적은 PID와 같은지, 연결 대상이 계획과 같은지
+   - 같은 방식으로 읽은 `bu-<이름>.pid`의 PID, 실행 파일 이름, 연결 대상이 계획과 같은지
    - 실행 셸에 `BH_HOME`·`BH_RUNTIME_DIR`·`BH_TMP_DIR`이 설정돼 있지 않은지. 이 값이 있으면 `--reload`가 이름과 다른 socket으로 가서 다른 daemon을 내릴 수 있다.
 
    그런 다음 `BU_NAME=<이름> browser-use --reload`로 하나씩 내린다. 하나라도 다르면 그 항목은 보류한다. `pkill`이나 PID 지정 kill은 쓰지 않는다.

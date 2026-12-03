@@ -380,7 +380,7 @@ test('R6 live missing agents create a scoped gap while global terminals allow an
     const agent = (id, cwd, workspaceId, labels = {}) => ({ id, cwd, workspaceId, labels, lastStatus: 'closed', lastActivityAt: '2026-01-01T00:00:00Z' });
     writeFileSync(join(dir, 'agents/fake/missing.json'), JSON.stringify(agent(missing, own, 'wks_missing', { 'paseo.parent-agent-id': parent })));
     writeFileSync(join(dir, 'agents/fake/parent.json'), JSON.stringify(agent(parent, parentCwd, 'wks_parent')));
-    writeFileSync(options.live, JSON.stringify(observation('live', { [parent]: { status: 'closed' } })));
+    writeFileSync(options.live, JSON.stringify(observation('live', { [parent]: { status: 'closed', pendingPermissions: [], backgroundWork: null } })));
     writeFileSync(options.terminals, JSON.stringify(observation('terminals', { terminals: [] })));
     writeFileSync(join(dir, 'projects/workspaces.json'), JSON.stringify([{ ...oldWorkspace, workspaceId: 'wks_fake', cwd, kind: 'directory' }, { ...oldWorkspace, workspaceId: 'wks_missing', cwd: own, kind: 'directory' }, { ...oldWorkspace, workspaceId: 'wks_parent', cwd: parentCwd, kind: 'directory' }]));
     const s = await collect(options), gap = s.meta.gaps.find(g => g.reason === 'live_missing');
@@ -539,6 +539,161 @@ test('0.16.2 live background work protects idle agents and their workspace', asy
       const invalid = await observe(malformed);
       assert.ok(invalid.meta.gaps.some(g => g.reason === 'invalid backgroundWork schema' && g.scope.agentIds.includes(id)));
       assert.equal(invalid.classification.workspaces[0].verdict, 'review');
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('#80 CLI status and MCP protection evidence remain independent', async () => {
+  const { dir, cwd, options } = syntheticStore();
+  const id = 'closed-example', detail = { pendingPermissions: [], backgroundWork: null };
+  const cli = { status: 'closed', cwd, workspaceId: 'wks_fake', labels: {} };
+  try {
+    const unrelated = join(dir, 'unrelated');
+    mkdirSync(unrelated);
+    writeFileSync(join(dir, 'projects/workspaces.json'), JSON.stringify([
+      { ...oldWorkspace, workspaceId: 'wks_fake', cwd, kind: 'directory' },
+      { ...oldWorkspace, workspaceId: 'unrelated', cwd: unrelated, kind: 'directory' },
+    ]));
+    writeFileSync(options.terminals, JSON.stringify(observation('terminals', { terminals: [] })));
+    writeFileSync(join(dir, 'agents/fake/member.json'), JSON.stringify({
+      id, cwd, workspaceId: 'wks_fake', lastStatus: 'closed', lastActivityAt: '2026-01-01',
+      pendingPermissions: [], backgroundWork: { count: 0 },
+    }));
+    const observe = async (row, permissions = []) => {
+      writeFileSync(options.live, JSON.stringify({ ...observation('live', row ? { [id]: row } : {}), scope: 'all' }));
+      writeFileSync(options.pending, JSON.stringify(observation('pending', permissions)));
+      const s = await collect(options);
+      assert.equal(s.classification.workspaces.find(w => w.id === 'unrelated').verdict, 'batch_candidate');
+      assert.notEqual(s.classification.workspaces.find(w => w.id === 'wks_fake').verdict, 'batch_candidate');
+      return [s.agents.find(a => a.id === id), s.classification.agents.find(a => a.id === id), s.meta.gaps];
+    };
+    for (const [row, reason] of [
+      [null, 'live_missing'],
+      [cli, 'backgroundWork_missing'],
+      [{ ...cli, ...detail, backgroundWork: undefined }, 'backgroundWork_missing'],
+      [{ ...cli, status: 'idle' }, 'backgroundWork_missing'],
+      [{ ...cli, status: 'idle', ...detail }, 'invalid backgroundWork schema'],
+      [{ ...cli, backgroundWork: { count: 0 } }, 'closed_detail_missing'],
+    ]) {
+      const [agent, record, gaps] = await observe(row);
+      assert.equal(record.work, 'unknown', reason);
+      assert.ok(gaps.some(g => g.reason === reason && g.scope?.agentIds?.includes(id)), reason);
+      if (reason !== 'closed_detail_missing') assert.equal(agent.backgroundWorkCount, undefined, reason);
+      if (!row || row.status === 'closed') assert.equal(agent.pendingCount, undefined, reason);
+    }
+    const [agent, record] = await observe({ ...cli, ...detail });
+    assert.equal(agent.backgroundWorkCount, null);
+    assert.equal(agent.pendingCount, undefined);
+    assert.equal(record.work, 'candidate');
+    assert.equal(record.verdict, 'review');
+    assert.deepEqual(record.remainingChecks, ['completion_evidence']);
+    const [, missingMembership] = await observe({ ...cli, ...detail, workspaceId: undefined });
+    assert.ok(missingMembership.reasons.includes('protection_gap:live membership mismatch'));
+    for (const [abbreviatedCwd, cliHome] of [
+      ['~', cwd],
+      ['~/directory', dir],
+      [`~${dir.slice(-1)}/directory`, dir.slice(0, -1)],
+    ]) {
+      const [, abbreviated] = await observe({ ...cli, ...detail, cwd: abbreviatedCwd });
+      assert.ok(abbreviated.reasons.includes('protection_gap:live membership mismatch'));
+      const [, restored] = await observe({ ...cli, ...detail, cwd: cliHome + abbreviatedCwd.slice(1) });
+      assert.equal(restored.work, 'candidate');
+      assert.deepEqual(restored.hold, ['none']);
+    }
+    assert.equal((await observe({ ...cli, backgroundWork: { count: 1 } }))[1].work, 'waiting_work');
+    assert.equal((await observe({ ...cli, ...detail, pendingPermissions: [{}] }))[1].work, 'waiting_user');
+    assert.equal((await observe({ ...cli, ...detail }, [{ agentId: id }]))[1].work, 'waiting_user');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('#80 CLI membership gaps protect the reported workspace without blocking unrelated workspaces', async () => {
+  const { dir, cwd, options } = syntheticStore();
+  try {
+    const liveCwd = join(dir, 'live-only');
+    mkdirSync(liveCwd);
+    writeFileSync(join(dir, 'projects/workspaces.json'), JSON.stringify([
+      { ...oldWorkspace, workspaceId: 'wks_fake', cwd, kind: 'directory' },
+      { ...oldWorkspace, workspaceId: 'wks_live', cwd: liveCwd, kind: 'directory' },
+    ]));
+    writeFileSync(options.terminals, JSON.stringify(observation('terminals', { terminals: [] })));
+    const row = { cwd: liveCwd, workspaceId: 'wks_live', status: 'closed', pendingPermissions: [], backgroundWork: null };
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', { 'live-example': row }), scope: 'all' }));
+    let s = await collect(options);
+    assert.equal(s.classification.workspaces.find(w => w.id === 'wks_fake').verdict, 'batch_candidate');
+    assert.ok(s.classification.workspaces.find(w => w.id === 'wks_live').reasons.includes('protection_gap:live_agent_missing_from_store'));
+    writeFileSync(join(dir, 'agents/fake/member.json'), JSON.stringify({
+      id: 'live-example', cwd, workspaceId: 'wks_fake', lastStatus: 'closed', lastActivityAt: '2026-01-01',
+    }));
+    s = await collect(options);
+    assert.equal(s.classification.agents.find(a => a.id === 'live-example').work, 'unknown');
+    assert.ok(s.classification.workspaces.every(w => w.reasons.includes('protection_gap:live membership mismatch')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('#80 CLI-only parent relationships protect every affected ancestor', async () => {
+  const { dir, cwd, options } = syntheticStore();
+  try {
+    const row = { cwd, workspaceId: 'wks_fake', status: 'closed', pendingPermissions: [], backgroundWork: null };
+    const parentKey = 'paseo.parent-agent-id';
+    const agents = {
+      leaf: { ...row, labels: { [parentKey]: 'parent' } },
+      parent: { ...row, labels: { [parentKey]: 'grandparent' } },
+      grandparent: { ...row, labels: {} },
+    };
+    for (const id of Object.keys(agents)) {
+      writeFileSync(join(dir, `agents/fake/${id}.json`), JSON.stringify({
+        id, cwd, workspaceId: 'wks_fake', lastStatus: 'closed', lastActivityAt: '2026-01-01',
+        labels: id === 'parent' ? { [parentKey]: 'grandparent' } : {},
+      }));
+    }
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all' }));
+    const { classification } = await collect(options);
+    const agent = id => classification.agents.find(a => a.id === id);
+    assert.ok(agent('leaf').reasons.includes('protection_gap:live parent mismatch'));
+    assert.ok(agent('parent').reasons.includes('protection_gap:live parent mismatch'));
+    assert.ok(agent('grandparent').reasons.includes('protected descendant:parent'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('#80 CLI nonarchived membership conflicts with an archived store record', async () => {
+  const { dir, cwd, options } = syntheticStore();
+  try {
+    const id = 'archive-conflict';
+    writeFileSync(join(dir, 'agents/fake/member.json'), JSON.stringify({
+      id, cwd, workspaceId: 'wks_fake', lastStatus: 'closed', lastActivityAt: '2026-01-01', archivedAt: '2026-01-02',
+    }));
+    const row = { cwd, workspaceId: 'wks_fake', status: 'closed', pendingPermissions: [], backgroundWork: null, labels: {} };
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', { [id]: row }), scope: 'all' }));
+    const s = await collect(options);
+    assert.notEqual(s.classification.workspaces[0].verdict, 'batch_candidate');
+    assert.ok(s.classification.workspaces[0].reasons.includes('protection_gap:live archive mismatch'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('#80 incomplete CLI relationships protect affected agents and leave unrelated workspaces eligible', async () => {
+  const { dir, cwd, options } = syntheticStore();
+  try {
+    const unrelated = join(dir, 'unrelated');
+    mkdirSync(unrelated);
+    writeFileSync(join(dir, 'projects/workspaces.json'), JSON.stringify([
+      { ...oldWorkspace, workspaceId: 'wks_fake', cwd, kind: 'directory' },
+      { ...oldWorkspace, workspaceId: 'unrelated', cwd: unrelated, kind: 'directory' },
+    ]));
+    writeFileSync(options.terminals, JSON.stringify(observation('terminals', { terminals: [] })));
+    const row = { cwd, workspaceId: 'wks_fake', status: 'closed', pendingPermissions: [], backgroundWork: null, labels: {} };
+    for (const key of ['zerosub.continued-from', 'handoff.from', 'agent-list.continued-from']) {
+      for (const id of ['latest', 'stored-previous', 'listed-previous']) {
+        writeFileSync(join(dir, `agents/fake/${id}.json`), JSON.stringify({
+          id, cwd, workspaceId: 'wks_fake', lastStatus: 'closed', lastActivityAt: '2026-01-01',
+          labels: id === 'latest' ? { [key]: 'stored-previous' } : {},
+        }));
+      }
+      for (const labels of [{ [key]: 'listed-previous' }, undefined]) {
+        const agents = { latest: { ...row, labels }, 'stored-previous': row, 'listed-previous': row };
+        writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all' }));
+        const { classification } = await collect(options);
+        const agent = id => classification.agents.find(a => a.id === id);
+        const reason = labels ? 'live continuation mismatch' : 'live labels missing or invalid';
+        assert.ok(agent('latest').reasons.includes(`protection_gap:${reason}`), key);
+        assert.ok(agent('stored-previous').hold.includes('active_lane') || agent('stored-previous').hold.includes('data'), key);
+        if (labels) assert.ok(agent('listed-previous').reasons.includes(`protection_gap:${reason}`), key);
+        assert.equal(classification.workspaces.find(w => w.id === 'unrelated').verdict, 'batch_candidate');
+      }
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

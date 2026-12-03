@@ -23,7 +23,9 @@ export function redact(text, limit = 2000) {
 }
 const pick = (object, fields) => Object.fromEntries(fields.filter(k => object[k] === null || ['string', 'number', 'boolean'].includes(typeof object[k])).map(k => [k, object[k]]));
 const nativeIdsBySnapshot = new WeakMap();
-const relationLabels = new Set(['paseo.parent-agent-id', 'paseo.parent-server-id', 'zerosub.continued-from', 'handoff.from', 'agent-list.continued-from']);
+const parentLabel = 'paseo.parent-agent-id';
+const relationAgentLabels = [parentLabel, 'zerosub.continued-from', 'handoff.from', 'agent-list.continued-from'];
+const relationLabels = new Set([...relationAgentLabels, 'paseo.parent-server-id']);
 const freeTextFields = new Set(['title', 'displayName', 'attentionReason', 'text', 'excerptReason', 'reason', 'reasons', 'warnings', 'timeBasis']);
 // This is an output boundary. Decisions always use the unmodified canonical inventory.
 export function serializeSnapshot(snapshot) {
@@ -407,34 +409,77 @@ export async function collect(options) {
     ? { version: isVersion(liveInput.input.daemonVersion) ? liveInput.input.daemonVersion : null, source: 'live_observation' }
     : readPaseoVersion(paseoHome, options.paseoInfoPlist);
   snapshot.meta.paseoVersion = version.version; snapshot.meta.paseoVersionSource = version.source;
-  let live = isRecord(liveInput.input) && ['serverId', 'observedAt', 'scope', 'agents'].some(k => Object.hasOwn(liveInput.input, k)) ? liveInput.input.agents : liveInput.input;
+  const live = liveInput.input?.agents;
   const liveMapUsable = liveInput.trusted && isRecord(live);
-  if (!isRecord(live)) { gaps.push({ source: options.live, reason: 'expected agent status map' }); live = {}; }
-  if (!liveMapUsable) live = {};
+  const fullLiveScope = liveInput.input?.scope === 'all';
+  if (liveInput.trusted && !liveMapUsable) gaps.push({ source: options.live, reason: 'expected agent status map' });
+  const liveAgents = new Map(liveMapUsable ? Object.entries(live) : []);
   const pending = new Map();
   const pendingInput = observationInput('pending');
-  if (options.pending) {
-    const input = pendingInput.input, list = Array.isArray(input) ? input : input?.permissions;
-    if (!Array.isArray(list)) gaps.push({ source: options.pending, reason: 'expected array or permissions array' });
-    else if (pendingInput.trusted) for (const entry of list) { if (typeof entry?.agentId === 'string') pending.set(entry.agentId, (pending.get(entry.agentId) ?? 0) + 1); else gaps.push({ source: options.pending, reason: 'pending missing agentId' }); }
-  } else gaps.push({ source: 'pending', reason: 'live pending observation not provided' });
+  const permissions = pendingInput.input?.permissions;
+  let pendingComplete = pendingInput.trusted && Array.isArray(permissions);
+  if (pendingInput.trusted && !pendingComplete) gaps.push({ source: options.pending, reason: 'expected permissions array' });
+  if (pendingComplete) for (const entry of permissions) {
+    if (typeof entry?.agentId === 'string' && entry.agentId) pending.set(entry.agentId, (pending.get(entry.agentId) ?? 0) + 1);
+    else { pendingComplete = false; gaps.push({ source: options.pending, reason: 'pending missing agentId' }); }
+  }
+  const liveGap = (reason, scope) => gaps.push({ domain: 'protection', source: 'live', reason, ...(scope && { scope }) });
+  const livePath = state => typeof state?.cwd === 'string' && state.cwd.startsWith('/') && !state.cwd.includes('\0') ? canonical(state.cwd) : null;
+  const liveWorkspace = state => typeof state?.workspaceId === 'string' && state.workspaceId ? state.workspaceId : null;
+  const storedIds = new Set();
   for (const relative of agentFiles) {
     const file = join(agentRoot, relative), raw = read(file);
     if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.cwd !== 'string' || (raw.labels != null && (typeof raw.labels !== 'object' || Array.isArray(raw.labels)))) { if (raw !== jsonReadFailed) gaps.push({ source: file, reason: 'invalid agent schema' }); continue; }
     const a = sanitizeAgent(raw); a.cwd = canonical(a.cwd); a.statusSource = 'store'; a.status = a.lastStatus;
-    const state = live[a.id];
-    if (state) {
-      if (['initializing', 'running', 'idle', 'closed', 'error'].includes(state.status) && (state.pendingPermissions === undefined || Array.isArray(state.pendingPermissions))) { a.status = state.status; a.statusSource = 'live'; snapshot.meta.liveCoverage++; }
-      else gaps.push({ source: options.live, reason: `invalid live record:${a.id}`, scope: { agentIds: [a.id] } });
-      if (state.backgroundWork !== undefined) {
-        const count = state.backgroundWork?.count;
-        if (Number.isSafeInteger(count) && count >= 0) a.backgroundWorkCount = count;
-        else gaps.push({ domain: 'protection', source: options.live, reason: 'invalid backgroundWork schema', scope: { agentIds: [a.id] } });
+    storedIds.add(a.id);
+    const state = liveAgents.get(a.id);
+    const hasDetailPending = Array.isArray(state?.pendingPermissions);
+    if (liveAgents.has(a.id)) {
+      const scope = { agentIds: [a.id] };
+      if (['initializing', 'running', 'idle', 'closed', 'error'].includes(state?.status)) {
+        a.status = state.status;
+        a.statusSource = 'live';
+        snapshot.meta.liveCoverage++;
+      } else liveGap('invalid live status', scope);
+      if (state?.pendingPermissions !== undefined && !hasDetailPending) liveGap('invalid detail pending schema', scope);
+      if (fullLiveScope && a.archivedAt) liveGap('live archive mismatch', scope);
+      if (isRecord(state?.labels)) {
+        for (const key of relationAgentLabels) {
+          const listed = state.labels[key], stored = a.labels[key];
+          if (listed !== stored) {
+            const reason = key === parentLabel ? 'live parent mismatch' : 'live continuation mismatch';
+            const relatedIds = [listed, stored].filter(value => typeof value === 'string' && value);
+            liveGap(reason, { agentIds: [a.id, ...relatedIds] });
+          }
+        }
+      } else if (fullLiveScope) liveGap('live labels missing or invalid', scope);
+      const path = livePath(state), workspaceId = liveWorkspace(state);
+      if (((fullLiveScope || state?.cwd !== undefined) && path !== a.cwd) ||
+          ((fullLiveScope || state?.workspaceId !== undefined) && (state?.workspaceId !== workspaceId || workspaceId !== (a.workspaceId ?? null)))) {
+        liveGap('live membership mismatch', { ...scope, paths: [a.cwd, path].filter(Boolean), workspaceIds: [a.workspaceId, workspaceId].filter(Boolean) });
       }
+      // For closed agents the detailed stored snapshot can explicitly return null.
+      // That snapshot leaves the count unknown and must be paired with the other protection checks.
+      const closedDetail = a.statusSource === 'live' && a.status === 'closed' && hasDetailPending;
+      const count = state?.backgroundWork?.count;
+      if (Number.isSafeInteger(count) && count >= 0) a.backgroundWorkCount = count;
+      else if (state?.backgroundWork === null && closedDetail) a.backgroundWorkCount = null;
+      else if (state?.backgroundWork !== undefined) liveGap('invalid backgroundWork schema', scope);
+      else if (!a.archivedAt) liveGap('backgroundWork_missing', scope);
+      if (!a.archivedAt && a.statusSource === 'live' && a.status === 'closed' && !hasDetailPending) liveGap('closed_detail_missing', scope);
     }
-    a.pendingCount = Math.max(pending.get(a.id) ?? 0, Array.isArray(state?.pendingPermissions) ? state.pendingPermissions.length : 0);
+    const pendingCount = Math.max(pending.get(a.id) ?? 0, hasDetailPending ? state.pendingPermissions.length : 0);
+    if (pendingCount > 0 || (pendingComplete && a.statusSource === 'live' && a.status !== 'closed' && !a.archivedAt)) a.pendingCount = pendingCount;
     if (typeof raw.persistence?.sessionId === 'string') sessionIds.set(a.id, raw.persistence.sessionId);
     snapshot.agents.push(a);
+  }
+  for (const [id, state] of liveAgents) if (!storedIds.has(id)) {
+    const path = livePath(state), workspaceId = liveWorkspace(state);
+    const relatedIds = relationAgentLabels.map(key => state?.labels?.[key])
+      .filter(value => typeof value === 'string' && value);
+    liveGap('live_agent_missing_from_store', path && (workspaceId || state.workspaceId === null)
+      ? { agentIds: [id, ...relatedIds], paths: [path], workspaceIds: workspaceId ? [workspaceId] : [] }
+      : undefined);
   }
   const missingLive = snapshot.agents.filter(a => !a.archivedAt && a.statusSource !== 'live').map(a => a.id);
   if (missingLive.length) gaps.push({ domain: 'protection', source: 'live', reason: 'live_missing', count: missingLive.length, ...(liveMapUsable ? { scope: { agentIds: missingLive } } : {}) });
@@ -525,8 +570,9 @@ async function main() {
   const options = parseOptions(process.argv.slice(2));
   if (options.help) {
     console.log(`Usage: node scan.mjs [--out DIR] [--paseo-home DIR] [--self-agent ID] [--self-cwd PATH] [--min-age-hours 72] [--max-input-age-minutes 30] [--gh] [--excerpts] [--excerpt-ids FILE] [--live FILE] [--pending FILE] [--terminals FILE]
-Every observation requires serverId matching the local server-id, observedAt (ISO 8601 with Z or an explicit UTC offset), and scope. Inputs older than --max-input-age-minutes (default 30), over one minute in the future, or missing metadata are unchecked. Legacy payloads are accepted as unchecked; live/pending uncertainty blocks all batch candidates.
---live: {"serverId":"srv_example","observedAt":"2026-01-01T00:00:00Z","scope":"listed_agents","agents":{"full-agent-id":{"status":"idle","pendingPermissions":[],"backgroundWork":{"count":1}}}} (scope all is also accepted; missing agents remain scoped unknown)
+Every observation requires serverId matching the local server-id, observedAt (ISO 8601 with Z or an explicit UTC offset), and scope. Inputs older than --max-input-age-minutes (default 30), over one minute in the future, or missing metadata are unchecked.
+--live: {"serverId":"srv_example","observedAt":"2026-01-01T00:00:00Z","scope":"all","agents":{"full-agent-id":{"status":"closed","cwd":"/absolute/path","workspaceId":"wks_example","labels":{},"pendingPermissions":[],"backgroundWork":null}}}
+Use the verified same-host global CLI list for membership and status. Replace the leading ~ in cwd from that CLI with the CLI process's literal HOME (bare ~, ~/..., and ~suffix/...). Do not use shell expansion. Copy only observed MCP signals: backgroundWork.count or explicit null from closed detail paired with its pendingPermissions array. Missing signals block affected candidates. Legacy listed_agents scope is accepted as partial.
 Record daemonVersion from paseo daemon status --json for the selected host. Version metadata is informational.
 --pending: {"serverId":"srv_example","observedAt":"2026-01-01T00:00:00Z","scope":"all","permissions":[{"agentId":"full-agent-id","kind":"question"}]}
 --terminals (all cwd): {"serverId":"srv_example","observedAt":"2026-01-01T00:00:00Z","scope":"all","terminals":[{"cwd":"/absolute/path"}]} (absent cwd confirmed_none; terminal cwd inside target path present)
