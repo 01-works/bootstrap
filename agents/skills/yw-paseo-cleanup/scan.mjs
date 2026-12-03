@@ -23,7 +23,9 @@ export function redact(text, limit = 2000) {
 }
 const pick = (object, fields) => Object.fromEntries(fields.filter(k => object[k] === null || ['string', 'number', 'boolean'].includes(typeof object[k])).map(k => [k, object[k]]));
 const nativeIdsBySnapshot = new WeakMap();
-const relationLabels = new Set(['paseo.parent-agent-id', 'paseo.parent-server-id', 'zerosub.continued-from', 'handoff.from', 'agent-list.continued-from']);
+const parentLabel = 'paseo.parent-agent-id';
+const relationAgentLabels = [parentLabel, 'zerosub.continued-from', 'handoff.from', 'agent-list.continued-from'];
+const relationLabels = new Set([...relationAgentLabels, 'paseo.parent-server-id']);
 const freeTextFields = new Set(['title', 'displayName', 'attentionReason', 'text', 'excerptReason', 'reason', 'reasons', 'warnings', 'timeBasis']);
 // This is an output boundary. Decisions always use the unmodified canonical inventory.
 export function serializeSnapshot(snapshot) {
@@ -442,11 +444,15 @@ export async function collect(options) {
       if (state?.pendingPermissions !== undefined && !hasDetailPending) liveGap('invalid detail pending schema', scope);
       if (fullLiveScope && a.archivedAt) liveGap('live archive mismatch', scope);
       if (isRecord(state?.labels)) {
-        const key = 'paseo.parent-agent-id', parent = state.labels[key];
-        if (parent !== a.labels[key]) {
-          liveGap('live parent mismatch', { agentIds: typeof parent === 'string' && parent ? [a.id, parent] : [a.id] });
+        for (const key of relationAgentLabels) {
+          const listed = state.labels[key], stored = a.labels[key];
+          if (listed !== stored) {
+            const reason = key === parentLabel ? 'live parent mismatch' : 'live continuation mismatch';
+            const relatedIds = [listed, stored].filter(value => typeof value === 'string' && value);
+            liveGap(reason, { agentIds: [a.id, ...relatedIds] });
+          }
         }
-      }
+      } else if (fullLiveScope) liveGap('live labels missing or invalid', scope);
       const path = livePath(state), workspaceId = liveWorkspace(state);
       if (((fullLiveScope || state?.cwd !== undefined) && path !== a.cwd) ||
           ((fullLiveScope || state?.workspaceId !== undefined) && (state?.workspaceId !== workspaceId || workspaceId !== (a.workspaceId ?? null)))) {
@@ -469,8 +475,8 @@ export async function collect(options) {
   }
   for (const [id, state] of liveAgents) if (!storedIds.has(id)) {
     const path = livePath(state), workspaceId = liveWorkspace(state);
-    const relatedIds = [...relationLabels].filter(key => key !== 'paseo.parent-server-id')
-      .map(key => state?.labels?.[key]).filter(value => typeof value === 'string' && value);
+    const relatedIds = relationAgentLabels.map(key => state?.labels?.[key])
+      .filter(value => typeof value === 'string' && value);
     liveGap('live_agent_missing_from_store', path && (workspaceId || state.workspaceId === null)
       ? { agentIds: [id, ...relatedIds], paths: [path], workspaceIds: workspaceId ? [workspaceId] : [] }
       : undefined);

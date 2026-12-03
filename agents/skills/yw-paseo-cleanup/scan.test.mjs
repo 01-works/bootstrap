@@ -654,6 +654,38 @@ test('#80 CLI nonarchived membership conflicts with an archived store record', a
     assert.ok(s.classification.workspaces[0].reasons.includes('protection_gap:live archive mismatch'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+test('#80 incomplete CLI relationships protect affected agents and leave unrelated workspaces eligible', async () => {
+  const { dir, cwd, options } = syntheticStore();
+  try {
+    const unrelated = join(dir, 'unrelated');
+    mkdirSync(unrelated);
+    writeFileSync(join(dir, 'projects/workspaces.json'), JSON.stringify([
+      { ...oldWorkspace, workspaceId: 'wks_fake', cwd, kind: 'directory' },
+      { ...oldWorkspace, workspaceId: 'unrelated', cwd: unrelated, kind: 'directory' },
+    ]));
+    writeFileSync(options.terminals, JSON.stringify(observation('terminals', { terminals: [] })));
+    const row = { cwd, workspaceId: 'wks_fake', status: 'closed', pendingPermissions: [], backgroundWork: null, labels: {} };
+    for (const key of ['zerosub.continued-from', 'handoff.from', 'agent-list.continued-from']) {
+      for (const id of ['latest', 'stored-previous', 'listed-previous']) {
+        writeFileSync(join(dir, `agents/fake/${id}.json`), JSON.stringify({
+          id, cwd, workspaceId: 'wks_fake', lastStatus: 'closed', lastActivityAt: '2026-01-01',
+          labels: id === 'latest' ? { [key]: 'stored-previous' } : {},
+        }));
+      }
+      for (const labels of [{ [key]: 'listed-previous' }, undefined]) {
+        const agents = { latest: { ...row, labels }, 'stored-previous': row, 'listed-previous': row };
+        writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all' }));
+        const { classification } = await collect(options);
+        const agent = id => classification.agents.find(a => a.id === id);
+        const reason = labels ? 'live continuation mismatch' : 'live labels missing or invalid';
+        assert.ok(agent('latest').reasons.includes(`protection_gap:${reason}`), key);
+        assert.ok(agent('stored-previous').hold.includes('active_lane') || agent('stored-previous').hold.includes('data'), key);
+        if (labels) assert.ok(agent('listed-previous').reasons.includes(`protection_gap:${reason}`), key);
+        assert.equal(classification.workspaces.find(w => w.id === 'unrelated').verdict, 'batch_candidate');
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 test('#68 F8 and F7 stored unknown schedule and canonical ownership fields remain visible', async () => {
   const { dir, cwd, options } = syntheticStore();
   try {
