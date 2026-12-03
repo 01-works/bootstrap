@@ -440,6 +440,13 @@ export async function collect(options) {
         snapshot.meta.liveCoverage++;
       } else liveGap('invalid live status', scope);
       if (state?.pendingPermissions !== undefined && !hasDetailPending) liveGap('invalid detail pending schema', scope);
+      if (fullLiveScope && a.archivedAt) liveGap('live archive mismatch', scope);
+      if (isRecord(state?.labels)) {
+        const key = 'paseo.parent-agent-id', parent = state.labels[key];
+        if (parent !== a.labels[key]) {
+          liveGap('live parent mismatch', { agentIds: typeof parent === 'string' && parent ? [a.id, parent] : [a.id] });
+        }
+      }
       const path = livePath(state), workspaceId = liveWorkspace(state);
       if (((fullLiveScope || state?.cwd !== undefined) && path !== a.cwd) ||
           ((fullLiveScope || state?.workspaceId !== undefined) && (state?.workspaceId !== workspaceId || workspaceId !== (a.workspaceId ?? null)))) {

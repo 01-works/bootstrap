@@ -616,6 +616,44 @@ test('#80 CLI membership gaps protect the reported workspace without blocking un
     assert.ok(s.classification.workspaces.every(w => w.reasons.includes('protection_gap:live membership mismatch')));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+test('#80 CLI-only parent relationships protect every affected ancestor', async () => {
+  const { dir, cwd, options } = syntheticStore();
+  try {
+    const row = { cwd, workspaceId: 'wks_fake', status: 'closed', pendingPermissions: [], backgroundWork: null };
+    const parentKey = 'paseo.parent-agent-id';
+    const agents = {
+      leaf: { ...row, labels: { [parentKey]: 'parent' } },
+      parent: { ...row, labels: { [parentKey]: 'grandparent' } },
+      grandparent: { ...row, labels: {} },
+    };
+    for (const id of Object.keys(agents)) {
+      writeFileSync(join(dir, `agents/fake/${id}.json`), JSON.stringify({
+        id, cwd, workspaceId: 'wks_fake', lastStatus: 'closed', lastActivityAt: '2026-01-01',
+        labels: id === 'parent' ? { [parentKey]: 'grandparent' } : {},
+      }));
+    }
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', agents), scope: 'all' }));
+    const { classification } = await collect(options);
+    const agent = id => classification.agents.find(a => a.id === id);
+    assert.ok(agent('leaf').reasons.includes('protection_gap:live parent mismatch'));
+    assert.ok(agent('parent').reasons.includes('protection_gap:live parent mismatch'));
+    assert.ok(agent('grandparent').reasons.includes('protected descendant:parent'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('#80 CLI nonarchived membership conflicts with an archived store record', async () => {
+  const { dir, cwd, options } = syntheticStore();
+  try {
+    const id = 'archive-conflict';
+    writeFileSync(join(dir, 'agents/fake/member.json'), JSON.stringify({
+      id, cwd, workspaceId: 'wks_fake', lastStatus: 'closed', lastActivityAt: '2026-01-01', archivedAt: '2026-01-02',
+    }));
+    const row = { cwd, workspaceId: 'wks_fake', status: 'closed', pendingPermissions: [], backgroundWork: null, labels: {} };
+    writeFileSync(options.live, JSON.stringify({ ...observation('live', { [id]: row }), scope: 'all' }));
+    const s = await collect(options);
+    assert.notEqual(s.classification.workspaces[0].verdict, 'batch_candidate');
+    assert.ok(s.classification.workspaces[0].reasons.includes('protection_gap:live archive mismatch'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 test('#68 F8 and F7 stored unknown schedule and canonical ownership fields remain visible', async () => {
   const { dir, cwd, options } = syntheticStore();
   try {
