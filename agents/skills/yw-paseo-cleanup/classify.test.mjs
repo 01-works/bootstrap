@@ -15,9 +15,54 @@ test('pure classification does not mutate snapshot; self idle finished, ancestor
   for (const x of r.agents) { assert.equal(x.verdict, 'exclude'); assert.ok(x.hold.includes('self')); }
   assert.deepEqual(data, before);
 });
-test('self cwd containment is component aware', () => {
-  const r = scan({ agents: [a('inside', { cwd: '/fake/lane/nested' }), a('other', { cwd: '/fake/lane-other' })] }, { selfCwd: '/fake/lane' });
-  assert.ok(record(r, 'inside').hold.includes('self')); assert.ok(!record(r, 'other').hold.includes('self'));
+test('shared cwd and hub keep ordinary sessions reviewable while cleanup sessions stay protected', () => {
+  const cwd = base.fixtureAgent.cwd;
+  const childOf = id => ({ 'paseo.parent-agent-id': id });
+  const agents = [
+    a('self', { labels: childOf('parent') }), a('parent', { labels: childOf('root') }), a('root'),
+    a('child', { labels: childOf('self') }), a('grandchild', { labels: childOf('child') }),
+    a('reviewer'), a('review-child', { labels: childOf('reviewer') }),
+    a('sibling', { labels: childOf('parent') }), a('ordinary'), a('nested', { cwd: `${cwd}/nested` }),
+    a('running', { lastStatus: 'running', labels: childOf('running-parent') }), a('running-parent'),
+    a('scheduled'), a('pending', { pendingCount: 1 }), a('background', { backgroundWorkCount: 1 }),
+    a('predecessor'),
+  ];
+  agents.find(agent => agent.id === 'self').labels['handoff.from'] = 'predecessor';
+  const schedules = [{ id: 'heartbeat', status: 'paused', target: { type: 'agent', agentId: 'scheduled' } }];
+  const r = scan({ agents, workspaces: [w()], schedules }, { selfAgentId: 'self', selfCwd: cwd, reviewAgentIds: ['reviewer'] });
+  for (const id of ['self', 'parent', 'root', 'child', 'grandchild', 'reviewer', 'review-child']) {
+    assert.equal(record(r, id).verdict, 'exclude', id);
+    assert.ok(record(r, id).hold.includes('self'), id);
+  }
+  for (const id of ['ordinary', 'nested', 'sibling']) {
+    assert.equal(record(r, id).work, 'candidate', id);
+    assert.deepEqual(record(r, id).hold, ['none'], id);
+    assert.equal(record(r, id).verdict, 'review', id);
+    assert.ok(record(r, id).remainingChecks.includes('completion_evidence'), id);
+  }
+  for (const [id, state] of Object.entries({
+    running: 'active', 'running-parent': 'waiting_work', scheduled: 'waiting_schedule',
+    pending: 'waiting_user', background: 'waiting_work', predecessor: 'waiting_work',
+  })) {
+    assert.equal(record(r, id).work, state, id);
+    assert.equal(record(r, id).verdict, 'exclude', id);
+    assert.ok(!record(r, id).hold.includes('self'), id);
+  }
+  assert.equal(r.workspaces[0].verdict, 'exclude');
+  assert.ok(r.workspaces[0].hold.includes('self'));
+  assert.ok(r.workspaces[0].hold.includes('hub'));
+});
+test('self membership protects workspace paths even when the session cwd is elsewhere', () => {
+  const cwd = '/fake/elsewhere', path = base.fixtureAgent.cwd;
+  const r = scan({
+    agents: [a('self', { cwd }), a('ordinary-other-workspace', { cwd, workspaceId: 'other' })],
+    workspaces: [w({ archivedAt: '2026-01-02' })],
+    orphans: [o({ path }), o({ path: `${path}/nested` }), o({ path: cwd }), o({ path: `${path}-other` })],
+  }, { selfAgentId: 'self', selfCwd: cwd });
+  assert.ok(r.workspaces[0].hold.includes('self'));
+  assert.equal(record(r, 'ordinary-other-workspace').work, 'candidate');
+  assert.ok(r.orphans.slice(0, 3).every(x => x.verdict === 'exclude' && x.hold.includes('self')));
+  assert.equal(r.orphans[3].verdict, 'batch_candidate');
 });
 test('idle and historical pending both wait for user; historical pending blocks workspace', () => {
   const r = scan({ agents: [a('idle', { lastStatus: 'idle', pendingCount: 1 }), a('historical', { archivedAt: '2026-01-02', pendingCount: 1 })], workspaces: [w()] });
@@ -143,6 +188,40 @@ test('orphan unknown modification time is review, composite recent time excludes
 });
 test('workspace parent directory contains self cwd and must be protected', () => {
   const r = scan({ workspaces: [w()] }, { selfCwd: '/fake/worktrees/project/lane/sub' }); assert.ok(r.workspaces[0].hold.includes('self')); assert.equal(r.workspaces[0].verdict, 'exclude');
+});
+test('unresolved self workspace protects potential worktree removals only', () => {
+  const gap = { domain: 'protection', source: 'self', reason: 'self_workspace_unresolved', workspaceId: 'wks_missing', directoryGlobal: true };
+  const agents = [a('runner', { cwd: '/fake/outside', workspaceId: 'wks_missing' }), a('other', { cwd: '/fake/other', workspaceId: null })];
+  const local = w({ workspaceId: 'wks_local', cwd: '/fake/local', kind: 'directory', isPaseoOwnedWorktree: false });
+  const fixtures = { agents, workspaces: [w(), local], orphans: [o()] };
+  const options = { selfAgentId: 'runner', selfCwd: '/fake/outside' };
+  const baseline = scan(fixtures, options);
+  assert.equal(baseline.orphans[0].verdict, 'batch_candidate');
+  assert.equal(baseline.workspaces[0].verdict, 'batch_candidate');
+  const r = scan({ ...fixtures, meta: { ...base.meta, gaps: [gap] } }, options);
+  assert.deepEqual(r.agents, baseline.agents);
+  assert.deepEqual(r.workspaces[1], baseline.workspaces[1]);
+  for (const x of [r.orphans[0], r.workspaces[0]]) {
+    assert.equal(x.verdict, 'review');
+    assert.ok(x.reasons.includes('protection_gap:self_workspace_unresolved'));
+  }
+});
+test('all resolved self workspaces protect their own roots without holding an unrelated peer', () => {
+  const archived = w({ workspaceId: 'wks_live', cwd: '/fake/live-cwd', worktreeRoot: '/fake/worktrees/live-root', archivedAt: '2026-01-02' });
+  const agents = [a('runner', { cwd: '/fake/runner-cwd' }), a('peer', { cwd: '/fake/peer', workspaceId: null })];
+  const gap = { domain: 'protection', source: 'live', reason: 'live membership mismatch', scope: {
+    agentIds: ['runner'], paths: ['/fake/runner-cwd', '/fake/live-cwd'], workspaceIds: ['wks_fake', 'wks_live'],
+  } };
+  const fixtures = { meta: { ...base.meta, gaps: [gap] }, agents, workspaces: [w(), archived], orphans: [o({ path: archived.worktreeRoot }), o()] };
+  const options = { selfAgentId: 'runner', selfCwd: '/fake/runner-cwd' };
+  assert.equal(scan(fixtures, options).orphans[0].verdict, 'batch_candidate');
+  const r = scan(fixtures, { ...options, selfWorkspaceIds: gap.scope.workspaceIds });
+  assert.ok(r.workspaces.every(ws => ws.hold.includes('self')));
+  assert.ok(r.orphans[0].hold.includes('self'));
+  assert.equal(r.orphans[0].verdict, 'exclude');
+  assert.equal(r.orphans[1].verdict, 'batch_candidate');
+  assert.equal(record(r, 'peer').work, 'candidate');
+  assert.deepEqual(record(r, 'peer').hold, ['none']);
 });
 
 // Review regressions: incomplete evidence may never become absence.

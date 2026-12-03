@@ -18,7 +18,7 @@ function scopedGap(gap) {
 }
 function gapAffects(gap, { id, path, workspaceId, memberIds = [], directory = false, agent = false }) {
   // An absent workspace's directory is unknown, so anything that can remove a directory stays blocked.
-  if (gap.directoryGlobal && directory) return true;
+  if (gap.directoryGlobal && (directory || !gap.scope)) return directory;
   // Agents whose workspace is unknown or prefix-matches the absent reference may belong to it.
   if (gap.absentWorkspaceRef && agent && (typeof workspaceId !== 'string' || !workspaceId || workspaceId.startsWith(gap.absentWorkspaceRef))) return true;
   const scope = gap.scope;
@@ -78,11 +78,11 @@ export function scanSummary(snapshot) {
   const terminals = { total: paths.size, confirmed_none: 0, present: 0, unchecked: 0 };
   for (const state of paths.values()) terminals[state]++;
   const globalBlockers = {};
-  for (const gap of protectionContext(snapshot).gaps) if (!gap.scope || !(gap.scope.agentIds?.length || gap.scope.workspaceIds?.length || gap.scope.paths?.length)) globalBlockers[gap.reason ?? 'unknown'] = (globalBlockers[gap.reason ?? 'unknown'] ?? 0) + 1;
-  else if (gap.directoryGlobal) globalBlockers[`${gap.reason ?? 'unknown'}:directories`] = (globalBlockers[`${gap.reason ?? 'unknown'}:directories`] ?? 0) + 1;
+  for (const gap of protectionContext(snapshot).gaps) if (gap.directoryGlobal) globalBlockers[`${gap.reason ?? 'unknown'}:directories`] = (globalBlockers[`${gap.reason ?? 'unknown'}:directories`] ?? 0) + 1;
+  else if (!gap.scope || !(gap.scope.agentIds?.length || gap.scope.workspaceIds?.length || gap.scope.paths?.length)) globalBlockers[gap.reason ?? 'unknown'] = (globalBlockers[gap.reason ?? 'unknown'] ?? 0) + 1;
   return { live: { activeTotal: active.length, observed: live, storedFallback: active.length - live }, terminals, globalBlockers };
 }
-export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHours = 72, selfAgentId, selfCwd } = {}) {
+export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHours = 72, selfAgentId, declaredSelfAgentId, selfCwd, runtimeCwd, selfWorkspaceIds = [], reviewAgentIds = [], fallbackAgentCwd } = {}) {
   const agents = snapshot.agents ?? [], byId = new Map(agents.map(a => [a.id, a]));
   const result = { agents: [], workspaces: [], orphans: [] }, records = new Map();
   const { supervisors, gaps: protectionGaps } = protectionContext(snapshot);
@@ -102,13 +102,25 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
       if (r.work === 'candidate') r.work = 'unknown';
     }
   };
-  const self = new Set(selfAgentId ? [selfAgentId] : []), seen = new Set();
-  let cursor = selfAgentId;
-  while (cursor && !seen.has(cursor)) { seen.add(cursor); self.add(cursor); cursor = byId.get(cursor)?.labels?.[parentKey]; }
-  const descendants = new Set(selfAgentId ? [selfAgentId] : []);
+  const selfRoots = [selfAgentId, declaredSelfAgentId].filter(Boolean);
+  const descendants = new Set([...selfRoots, ...reviewAgentIds]);
+  const self = new Set(descendants), seen = new Set();
+  for (let cursor of selfRoots) {
+    while (cursor && !seen.has(cursor)) { seen.add(cursor); self.add(cursor); cursor = byId.get(cursor)?.labels?.[parentKey]; }
+  }
   for (let expanded = true; expanded;) {
     expanded = false;
     for (const a of agents) if (descendants.has(a.labels?.[parentKey]) && !descendants.has(a.id)) { descendants.add(a.id); self.add(a.id); expanded = true; }
+  }
+  const selfPaths = [selfCwd, runtimeCwd, fallbackAgentCwd];
+  const selfWorkspaces = new Set(selfWorkspaceIds);
+  for (const id of selfRoots) {
+    const runner = byId.get(id);
+    if (runner?.workspaceId) selfWorkspaces.add(runner.workspaceId);
+    if (runner?.cwd) selfPaths.push(runner.cwd);
+  }
+  for (const workspace of snapshot.workspaces ?? []) {
+    if (selfWorkspaces.has(workspace.workspaceId)) selfPaths.push(...workspacePaths(workspace));
   }
   for (const a of agents) {
     const age = ageHours(a.lastUserMessageAt ?? a.lastActivityAt, now), activityAge = ageHours(a.lastActivityAt, now);
@@ -120,7 +132,7 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     if (a.pendingCount > 0) r.work = 'waiting_user';
     if (a.backgroundWorkCount > 0) waitingForWork(r);
     r.recentActivityOnly = age !== null && age >= minAgeHours && activityAge !== null && activityAge < minAgeHours;
-    if (self.has(a.id) || within(a.cwd, selfCwd)) hold(r, 'self', 'current cleanup scope');
+    if (self.has(a.id) || within(a.cwd, fallbackAgentCwd)) hold(r, 'self', 'current cleanup scope');
     if (age === null || activityAge === null || age < minAgeHours || activityAge < minAgeHours) hold(r, 'recent', 'recent or unknown activity time');
     if (a.archivedAt) r.reasons.push('historical record; not a cleanup target');
   }
@@ -213,7 +225,7 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     result.workspaces.push(r);
     const ages = [ageHours(w.createdAt, now), ageHours(w.updatedAt, now)];
     if (ages.some(age => age === null || age < minAgeHours)) hold(r, 'recent', 'recent or unknown workspace time');
-    if (workspacePaths(w).some(path => overlaps(path, selfCwd)) || members.some(a => records.get(a.id).hold.includes('self'))) hold(r, 'self', 'current cleanup workspace');
+    if (selfWorkspaces.has(w.workspaceId) || workspacePaths(w).some(path => selfPaths.some(selfPath => overlaps(path, selfPath))) || members.some(a => records.get(a.id).hold.includes('self'))) hold(r, 'self', 'current cleanup workspace');
     if (members.some(a => {
       const record = records.get(a.id);
       const signals = waiting.includes(record.work) || record.hold.some(h => ['self', 'recent', 'active_lane', 'schedule_dependency', 'supervisor_scope'].includes(h));
@@ -244,7 +256,7 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     dataChecks(r, o.git); observationChecks(r, o);
     if (!o.git || o.git.kind !== 'git') { r.listOnly = true; r.reasons.push('list_only: nonstandard directory'); }
     if (!o.git?.registered) hold(r, 'data', 'not registered with owning repository');
-    if (overlaps(o.path, selfCwd)) hold(r, 'self', 'current cleanup directory');
+    if (selfPaths.some(path => overlaps(o.path, path))) hold(r, 'self', 'current cleanup directory');
     if (pathUsers.some(a => within(a.cwd, o.path))) hold(r, 'active_lane', 'protected agent working directory inside path');
     if ((snapshot.workspaces ?? []).some(w => !w.archivedAt && workspacePaths(w).some(path => within(path, o.path)))) hold(r, 'active_lane', 'active workspace nested inside path');
     if (supervisors.some(s => s.paths?.some(p => overlaps(p, o.path)))) hold(r, 'supervisor_scope', 'referenced by supervisor record');
