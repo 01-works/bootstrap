@@ -42,7 +42,7 @@ description: 이 기기(또는 사용자가 지정한 Paseo 호스트)의 끝난
 1. **호스트 대조:** `list_hosts`와 `paseo daemon status --json`의 `serverId`, 데몬 home과 읽을 저장소를 대조한다. 저장소 소속·완전성이 미확인이면 관계·예약도 미확인으로 둔다.
 2. **MCP 조회:** `list_workspaces(includeBackground: true)`, `list_pending_permissions`, `list_terminals(all: true)`를 부른다. 전역 터미널 목록은 모든 cwd를 관측한 것으로 넘긴다.
 3. **live 수집**
-   - 같은 호스트의 `paseo ls -g --background --json` 비보관 목록에서 ID별 `status`·`workspaceId`·`cwd`·`labels`를 넘긴다. `cwd`의 `~/`는 조회한 호스트의 사용자 홈으로 펼쳐 절대 경로로 넘긴다. 저장 레코드와 누락·불일치가 있으면 해당 에이전트와 영향받는 관계·workspace·경로를 보류한다.
+   - 같은 호스트임을 확인한 `paseo ls -g --background --json`의 비보관 목록에서 ID별 `status`·`workspaceId`·`cwd`·`labels`를 넘긴다. CLI가 출력한 `cwd`의 선행 `~`는 CLI 프로세스의 `HOME`으로 문자 치환한다(`~`, `~/…`, `~suffix/…` 모두 해당). 셸 확장은 쓰지 않는다. 저장 레코드와 누락·불일치가 있으면 해당 에이전트와 영향받는 관계·workspace·경로를 보류한다.
    - 전역 pending은 별도 입력에 둔다. `backgroundWork`는 MCP `list_agents`와 후보별 `get_agent_status`에서 같은 ID·상태를 대조해 보강한다. MCP 목록은 최대 200개다. CLI만 관측됐거나 필드가 빠지면 해당 항목을 미확인으로 둔다. 양수 count나 pending이 관측되면 보호한다.
    - `closed` 후보는 같은 상태의 상세 `snapshot.pendingPermissions`와 `snapshot.backgroundWork`를 기록한다. 상세는 저장값을 돌려줄 수 있다. 양수 관측을 유지하고, 상세의 명시적 `backgroundWork: null`은 0으로 바꾸지 않는다. 전역 pending과 대기·예약·감시·구독·소유 대조까지 통과해야 완료를 검토한다.
    - 매 실행에서 새로 조회하고 `node scan.mjs --help` 형식으로 실행 디렉터리에 저장한다. 입력마다 `serverId`·관측 시각·범위를, live 입력에는 `daemonVersion`도 적는다. 다른 호스트, 시각 누락, 기본 30분 초과 입력은 미확인이다.

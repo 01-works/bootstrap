@@ -588,12 +588,17 @@ test('#80 CLI status and MCP protection evidence remain independent', async () =
     assert.deepEqual(record.remainingChecks, ['completion_evidence']);
     const [, missingMembership] = await observe({ ...cli, ...detail, workspaceId: undefined });
     assert.ok(missingMembership.reasons.includes('protection_gap:live membership mismatch'));
-    const abbreviatedCwd = '~/directory';
-    const [, abbreviated] = await observe({ ...cli, ...detail, cwd: abbreviatedCwd });
-    assert.ok(abbreviated.reasons.includes('protection_gap:live membership mismatch'));
-    const [, expanded] = await observe({ ...cli, ...detail, cwd: join(dir, abbreviatedCwd.slice(2)) });
-    assert.equal(expanded.work, 'candidate');
-    assert.deepEqual(expanded.hold, ['none']);
+    for (const [abbreviatedCwd, cliHome] of [
+      ['~', cwd],
+      ['~/directory', dir],
+      [`~${dir.slice(-1)}/directory`, dir.slice(0, -1)],
+    ]) {
+      const [, abbreviated] = await observe({ ...cli, ...detail, cwd: abbreviatedCwd });
+      assert.ok(abbreviated.reasons.includes('protection_gap:live membership mismatch'));
+      const [, restored] = await observe({ ...cli, ...detail, cwd: cliHome + abbreviatedCwd.slice(1) });
+      assert.equal(restored.work, 'candidate');
+      assert.deepEqual(restored.hold, ['none']);
+    }
     assert.equal((await observe({ ...cli, backgroundWork: { count: 1 } }))[1].work, 'waiting_work');
     assert.equal((await observe({ ...cli, ...detail, pendingPermissions: [{}] }))[1].work, 'waiting_user');
     assert.equal((await observe({ ...cli, ...detail }, [{ agentId: id }]))[1].work, 'waiting_user');
