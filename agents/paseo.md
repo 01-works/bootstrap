@@ -170,6 +170,8 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 - 배치는 `HOST_WORK`를 고쳐 바꾼다. Infisical 로그인과 읽기 권한이 없는 기기는 건너뛴다. work 밖 metadata가 있는 host도 건너뛴다(Paseo가 metadata 전체를 바꿔 그 키를 되돌릴 수 있다. 조회와 쓰기 사이 경합은 수동 `host update`와 같다). 결과: `~/.local/state/bootstrap/update/host-work`.
 - 표에서 행을 지워도 work는 남는다. 원래 값이 있었으면 표에 되돌리고, 없었으면 그 host를 등록한 각 데몬에서 `paseo host update <등록 ID> --remove-meta work` 후 `paseo host inspect`로 확인한다. work 밖 metadata 때문에 자동 갱신이 건너뛴 host도 각 데몬에서 수동으로 맞춘다.
 
+예를 들어 감독 기기의 디스크가 부족하면, 새 worktree가 필요하거나 패키지 설치·전체 빌드를 하는 작업은 기존 배치 기준이 허용하고 디스크 여유가 있는 실행 호스트에 workspace를 만들고 그곳에 작업자를 띄운다. 기존 로컬 체크아웃에서 설치 없이 돌릴 수 있는 단일 테스트 등 가벼운 확인은 배치 기준이 허용하는 범위에서 로컬 작업자에게 맡긴다.
+
 ## 총괄 운영 스킬
 
 작업 대화에서 `yw-supervisor 스킬로 <목표와 완료 조건>을 총괄해줘`라고 요청한다.
