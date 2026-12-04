@@ -1,4 +1,4 @@
-# PR마다 전체 테스트를 macOS에서 돌린다. PR은 이 검사가 통과한 뒤 병합한다 (README "변경 전파").
+# PR마다 macOS에서 검사한다. 병합 결과에서 agents/paseo.md 본문만 바뀌면 문서 검사만 돌린다.
 name: test
 on:
   pull_request:
@@ -13,11 +13,35 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Detect a Paseo documentation-only change
+        id: changes
+        shell: bash
+        run: |
+          # The first parent of the PR merge commit is the base tree.
+          if git rev-parse --verify --quiet HEAD^2 >/dev/null &&
+             changes=$(git diff --no-renames --name-status --ignore-submodules=none HEAD^1 HEAD --) &&
+             [[ "$changes" == $'M\tagents/paseo.md' ]] &&
+             base_mode=$(git ls-tree --format='%(objectmode)' HEAD^1 -- agents/paseo.md) &&
+             merge_mode=$(git ls-tree --format='%(objectmode)' HEAD -- agents/paseo.md) &&
+             [[ "$base_mode" == "$merge_mode" && ( "$base_mode" == 100644 || "$base_mode" == 100755 ) ]]; then
+            echo 'paseo_doc_only=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - name: Check the Paseo documentation
+        if: steps.changes.outputs.paseo_doc_only == 'true'
+        run: |
+          git diff --check HEAD^1 HEAD --
+          node --test scripts/agent-skills.test.mjs
       - name: Skill character counts
+        if: steps.changes.outputs.paseo_doc_only != 'true'
         continue-on-error: true
         run: LC_ALL=en_US.UTF-8 wc -m agents/skills/*/SKILL.md
-      - run: node --test scripts/*.test.mjs agents/skills/*/*.test.mjs
-      - run: python3 -I scripts/paseo-api-key.test.py
+      - name: Run the full tests
+        if: steps.changes.outputs.paseo_doc_only != 'true'
+        run: |
+          node --test scripts/*.test.mjs agents/skills/*/*.test.mjs
+          python3 -I scripts/paseo-api-key.test.py
