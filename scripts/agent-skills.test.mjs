@@ -107,6 +107,7 @@ test('chief 순찰·재개: 공통 결정 계약·새 권한 금지·만료 안�
   assert.match(chief, /안전 조건으로 지정된 도구[^\n]*보류하고 보고하며, 보호 수준이 낮은 경로로 바꾸지 않는다/);
   assert.match(chief, /진행 중인 작업자를 직접 재개·중단하거나 lane을 인수하지 않는다/);
   assert.match(chief, /사용자 승인이 필요한 조치는 합의만으로 실행하지 않는다/);
+  assert.match(chief, /^\| 교차 모델 합의 \|[^\n]*되돌리기 어려운 결제·데이터·보안 판단/m);
   assert.match(chief, /관리 중인 에이전트는 전체 ID로 적는다/);
   assert.match(cleanup, /`-chief\/tasks\.md`\(현재 관리 범위\)와 `-chief\/log\.md`\(완료 판정 근거\)/);
   assert.match(cleanup.split('\n## 하지 않는 것\n')[1] ?? '', /다른 세션에 질문이나 재개 요청을 보내지 않는다/);
