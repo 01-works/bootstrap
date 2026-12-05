@@ -123,7 +123,7 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 
 ## 프로필
 
-일반 lane 감독과 중요한 설계는 GPT-6.2 Astra에, 위임이 가장 많은 일반 구현과 일상 리뷰는 GPT-6.2 Sol에 맡겨 Claude 사용량을 쓰지 않는다. 총괄과 화면·문구·동선을 판단하는 UX 감독은 사용자 결정에 따라 Opus 5.5로 직접 지정하고([모델 선택](model-selection.md)), 해당 UX 수정 작업은 Frontend Builder에 맡긴다. 시각적 완성도가 중요한 UI 구현과, Sol·Astra 결과의 다른 계열 검토인 심층 리뷰는 Opus 5.5에 맡긴다. 역할마다 프로필이 하나이고 모델 대체 프로필은 두지 않는다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. 모델 한도는 ZeroSub의 계정 전환에 맡긴다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.2 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 단계 검토에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 01-software의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 큰 새 정책 설계나 논쟁적인 지적에만 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
+일반 lane 감독과 중요한 설계는 GPT-6.2 Astra에, 위임이 가장 많은 일반 구현과 일상 리뷰는 GPT-6.2 Sol에 맡겨 Claude 사용량을 쓰지 않는다. 총괄과 화면·문구·동선을 판단하는 UX 감독은 사용자 결정에 따라 Opus 5.5로 직접 지정하고([모델 선택](model-selection.md)), 해당 UX 수정 작업은 Frontend Builder에 맡긴다. 시각적 완성도가 중요한 UI 구현과, Sol·Astra 결과의 다른 계열 검토인 심층 리뷰는 Opus 5.5에 맡긴다. 역할마다 프로필이 하나이고 모델 대체 프로필은 두지 않는다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. 모델 한도는 ZeroSub의 계정 전환에 맡긴다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.2 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 01-software의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 큰 새 정책 설계나 논쟁적인 지적에만 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
 
 | 프로필 | 기본 모델 | 추론 | 모드 |
 |---|---|---|---|
@@ -141,7 +141,7 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 | Opus (agy) | Claude Opus 5.5 High (Antigravity) | 모델에 포함 | full-access (유일한 모드) |
 
 - Supervisor는 여러 작업·프로젝트의 우선순위·의존성·할당·진행·검증·완료를 관리한다. 직접 구현하지 않고 수정·테스트·통합과 큰 탐색은 Paseo 작업자에게 맡긴다. 내장 서브에이전트는 짧은 읽기 전용 확인에만 쓴다.
-- 기본 흐름: Builder 구현 → 새 Reviewer 세션에서 독립 리뷰 → Supervisor가 결과 확인. 새 Deep Reviewer 세션은 고위험 변경과 중대 지적·근거 충돌에만 추가한다. 고위험 여부는 저장소의 위험 기준을 따르고, 기준이 없으면 권한·인증·돈·데이터 이전·테넌트 격리 경계에 영향을 주는지로 판단한다.
+- 기본 흐름: Builder 구현 → 새 Reviewer 세션에서 독립 리뷰 → Supervisor가 결과 확인. 리뷰 좌석 수와 추가 리뷰는 [yw-supervisor의 진행과 검증](skills/yw-supervisor/SKILL.md#진행과-검증)을 따른다.
 - 같은 모델이 작성했더라도 독립 리뷰가 가능하다. 리뷰에는 요구사항·diff·관련 코드·검증 결과를 전달하고, 지적은 코드 근거·발생 조건·영향·재현 방법으로 검증한다.
 - Deep Reviewer는 Opus이므로 Opus가 작성한 결과의 다른 계열 검토는 Reviewer(Sol)가, Builder(Sol) 결과의 다른 계열 검토가 필요하면 Deep Reviewer(Opus)가 맡는다.
 - Claude 프로필은 모두 권한 확인 없이 실행한다(`bypassPermissions`). Claude plan 모드는 ZeroSub 계정 폴더의 공유 plans 링크 때문에 plan 파일을 쓸 때마다 권한을 묻기 때문이다. Claude 리뷰 프로필의 읽기 전용은 지시문으로만 지켜진다. Codex 구현·감독은 `full-access`, Codex 리뷰·설계는 수정을 막는 auto-review + plan을 유지한다.
