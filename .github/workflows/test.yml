@@ -1,4 +1,4 @@
-# PR마다 macOS에서 검사한다. 병합 결과에서 agents/paseo.md 본문만 바뀌면 문서 검사만 돌린다.
+# PR마다 macOS에서 검사한다. 병합 결과에서 agents/paseo.md 본문만 바뀌면 문서 검사만 돌리고, yw-heavy 테스트는 yw-heavy가 바뀐 PR에서만 돌린다.
 name: test
 on:
   pull_request:
@@ -28,6 +28,12 @@ jobs:
              [[ "$base_mode" == "$merge_mode" && ( "$base_mode" == 100644 || "$base_mode" == 100755 ) ]]; then
             echo 'paseo_doc_only=true' >> "$GITHUB_OUTPUT"
           fi
+          # yw-heavy.test.mjs (about 4 of the 7 minutes) reads only these files; yw-heavy.sh sources nothing.
+          # Skipped only when git confirms no difference: a failed diff (128) runs it too.
+          if ! git diff --quiet HEAD^1 HEAD -- scripts/yw-heavy.sh scripts/yw-heavy.test.mjs scripts/steps/66-heavy.sh \
+               scripts/fixtures/cc-yw-heavy-legacy.sh scripts/fixtures/yw-heavy-v2.sh .github/workflows/test.yml; then
+            echo 'yw_heavy=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -42,6 +48,13 @@ jobs:
         run: LC_ALL=en_US.UTF-8 wc -m agents/skills/*/SKILL.md
       - name: Run the full tests
         if: steps.changes.outputs.paseo_doc_only != 'true'
+        env:
+          YW_HEAVY: ${{ steps.changes.outputs.yw_heavy }}
+        shell: bash
         run: |
-          node --test scripts/*.test.mjs agents/skills/*/*.test.mjs
+          tests=()
+          for f in scripts/*.test.mjs agents/skills/*/*.test.mjs; do
+            [[ "$f" == scripts/yw-heavy.test.mjs && "$YW_HEAVY" != true ]] || tests+=("$f")
+          done
+          node --test "${tests[@]}"
           python3 -I scripts/paseo-api-key.test.py
