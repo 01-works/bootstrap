@@ -22,7 +22,7 @@ function auditSource(source) {
   assert.ok(subprocessCalls[0].index > runnerStart && subprocessCalls[0].index < runnerEnd);
   assert.match(runner, /assertReadOnlyCommand\(command, args\);\s+const r = spawnSync\(command, args,/);
   const runCalls = [...source.matchAll(/(?<!function )\brun\(\s*['"]([^'"]+)['"]\s*,\s*\[([^\]]*)\]/g)];
-  assert.equal(runCalls.length, 2);
+  assert.equal(runCalls.length, 3);
   for (const call of runCalls) {
     assert.ok(['git', 'gh'].includes(call[1]));
     if (call[1] === 'git') assert.match(call[2], /^'-C', path, \.\.\.args$/);

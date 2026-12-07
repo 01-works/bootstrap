@@ -435,6 +435,36 @@ export function planMarkdown(snapshot) {
   }
   return `# Paseo cleanup plan draft\n\nCollected: ${snapshot.meta.collectedAt}\n\n입력별 관측 시각 및 출처: ${cell(JSON.stringify(snapshot.meta.inputObservations ?? {}))}\n\nThis draft is not approval. Gaps: ${snapshot.meta.gaps.length}. Git refs are local observations.\n\nLive 관측: ${summary.live.observed}/${summary.live.activeTotal} 비보관 agent; 저장값 대체 ${summary.live.storedFallback}.\n\n터미널 관측(고유 cwd): ${summary.terminals.confirmed_none + summary.terminals.present}/${summary.terminals.total}; confirmed_none=${summary.terminals.confirmed_none}, present=${summary.terminals.present}, unchecked=${summary.terminals.unchecked}.\n\n전역 차단 gap(사유별 건수): ${JSON.stringify(summary.globalBlockers)}.\n\nCounts: ${JSON.stringify(counts)}\n\n${rows.join('\n')}\n`;
 }
+// Paseo resolveWorktreesRoot와 같게 해석한다: ~ 확장, 상대 경로는 Paseo home 기준. 기본 위치는 설정과 상관없이 함께 본다(설정 전에 만든 worktree).
+export function worktreeRoots(paseoHome, home, gaps) {
+  const roots = [join(paseoHome, 'worktrees')];
+  let configured;
+  try { configured = JSON.parse(readFileSync(join(paseoHome, 'config.json'), 'utf8'))?.worktrees?.root; }
+  catch (e) { if (e.code !== 'ENOENT') gaps.push({ source: 'config.json', reason: e.code ?? 'invalid-json' }); }
+  if (typeof configured === 'string' && configured.trim()) {
+    const value = configured.trim(), expanded = value === '~' ? home : value.startsWith('~/') ? join(home, value.slice(2)) : value;
+    roots.push(resolve(paseoHome, expanded));
+  }
+  return [...new Map(roots.map(root => [canonical(root), root])).keys()];
+}
+// 두 root 밖에서 직접 만든 worktree도 찾는다. 프로젝트 저장소마다 git 등록 목록을 읽고 주 체크아웃·bare·디렉터리가 없는 항목은 뺀다.
+export function registeredWorktrees(projects, gaps) {
+  const found = new Set();
+  for (const project of projects ?? []) {
+    if (project.archivedAt || typeof project.rootPath !== 'string' || !project.rootPath.startsWith('/') || !existsSync(project.rootPath)) continue;
+    const path = project.rootPath, args = ['worktree', 'list', '--porcelain', '-z'];
+    let r;
+    try { r = run('git', ['-C', path, ...args]); } catch { r = { ok: false, error: 'read-query-rejected' }; }
+    if (!r.ok) { gaps.push({ source: 'git', path, reason: 'worktree list failed', code: r.error }); continue; }
+    const blocks = r.text.split('\0\0').map(block => block.split('\0')).filter(lines => lines.some(l => l.startsWith('worktree ')));
+    for (const lines of blocks.slice(1)) {
+      if (lines.includes('bare')) continue;
+      const tree = lines.find(l => l.startsWith('worktree ')).slice(9);
+      if (existsSync(tree)) found.add(canonical(tree));
+    }
+  }
+  return found;
+}
 export async function collect(options) {
   const home = homedir(), paseoHome = resolve(options.paseoHome ?? process.env.PASEO_HOME ?? join(home, '.paseo'));
   const stateHome = options.stateHome ?? process.env.XDG_STATE_HOME ?? join(home, '.local/state'), gaps = [], sessionIds = new Map();
@@ -575,9 +605,12 @@ export async function collect(options) {
   gaps.push(...context.generatedGaps);
   const paths = new Map(), prCache = new Map();
   for (const w of snapshot.workspaces) if (!w.archivedAt) { paths.set(w.cwd, null); if (isOwnedWorkspace(w)) paths.set(w.worktreeRoot, null); }
-  const treeRoot = join(paseoHome, 'worktrees');
-  try { for (const group of readdirSync(treeRoot, { withFileTypes: true })) if (group.isDirectory()) for (const entry of readdirSync(join(treeRoot, group.name), { withFileTypes: true })) if (entry.isDirectory()) paths.set(canonical(join(treeRoot, group.name, entry.name)), null); }
-  catch (e) { gaps.push({ source: treeRoot, reason: e.code }); }
+  snapshot.meta.worktreeRoots = worktreeRoots(paseoHome, home, gaps);
+  for (const treeRoot of snapshot.meta.worktreeRoots) {
+    try { for (const group of readdirSync(treeRoot, { withFileTypes: true })) if (group.isDirectory()) for (const entry of readdirSync(join(treeRoot, group.name), { withFileTypes: true })) if (entry.isDirectory()) paths.set(canonical(join(treeRoot, group.name, entry.name)), null); }
+    catch (e) { gaps.push({ source: treeRoot, reason: e.code }); }
+  }
+  for (const path of registeredWorktrees(snapshot.projects, gaps)) if (!paths.has(path)) paths.set(path, null);
   for (const path of paths.keys()) paths.set(path, inspectGit(path, options, gaps, prCache));
   const terminalInput = observationInput('terminals');
   const observations = terminalInput.trusted ? normalizeTerminals(terminalInput.input, gaps) : [{ cwd: null, state: 'unchecked', invalid: true, terminalCount: null, terminalCwds: [] }];

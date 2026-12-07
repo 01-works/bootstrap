@@ -170,7 +170,7 @@ archive하면 그 에이전트의 heartbeat에 완료 처리가 시도되고 PR�
 
 ### 연결이 끊긴 worktree
 
-활성 workspace에 연결되지 않은 `<Paseo home>/worktrees/*/*`가 대상이다. 다음을 모두 충족해야 한다.
+활성 workspace에 연결되지 않은 worktree가 대상이다. 수집기는 기본 위치 `<Paseo home>/worktrees/*/*`, 설정한 `worktrees.root`(Paseo처럼 `~`와 상대 경로를 해석), 프로젝트 저장소마다 `git worktree list`에 등록된 worktree(주 체크아웃·bare 제외)를 합쳐 찾는다. 두 위치 밖에 직접 만든 worktree라는 사실만으로 끝난 작업으로 보지 않는다. 다음을 모두 충족해야 한다.
 
 - 소유 저장소의 `git worktree list --porcelain`에 등록된 정상 worktree이고 locked가 아니다.
 - 경로를 다른 곳에서 쓰지 않는다. 다음 어디에서도 참조되지 않아야 한다: 비보관 에이전트의 cwd, 감독 기록, schedule, 터미널, 관측 가능한 프로세스. 비보관 에이전트의 cwd에 없다는 사실만으로 쓰지 않는다고 보지 않는다.
