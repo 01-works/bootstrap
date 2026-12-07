@@ -8,11 +8,14 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const CONFIG = join(homedir(), '.config', 'ws', 'url');
-const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처) 기록을 찾고 남긴다.
+const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 기록과 일정을 찾고 남긴다.
   ws search <검색어…>                          제목·거래처 등으로 찾기. 결과의 id가 번호
   ws get <kind> <id>                           kind: project task contract notice org payment milestone
+  ws schedule [시작일 [끝일]] [검색어…]          날짜순 업무 일정(마일스톤·할 일 마감·계약·결제·캘린더 일정). 기본 오늘부터 30일
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
+  ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>]
+날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
   ws login <workspace 주소>                    사람이 기기마다 한 번(세션이 끝나면 다시) 브라우저로 로그인`;
 const fail = (message, code = 1) => { process.stderr.write(`ws: ${message}\n`); process.exit(code); };
@@ -38,6 +41,7 @@ function login(url) {
   process.exit(0);
 }
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 function request(cmd, args) {
   switch (cmd) {
     case 'login':
@@ -54,6 +58,17 @@ function request(cmd, args) {
     case 'milestone':
       if (args.length !== 3) fail('ws milestone <프로젝트 번호> <이름> <YYYY-MM-DD> (이름에 공백이 있으면 따옴표로)');
       return { op: 'milestone', project_id: args[0], title: args[1], date: args[2] };
+    case 'schedule': {
+      const [from, to] = args.filter((a) => DAY.test(a));
+      const query = args.filter((a) => !DAY.test(a)).join(' ');
+      return { op: 'schedule', ...(from ? { from } : {}), ...(to ? { to } : {}), ...(query ? { query } : {}) };
+    }
+    case 'task': {
+      const at = args.indexOf('--milestone');
+      const milestone = at >= 0 ? args.splice(at, 2)[1] : undefined;
+      if (args.length < 2 || args.length > 3 || (at >= 0 && !milestone)) fail('ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--milestone <번호>] (제목에 공백이 있으면 따옴표로)');
+      return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}) };
+    }
     default: {
       const help = cmd === 'help' || cmd === '--help' || cmd === undefined;
       (help ? process.stdout : process.stderr).write(`${USAGE}\n`);
