@@ -20,8 +20,8 @@ const fail = (message, code = 1) => { process.stderr.write(`ws: ${message}\n`); 
 const LOGIN = '로그인이 필요합니다. 사람이 이 기기에서 `ws login <workspace 주소>`를 실행해 브라우저로 로그인해야 합니다.';
 
 function base() {
-  let url = process.env.WORKSPACE_URL;
-  if (!url) { try { url = readFileSync(CONFIG, 'utf8').trim(); } catch { /* not set */ } }
+  let url = '';
+  try { url = readFileSync(CONFIG, 'utf8').trim(); } catch { /* not set */ }
   if (!url) fail(LOGIN, 2);
   return url.replace(/\/+$/, '');
 }
@@ -29,7 +29,7 @@ function base() {
 function login(url) {
   url = url?.replace(/\/+$/, '');
   if (!/^https:\/\/[^\s/]+$/.test(url ?? '')) fail('ws login https://<workspace 주소> (경로 없이)');
-  const r = spawnSync('cloudflared', ['access', 'login', url], { stdio: 'inherit' });
+  const r = spawnSync('cloudflared', ['access', 'login', '--quiet', url], { stdio: 'inherit' }); // --quiet: no JWT on screen
   if (r.error?.code === 'ENOENT') fail('cloudflared가 없습니다(brew install cloudflared).');
   if (r.status !== 0) fail('로그인하지 못했습니다.');
   mkdirSync(dirname(CONFIG), { recursive: true });
@@ -78,10 +78,10 @@ const res = await fetch(`${url}/api/cli`, {
   headers: { 'cf-access-token': token(url), 'content-type': 'application/json', 'x-workspace-cli': '1' },
   body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
 }).catch((e) => fail(`연결하지 못했습니다: ${e.cause?.code ?? e.message}`));
-// Access answers an ended session with a redirect to its login page (or 401 before the app).
-if (res.status >= 300 && res.status < 400) fail(LOGIN, 2);
+// Access answers an ended session with a redirect to its login page, the app with 401.
+if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
 const text = await res.text();
 let out;
-try { out = JSON.parse(text); } catch { res.status === 401 ? fail(LOGIN, 2) : fail(res.status === 403 ? '이 계정은 workspace 관리자가 아닙니다(403).' : `응답을 읽지 못했습니다(${res.status}).`); }
+try { out = JSON.parse(text); } catch { fail(res.status === 403 ? '이 계정은 workspace 관리자가 아닙니다(403).' : `응답을 읽지 못했습니다(${res.status}).`); }
 if (!out?.ok) fail(out?.message ?? `실패했습니다(${res.status}).`);
 process.stdout.write(`${JSON.stringify(out.data, null, 2)}\n`);
