@@ -876,3 +876,34 @@ test('#68 F7 malformed ownership fields cannot downgrade a destructive workspace
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('worktree roots follow configured root like Paseo and registered worktrees outside roots are found', async () => {
+  const { worktreeRoots } = await import('./scan.mjs');
+  const { dir, options } = syntheticStore();
+  const { realpathSync } = await import('node:fs');
+  const git = (cwd, ...args) => { const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_NOSYSTEM: '1' } }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  try {
+    const home = join(dir, 'home'); mkdirSync(join(home, 'roots'), { recursive: true }); mkdirSync(join(dir, 'alt-root'));
+    let gaps = [];
+    assert.deepEqual(worktreeRoots(dir, home, gaps), [realpathSync(join(dir, 'worktrees'))]);
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ worktrees: { root: '~/roots' } }));
+    assert.deepEqual(worktreeRoots(dir, home, gaps), [realpathSync(join(dir, 'worktrees')), realpathSync(join(home, 'roots'))]);
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ worktrees: { root: 'worktrees' } }));
+    assert.equal(worktreeRoots(dir, home, gaps).length, 1, 'same real path is listed once');
+    writeFileSync(join(dir, 'config.json'), '{broken'); worktreeRoots(dir, home, gaps); assert.ok(gaps.some(g => g.source === 'config.json'));
+
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ worktrees: { root: 'alt-root' } }));
+    const repo = join(dir, 'repo'); mkdirSync(repo);
+    git(repo, 'init', '-b', 'main'); git(repo, 'config', 'user.email', 'fixture@example.invalid'); git(repo, 'config', 'user.name', 'Fixture');
+    writeFileSync(join(repo, 'tracked'), 'fixture'); git(repo, 'add', '.'); git(repo, 'commit', '-m', 'fixture');
+    const inside = join(dir, 'alt-root/project/inside'), outside = join(dir, 'elsewhere/outside');
+    git(repo, 'worktree', 'add', '--detach', inside); git(repo, 'worktree', 'add', '--detach', outside);
+    writeFileSync(join(dir, 'projects/projects.json'), JSON.stringify([{ projectId: 'prj_fake', rootPath: repo }]));
+    const snapshot = await collect(options), orphanPaths = snapshot.orphans.map(o => o.path);
+    assert.ok(orphanPaths.includes(realpathSync(inside)), 'configured root is scanned');
+    assert.ok(orphanPaths.includes(realpathSync(outside)), 'registered worktree outside roots is scanned');
+    assert.ok(!orphanPaths.includes(realpathSync(repo)), 'main checkout is never a candidate');
+    assert.equal(orphanPaths.filter(p => p === realpathSync(inside)).length, 1, 'found by root and registration only once');
+    assert.ok(snapshot.orphans.find(o => o.path === realpathSync(outside)).git.registered);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
