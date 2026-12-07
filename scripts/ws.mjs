@@ -14,7 +14,8 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws schedule [시작일 [끝일]] [검색어…]          날짜순 업무 일정(마일스톤·할 일 마감·계약·결제·캘린더 일정). 기본 오늘부터 30일
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
-  ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>]
+  ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--body <내용>]
+                                               --body -는 내용(마크다운)을 stdin에서 읽음
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
   ws login <workspace 주소>                    사람이 기기마다 한 번(세션이 끝나면 다시) 브라우저로 로그인`;
@@ -67,12 +68,21 @@ function request(cmd, args) {
       return { op: 'schedule', ...(from ? { from } : {}), ...(to ? { to } : {}), ...(query ? { query } : {}) };
     }
     case 'task': {
-      const rest = args.slice(2); // the option only after the project and title, so a title may be anything
-      const at = rest.indexOf('--milestone');
-      const milestone = at >= 0 ? rest.splice(at, 2)[1] : undefined;
+      const usage = 'ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--milestone <번호>] [--body <내용 또는 ->] (제목에 공백이 있으면 따옴표로)';
+      const rest = args.slice(2); // options only after the project and title, so a title may be anything
+      const option = (name) => {
+        const at = rest.indexOf(name);
+        if (at < 0) return undefined;
+        const value = rest.splice(at, 2)[1];
+        if (value === undefined) fail(usage);
+        return value;
+      };
+      const milestone = option('--milestone');
+      let body = option('--body');
+      if (body === '-') body = readFileSync(0, 'utf8'); // markdown with quotes and newlines, from a pipe or heredoc
       args = [...args.slice(0, 2), ...rest];
-      if (args.length < 2 || args.length > 3 || (at >= 0 && !milestone)) fail('ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--milestone <번호>] (제목에 공백이 있으면 따옴표로)');
-      return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}) };
+      if (args.length < 2 || args.length > 3) fail(usage);
+      return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(body ? { body } : {}) };
     }
     default: {
       const help = cmd === 'help' || cmd === '--help' || cmd === undefined;
