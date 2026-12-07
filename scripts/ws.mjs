@@ -1,0 +1,87 @@
+#!/usr/bin/env node
+// ws: workspace 기록을 다른 기기에서 찾고 남기는 CLI. 서버 쪽 API·권한은 workspace 저장소 docs/workspace/cli.md.
+// workspace 주소는 공개 저장소에 두지 않고, 사람이 `ws login <주소>`로 이 기기에 한 번 저장한다(~/.config/ws/url).
+// 인증은 이 기기에서 Cloudflare Access에 로그인한 사람의 토큰(`cloudflared access token`)이다. 패키지 없음, Node 18+.
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const CONFIG = join(homedir(), '.config', 'ws', 'url');
+const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처) 기록을 찾고 남긴다.
+  ws search <검색어…>                          제목·거래처 등으로 찾기. 결과의 id가 번호
+  ws get <kind> <id>                           kind: project task contract notice org payment milestone
+  ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
+  ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
+결과는 stdout의 JSON. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
+  ws login <workspace 주소>                    사람이 기기마다 한 번(세션이 끝나면 다시) 브라우저로 로그인`;
+const fail = (message, code = 1) => { process.stderr.write(`ws: ${message}\n`); process.exit(code); };
+// Exit 2: only a person can fix it (a browser sign-in), so an agent asks the user instead of retrying.
+const LOGIN = '로그인이 필요합니다. 사람이 이 기기에서 `ws login <workspace 주소>`를 실행해 브라우저로 로그인해야 합니다.';
+
+function base() {
+  let url = process.env.WORKSPACE_URL;
+  if (!url) { try { url = readFileSync(CONFIG, 'utf8').trim(); } catch { /* not set */ } }
+  if (!url) fail(LOGIN, 2);
+  return url.replace(/\/+$/, '');
+}
+
+function login(url) {
+  url = url?.replace(/\/+$/, '');
+  if (!/^https:\/\/[^\s/]+$/.test(url ?? '')) fail('ws login https://<workspace 주소> (경로 없이)');
+  const r = spawnSync('cloudflared', ['access', 'login', url], { stdio: 'inherit' });
+  if (r.error?.code === 'ENOENT') fail('cloudflared가 없습니다(brew install cloudflared).');
+  if (r.status !== 0) fail('로그인하지 못했습니다.');
+  mkdirSync(dirname(CONFIG), { recursive: true });
+  writeFileSync(CONFIG, `${url}\n`);
+  process.stdout.write(`로그인했습니다. 주소는 ${CONFIG}에 저장했습니다.\n`);
+  process.exit(0);
+}
+
+function request(cmd, args) {
+  switch (cmd) {
+    case 'login':
+      return login(args[0]);
+    case 'search':
+      if (!args.length) fail('검색어를 적어 주세요.');
+      return { op: 'search', query: args.join(' ') };
+    case 'get':
+      if (args.length !== 2) fail('ws get <kind> <id>');
+      return { op: 'get', kind: args[0], id: /^\d+$/.test(args[1]) ? Number(args[1]) : args[1] };
+    case 'note':
+      if (args.length < 2) fail('ws note <프로젝트 번호> <내용…>');
+      return { op: 'note', project_id: args[0], text: args.slice(1).join(' ') };
+    case 'milestone':
+      if (args.length !== 3) fail('ws milestone <프로젝트 번호> <이름> <YYYY-MM-DD> (이름에 공백이 있으면 따옴표로)');
+      return { op: 'milestone', project_id: args[0], title: args[1], date: args[2] };
+    default: {
+      const help = cmd === 'help' || cmd === '--help' || cmd === undefined;
+      (help ? process.stdout : process.stderr).write(`${USAGE}\n`);
+      process.exit(help ? 0 : 1);
+    }
+  }
+}
+
+function token(url) {
+  const r = spawnSync('cloudflared', ['access', 'token', `-app=${url}`], { encoding: 'utf8', timeout: 15_000 });
+  if (r.error?.code === 'ENOENT') fail(`cloudflared가 없습니다(brew install cloudflared). ${LOGIN}`, 2);
+  const t = r.status === 0 ? r.stdout.trim() : '';
+  if (!t) fail(LOGIN, 2);
+  return t;
+}
+
+const [cmd, ...rest] = process.argv.slice(2);
+const body = request(cmd, rest);
+const url = base();
+const res = await fetch(`${url}/api/cli`, {
+  method: 'POST', redirect: 'manual',
+  headers: { 'cf-access-token': token(url), 'content-type': 'application/json', 'x-workspace-cli': '1' },
+  body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+}).catch((e) => fail(`연결하지 못했습니다: ${e.cause?.code ?? e.message}`));
+// Access answers an ended session with a redirect to its login page (or 401 before the app).
+if (res.status >= 300 && res.status < 400) fail(LOGIN, 2);
+const text = await res.text();
+let out;
+try { out = JSON.parse(text); } catch { res.status === 401 ? fail(LOGIN, 2) : fail(res.status === 403 ? '이 계정은 workspace 관리자가 아닙니다(403).' : `응답을 읽지 못했습니다(${res.status}).`); }
+if (!out?.ok) fail(out?.message ?? `실패했습니다(${res.status}).`);
+process.stdout.write(`${JSON.stringify(out.data, null, 2)}\n`);
