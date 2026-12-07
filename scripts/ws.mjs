@@ -44,16 +44,27 @@ function login(url) {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-// `--name value` out of `rest` (removed from it); a flag with no value is a usage error.
-function option(rest, name, usage) {
-  const at = rest.indexOf(name);
-  if (at < 0) return undefined;
-  const value = rest.splice(at, 2)[1];
-  if (value === undefined) fail(usage);
-  return value;
+// Options after the positional arguments, one `--name value` pair at a time from the left (so a value may look like
+// an option), and the arguments left over. A named option with no value, or an empty one, is a usage error
+// (`--due ""` is allowed: it clears the date).
+function options(rest, names, usage) {
+  const opts = {}; const left = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    const name = rest[i];
+    if (!names.includes(name)) { left.push(name); continue; }
+    const value = rest[i += 1];
+    if (value === undefined || (value === '' && name !== '--due')) fail(usage);
+    opts[name.slice(2)] = value;
+  }
+  return { opts, left };
 }
-// `--body -`: markdown with quotes and newlines, from a pipe or heredoc.
-const bodyOf = (v) => (v === '-' ? readFileSync(0, 'utf8') : v);
+// `--body -`: markdown with quotes and newlines, from a pipe or heredoc. An empty body is refused before any write.
+function bodyOf(v, usage) {
+  if (v === undefined) return undefined;
+  const text = v === '-' ? readFileSync(0, 'utf8') : v;
+  if (!text.trim()) fail(`--body가 비었습니다. ${usage}`);
+  return text;
+}
 function request(cmd, args) {
   switch (cmd) {
     case 'login':
@@ -80,19 +91,19 @@ function request(cmd, args) {
     }
     case 'task': {
       const usage = 'ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--milestone <번호>] [--body <내용 또는 ->] (제목에 공백이 있으면 따옴표로)';
-      const rest = args.slice(2); // options only after the project and title, so a title may be anything
-      const milestone = option(rest, '--milestone', usage);
-      const body = bodyOf(option(rest, '--body', usage));
-      args = [...args.slice(0, 2), ...rest];
+      const { opts, left } = options(args.slice(2), ['--milestone', '--body'], usage); // after the title, so a title may be anything
+      const milestone = opts.milestone;
+      const body = bodyOf(opts.body, usage);
+      args = [...args.slice(0, 2), ...left];
       if (args.length < 2 || args.length > 3) fail(usage);
       return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(body ? { body } : {}) };
     }
     case 'edit-task': {
       const usage = 'ws edit-task <할 일 번호> [--due <YYYY-MM-DD 또는 "">] [--body <내용 또는 ->]';
-      const rest = args.slice(1);
-      const due = option(rest, '--due', usage);
-      const body = bodyOf(option(rest, '--body', usage));
-      if (args.length < 1 || rest.length || (due === undefined && !body)) fail(usage);
+      const { opts, left } = options(args.slice(1), ['--due', '--body'], usage);
+      const due = opts.due;
+      const body = bodyOf(opts.body, usage);
+      if (args.length < 1 || left.length || (due === undefined && !body)) fail(usage);
       return { op: 'task_edit', task_id: args[0], ...(due !== undefined ? { due_date: due } : {}), ...(body ? { body } : {}) };
     }
     default: {
