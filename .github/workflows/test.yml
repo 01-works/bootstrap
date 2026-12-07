@@ -29,8 +29,9 @@ jobs:
             echo 'paseo_doc_only=true' >> "$GITHUB_OUTPUT"
           fi
           # yw-heavy.test.mjs (about 4 of the 7 minutes) reads only these files; yw-heavy.sh sources nothing.
-          if git diff --name-only HEAD^1 HEAD -- scripts/yw-heavy.sh scripts/yw-heavy.test.mjs scripts/steps/66-heavy.sh \
-               scripts/fixtures/cc-yw-heavy-legacy.sh scripts/fixtures/yw-heavy-v2.sh .github/workflows/test.yml | grep -q .; then
+          # Skipped only when git confirms no difference: a failed diff (128) runs it too.
+          if ! git diff --quiet HEAD^1 HEAD -- scripts/yw-heavy.sh scripts/yw-heavy.test.mjs scripts/steps/66-heavy.sh \
+               scripts/fixtures/cc-yw-heavy-legacy.sh scripts/fixtures/yw-heavy-v2.sh .github/workflows/test.yml; then
             echo 'yw_heavy=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@v7
