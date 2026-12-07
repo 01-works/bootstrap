@@ -164,7 +164,7 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 
 - 기기 이름과 배치는 이 저장소에 쓰지 않는다. 배치표는 Infisical `bootstrap` 프로젝트 `prod` `/paseo-hosts`의 `HOST_WORK`(줄마다 `serverId work값`, `#` 주석)에 두고, 자동 갱신이 각 감독 기기 데몬에 등록된 host 중 표에 있는 것의 Paseo metadata `work`를 맞춘다. 값이 여러 개면 쉼표로 잇는다(예: `외주,01-software`는 두 작업이 그 기기의 [`yw-heavy` 대기열](heavy-queue.md)을 나눠 쓴다).
 - UI/UX 변경을 포함하거나 실제 화면 확인이 완료 조건인 작업은 같은 저장소의 `ui` 기기로 보낸다. 나머지는 `ui` 기기를 포함해 같은 저장소의 기기에 나눠 보낸다.
-- 화면을 묶어 리뷰할 때([UX 선진행](skills/yw-supervisor/SKILL.md#에스컬레이션-계약))는 01-software의 `apps/ui-review`를 쓰고 실행·등록·결정 질문은 그 README를 따른다. 도구 서버가 없는 기기의 변경은 `ui` 기기의 작업으로 캡처·등록하고, 다른 저장소의 화면은 사용자가 허용한 범위에서 등록한다.
+- 화면을 묶어 리뷰할 때([UX 선진행](skills/yw-supervisor/SKILL.md#에스컬레이션-계약))는 01-software의 `apps/ui-review`를 쓰고 실행·등록·결정 질문은 그 README를 따른다. ui-review 앱 자체를 바꿀 때는 별도 시안 단계 없이 바로 구현해 반영한다(다른 화면의 변경 절차가 아니다). 도구 서버가 없는 기기의 변경은 `ui` 기기의 작업으로 캡처·등록하고, 다른 저장소의 화면은 사용자가 허용한 범위에서 등록한다.
 - 감독 자신의 기기(`list_hosts`의 `self`)에는 metadata가 없다. 사용자가 정한 그 기기의 `work` 값을 lane 기록에 남기고 후보에 넣으며, `serverId`를 생략해 띄운다.
 - 감독은 `list_hosts`의 등록 host 중 `metadata.work`에 해당 값이 있는 기기의 `serverId`로 작업자를 띄운다. 사용자가 지정한 기기가 우선하지만, heavy는 그 기기도 역할·저장소 runbook상 허용돼야 한다. 허용된 후보가 없으면 yw-supervisor의 실행 기기 보류 절차를 따른다.
 - 배치는 `HOST_WORK`를 고쳐 바꾼다. Infisical 로그인과 읽기 권한이 없는 기기는 건너뛴다. work 밖 metadata가 있는 host도 건너뛴다(Paseo가 metadata 전체를 바꿔 그 키를 되돌릴 수 있다. 조회와 쓰기 사이 경합은 수동 `host update`와 같다). 결과: `~/.local/state/bootstrap/update/host-work`.
