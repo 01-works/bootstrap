@@ -15,6 +15,7 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
   ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--body <내용>]
+  ws edit-task <할 일 번호> [--due <날짜>] [--body <내용>]   마감일 바꾸기(""는 지움), 내용 끝에 덧붙이기
                                                --body -는 내용(마크다운)을 stdin에서 읽음
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
@@ -43,6 +44,16 @@ function login(url) {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+// `--name value` out of `rest` (removed from it); a flag with no value is a usage error.
+function option(rest, name, usage) {
+  const at = rest.indexOf(name);
+  if (at < 0) return undefined;
+  const value = rest.splice(at, 2)[1];
+  if (value === undefined) fail(usage);
+  return value;
+}
+// `--body -`: markdown with quotes and newlines, from a pipe or heredoc.
+const bodyOf = (v) => (v === '-' ? readFileSync(0, 'utf8') : v);
 function request(cmd, args) {
   switch (cmd) {
     case 'login':
@@ -70,19 +81,19 @@ function request(cmd, args) {
     case 'task': {
       const usage = 'ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--milestone <번호>] [--body <내용 또는 ->] (제목에 공백이 있으면 따옴표로)';
       const rest = args.slice(2); // options only after the project and title, so a title may be anything
-      const option = (name) => {
-        const at = rest.indexOf(name);
-        if (at < 0) return undefined;
-        const value = rest.splice(at, 2)[1];
-        if (value === undefined) fail(usage);
-        return value;
-      };
-      const milestone = option('--milestone');
-      let body = option('--body');
-      if (body === '-') body = readFileSync(0, 'utf8'); // markdown with quotes and newlines, from a pipe or heredoc
+      const milestone = option(rest, '--milestone', usage);
+      const body = bodyOf(option(rest, '--body', usage));
       args = [...args.slice(0, 2), ...rest];
       if (args.length < 2 || args.length > 3) fail(usage);
       return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(body ? { body } : {}) };
+    }
+    case 'edit-task': {
+      const usage = 'ws edit-task <할 일 번호> [--due <YYYY-MM-DD 또는 "">] [--body <내용 또는 ->]';
+      const rest = args.slice(1);
+      const due = option(rest, '--due', usage);
+      const body = bodyOf(option(rest, '--body', usage));
+      if (args.length < 1 || rest.length || (due === undefined && !body)) fail(usage);
+      return { op: 'task_edit', task_id: args[0], ...(due !== undefined ? { due_date: due } : {}), ...(body ? { body } : {}) };
     }
     default: {
       const help = cmd === 'help' || cmd === '--help' || cmd === undefined;
