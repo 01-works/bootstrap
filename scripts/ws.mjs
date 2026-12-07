@@ -59,13 +59,18 @@ function request(cmd, args) {
       if (args.length !== 3) fail('ws milestone <프로젝트 번호> <이름> <YYYY-MM-DD> (이름에 공백이 있으면 따옴표로)');
       return { op: 'milestone', project_id: args[0], title: args[1], date: args[2] };
     case 'schedule': {
-      const [from, to] = args.filter((a) => DAY.test(a));
-      const query = args.filter((a) => !DAY.test(a)).join(' ');
+      // Up to two leading dates, then the query: in `ws schedule 납품 2026-12-18` the date is part of the query.
+      const dates = [];
+      while (dates.length < 2 && DAY.test(args[0] ?? '')) dates.push(args.shift());
+      const [from, to] = dates;
+      const query = args.join(' ');
       return { op: 'schedule', ...(from ? { from } : {}), ...(to ? { to } : {}), ...(query ? { query } : {}) };
     }
     case 'task': {
-      const at = args.indexOf('--milestone');
-      const milestone = at >= 0 ? args.splice(at, 2)[1] : undefined;
+      const rest = args.slice(2); // the option only after the project and title, so a title may be anything
+      const at = rest.indexOf('--milestone');
+      const milestone = at >= 0 ? rest.splice(at, 2)[1] : undefined;
+      args = [...args.slice(0, 2), ...rest];
       if (args.length < 2 || args.length > 3 || (at >= 0 && !milestone)) fail('ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--milestone <번호>] (제목에 공백이 있으면 따옴표로)');
       return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}) };
     }
