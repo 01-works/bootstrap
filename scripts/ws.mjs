@@ -109,7 +109,7 @@ function request(cmd, args) {
     }
     case 'comment': {
       const usage = 'ws comment <할 일 번호> <내용 또는 ->';
-      if (args.length < 2) fail(usage);
+      if (args.length < 2 || args[1].startsWith('--')) fail(usage); // `--body -` from task habits would be posted as text
       return { op: 'comment', task_id: args[0], text: bodyOf(args[1] === '-' && args.length === 2 ? '-' : args.slice(1).join(' '), usage) };
     }
     default: {
