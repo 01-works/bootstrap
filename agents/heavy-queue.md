@@ -150,7 +150,7 @@ yw-heavy status                                              # 읽기 전용
 - holder는 "작업 전체 수명을 대표하는 프로세스"다. holder가 끝난 것이 확정되면 다른 대기자가 차례를 회수한다. 그래서 holder는 **acquire부터 release까지 같은 스크립트·같은 도구 호출 안에서 끝까지 살아 있는 프로세스**여야 한다. 에이전트의 Bash 호출 하나가 끝나면 그 셸(`$$`)도 끝나므로, 다음 호출까지 차례를 이어 가는 holder로 쓰면 그 사이에 회수된다.
 - 도구 호출을 넘겨 차례를 잡아야 하면 명령 하나로 묶어 `run`을 쓰거나, holder 없이 `acquire` 하고 끝나면 반드시 `release`한다(holder가 없으면 자동 회수하지 않는다). nightly처럼 종료를 확인하지 못했을 때 차례를 일부러 남기는 작업도 holder 없이 쓴다.
 - 도구 호출 사이에 걸치는 background `acquire`는 동작은 하지만 자동 회수가 없다. `run`으로 바꾼다.
-- 도구가 대기 중인 프로세스를 차례 전에 끊을 수 있으면, 배정된 호스트의 작업 workspace에 연 Paseo 터미널에서 배정받은 명령을 같은 감독 ID로 처음부터 실행한다. 터미널 MCP가 없으면 CLI(`paseo terminal`)를 쓰고, 쓸 수 없으면 감독자에게 알린다. 터미널의 실행 계정·PATH를 확인하고 자체 잠금 helper에는 `YW_HEAVY_SUPERVISOR`를 넘긴다. 응답을 먼저 끝내면 백그라운드 대기를 밝힌다. 끝나면 종료 코드를 파일에 남기고 아래 완료 알림 규칙대로 `paseo send --no-wait --behavior steer <자기 agent ID> '[heavy 자동 알림] …'`로 자기 세션을 깨워 결과를 확인한 뒤 감독자에게 직접 보고하고 터미널을 닫는다. 이 알림은 사용자 메시지처럼 보이지만 승인이나 지시가 아니다.
+- 대기·실행이 15분을 넘을 수 있거나(push 포함) 도구가 대기 중인 프로세스를 차례 전에 끊을 수 있으면, 배정된 호스트의 작업 workspace에 연 Paseo 터미널에서 배정받은 명령을 같은 감독 ID와 절대 경로 `~/.local/bin/yw-heavy`로 처음부터 실행한다. 터미널 MCP가 없으면 CLI(`paseo terminal`)를 쓰고, 쓸 수 없으면 감독자에게 알린다. 터미널의 실행 계정·PATH를 확인하고 자체 잠금 helper에는 `YW_HEAVY_SUPERVISOR`를 넘긴다. 응답을 먼저 끝내면 백그라운드 대기를 밝힌다. 끝나면 종료 코드를 파일에 남기고 아래 완료 알림 규칙대로 `paseo send --no-wait --behavior steer <자기 agent ID> '[heavy 자동 알림] …'`로 자기 세션을 깨워 결과를 확인한 뒤 감독자에게 직접 보고하고 터미널을 닫는다. 이 알림은 사용자 메시지처럼 보이지만 승인이나 지시가 아니다.
 - 차례를 잡은 명령은 할 일이 끝나면 프로세스도 끝나야 한다. DB·Redis 연결을 여는 일회성 node 스크립트(seed 등)는 성공·실패 모두 `finally`에서 연결을 닫거나 `process.exit`로 끝낸다. 그러지 않으면 출력은 끝났는데 프로세스가 남아 차례를 계속 쥔다(2026-11-01 두 번, 각 30~50분 정체).
 - 완료 알림과 자기 세션 재개 callback(`paseo send` 등)은 차례를 소유한 바깥 호출자가 차례를 푼 뒤 실행한다. `run`의 명령 안에 넣지 않고, 알림에는 시간 한도를 두며 알림 실패가 검사 결과의 종료 코드를 바꾸지 않게 한다(2026-11-12 자기 turn 대기, 2026-11-18 알림 정체로 약 1시간 점유).
 - 무거운 실행이 끝나고 사람 확인이나 외부 신호 대기만 남으면 차례를 풀고 기다린다.
@@ -222,45 +222,4 @@ yw-heavy status                                              # 읽기 전용
 
 ## 호환 모드의 구버전과 전환
 
-같은 대기열을 쓰는 구현이 셋 있다. 모두 첫 필드(ID)로 줄을 읽으므로 섞여 돌아도 대기열을 읽을 수 있다.
-
-| 구현 | 줄 | 실행 lock owner | 편집 lock | 새 도구의 처리 |
-|---|---|---|---|---|
-| `/tmp/cc-yw-heavy.sh` (구 bash) | 구형식 | `{"pid":<$PPID>,…}` | 디렉터리 + `{"pid":N,"task":"T"}` | 줄·실행 lock 보존(관문 닫힘), 편집 lock은 pid ESRCH면 회수 |
-| 감독 세션의 zsh `heavy.sh` | 구형식 | `"PID"` 키 | 없음(잠금 없이 다시 씀) | 보존. shim으로 바꾸거나 폐기 (소유 세션 동의) |
-| `/tmp/R1-heavy.py` | 구형식 | `{"pid": N, …}` (콜론 뒤 공백, `v` 없음) | 디렉터리 + `pid=N task=T` | 줄·실행 lock 보존, task는 읽음(같은 ID·release), 편집 lock은 pid ESRCH면 회수 |
-
-- 이전 도구 `/tmp/cc-yw-heavy.sh`(bash, git 밖)의 파일 형식을 읽는다. 새 줄에는 `v=2`, 새 owner에는 `"v":2`가 붙고, 구버전은 첫 필드만 읽으므로 그대로 읽는다. 구버전 acquire가 다시 부르는 `enqueue`는 구형식 줄을 쓴다. 파일 형식 호환과 spin/backoff의 잠금 경쟁은 별개이므로 설치본 변경에는 위의 drain 절차가 필요하다.
-- `heavy` 단계는 `/tmp/cc-yw-heavy.sh`가 **없을 때만** `~/.local/bin/yw-heavy`로 가는 링크를 만든다. 일반 파일(구버전)이 있으면 그대로 둔다. 그래서 이 저장소의 병합과 자동 갱신은 실행 중인 구버전을 바꾸지 않는다. `/tmp`는 재시동 때 비워진다. 링크는 저절로 다시 생기지 않고, `heavy` 단계가 다시 돌 때(yw-heavy 변경, 전체 설치, `./bootstrap.sh --only heavy`)만 생긴다. `doctor`가 링크 없음을 알린다. 정식 경로는 `~/.local/bin/yw-heavy`다.
-- 구버전이 일반 파일로 있는 기기의 전환은 감독자가 아래 절차로 따로 한다.
-
-### 전환 (구버전이 있는 기기)
-
-1. 위의 설치본 갱신 절차에 따라 신규 제출을 중지하고 실행·대기자·구 helper를 모두 drain한다. nightly 미실행·실행 lock 부재·빈 대기열·편집 lock 부재를 확인한다. 아래 프로세스 조회는 후보 조사용이므로 소유 세션과도 대조한다.
-
-   ```sh
-   cat /tmp/yw-heavy-check.lock/owner.txt 2>/dev/null
-   test ! -e /tmp/yw-heavy-queue.edit.lock
-   cp /tmp/yw-heavy-queue /tmp/yw-heavy-queue.snapshot.$(date +%H%M%S)
-   pgrep -f 'cc-yw-heavy.sh|heavy.sh'      # 구버전 대기자 PID 기록
-   ```
-
-2. 설치 단계를 실행한 뒤 확인한다: `cmp <저장소>/scripts/yw-heavy.sh ~/.local/bin/yw-heavy`, `./bootstrap.sh doctor`의 heavy 항목.
-3. 격리 시험: `d=$(mktemp -d); YW_HEAVY_QUEUE=$d/q YW_HEAVY_EXEC_LOCK=$d/x YW_HEAVY_EDIT_LOCK=$d/e ~/.local/bin/yw-heavy run SMOKE s s -- true; echo $?` → 0. `~/.local/bin/yw-heavy status`(실제 대기열, 읽기 전용)에서 빈 대기열·실행 lock 부재와 기존 mode·pause 상태 보존을 확인한다.
-4. 조건 재확인: 1번의 drain과 신규 제출 보류 조건을 전환 직전에 다시 확인한다. 하나라도 어긋나면 멈춘다.
-5. 백업 후 원자적 전환:
-
-   ```sh
-   cp -p /tmp/cc-yw-heavy.sh /tmp/cc-yw-heavy.sh.pre-switch-$(date +%Y%m%d-%H%M%S)
-   ln -s "$HOME/.local/bin/yw-heavy" /tmp/cc-yw-heavy.sh.switch.$$ && mv -f /tmp/cc-yw-heavy.sh.switch.$$ /tmp/cc-yw-heavy.sh
-   ```
-
-6. 확인: `readlink /tmp/cc-yw-heavy.sh`, `bash /tmp/cc-yw-heavy.sh status`, 대기열이 비어 있는지, 편집 lock이 없는지, 구버전 대기자가 새로 생기지 않았는지 확인한다.
-7. 구형식 줄마다 대기자가 살아 있는지 확인한다(`pgrep -f '<ID>' >/dev/null`의 종료 코드로 대조. ID의 정규식 문자는 이스케이프한다. 예: `R1+1` → `'R1\+1'`). 대기자가 없는 고아 줄은 관문을 계속 닫아 두므로 `yw-heavy release <ID>`로 지운 뒤 소유 감독 세션에 알린다. 대기자가 살아 있거나 대조할 수 없으면 지우지 않는다.
-8. `yw-heavy resume`과 호출자 쪽 제출 재개 후 관찰한다. 다음 두 번의 인계에서 release마다 다음 맨 앞 대기자가 차례를 얻는지, 회수 기록에 살아 있는 pid가 없는지 본다.
-
-즉시 롤백하는 경우: `status`·`acquire`·`release`가 종료 코드 1이나 bash 오류를 냄, 정상 release가 아닌데 줄이 사라지거나 순서가 바뀜, 편집 lock이 2분 넘게 남음, 살아 있는 pid(시작 시각 일치)를 회수한 기록, 실행 lock owner와 실제 실행 중인 작업이 다름.
-
-### 구버전 바이너리로 롤백
-
-위 "활성화와 롤백"의 drain 절차를 따른다. 호환 모드라도 신규 제출을 멈추고, 실행·대기자·구버전 프로세스가 모두 끝난 뒤 상태 형식을 확인하고 원자적으로 교체한다. no-reclaim 표지만 만들고 실행 중 바이너리나 편집 표지를 바꾸는 방식은 쓰지 않는다.
+`/tmp/cc-yw-heavy.sh`가 일반 파일(구버전)로 남은 기기의 구현 대조·전환·롤백 절차는 [구버전 전환](heavy-queue-legacy.md)에 있다.
