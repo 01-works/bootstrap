@@ -23,7 +23,7 @@ Codex는 새 폴더에서 실행될 때마다 신뢰 폴더 목록(`[projects."/
 
 seed에는 직접 고른 값만 넣었다: 모델, 추론 강도, 에이전트 수, 기능 플래그, 데스크톱 설정, Figma MCP.
 
-seed를 바꿔도 이미 `config.toml`이 있는 기기에는 반영되지 않는다. 각 기기에서 직접 고친다. 예외로 메모리 끄기는 `agents` 단계가 적용한다 ([메모리](README.md#메모리)).
+seed를 바꿔도 이미 `config.toml`이 있는 기기에는 반영되지 않는다. 각 기기에서 직접 고친다. 예외로 메모리 끄기와, 최상위에 없을 때의 `model_auto_compact_token_limit`(200,000)은 `agents` 단계가 적용한다 ([메모리](README.md#메모리), [자동 요약](claude-code.md#자동-요약)).
 
 ## 로그인
 

@@ -36,10 +36,11 @@ Claude Code를 **모두 종료하고 전환이 끝날 때까지 새로 실행하
 
 ## 자동 요약
 
-`autoCompactWindow`를 400,000으로 두어 대화가 40만 토큰에 이르면 Claude Code가 자동 요약한다. 설정이 없으면 1M 모델은 약 967K에서 요약한다([공식 문서](https://code.claude.com/docs/en/model-config)). Codex의 `model_auto_compact_token_limit`(200,000)과 같은 목적이다.
+`autoCompactWindow`를 250,000으로 두어 대화가 25만 토큰에 이르면 Claude Code가 자동 요약한다. 설정이 없으면 1M 모델은 약 967K에서 요약한다([공식 문서](https://code.claude.com/docs/en/model-config)). Codex의 `model_auto_compact_token_limit`(200,000)과 같은 목적이다.
 
 - 근거: 2026-11-18~25 네 기기의 Claude Code 기록(API 단가 환산 약 $14.8k)에서 비용 대부분이 며칠씩 이어 쓴 감독·질의 세션의 컨텍스트 재읽기와 캐시 재작성이었다. 컨텍스트 40만 토큰 이상 호출이 약 53%(기기별 41~58%)였고 출력은 약 11%였다. 사용량이 가장 많은 두 기기에서는 $50 이상 세션 30여 개가 각각 비용의 57%·63%를 썼다.
-- 적용: 새 기기는 초기값으로, 기존 기기는 `agents` 단계가 `scripts/agent-memory.mjs`로 값이 없을 때만 넣는다. 기기에서 다른 값을 정했으면 그대로 둔다. ZeroSub 계정 홈의 `settings.json`은 `~/.claude/settings.json`에서 생성된다. 새 세션부터 적용된다.
+- 2026-12에 400,000에서 낮췄다. 호출마다 다시 읽는 컨텍스트가 비용 대부분이라 긴 세션의 턴당 사용량을 더 줄이고, 200,000보다 낮추면 감독·대량 읽기 세션에서 요약이 너무 잦아진다.
+- 적용: 새 기기는 초기값으로, 기존 기기는 `agents` 단계가 `scripts/agent-memory.mjs`로 값이 없거나 이전 기본값(400,000)일 때 넣는다. 기기에서 다른 값을 정했으면 그대로 둔다. ZeroSub 계정 홈의 `settings.json`은 `~/.claude/settings.json`에서 생성된다. 새 세션부터 적용된다.
 - 한계: 요약하면 앞부분 세부가 줄어든다. 감독 세션은 상태를 `tasks.md`·`log.md`에 두므로 요약 뒤에도 기록에서 이어 간다. 요약 뒤 작업을 놓치는 일이 잦으면 값을 다시 본다.
 
 ## 로그인
