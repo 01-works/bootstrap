@@ -17,7 +17,7 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--body <내용>]
   ws edit-task <할 일 번호> [--due <날짜>] [--body <내용>]   마감일(""는 지움)이나 내용 전체를 새 값으로
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
-                                               내용 자리의 -는 stdin에서 읽음(마크다운)
+                                               task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
   ws login <workspace 주소>                    사람이 기기마다 한 번(세션이 끝나면 다시) 브라우저로 로그인`;
@@ -102,14 +102,15 @@ function request(cmd, args) {
     case 'edit-task': {
       const usage = 'ws edit-task <할 일 번호> [--due <YYYY-MM-DD 또는 "">] [--body <내용 또는 ->]';
       const { opts, left } = options(args.slice(1), ['--due', '--body'], usage);
+      if (args.length < 1 || left.length || (opts.due === undefined && opts.body === undefined)) fail(usage); // before stdin is read
       const due = opts.due;
       const body = bodyOf(opts.body, usage);
-      if (args.length < 1 || left.length || (due === undefined && !body)) fail(usage);
       return { op: 'task_edit', task_id: args[0], ...(due !== undefined ? { due_date: due } : {}), ...(body ? { replace_body: body } : {}) };
     }
     case 'comment': {
       const usage = 'ws comment <할 일 번호> <내용 또는 ->';
-      if (args.length < 2 || args[1].startsWith('--')) fail(usage); // `--body -` from task habits would be posted as text
+      // `--body -` from task habits would be posted as text; a comment that only starts with dashes (`---`, `--x y`) is fine.
+      if (args.length < 2 || args[0].startsWith('-') || /^--[a-z][a-z-]*$/i.test(args[1])) fail(usage);
       return { op: 'comment', task_id: args[0], text: bodyOf(args[1] === '-' && args.length === 2 ? '-' : args.slice(1).join(' '), usage) };
     }
     default: {
