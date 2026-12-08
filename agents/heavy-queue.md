@@ -222,4 +222,4 @@ yw-heavy status                                              # 읽기 전용
 
 ## 호환 모드의 구버전과 전환
 
-`/tmp/cc-yw-heavy.sh`가 일반 파일(구버전)로 남은 기기의 구현 대조·전환·롤백 절차는 [구버전 전환](heavy-queue-legacy.md)에 있다.
+구버전 구현(`/tmp/cc-yw-heavy.sh` 일반 파일, zsh `heavy.sh`, `/tmp/R1-heavy.py`)이 남은 기기의 구현 대조·전환과 구버전 바이너리 롤백 절차는 [구버전 전환](heavy-queue-legacy.md)에 있다.

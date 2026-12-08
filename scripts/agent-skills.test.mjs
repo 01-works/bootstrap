@@ -98,6 +98,8 @@ test('chief 순찰·재개: 공통 결정 계약·새 권한 금지·만료 안�
   const patrol = chief.split('\n## 순찰과 재개\n')[1]?.split('\n## ')[0] ?? '';
   const bullet = (text, name) => text.split(`- **${name}:** `)[1]?.split('\n- ')[0] ?? '';
   assert.match(bullet(patrol, '순찰'), /^누적 목표가 진행 중이면 기본으로[^\n]*`maxRuns` 또는 `expiresIn`[^\n]*자동으로 연장하지 않는다/);
+  assert.match(bullet(patrol, '순찰'), /맡은 감사 범위 안에서[^\n]*그 lane이 쓰는 heavy 기기/);
+  assert.doesNotMatch(bullet(patrol, '순찰'), /모든 기기/);
   const progress = bullet(patrol, '감독 lane 진행 요청');
   for (const required of [/보관되지 않았고/, /보류·중지 지시·사용자 질문·pending·기록된 대기 사유 없이/, /전송 직전 상태를 확인/, /기존 승인 범위 안의 것만/, /한 번 보낸다/, /새 권한·범위를 담지 않고/]) assert.match(progress, required);
   assert.doesNotMatch(progress, /archive|detach|인수|merge|병합|머지|배포|--force|삭제|중단|승인 없이/);
