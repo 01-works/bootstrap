@@ -9,9 +9,9 @@ import { mergeProfiles } from './paseo-profiles.mjs';
 const manifest = JSON.parse(readFileSync(new URL('../agents/paseo-profiles.json', import.meta.url), 'utf8'));
 const script = new URL('./paseo-profiles.mjs', import.meta.url).pathname;
 
-test('역할마다 프로필 하나: 감독·설계는 Astra, 구현·일상 리뷰는 Sol, Fable은 정책 검토·설계 전용', () => {
+test('역할마다 프로필 하나: 감독은 Opus, 설계는 Astra, 구현·일상 리뷰는 Sol, Fable은 정책 검토·설계 전용', () => {
   for (const [name, model, modeId, thinkingOptionId] of [
-    ['Supervisor', 'gpt-6.2-astra', 'full-access', 'high'],
+    ['Supervisor', 'claude-opus-5-5', 'bypassPermissions', 'high'],
     ['Builder', 'gpt-6.2-sol', 'full-access', 'high'],
     ['Architect', 'gpt-6.2-astra', 'auto-review', 'xhigh'],
     ['Deep Reviewer', 'claude-opus-5-5', 'bypassPermissions', 'high'],
@@ -22,9 +22,9 @@ test('역할마다 프로필 하나: 감독·설계는 Astra, 구현·일상 리
     assert.deepEqual([profile.model, profile.modeId, profile.thinkingOptionId],
       [model, modeId, thinkingOptionId], name);
   }
-  // 비용 때문에 Fable은 정책 검토·설계 프로필에만, Astra는 감독·설계와 정책 검토·설계에만 둔다. 모델 대체 프로필은 두지 않는다.
+  // 비용 때문에 Fable은 정책 검토·설계 프로필에만, Astra는 설계와 정책 검토·설계에만 둔다. 모델 대체 프로필은 두지 않는다.
   assert.deepEqual(manifest.profiles.filter(p => /fable|astra/i.test(p.model ?? '')).map(p => p.name),
-    ['Supervisor', 'Architect', 'Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']);
+    ['Architect', 'Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']);
   for (const name of ['Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']) {
     const notes = manifest.profiles.find(p => p.name === name).notes;
     assert.match(notes, /에만 쓰는 읽기 전용 검토자/, name);
