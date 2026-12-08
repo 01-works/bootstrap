@@ -7,12 +7,17 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const script = fileURLToPath(new URL('./agent-memory.mjs', import.meta.url));
-function fixture(t, { settings, codex = 'false' } = {}) {
+function fixture(t, { settings, codex = 'false', codexConfig = 'model_auto_compact_token_limit = 200000\n' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'bootstrap-agent-memory-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, '.claude/settings.json'), state = join(root, 'codex-memories');
   for (const dir of [dirname(file), join(root, 'bin')]) mkdirSync(dir);
   if (settings !== undefined) writeFileSync(file, settings, { mode: 0o600 });
+  const codexFile = join(root, '.codex/config.toml');
+  if (codexConfig !== null) {
+    mkdirSync(dirname(codexFile));
+    writeFileSync(codexFile, codexConfig, { mode: 0o600 });
+  }
   writeFileSync(state, codex);
   writeFileSync(join(root, 'bin/codex'), `#!/bin/sh
 [ -z "$CODEX_HOME" ] || exit 9
@@ -25,7 +30,7 @@ esac
   const run = (...args) => spawnSync(process.execPath, [script, ...args], {
     env: { ...process.env, HOME: root, CODEX_HOME: join(root, 'other'), PATH: `${join(root, 'bin')}:/usr/bin:/bin` }, encoding: 'utf8'
   });
-  return { root, file, run, codexState: () => readFileSync(state, 'utf8') };
+  return { root, file, codexFile, run, codexState: () => readFileSync(state, 'utf8') };
 }
 
 test('기존 설정의 다른 값과 권한을 유지하고 메모리 끄기·자동 요약 창만 넣는다. 다시 실행해도 그대로', t => {
@@ -37,7 +42,7 @@ test('기존 설정의 다른 값과 권한을 유지하고 메모리 끄기·�
   const result = f.run();
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(readFileSync(f.file, 'utf8')),
-    { model: 'x', autoMemoryEnabled: false, permissions: { allow: ['a'] }, autoCompactWindow: 400000 });
+    { model: 'x', autoMemoryEnabled: false, permissions: { allow: ['a'] }, autoCompactWindow: 250000 });
   assert.equal(statSync(f.file).mode & 0o777, 0o600);
   assert.equal(f.codexState(), 'false');
   assert.deepEqual(readdirSync(dirname(f.file)), ['settings.json'], '임시 파일 없음');
@@ -55,6 +60,33 @@ test('기기에서 정한 자동 요약 창은 그대로 둔다', t => {
   assert.equal(readFileSync(f.file, 'utf8'), before);
 });
 
+test('이전 기본 자동 요약 창(400000)만 새 값으로 바꾼다', t => {
+  const f = fixture(t, { settings: '{"autoMemoryEnabled":false,"autoCompactWindow":400000}' });
+  assert.equal(f.run('--check').status, 1);
+  assert.equal(f.run().status, 0);
+  assert.equal(JSON.parse(readFileSync(f.file, 'utf8')).autoCompactWindow, 250000);
+});
+
+test('Codex 자동 요약 한도가 없으면 첫 표 앞에 넣고, 있으면 그대로 둔다', t => {
+  const config = '# 메모\nmodel = "x"\nlist = [\n  [1, 2],\n]\n\n[profiles.a]\nmodel_auto_compact_token_limit = 1\n';
+  const f = fixture(t, { settings: '{"autoMemoryEnabled":false,"autoCompactWindow":250000}', codexConfig: config });
+  assert.equal(f.run('--check').status, 1);
+  assert.equal(f.run('--dry-run').status, 0);
+  assert.equal(readFileSync(f.codexFile, 'utf8'), config, '미리보기는 바꾸지 않음');
+  assert.equal(f.run().status, 0);
+  const after = readFileSync(f.codexFile, 'utf8');
+  assert.equal(after, `model_auto_compact_token_limit = 200000\n${config}`);
+  assert.equal(statSync(f.codexFile).mode & 0o777, 0o600);
+  assert.equal(f.run().status, 0);
+  assert.equal(readFileSync(f.codexFile, 'utf8'), after);
+
+  const own = 'model = "x"\nmodel_auto_compact_token_limit = 150000\n';
+  const g = fixture(t, { settings: '{"autoMemoryEnabled":false,"autoCompactWindow":250000}', codexConfig: own });
+  assert.equal(g.run('--check').status, 0);
+  assert.equal(g.run().status, 0);
+  assert.equal(readFileSync(g.codexFile, 'utf8'), own);
+});
+
 test('손상된 설정은 그대로 두고 실패하며 Codex는 계속 처리한다', t => {
   const f = fixture(t, { settings: '{broken', codex: 'true' });
   assert.equal(f.run().status, 1);
@@ -69,7 +101,7 @@ test('저장소 링크는 고치지 않고 실제 값으로 판정한다', t => 
   writeFileSync(target, '{}');
   assert.equal(f.run().status, 1);
   assert.equal(readFileSync(target, 'utf8'), '{}');
-  writeFileSync(target, '{"autoMemoryEnabled":false,"autoCompactWindow":400000}');
+  writeFileSync(target, '{"autoMemoryEnabled":false,"autoCompactWindow":250000}');
   assert.equal(f.run().status, 0);
   assert.ok(lstatSync(f.file).isSymbolicLink());
 });

@@ -1,4 +1,4 @@
-// Claude Code·Codex 로컬 메모리를 끄고, Claude 자동 요약 창이 없으면 넣는다. 사용: node scripts/agent-memory.mjs [--check|--dry-run]
+// Claude Code·Codex 로컬 메모리를 끄고, Claude 자동 요약 창과 Codex 자동 요약 한도가 없으면 넣는다. 사용: node scripts/agent-memory.mjs [--check|--dry-run]
 // ZeroSub 계정 홈은 ~/.claude/settings.json에서 생성되고 ~/.codex/config.toml을 링크하므로 기본 홈만 고친다.
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -15,8 +15,10 @@ const ok = text => console.log(`  ✓ ${text}`);
 const fail = text => { console.error(`  ! ${text}`); failed = true; };
 
 // 긴 세션이 1M 가까이 커지면 호출마다 다시 읽는 컨텍스트가 비용 대부분이 된다 (agents/claude-code.md#자동-요약).
-// 기기에서 다른 값을 정했으면 그 값을 둔다.
-const COMPACT_WINDOW = 400000;
+// 기기에서 다른 값을 정했으면 그 값을 두고, 이전 기본값만 새 값으로 바꾼다.
+const COMPACT_WINDOW = 250000;
+const PREVIOUS_COMPACT_WINDOW = 400000;
+const CODEX_COMPACT_LIMIT = 200000;
 
 function claude() {
   const file = join(homedir(), '.claude/settings.json');
@@ -30,7 +32,7 @@ function claude() {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('settings.json이 객체가 아닙니다');
   const wanted = {
     ...(settings.autoMemoryEnabled === false ? {} : { autoMemoryEnabled: false }),
-    ...('autoCompactWindow' in settings ? {} : { autoCompactWindow: COMPACT_WINDOW }),
+    ...('autoCompactWindow' in settings && settings.autoCompactWindow !== PREVIOUS_COMPACT_WINDOW ? {} : { autoCompactWindow: COMPACT_WINDOW }),
   };
   const changes = Object.entries(wanted).map(([key, value]) => `${key}=${value}`).join(', ');
   if (!changes) return ok(`${label} 맞음`);
@@ -68,7 +70,36 @@ function codex() {
   ok(`${label} 끔 (새 세션부터)`);
 }
 
-for (const [name, apply] of [['Claude 설정', claude], ['Codex 메모리', codex]]) {
+// seed는 config.toml이 없을 때만 복사되므로 기존 기기에는 최상위 한도가 빠져 있을 수 있다.
+function codexCompact() {
+  const file = join(homedir(), '.codex/config.toml');
+  const label = 'Codex 자동 요약 한도';
+  if (!existsSync(file)) {
+    if (mode === '--dry-run') return console.log(`  [dry-run] ${label}: dotfiles 단계가 seed를 복사한다`);
+    return fail(`${label}: ~/.codex/config.toml 없음 → ./bootstrap.sh --only dotfiles`);
+  }
+  const before = readFileSync(file, 'utf8');
+  const top = before.split(/^\[\[?\s*[A-Za-z0-9_"']/m)[0];
+  if (/^\s*model_auto_compact_token_limit\s*=/m.test(top)) return ok(`${label} 있음`);
+  const change = `model_auto_compact_token_limit=${CODEX_COMPACT_LIMIT}`;
+  if (mode === '--check') return fail(`${label}: ${change} 필요 → ./bootstrap.sh --only agents`);
+  if (lstatSync(file).isSymbolicLink()) return fail(`${label}: config.toml이 링크라 그대로 둡니다`);
+  if (mode === '--dry-run') return console.log(`  [dry-run] ${label}: ${change}`);
+  const temp = `${file}.bootstrap.${process.pid}`;
+  try {
+    // 최상위 키는 첫 표([...]) 앞에 있어야 하므로 파일 맨 앞에 넣는다.
+    writeFileSync(temp, `model_auto_compact_token_limit = ${CODEX_COMPACT_LIMIT}\n${before}`,
+      { mode: statSync(file).mode & 0o777, flag: 'wx' });
+    // Codex가 그사이 저장했으면 그 저장을 유지하고 다음 실행에서 다시 한다.
+    if (lstatSync(file).isSymbolicLink() || readFileSync(file, 'utf8') !== before) throw new Error('고치는 중에 설정이 바뀌어 보류합니다');
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  ok(`${label}: ${change} (새 세션부터)`);
+}
+
+for (const [name, apply] of [['Claude 설정', claude], ['Codex 메모리', codex], ['Codex 설정', codexCompact]]) {
   try {
     apply();
   } catch (error) {
