@@ -15,8 +15,9 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
   ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--body <내용>]
-  ws edit-task <할 일 번호> [--due <날짜>] [--body <내용>]   마감일 바꾸기(""는 지움), 내용 끝에 덧붙이기
-                                               --body -는 내용(마크다운)을 stdin에서 읽음
+  ws edit-task <할 일 번호> [--due <날짜>] [--body <내용>]   마감일(""는 지움)이나 내용 전체를 새 값으로
+  ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
+                                               내용 자리의 -는 stdin에서 읽음(마크다운)
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
   ws login <workspace 주소>                    사람이 기기마다 한 번(세션이 끝나면 다시) 브라우저로 로그인`;
@@ -62,7 +63,7 @@ function options(rest, names, usage) {
 function bodyOf(v, usage) {
   if (v === undefined) return undefined;
   const text = v === '-' ? readFileSync(0, 'utf8') : v;
-  if (!text.trim()) fail(`--body가 비었습니다. ${usage}`);
+  if (!text.trim()) fail(`내용이 비었습니다. ${usage}`);
   return text;
 }
 function request(cmd, args) {
@@ -104,7 +105,12 @@ function request(cmd, args) {
       const due = opts.due;
       const body = bodyOf(opts.body, usage);
       if (args.length < 1 || left.length || (due === undefined && !body)) fail(usage);
-      return { op: 'task_edit', task_id: args[0], ...(due !== undefined ? { due_date: due } : {}), ...(body ? { body } : {}) };
+      return { op: 'task_edit', task_id: args[0], ...(due !== undefined ? { due_date: due } : {}), ...(body ? { replace_body: body } : {}) };
+    }
+    case 'comment': {
+      const usage = 'ws comment <할 일 번호> <내용 또는 ->';
+      if (args.length < 2) fail(usage);
+      return { op: 'comment', task_id: args[0], text: bodyOf(args[1] === '-' && args.length === 2 ? '-' : args.slice(1).join(' '), usage) };
     }
     default: {
       const help = cmd === 'help' || cmd === '--help' || cmd === undefined;
