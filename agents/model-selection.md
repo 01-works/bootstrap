@@ -37,7 +37,7 @@
 | 프로필 | 모델 | 근거 | 약점과 대응 |
 |---|---|---|---|
 | Supervisor(lane 감독)·총괄·UX 감독 | Claude Opus 5.5 | 사용자 결정(UX 2026-11-28, 총괄 2026-11-30, lane 감독 2026-12-08). lane 감독은 2026-11-27~12-08에 Astra였다 | [운영 비교](#감독-운영-비교-2026-12-02)에서 Opus 감독은 승인·위임 범위를 넘은 병합이 반복됐고, Astra는 그 오류가 적었지만 보고가 장황하고 대기 중 수동적이었다. 총괄 품질은 모델 간 직접 비교하지 않았다 |
-| Architect | GPT-6.2 Astra | 감독 체계의 Opus 사용 중 설계가 큰 몫이었다(세션 첫 지시 키워드로 역할 분류한 근사치). Claude 사용량을 쓰지 않는다. 사용자 결정(2026-11-29) | 설계 품질은 자체 비교로 재지 않았다. Builder·Reviewer와 Codex 쿼터를 나눠 쓴다. 고위험 설계는 Deep Reviewer(Opus)가 다른 계열로 검토한다 |
+| Architect | GPT-6.2 Astra | 2026-11-29 당시 감독 체계의 Opus 사용 중 설계가 큰 몫이었다(세션 첫 지시 키워드로 역할 분류한 근사치). Claude 사용량을 쓰지 않는다. 사용자 결정(2026-11-29) | 설계 품질은 자체 비교로 재지 않았다. Builder·Reviewer와 Codex 쿼터를 나눠 쓴다. 고위험 설계는 Deep Reviewer(Opus)가 다른 계열로 검토한다 |
 | Builder | GPT-6.2 Sol | 2026-11-22~25 원격 3대에서 Opus로 위임된 세션 95개 중 60개가 Builder였다(세션 수 기준, 제목으로 역할 분류). 위임이 가장 많은 역할을 Claude 사용량 밖으로 옮긴다. 자체 결함 찾기 비교 9/23으로 Opus(7/23)보다 많이 찾았고, 2026-11-22 이전 Builder 모델이었다. 사용자 결정(2026-11-26) | 구현 능력은 자체 비교로 재지 않았다. Reviewer도 Sol이라 기본 리뷰가 같은 계열이므로, 다른 계열 검토가 필요한 변경은 Deep Reviewer(Opus)나 Gemini Cross-check를 더한다. 어려운 설계·원인 분석은 Architect가 맡는다 |
 | Frontend Builder | Claude Opus 5.5 | WebDev Arena 디자인 부문 1위(2026-11-11 기준) | Arena는 사용자 투표라 실제 화면은 브라우저로 검증한다 |
 | Reviewer | GPT-6.2 Sol | 자체 비교 9/23. Astra와 코딩 점수가 비슷하고 가격은 1/4 | 지적이 많고 확신도를 높게 매기므로 지적마다 근거를 확인한다 |
@@ -57,7 +57,7 @@
 
 - Builder(Sol) 결과에서 Reviewer 재작업이나 Architect 이관이 Opus 때보다 눈에 띄게 늘면 Builder 모델을 다시 비교한다.
 - Architect(Astra)로 Codex 한도 막힘이나 설계 재작업이 눈에 띄게 늘면 설계 모델을 다시 비교한다.
-- Opus 감독에서 승인·위임 범위를 넘은 병합이 다시 드러나면 감독 모델을 다시 비교한다.
+- Opus 감독에서 승인·위임 범위 위반(범위를 넘은 병합 등)이 다시 드러나면 감독 모델을 다시 비교한다.
 - Scan Reviewer와 Gemini Cross-check를 함께 쓰다가 Gemini 쿼터에 자주 막히면 스캔 모델을 다시 비교한다.
 
 ## 출처
