@@ -33,7 +33,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 - **개인 Chrome**: bootstrap은 건드리지 않는다. 개인 Chrome의 설정 파일을 밖에서 쓰면 macOS가 막거나 Chrome 업데이트로 형식이 바뀔 수 있어서다. 처음 사용할 때 한 번 직접 켠다 ([개인 Chrome 사용](#개인-chrome-사용-요청-시)).
 - 설치·doctor 검사는 사이트 로그인을 확인하지 않는다.
 
-갱신: `uv tool upgrade browser-use` 후 `browser-use skill` 내용이 바뀌면 doctor가 스킬 불일치를 알린다. 두 스킬 폴더를 지우고 `./bootstrap.sh --only browser`로 다시 배치한다.
+갱신: `uv tool upgrade browser-use` 후 `browser-use skill` 내용이 바뀌면 `node scripts/browser-use-setup.mjs --check`가 불일치한 스킬 폴더를 알린다. 그 폴더만 지우고(직접 고친 내용이 있으면 다른 곳으로 옮겨 보존한다) `./bootstrap.sh --only browser`로 다시 배치한다.
 
 ### 이전 구성을 쓰던 기기
 
@@ -56,7 +56,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 - 모든 호출에 `BH_OWNER`를 붙인다.
   - Paseo 에이전트: `BH_OWNER="$PASEO_AGENT_ID"`
   - 같은 에이전트 안에서 동시에 브라우저를 쓰는 하위 작업(서브에이전트 등): `BH_OWNER="$PASEO_AGENT_ID-<접미사>"`
-  - Paseo 밖 세션: 세션마다 겹치지 않는 이름을 정하고, 보고에 남긴다.
+  - Paseo 밖 세션: 세션마다 겹치지 않는 이름을 정한다.
 - `BH_OWNER`를 빠뜨리면 두 가지 문제가 생긴다.
   - Claude 세션 id·Codex thread id가 owner가 되므로, 같은 id를 물려받은 하위 작업이 부모 탭을 조작한다.
   - Paseo가 띄운 Claude 에이전트는 하위 세션으로 취급된다. 그래서 매 호출 경고가 나오고 `close_tab`·`release_tabs`가 거부된다.
@@ -85,7 +85,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   ```
 
 - 다음 호출부터는 daemon이 owner의 current tab을 기억하므로 창을 다시 만들지 않는다. 페이지가 더 필요하면 같은 방식으로 창을 하나 더 열고, 그 target ID를 기록해 둔다.
-- `activate_tab`은 사용자가 보여 달라고 할 때만 쓴다.
+- 자기가 연 target만 `switch_tab`·이동·닫기 한다. owner가 30분 동안 호출하지 않은 탭과 원래 owner가 없는 사용자 탭은 daemon이 막지 않는다. `activate_tab`은 사용자가 보여 달라고 할 때만 쓴다.
 - 끝나면 자기가 연 창을 닫고 `release_tabs()`로 나머지 탭을 반납한다. `release_tabs()`는 `new_tab()`으로 연 탭만 닫고, `Target.createTarget`으로 만든 창은 반납만 하므로 먼저 직접 닫는다.
 
   ```sh
@@ -96,7 +96,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   PY
   ```
 
-  사용자가 화면을 봐야 하거나 정해진 후속 작업이 있으면 남겨 두고, owner 이름과 창을 보고한다. 반납하지 않은 탭은 owner가 30분 동안 호출하지 않으면 current tab을 빼고 반납된다. current tab은 24시간 뒤에 반납된다(`BH_OWNER_IDLE`·`BH_OWNER_FORGET`). 반납된 창은 닫히지 않고 남는다.
+  사용자가 화면을 봐야 하거나 정해진 후속 작업이 있으면 남겨 두고, owner 이름과 창을 보고한다. owner가 30분 동안 호출하지 않으면 current tab을 뺀 탭이 반납되고, current tab은 24시간 뒤 반납된다(`BH_OWNER_IDLE`·`BH_OWNER_FORGET`). 반납된 창은 닫히지 않고 남는다.
 
 ### 공유 상태
 
@@ -135,17 +135,17 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 사용자가 "내 Chrome으로", "로그인된 내 계정으로"처럼 **개인 Chrome 사용을 명시적으로 요청한 경우에만** 연결한다. 에이전트 Chrome에 로그인이 없다는 이유만으로 개인 Chrome으로 바꾸지 않는다. 그럴 때는 에이전트 Chrome에 로그인해 달라고 하거나 개인 Chrome 사용 여부를 묻는다.
 
 - 처음 한 번: 사용자가 개인 Chrome 주소창에 `chrome://inspect/#remote-debugging`을 열고 원격 디버깅 허용을 켠다. 켠 상태는 유지된다. 에이전트가 대신 켜지 않는다.
-- 에이전트 Chrome의 기본 연결과 섞이지 않게 이름 있는 daemon을 쓰고 `BU_CDP_URL`을 비운다.
+- 에이전트 Chrome의 기본 연결과 섞이지 않게 이름 있는 daemon을 쓰고 `BU_CDP_URL`을 비운다. `BH_NAMED_LOCAL_DAEMON=1`도 붙인다. 없으면 `personal` daemon이 없을 때 CLI가 이름을 `default`로 바꿔, 공유 default daemon을 쓰거나 개인 Chrome에 붙은 default를 띄운다.
 
   ```sh
-  BU_CDP_URL= BU_NAME=personal BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
+  BU_CDP_URL= BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
   print(page_info())
   PY
   ```
 
 - 개인 Chrome에서는 daemon을 하나 연결할 때마다 사용자가 Allow를 승인해야 한다. 그래서 `personal` daemon 하나만 두고, 한 번에 한 에이전트만 쓴다. 다른 에이전트가 쓰고 있으면 끝날 때까지 기다리거나 사용자와 순서를 정한다.
 - 처음 연결할 때 Chrome이 Allow 창을 띄운다. 사용자에게 승인을 요청하고, 원래 명령을 다시 실행하지 말고 기다린다. 개인 Chrome을 강제 종료·재실행하지 않는다.
-- 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 확인용으로 만든 own 탭만 닫는다. 작업이 끝나면 사용자에게 연결을 유지할지 묻고, 필요 없으면 `BU_NAME=personal browser-use --reload`로 내린다.
+- 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 확인용으로 만든 own 탭만 닫는다. 작업이 끝나면 사용자에게 연결을 유지할지 묻고, 필요 없으면 `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`로 내린다.
 
 ### Chrome 프로필 선택과 확인
 
