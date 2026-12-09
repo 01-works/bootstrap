@@ -24,6 +24,3 @@ ambient-suggestions-enabled = false
 conversationDetailMode = "STEPS_PROSE"
 followUpQueueMode = "queue"
 dock-icon-preference = "codex-system"
-
-[mcp_servers.figma]
-url = "https://mcp.figma.com/mcp"
