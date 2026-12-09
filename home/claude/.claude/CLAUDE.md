@@ -10,6 +10,7 @@
 
 - 새 workspace에는 관련 저장소의 `projectId`를 넘긴다. 저장소 밖 임시·스냅샷 폴더도 같다. 빠뜨리면 그 경로가 새 프로젝트로 등록된다.
 - 에이전트를 다른 workspace나 기기에 띄우면 사용자에게 위치를 알린다.
+- `list_profiles` 사용량이나 CLI 직접 호출 결과로 모델 한도 소진을 미리 단정하거나 보고하지 말고, Paseo에서 배정된 프로필로 실행해 한도·용량 오류로 작업이 막히면 대응한다.
 - Paseo 세션에서 검증용을 포함해 별도 Git worktree가 필요하면 해당 프로젝트의 `create_workspace(isolation: "worktree")`로 만들고, 특정 커밋이 필요하면 `branch-off`의 `baseBranch`에 전체 SHA를 주며, 끝나면 workspace를 archive한다.
 
 ## 브라우저·GUI
