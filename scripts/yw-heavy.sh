@@ -780,6 +780,33 @@ do_enqueue_legacy() {
   echo "enqueued $ID"
 }
 
+is_self_locking_push() {
+  local git_cmd="$1" root hook
+  local -a global_opts
+  global_opts=()
+  [ "${git_cmd##*/}" = git ] || return 1
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -C | -c)
+        [ $# -ge 2 ] || return 1
+        global_opts+=("$1" "$2")
+        shift 2
+        ;;
+      --git-dir=* | --work-tree=* | --no-pager | -P)
+        global_opts+=("$1")
+        shift
+        ;;
+      *) break ;;
+    esac
+  done
+  [ "${1:-}" = push ] || return 1
+  root="$("$git_cmd" "${global_opts[@]}" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [ -n "$root" ] || return 1
+  hook="$root/.husky/pre-push"
+  [ -f "$hook" ] && grep -Fq 'heavy-machine-lock' "$hook" 2>/dev/null
+}
+
 do_run() {
   local rc
   # bash는 전경 자식이 끝난 뒤에 trap을 실행한다. 신호를 받아도 명령이 끝날 때까지 차례를 유지한다.
@@ -1525,6 +1552,10 @@ main() {
     run)
       [ "${1:-}" = -- ] && [ $# -ge 2 ] || { usage >&2; return 2; }
       shift
+      if is_self_locking_push "$@"; then
+        say '자체 잠금 push는 yw-heavy로 감싸지 않습니다. 같은 감독 ID(YW_HEAVY_SUPERVISOR)로 원래 git push를 직접 실행하세요. agents/heavy-queue.md#호환-모드-사용법'
+        return 2
+      fi
       do_run "$@"
       ;;
     *)

@@ -103,6 +103,53 @@ function fixture(t, { waitTimeout = 60000 } = {}) {
   return { dir, q, x, e, env, start, cli, cliEnv, live, sync, wait, waitTimeout, finish, owner, ownerText, line, legacy, hookWith, log: () => read(env.YW_HEAVY_LOG) };
 }
 
+test('run: 대상 worktree의 pre-push가 자체 잠금을 쓰는 git push만 거절', async t => {
+  const f = fixture(t);
+  const locking = join(f.dir, 'locking worktree');
+  const plain = join(f.dir, 'plain');
+  for (const [dir, hook] of [[locking, 'node scripts/heavy-machine-lock.mjs acquire'], [plain, 'exit 0']]) {
+    const init = spawnSync('git', ['init', '-q', dir], { env: f.env, encoding: 'utf8' });
+    assert.equal(init.status, 0, init.stderr);
+    mkdirSync(join(dir, '.husky'));
+    writeFileSync(join(dir, '.husky/pre-push'), hook + '\n');
+  }
+  const git = join(f.dir, 'git');
+  writeFileSync(git, `#!/bin/bash
+if [ "\${*: -2}" = 'rev-parse --show-toplevel' ]; then
+  PATH=${quote(f.env.PATH)} exec git "$@"
+fi
+echo 'git command ran'
+exit 17
+`, { mode: 0o755 });
+  f.env.PATH = `${f.dir}:${f.env.PATH}`;
+  const run = (cwd, args) => f.start([script, 'run', 'PUSH', 'w', 'S', '--', ...args], { cwd });
+
+  const before = tree(f.dir);
+  for (const [cwd, args] of [
+    [locking, ['git', 'push']],
+    [plain, ['git', '-C', '../locking worktree', 'push']],
+    [locking, [git, '-c', 'color.ui=false', '--no-pager', 'push']],
+  ]) {
+    const p = run(cwd, args);
+    assert.equal(await f.finish(p), 2, p.err);
+    assert.match(p.err, /YW_HEAVY_SUPERVISOR.*agents\/heavy-queue\.md#호환-모드-사용법/);
+    assert.equal(p.out, '');
+    assert.deepEqual(tree(f.dir), before, '거절된 push는 큐 상태를 바꾸지 않는다');
+  }
+  for (const [cwd, args] of [
+    [locking, ['git', 'status']],
+    [locking, ['git', '-C', plain, 'push']],
+    [locking, ['git', '--no-replace-objects', 'push']],
+  ]) {
+    const p = run(cwd, args);
+    assert.equal(await f.finish(p), 17, p.err);
+    assert.equal(p.out.trim(), 'git command ran');
+    assert.match(p.err, /ACQUIRED PUSH/);
+    assert.equal(read(f.q), '');
+    assert.equal(existsSync(f.x), false);
+  }
+});
+
 // ---- verifier 역할: 실제 역할·대기열을 바꾸지 않는 양 모드 회귀 검사 ----
 for (const mode of ['compat', 'round-robin']) {
   test(`verifier 역할 (${mode}): 역할 off는 기존 acquire·run 그대로`, async t => {
