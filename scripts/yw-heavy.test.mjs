@@ -1904,18 +1904,18 @@ async function assertCompatWaiting(f, p) {
   assert.equal(p.out, '');
 }
 
-test('compat slots: 세 자리 상한과 schema 1, 실행 줄을 뺀 대기열 인계', async t => {
+test('compat slots: 여덟 자리 상한과 schema 1, 실행 줄을 뺀 대기열 인계', async t => {
   const f = fixture(t);
-  setCompatSlots(f, 3);
+  setCompatSlots(f, 8);
   enableVerifierRole(f, { shared: true });
-  // 동시에 제출해도 세 자리의 owner는 각각 한 작업이다.
-  const first = ['A', 'B', 'C'].map(id => f.cli('acquire', id, 'w', id));
-  for (const p of first) assert.equal(await f.finish(p, 10000), 0, p.err);
-  const ids = ['', '.2', '.3'].map(s => JSON.parse(read(join(f.x + s, 'owner.txt'))).task);
-  assert.deepEqual([...ids].sort(), ['A', 'B', 'C']);
-  const d = compatPoller(f, 'D');
-  await assertCompatWaiting(f, d);
-  assert.equal(existsSync(f.x + '.4'), false);
+  const tasks = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  const first = tasks.map(id => f.cli('acquire', id, 'w', id));
+  for (const p of first) assert.equal(await f.finish(p), 0, p.err);
+  const ids = ['', '.2', '.3', '.4', '.5', '.6', '.7', '.8'].map(s => JSON.parse(read(join(f.x + s, 'owner.txt'))).task);
+  assert.deepEqual([...ids].sort(), tasks);
+  const next = compatPoller(f, 'NEXT');
+  await assertCompatWaiting(f, next);
+  assert.equal(existsSync(f.x + '.9'), false);
   assert.doesNotMatch(f.sync('status').stdout, /동시 실행 안 함/);
   const status = f.sync('status', '--json').stdout;
   assert.equal((status.match(/"slots":/g) ?? []).length, 1);
@@ -1923,11 +1923,12 @@ test('compat slots: 세 자리 상한과 schema 1, 실행 줄을 뺀 대기열 �
   assert.deepEqual(Object.keys(data), ['schema', 'mode', 'paused', 'slots']);
   assert.equal(data.schema, 1);
   assert.deepEqual(data.slots.map(s => [s.name, s.running.id, s.waiting.map(w => w.id), s.turns]), [
-    ['main', ids[0], ['D'], null], ['main-2', ids[1], [], null], ['main-3', ids[2], [], null],
+    ['main', ids[0], ['NEXT'], null],
+    ...ids.slice(1).map((id, i) => [`main-${i + 2}`, id, [], null]),
   ]);
   assert.equal(f.sync('release', ids[0]).status, 0);
-  assert.equal(await f.finish(d), 0, d.err);
-  assert.equal(JSON.parse(f.ownerText()).task, 'D');
+  assert.equal(await f.finish(next), 0, next.err);
+  assert.equal(JSON.parse(f.ownerText()).task, 'NEXT');
 });
 
 test('compat slots: 앞 대기자의 몫을 남기고 실행 중인 줄은 순위에서 제외', async t => {
@@ -1946,14 +1947,14 @@ test('compat slots: 앞 대기자의 몫을 남기고 실행 중인 줄은 순�
 });
 
 test('compat slots: 미설정·잘못된 값은 1, 줄 없는 owner와 ownerless도 점유', async t => {
-  for (const ownerless of [false, true]) {
+  for (const value of [undefined, 9, '4.5']) {
     const f = fixture(t);
     const ownerlessSlot = f.x + '.2';
-    if (ownerless) { setCompatSlots(f, 4); mkdirSync(ownerlessSlot); }
+    if (value !== undefined) { setCompatSlots(f, value); mkdirSync(ownerlessSlot); }
     else f.owner({ v: 2, task: 'MANUAL' });
     const p = compatPoller(f, 'NEXT');
     await assertCompatWaiting(f, p);
-    if (ownerless) {
+    if (value !== undefined) {
       assert.equal(existsSync(f.x), false, 'owner 없는 2번 자리가 남아 있으면 1번 자리에서 시작하지 않는다');
       assert.equal(existsSync(ownerlessSlot), true);
       const old = new Date(Date.now() - 120000);
@@ -1967,22 +1968,28 @@ test('compat slots: 미설정·잘못된 값은 1, 줄 없는 owner와 ownerless
   }
 });
 
-test('compat slots: 기본 대기열은 HOME 설정을 재조회하고 3→1 축소 후 남은 자리를 센다', async t => {
+test('compat slots: 대기 중인 획득이 HOME 설정 3→4→1 변경을 적용한다', async t => {
   const f = fixture(t);
   setCompatSlots(f, 3);
+  enableVerifierRole(f, { shared: true });
   for (const id of ['A', 'B', 'C']) await takeCompat(f, id);
   const d = compatPoller(f, 'D');
   await assertCompatWaiting(f, d);
-  setCompatSlots(f, 1);
-  for (const id of ['A', 'B']) assert.equal(f.sync('release', id).status, 0);
-  await assertCompatWaiting(f, d);
-  assert.equal(existsSync(f.x), false);
-  assert.equal(JSON.parse(read(join(f.x + '.3', 'owner.txt'))).task, 'C');
-  const slots = JSON.parse(f.sync('status', '--json').stdout).slots;
-  assert.deepEqual(slots.map(s => [s.name, s.running.id, s.waiting.map(w => w.id)]), [['main', 'C', ['D']]]);
-  assert.equal(f.sync('release', 'C').status, 0);
+  setCompatSlots(f, 4);
   assert.equal(await f.finish(d), 0, d.err);
-  assert.equal(JSON.parse(f.ownerText()).task, 'D');
+  assert.equal(JSON.parse(read(join(f.x + '.4', 'owner.txt'))).task, 'D');
+  const e = compatPoller(f, 'E');
+  await assertCompatWaiting(f, e);
+  setCompatSlots(f, 1);
+  for (const id of ['A', 'B', 'C']) assert.equal(f.sync('release', id).status, 0);
+  await assertCompatWaiting(f, e);
+  assert.equal(existsSync(f.x), false);
+  assert.doesNotMatch(f.sync('status').stdout, /동시 실행 안 함/);
+  const slots = JSON.parse(f.sync('status', '--json').stdout).slots;
+  assert.deepEqual(slots.map(s => [s.name, s.running.id, s.waiting.map(w => w.id)]), [['main', 'D', ['E']]]);
+  assert.equal(f.sync('release', 'D').status, 0);
+  assert.equal(await f.finish(e), 0, e.err);
+  assert.equal(JSON.parse(f.ownerText()).task, 'E');
 });
 
 test('compat slots: 구형식 줄이 섞이면 상한 1, 회수 금지된 추가 owner의 줄 보존', async t => {
@@ -2004,45 +2011,43 @@ test('compat slots: 구형식 줄이 섞이면 상한 1, 회수 금지된 추가
   assert.equal(existsSync(f.x + '.2'), false);
 });
 
-test('compat slots: 2·3번 사망 owner와 줄을 함께 회수', t => {
+test('compat slots: 2·8번 사망 owner와 줄을 함께 회수', t => {
   const f = fixture(t);
-  for (const [suffix, id] of [['.2', 'D2'], ['.3', 'D3']]) {
+  for (const [suffix, id] of [['.2', 'D2'], ['.8', 'D8']]) {
     mkdirSync(f.x + suffix);
     writeFileSync(join(f.x + suffix, 'owner.txt'), JSON.stringify({ v: 2, task: id, holder: Number(dead) }));
   }
-  writeFileSync(f.q, f.line('D2') + f.line('D3'));
+  writeFileSync(f.q, f.line('D2') + f.line('D8'));
   assert.equal(f.sync('reclaim').status, 0);
   assert.equal(existsSync(f.x + '.2'), false);
-  assert.equal(existsSync(f.x + '.3'), false);
+  assert.equal(existsSync(f.x + '.8'), false);
   assert.equal(read(f.q), '');
   assert.match(f.log(), /kind=exec task=D2 .*reason=esrch/);
-  assert.match(f.log(), /kind=exec task=D3 .*reason=esrch/);
+  assert.match(f.log(), /kind=exec task=D8 .*reason=esrch/);
 });
 
-test('compat slots: 3번 ID 중복 거절·release, 모드 전환 전 drain, 추가 owner mtime 갱신', async t => {
+test('compat slots: 4번 ID 중복 거절·release, 모드 전환 전 drain, 추가 owner mtime 갱신', async t => {
   const f = fixture(t);
-  setCompatSlots(f, 3);
+  setCompatSlots(f, 4);
   f.env.YW_HEAVY_KEEP_EVERY = '.2';
   f.env.YW_HEAVY_KEEP_CHECK = '.2';
-  await takeCompat(f, 'A');
-  await takeCompat(f, 'B');
-  const c = await holding(f, 'C', 'C');
-  const owners = ['.2', '.3'].map(s => join(f.x + s, 'owner.txt'));
+  for (const id of ['A', 'B', 'C']) await takeCompat(f, id);
+  const d = await holding(f, 'D', 'D');
+  const owners = ['.2', '.4'].map(s => join(f.x + s, 'owner.txt'));
   for (const path of owners) utimesSync(path, old5d(), old5d());
   await f.wait(() => owners.every(fresh), '추가 owner mtime 갱신', 10000);
   setCompatSlots(f, 1);
-  const duplicate = f.cli('acquire', 'C', 'w', 'duplicate');
+  const duplicate = f.cli('acquire', 'D', 'w', 'duplicate');
   assert.equal(await f.finish(duplicate, 10000), 3, duplicate.err);
   assert.match(duplicate.err, /이미 차례를 가진 ID/);
-  assert.match(f.sync('status').stdout, /실행 lock: task=C holder=\d+ alive/);
-  c.stdin.end('done\n');
-  assert.equal(await f.finish(c), 0, c.err);
-  assert.equal(existsSync(f.x + '.3'), false, 'run도 ID를 찾아 세 번째 자리를 해제한다');
-  assert.equal(f.sync('release', 'A').status, 0);
+  assert.match(f.sync('status').stdout, /실행 lock: task=D holder=\d+ alive/);
+  for (const id of ['A', 'B', 'C']) assert.equal(f.sync('release', id).status, 0);
   assert.equal(f.sync('pause').status, 0);
   writeFileSync(f.q, '');
-  assert.equal(f.sync('mode', 'round-robin').status, 4, '큐 줄 없는 2번 owner도 전환을 막는다');
-  assert.equal(f.sync('release', 'B').status, 0);
+  assert.equal(f.sync('mode', 'round-robin').status, 4, '큐 줄 없는 4번 owner도 전환을 막는다');
+  d.stdin.end('done\n');
+  assert.equal(await f.finish(d), 0, d.err);
+  assert.equal(existsSync(f.x + '.4'), false, 'run도 ID를 찾아 네 번째 자리를 해제한다');
   assert.equal(f.sync('mode', 'round-robin').status, 0);
 });
 

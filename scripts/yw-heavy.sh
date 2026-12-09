@@ -5,7 +5,7 @@
 #
 # 파일 (테스트는 환경 변수로 바꾼다):
 #   대기열 YW_HEAVY_QUEUE (/tmp/yw-heavy-queue)      한 줄에 하나: <ID> worker=<w> supervisor=<s> v=2 pid=<P|-> start=<S|->
-#   실행 lock YW_HEAVY_EXEC_LOCK (/tmp/yw-heavy-check.lock), compat 추가 자리: 같은 경로에 .2, .3
+#   실행 lock YW_HEAVY_EXEC_LOCK (/tmp/yw-heavy-check.lock), compat 추가 자리: 같은 경로에 .2~.8
 #   편집 lock YW_HEAVY_FLOCK ($Q.flock, 커널 flock) + 호환 표지 파일 YW_HEAVY_EDIT_LOCK (/tmp/yw-heavy-queue.edit.lock)
 #   회수 기록 YW_HEAVY_LOG ($Q.log), 회수 끄기 YW_HEAVY_NO_RECLAIM ($Q.no-reclaim), 대기 주기 YW_HEAVY_POLL (30초)
 #   v3 모드 $Q.mode (없으면 compat, 단 v3 대기·실행이 남아 있으면 round-robin), 신규 제출 중지 $Q.paused, 감독자 순환 $Q.rotation
@@ -83,9 +83,11 @@ init() {
   fi
   # 검증 자리: 일반 자리와 같은 코드를 대기열·실행 lock·순환 파일만 바꿔 쓴다. 편집 잠금·기록·모드·제출 중지는 공유한다.
   MQ="$Q" MXL="$XL" LQ="$Q.verifier" LXL="$XL.verifier"
+  MAIN_LOCKS=("$MXL" "$MXL".{2..8})
+  use_main
 }
-use_lane() { Q="$LQ" XL="$LXL" RING="$LQ.rotation"; }
-use_main() { Q="$MQ" XL="$MXL" RING="$MQ.rotation"; }
+use_lane() { Q="$LQ" XL="$LXL" RING="$LQ.rotation"; EXEC_LOCKS=("$LXL"); }
+use_main() { Q="$MQ" XL="$MXL" RING="$MQ.rotation"; EXEC_LOCKS=("${MAIN_LOCKS[@]}"); }
 # 일반 파일만 읽는다 (FIFO 등에서 멈추지 않게).
 role_shared() { [ -f "$ROLE_FILE" ] && grep -qx 'shared=1' "$ROLE_FILE" 2>/dev/null; }
 lane_owner() { cat "$LXL/owner.txt" 2>/dev/null; }
@@ -346,7 +348,7 @@ lock_queue() {
 # APFS는 atime이 mtime보다 새로우면 읽어도 atime을 바꾸지 않아 읽기만 하는 상태 파일과 flock 파일이 지워진다.
 # 잠금을 잡은 프로세스와 실행 중인 run이 주기마다 mtime을 갱신한다. 없는 파일은 만들지 않는다.
 keep_paths() {
-  touch -c "$FL" "$MQ" "$MXL/owner.txt" "$MXL.2/owner.txt" "$MXL.3/owner.txt" "$MQ.rotation" \
+  touch -c "$FL" "$MQ" "${MAIN_LOCKS[@]/%//owner.txt}" "$MQ.rotation" \
     "$LQ" "$LXL/owner.txt" "$LQ.rotation" "$MODE" "$PAUSED" "$NR" "$LOG" "$EVENTS" 2>/dev/null 9>&- || true
 }
 state_keep() {
@@ -500,7 +502,7 @@ unlock_queue() {
 reclaim_dead() {
   local XL="$XL" protect="${1:-}" owner task holder hs st age held='' drop='' l id pid start kept='' changed=0
   [ -e "$NR" ] && return 0
-  for XL in "$XL" "$XL.2" "$XL.3"; do
+  for XL in "${EXEC_LOCKS[@]}"; do
     [ -d "$XL" ] || continue
     owner="$(owner_read)"
     task="$(json_str "$owner" task)"
@@ -600,7 +602,7 @@ compat_slot_limit() {
   local n=1 path="$HOME/.config/bootstrap/heavy-slots"
   if [ -n "$SAVED" ] && [ -f "$path" ]; then n="$(cat "$path" 2>/dev/null)"; fi
   case "$n" in
-    2 | 3) if [ "$(mode_read)" = compat ] && gate_open; then printf '%s\n' "$n"; return; fi ;;
+    [2-8]) if [ "$(mode_read)" = compat ] && gate_open; then printf '%s\n' "$n"; return; fi ;;
   esac
   printf '1\n'
 }
@@ -631,7 +633,7 @@ do_acquire() {
       reclaim_dead
     fi
     active=0 held=''
-    for slot in "$XL" "$XL.2" "$XL.3"; do
+    for slot in "${EXEC_LOCKS[@]}"; do
       [ -d "$slot" ] || continue
       active=$((active + 1))
       task="$(json_str "$(owner_read "$slot")" task)"
@@ -695,10 +697,8 @@ do_acquire() {
         say "$ID: holder ${HOLDER}가 끝나 대기를 그만둡니다"
         return 3
       fi
-      for slot in "$XL" "$XL.2" "$XL.3"; do
+      for slot in "${EXEC_LOCKS[@]:0:n}"; do
         if [ ! -e "$slot" ]; then target="$slot"; break; fi
-        n=$((n - 1))
-        [ "$n" -gt 0 ] || break
       done
     fi
     if [ -n "$target" ] && mkdir "$target" 2>/dev/null; then
@@ -733,7 +733,7 @@ release_id() {
   if [ "$(lf "$(q_line "$ID")" v)" = 3 ]; then
     unlock_queue; say "v3 차례는 세대·token·lease로 해제해야 합니다"; return 6
   fi
-  for slot in "$XL" "$XL.2" "$XL.3"; do
+  for slot in "${EXEC_LOCKS[@]}"; do
     [ -d "$slot" ] || continue
     owner="$(owner_read "$slot")"
     if [ "$(json_num "$owner" v)" = 3 ]; then
@@ -883,7 +883,7 @@ $(q_lines)
 EOF
   [ "$n" -gt 0 ] || printf '  (비어 있음)\n'
 
-  for slot in "$XL" "$XL.2" "$XL.3"; do
+  for slot in "${EXEC_LOCKS[@]}"; do
     [ -e "$slot" ] || continue
     status_lock "$slot"
     found=1
@@ -924,7 +924,7 @@ num_val() { case "$1" in 0 | [1-9]*) case "$1" in *[!0-9]*) printf null ;; *) pr
 slot_json() {
   local owners=() slot owner i l id pid st v queued='' other=0 waiting='' turns=null w running=''
   # compat은 실행 중인 줄을 release까지 큐에 남긴다. 실행 중인 작업을 대기로 다시 내지 않는다.
-  for slot in "$XL" "$XL.2" "$XL.3"; do
+  for slot in "${EXEC_LOCKS[@]}"; do
     [ -e "$slot" ] || continue
     owner="$(owner_read "$slot")"
     owners+=("$owner")
@@ -996,14 +996,19 @@ do_status_json() {
 }
 
 do_status() {
-  local pid target age owner legacy serial=''
+  local pid target age owner legacy slot serial=''
   printf '모드: %s, 신규 제출: ' "$(mode_read)"
   if [ -e "$PAUSED" ]; then printf '중지\n'; else printf '허용\n'; fi
   if [ "$(mode_read)" = round-robin ]; then printf '감독자 순환: %s\n' "$(ring_read | tr '\n' ' ')"; fi
   last_mode_change
   if role_shared && [ "$(mode_read)" = round-robin ]; then printf 'verifier 역할: 공유 (verifier-loop는 검증 자리, 다른 요청은 일반 대기열)\n'
   elif role_shared; then
-    if [ "$(compat_slot_limit)" = 1 ] && [ ! -d "$XL.2" ] && [ ! -d "$XL.3" ]; then serial=', 동시 실행 안 함'; fi
+    if [ "$(compat_slot_limit)" = 1 ]; then
+      serial=', 동시 실행 안 함'
+      for slot in "${MAIN_LOCKS[@]:1}"; do
+        if [ -d "$slot" ]; then serial=''; break; fi
+      done
+    fi
     printf 'verifier 역할: 공유, 그러나 compat이라 검증 자리 없음 (verifier-loop도 일반 대기열%s)\n' "$serial"
   elif [ -f "$ROLE_FILE" ]; then printf 'verifier 역할: 전용 (verifier-loop만 허용)\n'; fi
   printf '대기열: %s\n' "$Q"
@@ -1125,6 +1130,14 @@ capabilities() {
   printf '{"protocol":3,"mode":"%s","paused":%s,"capabilities":["lease-json","generation-release","token-reentry","ancestor-reentry","supervisor-round-robin","events-jsonl","verifier-shared-slot"]}\n' \
     "$(mode_read)" "$(if [ -e "$PAUSED" ]; then echo true; else echo false; fi)"
 }
+main_lock_exists() {
+  local slot
+  for slot in "${MAIN_LOCKS[@]}"; do
+    [ ! -e "$slot" ] || return 0
+  done
+  return 1
+}
+
 control() {
   local cmd="$1" target="${2:-}" prev
   if [ "$cmd" = mode ] && [ $# = 1 ]; then mode_read; echo; return; fi
@@ -1139,7 +1152,7 @@ control() {
     pause) (umask 077; touch "$PAUSED") ;;
     resume) rm -f "$PAUSED" ;;
     mode)
-      if [ ! -e "$PAUSED" ] || [ -n "$(q_lines)" ] || [ -e "$MXL" ] || [ -e "$MXL.2" ] || [ -e "$MXL.3" ] ||
+      if [ ! -e "$PAUSED" ] || [ -n "$(q_lines)" ] || main_lock_exists ||
          [ -n "$(use_lane; q_lines)" ] || [ -e "$LXL" ]; then
         unlock_queue; say "전환 거절: pause 후 실행·대기자(구버전·검증 자리 포함)를 모두 drain해야 합니다"; return 4
       fi
