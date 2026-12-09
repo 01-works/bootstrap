@@ -1,5 +1,5 @@
 // paseo-tailnet.mjs가 Paseo 앱의 Node 런타임으로 실행한다(앱에 든 @getpaseo/client를 쓴다).
-// 입력(stdin JSON): { password, table: { serverId: work }, selfIp, peers: [{ ip, name }] }. 비밀번호는 인자·출력·기록에 남기지 않는다.
+// 입력(stdin JSON): { password, table: { serverId: work }, labels: { serverId: 이름 }, selfIp, peers: [{ ip, name }] }. 비밀번호는 인자·출력·기록에 남기지 않는다.
 // 1. 이 기기 데몬: 비밀번호를 배치표와 같은 값으로, Tailscale 주소에서도 접속을 받게, relay를 끈다.
 // 2. tailnet의 다른 기기 데몬에 Tailscale 주소로 붙어 serverId를 읽고, 배치표에 있는 기기만 host로 등록한다.
 //    이미 등록된 기기(relay 등)는 등록 ID와 metadata를 유지한 채 연결만 Tailscale 주소로 바꾼다.
@@ -53,7 +53,7 @@ async function probe(createHostClient, peer, password) {
 
 async function main() {
   const input = JSON.parse(readFileSync(0, 'utf8'));
-  const { password, table, selfIp, peers } = input;
+  const { password, table, labels = {}, selfIp, peers } = input;
   const { createHostClient } = await import(process.env.BOOTSTRAP_PASEO_CLIENT);
   const summary = { changed: [], problems: [] };
   const client = await connectLocal(process.env.BOOTSTRAP_PASEO_HOME);
@@ -105,7 +105,7 @@ async function main() {
     for (const action of actions) {
       try {
         if (action.kind === 'add') {
-          await client.addHost({ connection: connectionFor(action.peer.ip, password), label: action.peer.name, metadata: { work: action.work } });
+          await client.addHost({ connection: connectionFor(action.peer.ip, password), label: labels[action.peer.serverId] ?? action.peer.name, metadata: { work: action.work } });
         } else if (action.kind === 'update') {
           await client.updateHost(action.host.registrationId, { connection: connectionFor(action.peer.ip, password) });
         } else {

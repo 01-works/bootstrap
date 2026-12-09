@@ -161,7 +161,7 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 | 화면을 보며 확인하는 UI/UX | `ui` | 사용자가 직접 화면을 보는 메인 기기. 배치표의 저장소 값과 함께 붙인다. |
 | 검증 | `verifier` | `role add verifier`를 켠 기기([verifier](../README.md#verifier)). 전용 역할이면 heavy는 검증 루프만 하고, 공유 역할이면 함께 붙은 값의 작업도 받는다([공용 heavy 대기열](heavy-queue.md)). |
 
-- 기기 이름과 배치는 이 저장소에 쓰지 않는다. 배치표는 Infisical `bootstrap` 프로젝트 `prod` `/paseo-hosts`의 `HOST_WORK`(줄마다 `serverId work값`, `#` 주석)에 두고, 자동 갱신이 각 감독 기기 데몬에 등록된 host 중 표에 있는 것의 Paseo metadata `work`를 맞춘다. 값이 여러 개면 쉼표로 잇는다(예를 들어 제품 저장소 값이 `product`라면 `외주,product`는 두 작업이 그 기기의 [`yw-heavy` 대기열](heavy-queue.md)을 나눠 쓴다).
+- 기기 이름과 배치는 이 저장소에 쓰지 않는다. 배치표는 Infisical `bootstrap` 프로젝트 `prod` `/paseo-hosts`의 `HOST_WORK`(줄마다 `serverId work값 [이름]`, `#` 주석)에 두고, 자동 갱신이 각 감독 기기 데몬에 등록된 host 중 표에 있는 것의 Paseo metadata `work`를 맞춘다. 이름을 적은 기기는 등록 host의 라벨(Paseo에 보이는 기기 이름)도 모든 기기에서 그 이름으로 맞춘다. 이름은 공백 없이 한글·영숫자·`_`·`.`·`-` 64자 이하이고, 적지 않으면 라벨을 건드리지 않는다(처음 등록할 때의 그 Mac 이름). 값이 여러 개면 쉼표로 잇는다(예를 들어 제품 저장소 값이 `product`라면 `외주,product`는 두 작업이 그 기기의 [`yw-heavy` 대기열](heavy-queue.md)을 나눠 쓴다).
 - UI/UX 변경을 포함하거나 실제 화면 확인이 완료 조건인 작업은 같은 저장소의 `ui` 기기로 보낸다. 나머지는 `ui` 기기를 포함해 같은 저장소의 기기에 나눠 보낸다.
 - 화면을 묶어 리뷰할 때([UX 선진행](skills/yw-supervisor/SKILL.md#에스컬레이션-계약))는 비공개 제품 저장소의 `apps/ui-review`를 쓰고 실행·등록·결정 질문은 그 README를 따른다. ui-review 앱 자체를 바꿀 때는 별도 시안 단계 없이 바로 구현해 반영한다(다른 화면의 변경 절차가 아니다). 도구 서버가 없는 기기의 변경은 `ui` 기기의 작업으로 캡처·등록하고, 다른 저장소의 화면은 사용자가 허용한 범위에서 등록한다.
 - 감독 자신의 기기(`list_hosts`의 `self`)에는 metadata가 없다. 사용자가 정한 그 기기의 `work` 값을 lane 기록에 남기고 후보에 넣으며, `serverId`를 생략해 띄운다.
@@ -179,8 +179,8 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
    - 데몬 비밀번호를 Infisical `bootstrap` 프로젝트 `prod` `/paseo-hosts`의 `PASEO_DAEMON_PASSWORD`와 같게 둔다. 모든 기기가 같은 값을 쓴다. tailnet에 다른 사람 기기가 있어도 비밀번호 없이는 데몬에 붙지 못한다.
    - Tailscale 주소(`<Tailscale IP>:6767`)에서도 접속을 받게 한다. 앱 Settings → 호스트 → Devices의 Tailscale과 같은 설정이다. `127.0.0.1:6767`은 그대로 둔다.
    - relay를 끈다.
-2. 다른 기기 등록: tailnet에서 온라인인 Mac마다 Tailscale 주소로 비밀번호를 넣어 붙어 serverId를 읽는다. [배치표](#작업-배치)(`HOST_WORK`)에 있는 기기만 `tcp://<Tailscale IP>:6767?password=…` 연결로 host 등록하고 metadata `work`도 함께 넣는다. 이미 등록된 기기(예전 연결 링크 등)는 등록 ID와 metadata를 유지한 채 연결만 바꾸고, 같은 기기의 중복 등록은 지운다. 배치표에 없는 기기는 등록하지 않는다. 새 기기는 배치표에 한 줄 넣으면 다음 주기에 모든 기기에 등록된다.
-3. 메인 작업 기기: 배치표에서 이 기기의 work에 `ui`가 있으면 Dock을 자동으로 숨기고, 없으면 늘 보이게 한다.
+2. 다른 기기 등록: tailnet에서 온라인인 Mac마다 Tailscale 주소로 비밀번호를 넣어 붙어 serverId를 읽는다. [배치표](#작업-배치)(`HOST_WORK`)에 있는 기기만 `tcp://<Tailscale IP>:6767?password=…` 연결로 host 등록하고 metadata `work`도 함께 넣는다. 라벨은 배치표의 이름, 없으면 그 Mac의 이름이다. 이미 등록된 기기(예전 연결 링크 등)는 등록 ID와 metadata를 유지한 채 연결만 바꾸고, 같은 기기의 중복 등록은 지운다. 배치표에 없는 기기는 등록하지 않는다. 새 기기는 배치표에 한 줄 넣으면 다음 주기에 모든 기기에 등록된다.
+3. Dock: 배치표에서 이 기기의 work에 `ui`가 있는 메인 작업 기기는 Dock을 자동으로 숨기고, 나머지는 화면 공유로 바로 보이게 늘 보이게 한다. 사람이 직접 앉아 다른 기기를 원격으로 다루는 기기(배치표에 없어도 된다)는 `touch ~/.config/bootstrap/dock-autohide`로 표시하면 숨긴다. 이 파일은 저장소에 넣지 않으며, 지우면 다음 주기에 배치표 기준으로 돌아간다.
 4. 공용 기기: 이 기기의 work에 `공용`이 있으면 2를 하지 않는다([공용 기기 규칙](../README.md#작업-기기를-paseo-host로-등록-처음-한-번)).
 
 - Tailscale 앱 로그인, Infisical 로그인과 `/paseo-hosts` 읽기 권한, Paseo 앱이 준비되지 않은 기기는 건너뛴다. 결과는 `~/.local/state/bootstrap/update/tailnet`. 비밀번호·주소·serverId는 출력과 기록에 남기지 않는다.

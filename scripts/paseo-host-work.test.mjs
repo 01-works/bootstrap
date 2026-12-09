@@ -4,20 +4,25 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { INFISICAL, parseTable, plan } from './paseo-host-work.mjs';
+import { INFISICAL, parseHosts, plan, planLabels } from './paseo-host-work.mjs';
 
 const script = new URL('./paseo-host-work.mjs', import.meta.url).pathname;
 
-test('배치표: 줄마다 serverId와 work 값, #부터는 주석. 허용 문자 밖이거나 틀린 줄이 있으면 전체를 거부한다', () => {
-  assert.deepEqual([...parseTable('# 배치\n\nsrv_a 외주,product-1\n  srv-b\t실험  # 메모\n')], [['srv_a', '외주,product-1'], ['srv-b', '실험']]);
-  assert.equal(parseTable('# 주석만\n').size, 0);
-  assert.throws(() => parseTable('srv_a 외주\nsrv_b\n'), /줄 2/);
-  assert.throws(() => parseTable('srv_a 외주 실험\n'), /줄 1/);
-  assert.throws(() => parseTable('srv_a 외주\nsrv_a 실험\n'), /줄 2: serverId가 중복/);
-  assert.equal(parseTable(`srv_a ${'가'.repeat(256)}\n`).get('srv_a').length, 256);
-  assert.throws(() => parseTable(`srv_a ${'가'.repeat(257)}\n`), /256자 이하/);
-  for (const line of ['srv/a 외주', 'srv_a 외주,', 'srv_a ,외주', 'srv_a 외주,,실험', 'srv_a work=x', 'srv_a $(x)', 'srv.a 외주']) {
-    assert.throws(() => parseTable(`srv_ok 외주\n${line}\n`), /줄 2/, line);
+test('배치표: 줄마다 serverId와 work 값과 선택 이름, #부터는 주석. 허용 문자 밖이거나 틀린 줄이 있으면 전체를 거부한다', () => {
+  assert.deepEqual([...parseHosts('# 배치\n\nsrv_a 외주,product-1\n  srv-b\t실험  # 메모\nsrv_c 실험 맥-다섯\n')],
+    [['srv_a', { work: '외주,product-1' }], ['srv-b', { work: '실험' }], ['srv_c', { work: '실험', label: '맥-다섯' }]]);
+  assert.equal(parseHosts('# 주석만\n').size, 0);
+  assert.throws(() => parseHosts('srv_a 외주\nsrv_b\n'), /줄 2/);
+  assert.deepEqual(parseHosts('srv_a 외주 Mac.2_x-y\n').get('srv_a'), { work: '외주', label: 'Mac.2_x-y' });
+  assert.throws(() => parseHosts('srv_a 외주 맥 하나\n'), /줄 1/, '칸은 세 개까지');
+  assert.throws(() => parseHosts('srv_a 외주\nsrv_a 실험\n'), /줄 2: serverId가 중복/);
+  assert.equal(parseHosts(`srv_a ${'가'.repeat(256)}\n`).get('srv_a').work.length, 256);
+  assert.throws(() => parseHosts(`srv_a ${'가'.repeat(257)}\n`), /256자 이하/);
+  assert.equal(parseHosts(`srv_a 외주 ${'가'.repeat(64)}\n`).get('srv_a').label.length, 64);
+  assert.throws(() => parseHosts(`srv_a 외주 ${'가'.repeat(65)}\n`), /64자 이하/);
+  for (const line of ['srv/a 외주', 'srv_a 외주,', 'srv_a ,외주', 'srv_a 외주,,실험', 'srv_a work=x', 'srv_a $(x)', 'srv.a 외주',
+    'srv_a 외주 $(x)', 'srv_a 외주 a/b', 'srv_a 외주 이름,둘', "srv_a 외주 '이름'"]) {
+    assert.throws(() => parseHosts(`srv_ok 외주\n${line}\n`), /줄 2/, line);
   }
 });
 
@@ -29,9 +34,21 @@ test('계획: 등록된 host 중 배치표에 있고 값이 다른 것만, work 
     { registrationId: 'r4', serverId: 'srv_x', metadata: { work: '외주' } },
     { registrationId: 'r5', serverId: 'srv_d', metadata: { work: '실험', team: 'x' } },
   ];
-  const result = plan(hosts, parseTable('srv_a 외주\nsrv_b verifier\nsrv_c 실험\nsrv_d 외주\nsrv_z 외주\n'));
+  const result = plan(hosts, parseHosts('srv_a 외주\nsrv_b verifier\nsrv_c 실험\nsrv_d 외주\nsrv_z 외주\n'));
   assert.deepEqual(result.changes.map(({ host, from, to }) => [host.registrationId, from, to]), [['r1', '실험', '외주'], ['r3', '', '실험']]);
   assert.deepEqual(result.skipped.map(({ host, others }) => [host.registrationId, others]), [['r5', ['team']]], '값이 같으면 다른 키가 있어도 알리지 않는다');
+});
+
+test('이름 계획: 배치표에 이름을 적은 등록 host만, 라벨이 다를 때만. work 밖 metadata와 관계없다', () => {
+  const hosts = [
+    { registrationId: 'r1', serverId: 'srv_a', label: '누구의 iMac', metadata: { work: '실험' } },
+    { registrationId: 'r2', serverId: 'srv_b', label: '맥-다' },
+    { registrationId: 'r3', serverId: 'srv_c', label: 'c' },
+    { registrationId: 'r4', serverId: 'srv_d', metadata: { work: '실험', team: 'x' } },
+    { registrationId: 'r5', serverId: 'srv_x', label: 'x' },
+  ];
+  const changes = planLabels(hosts, parseHosts('srv_a 실험 맥-라\nsrv_b 비서 맥-다\nsrv_c 실험\nsrv_d 실험 맥-나\nsrv_z 외주 없음\n'));
+  assert.deepEqual(changes.map(({ host, from, to }) => [host.registrationId, from, to]), [['r1', '누구의 iMac', '맥-라'], ['r4', '', '맥-나']]);
 });
 
 // 임시 HOME과 PATH 앞의 가짜 infisical·paseo. 가짜는 쓰는 명령만 알고 호출을 기록한다. 실제 Infisical·데몬은 건드리지 않는다.
@@ -107,6 +124,13 @@ if (fs.existsSync(${JSON.stringify(join(fake, 'down'))})) {
 }
 const hosts = JSON.parse(fs.readFileSync(${JSON.stringify(hostsFile)}, 'utf8'));
 if (args.join(' ') === 'host ls --json') { console.log(JSON.stringify(hosts)); process.exit(0); }
+if (args[0] === 'host' && args[1] === 'update' && args[3] === '--label' && args.length === 5) {
+  if (process.env.FAIL_UPDATE === args[2]) { console.error('Error: Unexpected failure at ' + home); process.exit(1); }
+  const host = hosts.find(h => h.registrationId === args[2]);
+  host.label = args[4];
+  fs.writeFileSync(${JSON.stringify(hostsFile)}, JSON.stringify(hosts));
+  process.exit(0);
+}
 if (args[0] === 'host' && args[1] === 'update' && args[3] === '--meta' && args.length === 5) {
   // host update는 --json 없이 부르므로 오류는 "Error: <메시지>" 텍스트다.
   if (process.env.DENY_UPDATE === args[2]) { console.error('Error: Host update rejected (permission_denied) for ' + home); process.exit(1); }
@@ -168,6 +192,29 @@ test('CLI: 배치표에 있는 등록 host만 바꾸고, work 밖 metadata가 �
   assert.equal(result.stdout, 'host work 2개 변경\nhost work 일치\n');
   result = f.run();
   assert.equal(result.stdout, 'host work 일치\n', '터미널에서는 매번 보여 준다');
+});
+
+test('CLI: 배치표에 이름이 있으면 등록 host 라벨도 맞추고, 이름·라벨은 출력·상태에 남기지 않는다', t => {
+  const f = fixture(t);
+  f.writeTable('srv_a 실험 맥-가\nsrv_b verifier B\nsrv_c 외주\nsrv_d 실험 맥-나\n');
+  let result = f.run(['--auto']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(f.calls(), ['host ls --json', 'host update reg-c --meta work=외주', 'host update reg-a --label 맥-가', 'host update reg-d --label 맥-나'],
+    '이름이 같으면(B) 부르지 않고, 이름이 없으면(srv_c) 라벨을 건드리지 않으며, work 밖 metadata가 있어도(srv_d) 라벨은 맞춘다');
+  assert.equal(result.stdout, 'host work 1개 변경\nhost 이름 2개 변경\nhost work 일치\n');
+  assert.doesNotMatch(result.stdout + f.state(), /맥-|srv_|reg-/);
+  assert.deepEqual(f.hosts().map(host => [host.label, host.metadata]), [
+    ['맥-가', { work: '실험' }], ['B', { work: 'verifier' }], ['C', { work: '외주' }], ['맥-나', { work: '실험', team: 'x' }],
+  ]);
+
+  result = f.run(['--auto']);
+  assert.deepEqual(f.calls(), ['host ls --json'], '같으면 다시 부르지 않는다');
+  assert.equal(result.stdout, '');
+
+  f.writeTable('srv_a 실험 맥-라\n');
+  result = f.run(['--auto'], { FAIL_UPDATE: 'reg-a' });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, 'host work 맞춤 남음: 실패 1개 (종료 1)\n', '라벨 실패도 다음 실행에서 다시 시도하도록 남긴다');
 });
 
 test('CLI: Infisical에서 배치표를 읽고, 값은 명령 인자·출력·상태에 남기지 않는다', t => {
