@@ -27,7 +27,7 @@ function fixture(t) {
     XDG_CONFIG_HOME: join(root, 'config'), PATH: `${bin}:${process.env.PATH}`, MOCK: mock, DRY_RUN: '0', ASSUME_YES: '0',
     // lib.sh가 Homebrew 경로를 대역보다 앞에 넣지 않게 한다. Homebrew에 설치된 실제 CLI를 부르면 안 된다.
     BOOTSTRAP_BREW_PREFIX: join(root, 'no-brew'), BOOTSTRAP_CLI_UPDATE_TIMEOUT: '3' };
-  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED']) delete env[key];
+  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME']) delete env[key];
   const git = (cwd, ...args) => {
     const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
@@ -77,6 +77,10 @@ esac
     'scripts/paseo-tailnet.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
       "appendFileSync(process.env.MOCK + '/tailnet', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
       "if (existsSync(process.env.MOCK + '/tailnet-out')) process.stdout.write(readFileSync(process.env.MOCK + '/tailnet-out'));\n",
+    // API 키 맞춤 대역: 인자를 남기고, $MOCK/api-keys-out이 있으면 그 내용을 출력한다.
+    'scripts/paseo-api-key.py': "import os, sys\nmock = os.environ['MOCK']\n" +
+      "open(mock + '/api-keys', 'a').write('run ' + ' '.join(sys.argv[1:]) + '\\n')\n" +
+      "os.path.exists(mock + '/api-keys-out') and sys.stdout.write(open(mock + '/api-keys-out').read())\n",
     'scripts/paseo-profiles.mjs': "import { appendFileSync } from 'node:fs';\n" +
       "appendFileSync(process.env.MOCK + '/calls', `paseo-profiles ${process.argv.slice(2).join(' ')}\\n`);\n",
     'README.md': 'readme\n', 'Brewfile': 'brew "git"\n', 'home/zsh/.zshrc': '# zsh\n', 'agents/paseo-profiles.json': '[]\n',
@@ -681,6 +685,25 @@ test('Tailscale 연결도 매번 host work보다 먼저 실행하고, 두 출력
   assert.deepEqual(readdirSync(f.state).filter(name => /^(tailnet|host-work)-out/.test(name)), [], '임시 파일 정리');
 });
 
+test('API 키 맞춤은 Paseo 설정이 있는 기기에서 매번 실행하고, 출력이 있을 때만 기록한다', t => {
+  const f = fixture(t);
+  const runs = join(f.mock, 'api-keys');
+  assert.equal(f.update('--auto').status, 0);
+  assert.equal(existsSync(runs), false, 'Paseo 설정이 없으면 건너뛴다');
+  mkdirSync(join(f.root, 'home/.paseo'), { recursive: true });
+  writeFileSync(join(f.root, 'home/.paseo/config.json'), '{}\n');
+  let result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.equal(readFileSync(runs, 'utf8'), 'run --infisical --if-ready\n', '실행할 단계가 없어도 확인한다');
+  assert.equal(result.stdout, '', '출력이 없으면 기록하지 않는다');
+  writeFileSync(join(f.mock, 'api-keys-out'), 'OpenCode API 계정 1개 반영.\n');
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.match(result.stdout, /^\n\[[0-9-]+ [0-9:]+\]\n {4}OpenCode API 계정 1개 반영\.\n$/);
+  assert.equal(f.status().result, 'ok', '단계 결과에 넣지 않는다');
+  assert.deepEqual(readdirSync(f.state).filter(name => /-out/.test(name)), [], '임시 파일 정리');
+});
+
 test('멈춘 host work 맞춤은 TERM을 무시해도 시간 제한 뒤 끝내고 단계 적용을 계속한다', t => {
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
@@ -806,7 +829,7 @@ test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, �
   const env = { ...process.env, ...gitEnv, HOME: join(f.root, 'home'), XDG_STATE_HOME: join(f.root, 'state'),
     XDG_CONFIG_HOME: join(f.root, 'config'), PATH: `${join(f.root, 'bin')}:${process.env.PATH}`, MOCK: f.mock,
     DRY_RUN: '0', ASSUME_YES: '0', BOOTSTRAP_BREW_PREFIX: join(f.root, 'no-brew'), BOOTSTRAP_UPDATE_REEXEC: '1' };
-  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED']) delete env[key];
+  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME']) delete env[key];
   f.git(f.work, 'merge', '-q', '--ff-only', '@{u}');
   result = spawnSync('/bin/bash', [join(f.work, 'scripts/update.sh'), '--auto'], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, output(result));
