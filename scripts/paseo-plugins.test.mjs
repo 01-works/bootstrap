@@ -134,8 +134,10 @@ test('CLI: 데몬 꺼짐이면 목록이 바뀐 경우에만 잠시 켜고, 결�
     const resources = join(dir, 'Paseo.app/Contents/Resources');
     const bin = join(resources, 'bin');
     const helper = join(resources, '../Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper');
-    const clientModule = join(resources, 'app.asar/node_modules/@getpaseo/cli/dist/utils/client.js');
+    const clientModule = join(resources, 'app.asar/node_modules/@getpaseo/client/dist/node/index.js');
     mkdirSync(home); mkdirSync(bin, { recursive: true });
+    // 클라이언트는 데몬이 기록한 listen 주소로 붙는다.
+    writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ listen: '127.0.0.1:6767' }));
     mkdirSync(dirname(helper), { recursive: true });
     mkdirSync(dirname(clientModule), { recursive: true });
     mkdirSync(join(resources, 'app.asar.unpacked/dist/daemon'), { recursive: true });
@@ -148,7 +150,10 @@ import(require('node:url').pathToFileURL(process.argv.at(-1)).href);
     writeFileSync(clientModule, `const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-exports.connectToDaemon = async ({ target }) => ({
+// 실제 createHostClient는 listen 주소로 붙는다. 대역은 BOOTSTRAP_PASEO_HOME의 파일을 쓴다.
+const target = { home: process.env.BOOTSTRAP_PASEO_HOME };
+exports.createHostClient = () => ({
+  async connect() {},
   async invokePluginRpc(plugin, method, input) {
     const [, id, op] = /^settings\\.(.+)\\.(read|write)$/.exec(method);
     const file = path.join(target.home, 'plugin-settings', plugin, id + '.json');
@@ -210,7 +215,7 @@ if (args[1] === 'ls') {
     const pinnedRoot = join(dir, 'pinned');
     mkdirSync(join(pinnedRoot, 'agents'), { recursive: true });
     mkdirSync(join(pinnedRoot, 'scripts'));
-    for (const name of ['paseo-plugins.mjs', 'paseo-skills.mjs', 'paseo-plugins-settings-client.mjs']) {
+    for (const name of ['paseo-plugins.mjs', 'paseo-skills.mjs', 'paseo-plugins-settings-client.mjs', 'paseo-app-connect.mjs']) {
       copyFileSync(new URL(name, import.meta.url), join(pinnedRoot, 'scripts', name));
     }
     const pinned = structuredClone(manifest);

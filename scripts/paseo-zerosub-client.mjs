@@ -4,13 +4,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appRuntime, runAppScript } from './paseo-skills.mjs';
+import { connectLocal } from './paseo-app-connect.mjs';
 
 const endpoint = 'https://api.anthropic.com';
 const accountIdentity = key => 'api|anthropic|' + createHash('sha256').update(key).digest('hex').slice(0, 16);
 
 async function register(home, accounts) {
-  const { connectToDaemon } = await import(process.env.BOOTSTRAP_PASEO_CLIENT);
-  const client = await connectToDaemon({ target: { kind: 'instance', home }, timeout: 15_000 });
+  const client = await connectLocal(home, { timeout: 15_000 });
   try {
     const view = await client.invokePluginRpc('zerosub', 'zerosub.state', {});
     // 화면의 계정 목록에는 키 식별자가 없다. ZeroSub가 기록한 식별자로 동일한 키를 다시 만들지 않는다.
