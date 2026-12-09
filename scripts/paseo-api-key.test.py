@@ -197,7 +197,7 @@ class ApiKeyTests(unittest.TestCase):
         calls = [call.args[0] for call in run.call_args_list]
         self.assertEqual([call[1:3] for call in calls],
                          [['profile', 'current'], ['login', 'status'], ['secrets-manager', 'projects'],
-                          ['secrets', '--profile'], ['auth', 'export'], ['auth', 'import'], ['reload', '--home']])
+                          ['secrets', '--profile'], ['reload', '--home'], ['auth', 'export'], ['auth', 'import']])
         self.assertIn(api_key.INFISICAL_PROJECT_ID, calls[2])
         self.assertEqual(len(json.loads(self.path.read_text())['daemon']['agentProfiles']), 7)
 
@@ -217,14 +217,13 @@ class ApiKeyTests(unittest.TestCase):
 
     def test_infisical_names_add_and_remove_profiles(self):
         listing = DEFAULT_LISTING | {'ANTHROPIC_API_KEY_CONTACT': 'sk-fixture-c', 'GPT_API_KEY_KDNHYK': 'sk-fixture-g',
-                                     'ANTHROPIC_API_KEY_lower': 'sk-fixture-x'}
+                                     'ANTHROPIC_API_KEY_lower': 'sk-fixture-x', 'GPT_API_KEY_TEMP': 'pending'}
         self.assertEqual(self.run_script(args=('--infisical', '--no-reload'), listing=listing)[0], 0)
         config = json.loads(self.path.read_text())
         providers = config['agents']['providers']
-        self.assertEqual(providers['claude-api-contact']['label'], 'Claude API (Contact)')
+        self.assertEqual(providers['claude-api-contact']['label'], 'Claude API (CONTACT)')
         self.assertEqual(providers['codex-api-kdnhyk']['env']['PASEO_INFISICAL_API_SECRET'], 'GPT_API_KEY_KDNHYK')
-        self.assertEqual(providers['claude-api-hi']['label'], 'Claude API (HI)')
-        self.assertFalse(any('lower' in p or 'openrouter' in p for p in providers))
+        self.assertFalse(any('lower' in p or 'openrouter' in p or 'temp' in p for p in providers))
         self.assertEqual(len(config['daemon']['agentProfiles']), 9)
 
         del listing['GPT_API_KEY_KDNHYK']
@@ -249,7 +248,7 @@ class ApiKeyTests(unittest.TestCase):
         self.assertEqual(set(ids), {'cred_manual', 'cred_bootstrap_claude_office', 'cred_bootstrap_claude_k',
                                     'cred_bootstrap_claude_y', 'cred_bootstrap_claude_hi',
                                     'cred_bootstrap_gpt_office', 'cred_bootstrap_gpt_k'})
-        self.assertEqual(ids['cred_bootstrap_gpt_office']['label'], 'GPT Office')
+        self.assertEqual(ids['cred_bootstrap_gpt_office']['label'], 'GPT OFFICE')
 
         # 변경이 없으면 목록만 읽는다.
         _, run = self.run_script(args=('--infisical', '--no-reload'), opencode=store)
@@ -266,6 +265,13 @@ class ApiKeyTests(unittest.TestCase):
         self.assertEqual(ids['cred_bootstrap_claude_y']['value']['key'], 'sk-fixture-rotated')
         self.assertTrue(ids['cred_bootstrap_claude_y']['active'])
         self.assertEqual(ids['cred_manual'], manual | {'active': False})
+
+    def test_automatic_reload_failure_restores_config_for_next_cycle(self):
+        original = self.path.read_bytes()
+        result, run = self.run_script(args=('--infisical', '--if-ready'), reload_code=1)
+        self.assertEqual(result, 1)
+        self.assertEqual(self.path.read_bytes(), original, '다음 주기에 다시 저장하고 reload한다')
+        self.assertIn(['auth', 'import'], [c.args[0][1:3] for c in run.call_args_list], 'OpenCode는 따로 맞춘다')
 
     def test_infisical_install_stops_on_missing_login_or_manual_provider(self):
         original = self.path.read_bytes()

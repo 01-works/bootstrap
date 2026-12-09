@@ -139,7 +139,9 @@ def infisical_api_keys(cli, profile, env):
         secrets = None
     if secrets is None:
         raise ValueError('Infisical /ai 목록을 읽지 못했습니다. 로그인과 접근 권한을 확인하세요.')
-    keys = {name: value.strip() for name, value in secrets.items() if API_SECRET.fullmatch(name)}
+    # 형식이 맞지 않는 값(오타·임시값)은 Paseo·OpenCode 모두 없는 키로 본다.
+    keys = {name: value.strip() for name, value in secrets.items()
+            if API_SECRET.fullmatch(name) and API_KEY.fullmatch(value.strip())}
     if not keys:
         # 목록이 비면 동기화가 기존 프로필·계정을 모두 지우게 되므로 멈춘다.
         raise ValueError('Infisical /ai에 Claude·GPT API 키가 없습니다.')
@@ -151,9 +153,8 @@ def api_profiles(names):
     for name in sorted(names):
         family, suffix = API_SECRET.fullmatch(name).groups()
         backend, title, integration = API_FAMILIES[family]
-        label = suffix.title() if len(suffix) > 2 else suffix  # OFFICE → Office, HI → HI
-        yield (f'{backend}-api-{suffix.lower()}', f'{title} API ({label})',
-               backend, name, f'{OPENCODE_ID_PREFIX}{title.lower()}_{suffix.lower()}', f'{title} {label}',
+        yield (f'{backend}-api-{suffix.lower()}', f'{title} API ({suffix})',
+               backend, name, f'{OPENCODE_ID_PREFIX}{title.lower()}_{suffix.lower()}', f'{title} {suffix}',
                integration)
 
 
@@ -390,9 +391,7 @@ def install_infisical_profiles(config_path, original, config, if_ready=False):
     if config != json.loads(original):
         save_config(config_path, original, config)
         changed = True
-    opencode = shutil.which('opencode') or str(Path.home() / '.opencode/bin/opencode')
-    synced = sync_opencode(opencode, keys, wanted) if os.access(opencode, os.X_OK) else None
-    return changed, len(wanted) - len(covered), synced
+    return changed, sum(p[0] not in covered for p in wanted), keys, wanted
 
 
 def opencode_auth(opencode, *args, data=None):
@@ -408,15 +407,14 @@ def opencode_auth(opencode, *args, data=None):
 
 def sync_opencode(opencode, keys, wanted):
     """OpenCode에 저장된 bootstrap 계정(ID 접두사)을 Infisical에 맞춘다. 직접 추가한 계정은 건드리지 않는다. 바꾼 개수를 돌려준다."""
+    exported = opencode_auth(opencode, 'export')
     try:
-        exported = json.loads(opencode_auth(opencode, 'export'))
-        stored = {c['id']: c for c in exported if str(c.get('id', '')).startswith(OPENCODE_ID_PREFIX)}
-    except (ValueError, TypeError, KeyError, AttributeError) as error:
-        raise ValueError(str(error) if isinstance(error, ValueError) and str(error).startswith('OpenCode') else
-                         'OpenCode 계정 목록을 해석하지 못했습니다.') from None
+        stored = {c['id']: c for c in json.loads(exported) if str(c.get('id', '')).startswith(OPENCODE_ID_PREFIX)}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        raise ValueError('OpenCode 계정 목록을 해석하지 못했습니다.') from None
     target = {credential_id: {'id': credential_id, 'integrationID': integration, 'label': label, 'active': False,
                               'value': {'type': 'key', 'key': keys[secret]}}
-              for _, _, _, secret, credential_id, label, integration in wanted if API_KEY.fullmatch(keys[secret])}
+              for _, _, _, secret, credential_id, label, integration in wanted}
     changes = 0
     for credential_id, current in stored.items():
         new = target.get(credential_id)
@@ -502,14 +500,22 @@ def main():
         result = install_infisical_profiles(config_path, original, config, args.if_ready)
         if result is None:
             return 0
-        changed, count, synced = result
+        changed, count, keys, wanted = result
+        code = 0
         if changed or not args.if_ready:
             print(f'Infisical API 프로필 {count}개 {"맞춤" if changed else "변경 없음"}.')
+        if changed and not args.no_reload:
+            code = reload_paseo(cli, config_path.parent, args.if_ready)
+            if code and args.if_ready:
+                # 같은 파일이면 다음 주기가 reload를 건너뛰므로, 되돌려 다음 주기에 다시 맞추게 한다.
+                replace_file(config_path, config_path.read_bytes(), original)
+        # OpenCode는 Paseo 반영 뒤에 맞춘다. 여기서 실패해도 Paseo 쪽은 이미 끝났다.
+        opencode = shutil.which('opencode') or str(Path.home() / '.opencode/bin/opencode')
+        synced = sync_opencode(opencode, keys, wanted) if os.access(opencode, os.X_OK) else None
         if synced or not args.if_ready:
             print('OpenCode 없음: OpenCode 계정은 건너뜁니다.' if synced is None else
                   f'OpenCode API 계정 {synced}개 반영.' if synced else 'OpenCode API 계정 변경 없음.')
-        if not changed:
-            return 0
+        return code
     else:
         print(f'대상: {provider_id} ({config_path})')
         # 터미널이 없을 때 getpass가 평문 입력으로 전환하지 않게 한다.
@@ -527,16 +533,20 @@ def main():
     if args.no_reload:
         print('데몬에는 아직 반영하지 않았습니다 (--no-reload).')
         return 0
+    return reload_paseo(cli, config_path.parent, args.if_ready)
+
+
+def reload_paseo(cli, home, if_ready):
     # 키를 명령 인자나 환경변수로 전달하지 않는다. CLI 오류에도 키가 출력되지 않게 한다.
     child_env = {k: v for k, v in os.environ.items() if k != 'PASEO_HOST'}
     try:
-        result = subprocess.run([cli, 'reload', '--home', str(config_path.parent)], env=child_env,
+        result = subprocess.run([cli, 'reload', '--home', str(home)], env=child_env,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45)
     except (OSError, subprocess.TimeoutExpired):
         result = None
     # 자동 실행에서 데몬이 꺼져 있으면 reload 실패를 실패로 보지 않는다. 데몬은 시작할 때 설정을 읽는다.
     # 데몬이 꺼진 기기(앱을 닫은 노트북)에서 자동 갱신이 매번 실패하지 않게 한다.
-    if (result is None or result.returncode != 0) and args.if_ready and daemon_stopped(cli, config_path.parent, child_env):
+    if (result is None or result.returncode != 0) and if_ready and daemon_stopped(cli, home, child_env):
         print('Paseo 데몬이 꺼져 있어 reload는 건너뜁니다. 다음에 데몬이 시작할 때 반영됩니다.')
         return 0
     if result is None or result.returncode != 0:

@@ -685,14 +685,13 @@ test('Tailscale 연결도 매번 host work보다 먼저 실행하고, 두 출력
   assert.deepEqual(readdirSync(f.state).filter(name => /^(tailnet|host-work)-out/.test(name)), [], '임시 파일 정리');
 });
 
-test('API 키 맞춤은 Paseo 설정과 Infisical CLI가 있는 기기에서 매번 실행하고, 출력이 있을 때만 기록한다', t => {
+test('API 키 맞춤은 Paseo 설정이 있는 기기에서 매번 실행하고, 출력이 있을 때만 기록한다', t => {
   const f = fixture(t);
   const runs = join(f.mock, 'api-keys');
   assert.equal(f.update('--auto').status, 0);
   assert.equal(existsSync(runs), false, 'Paseo 설정이 없으면 건너뛴다');
   mkdirSync(join(f.root, 'home/.paseo'), { recursive: true });
   writeFileSync(join(f.root, 'home/.paseo/config.json'), '{}\n');
-  writeFileSync(join(f.root, 'bin/infisical'), '#!/bin/sh\n', { mode: 0o755 });
   let result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.equal(readFileSync(runs, 'utf8'), 'run --infisical --if-ready\n', '실행할 단계가 없어도 확인한다');

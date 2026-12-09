@@ -244,7 +244,7 @@ sync_host_work() {
   [[ "$st" != 124 ]] || printf 'host work 맞춤 시간 초과(25초): 끝내고 넘어갑니다\n' >>"$out"
   # Infisical에서 키를 추가·교체·삭제하면 다음 주기에 반영된다. 준비되지 않은 기기와 바뀐 것이 없을 때는 출력하지 않는다.
   local keys_script="$BOOTSTRAP_ROOT/scripts/paseo-api-key.py"
-  if has python3 && has infisical && [[ -f "$keys_script" && -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
+  if has python3 && [[ -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
     st=0
     limited 90 "$out.keys" python3 "$keys_script" --infisical --if-ready || st=$?
     [[ "$st" != 124 ]] || printf 'API 키 맞춤 시간 초과(90초): 끝내고 넘어갑니다\n' >>"$out.keys"

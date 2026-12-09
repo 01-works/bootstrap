@@ -78,7 +78,7 @@ infisical login  # CLI는 Brewfile이 설치한다
 | `ANTHROPIC_API_KEY_<이름>` | Claude API (<이름>) | Anthropic · Claude <이름> |
 | `GPT_API_KEY_<이름>` | GPT API (<이름>) | OpenAI · GPT <이름> |
 
-`<이름>`은 영문 대문자·숫자다. 세 글자 이상이면 첫 글자만 대문자로 보인다(`OFFICE` → Office, `HI` → HI).
+`<이름>`은 영문 대문자·숫자이고 `sk-`로 시작하지 않는 값은 건너뛴다.
 
 Paseo 프로필은 실행 파일만 Paseo home에 복사하고 키 이름만 저장한다. 각 프로필로 새 에이전트를 시작하면 해당 키 하나를 Infisical에서 읽어 Anthropic 또는 OpenAI 공식 API에 연결하므로, 키를 교체하면 다음 실행부터 반영된다. 로그인이 만료되면 `infisical login`을 다시 실행하고, 다른 로그인 프로필로 바꿨다면 가져오기 명령도 다시 실행한다.
 
