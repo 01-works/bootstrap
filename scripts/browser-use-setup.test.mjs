@@ -30,7 +30,7 @@ function cli({ absent = false, broken = false, alias = false, installFails = fal
     if (command === '/bin/sh') return { status: alias ? 0 : 1, stdout: alias ? '/personal/bu' : '' };
     assert.equal(command, 'uv');
     if (args[0] === 'tool') {
-      assert.deepEqual(args, ['tool', 'install', '--python', '3.12', 'browser-use']);
+      assert.deepEqual(args.slice(0, 5), ['tool', 'install', '--python', '3.12', 'browser-use']);
       if (installFails) return { status: 1, stderr: 'offline' };
       installed = true;
     }
@@ -53,6 +53,14 @@ test('새 기기: dry-run 무변경, uv 신규 설치, 양쪽 공식 스킬, 반
   setup({ home, env: {}, run: state.run });
   setup({ home, env: {}, check: true, run: state.run });
   assert.equal(state.calls.filter(c => c[0] === 'uv' && c[1] === 'tool').length, 1);
+}));
+
+test('Intel Mac만 cryptography를 휠이 있는 50.x로 고정해 설치한다(#209)', () => fixture(home => {
+  for (const [arch, extra] of [['arm64', []], ['x64', ['--with', 'cryptography<51']]]) {
+    const state = cli({ absent: true });
+    setup({ home: join(home, arch), env: {}, run: state.run, arch });
+    assert.deepEqual(state.calls.find(c => c[0] === 'uv' && c[1] === 'tool'), ['uv', 'tool', 'install', '--python', '3.12', 'browser-use', ...extra]);
+  }
 }));
 
 test('CLAUDE_CONFIG_DIR을 Claude 경로로 쓴다', () => fixture(home => {

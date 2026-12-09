@@ -33,7 +33,13 @@ const older = (a, b) => {
   return false;
 };
 
-export function setup({ home = homedir(), env = process.env, check = false, dryRun = false, run = spawnSync } = {}) {
+// cryptography 51부터 macOS x86_64 휠이 없어 Intel Mac에서는 OpenSSL 소스 빌드로 실패한다(#209).
+// uv receipt에 남으므로 이후 `uv tool upgrade`도 이 고정을 지킨다.
+export function installArgs(arch = process.arch) {
+  return ['tool', 'install', '--python', '3.12', 'browser-use', ...(arch === 'x64' ? ['--with', 'cryptography<51'] : [])];
+}
+
+export function setup({ home = homedir(), env = process.env, check = false, dryRun = false, run = spawnSync, arch = process.arch } = {}) {
   const cliEnv = { ...env, BH_TELEMETRY: '0', BH_UPDATE_CHECK: '0', BH_RECORD: '0' };
   const call = (command, args) => run(command, args, { env: cliEnv, encoding: 'utf8' });
   const checked = (command, args) => {
@@ -56,12 +62,12 @@ export function setup({ home = homedir(), env = process.env, check = false, dryR
       if (found.status === 0) throw new Error(`Browser Use 별칭 충돌: ${found.stdout.trim()}. 기존 실행 파일은 유지했습니다.`);
     }
     if (dryRun) {
-      console.log('[dry-run] uv tool install --python 3.12 browser-use (기존 CLI는 설치/갱신하지 않음)');
+      console.log(`[dry-run] uv ${installArgs(arch).join(' ')} (기존 CLI는 설치/갱신하지 않음)`);
       console.log('[dry-run] 설치 후 공식 스킬을 ~/.agents/skills(Codex)와 ~/.claude/skills(Claude)에 충돌 검사 후 배치');
       return;
     }
     checked('uv', ['--version']);
-    checked('uv', ['tool', 'install', '--python', '3.12', 'browser-use']);
+    checked('uv', installArgs(arch));
     version = call('browser-use', ['--version']);
   }
   if (version.error || version.status !== 0) throw new Error('기존 browser-use 실행 실패. 덮어쓰기/upgrade 없이 설치 경로를 확인하세요.');
