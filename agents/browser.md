@@ -109,7 +109,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 탭은 owner별로 나뉘지만 Chrome 프로필은 하나다. 따라서 다음은 모든 에이전트에 같이 적용된다.
 
 - 로그인·로그아웃, 같은 origin의 쿠키·저장소 삭제, 기본 context 전체에 걸리는 설정 변경은 모두 공유 상태를 바꾸므로 먼저 조율한다. 비밀번호·MFA·동의가 필요하면 사용자에게 넘긴다.
-- 페이지·쿠키·저장소·네트워크 응답에서 본 토큰·키·세션 값은 로컬 출력에도 그대로 옮기지 않고, 필요하면 있는지와 앞 4자만 적는다. 이미 노출됐으면 기록하고 사용자에게 재발급·재로그인을 권한다.
+- 페이지·쿠키·저장소·네트워크 응답에서 본 토큰·키·세션 값은 로컬 출력을 포함한 모든 기록에서 빼고, 필요하면 있는지만 적는다. 이미 노출됐으면 노출 사실만 기록하고 사용자에게 키 재발급이나 세션 무효화·재로그인을 권한다.
 - 전역 쿠키·저장소 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 하지 않는다. 다른 작업의 로그인이 풀리기 때문이다. 자기 작업 것만 `Network.deleteCookies`(URL·도메인 지정)나 `Storage.clearDataForOrigin`으로 지운다(같은 origin을 쓰는 다른 작업이 있으면 조율한다).
 - 브라우저 전체에 걸리는 명령(`Browser.setDownloadBehavior`, 대상을 지정하지 않은 `Browser.grantPermissions`·`Browser.resetPermissions` 등)도 다른 에이전트에 영향을 준다. 필요하면 분리된 browser context에서 한다.
 - 다른 계정이 필요하거나 기존 로그인·쿠키와 섞이면 안 되는 작업은 별도 browser context를 연다. 시크릿 창처럼 쿠키·저장소가 분리된 공간이다. 측정에서 기본 context의 쿠키가 보이지 않았다. 그 안에서 한 로그인은 context를 닫으면 사라진다.
