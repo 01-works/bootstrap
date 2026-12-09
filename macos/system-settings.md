@@ -6,6 +6,8 @@
 |---|---|---|---|
 | 키 반복 속도 | 빠르게 (`KeyRepeat 2`) | 터미널에서 커서 이동 | `macos` |
 | 키 반복 시작 | 짧게 (`InitialKeyRepeat 15`) | 〃 | `macos` |
+| 자동 대문자 | 끔 (`NSAutomaticCapitalizationEnabled`) | 명령·코드 첫 글자를 바꾸지 않게 | `macos` (앱을 다시 열면 반영) |
+| 스페이스 두 번으로 마침표 | 끔 (`NSAutomaticPeriodSubstitutionEnabled`) | 〃 | `macos` (앱을 다시 열면 반영) |
 | 화면 모드 | 다크 | | `macos` |
 | 마우스 이동 속도 | 최대 (`com.apple.mouse.scaling 3`) | 기존 기기에서 쓰던 값 | `macos` (재로그인 후 반영) |
 | 트랙패드 이동 속도 | `com.apple.trackpad.scaling 1.5` | 〃 | `macos` (재로그인 후 반영) |

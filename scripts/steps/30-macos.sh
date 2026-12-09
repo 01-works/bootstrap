@@ -25,6 +25,9 @@ set_default() {
 
 set_default NSGlobalDomain KeyRepeat -int 2 "키 반복 속도 빠르게"
 set_default NSGlobalDomain InitialKeyRepeat -int 15 "키 반복 시작 빠르게"
+# 영문 입력 자동 고침 중 터미널·코드 입력을 바꾸는 것만 끈다. 앱을 다시 열면 반영된다.
+set_default NSGlobalDomain NSAutomaticCapitalizationEnabled -bool false "자동 대문자 끄기"
+set_default NSGlobalDomain NSAutomaticPeriodSubstitutionEnabled -bool false "스페이스 두 번으로 마침표 넣기 끄기"
 set_default NSGlobalDomain AppleInterfaceStyle -string Dark "다크 모드 (로그아웃 후 완전히 반영)"
 # 마우스·트랙패드·스크롤 속도. 값은 시스템 설정 슬라이더의 위치(마우스 3은 최대). 재로그인 후 반영된다.
 # 정수로 끝나는 값은 defaults read가 소수점 없이 돌려주므로 비교용으로 그 모양 그대로 적는다(예: 3).
