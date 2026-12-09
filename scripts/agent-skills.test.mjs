@@ -52,11 +52,14 @@ test('archive 공통 절: 후손 재귀 조회·보류·강제 및 MCP 우회 �
   assert.match(archivePath, /이미 archive된 응답은[^\n]*그 밖의 거절 시 보존하고 거절 사유와 실제 상태를 기록한다/);
   const cleanup = readFileSync(new URL('../agents/skills/yw-paseo-cleanup/SKILL.md', import.meta.url), 'utf8');
   const workspaceCheck = safety.match(/^- \*\*workspace 추가 조건:\*\* .+/m)?.[0] ?? '';
-  assert.match(workspaceCheck, /archive 직전 `paseo terminal ls --workspace <workspace ID> --json`/);
+  const terminalQuery = '`paseo terminal ls --workspace <전체 workspace ID> --json`';
+  assert.ok(workspaceCheck.includes(terminalQuery));
+  assert.ok(cleanup.includes(terminalQuery));
   assert.doesNotMatch(workspaceCheck, /list_terminals/);
   const readback = safety.match(/^- \*\*상태 변경 확인:\*\* .+/m)?.[0] ?? '';
-  assert.match(readback, /schedule은 `inspect_schedule`/);
-  assert.match(readback, /heartbeat는 `paseo schedule ls --all --json`.*ID의 상태나 삭제 후 부재/);
+  assert.ok(readback.includes('`inspect_schedule`'));
+  assert.ok(readback.includes('`paseo schedule ls --all --json`'));
+  assert.match(readback, /삭제 후 부재/);
   const workspace = supervisor.match(/^- \*\*새 workspace:\*\* .+/m)?.[0] ?? '';
   assert.ok(safety.includes('](../yw-paseo-cleanup/SKILL.md#디렉터리-제거-공통-조건)'), '공통 안전 대조에 cleanup 디렉터리 제거 조건 링크 필요');
   assert.equal([...cleanup.matchAll(/^#{1,6} 디렉터리 제거 공통 조건[ \t]*$/gm)].length, 1, 'cleanup 디렉터리 제거 조건 제목은 하나여야 한다');
@@ -111,6 +114,9 @@ test('chief 순찰·재개: 공통 결정 계약·새 권한 금지·만료 안�
   assert.doesNotMatch(progress, /archive|detach|인수|merge|병합|머지|배포|--force|삭제|중단|승인 없이/);
   const independent = bullet(patrol, '독립 대화');
   for (const required of [/계약 7번의 기존 또는 새 결정 범위만/, /새 권한·범위 없음/, /한 번 재개/, /소유 인수·작업자 배정·중단은 하지 않는다/, /감사 편입도 계약 7번으로/, /하위 세션에는 메시지를 보내지 않고/]) assert.match(independent, required);
+  const scheduleCheck = bullet(chief, 'heartbeat/schedule 확인');
+  assert.ok(scheduleCheck.includes('`paseo schedule ls --all --json`'));
+  assert.doesNotMatch(scheduleCheck, /target\.agentId/);
   assert.match(bullet(patrol, '결정 큐'), /"추천대로"는 보여 준 항목에만[^\n]*실행 직전 상태를 다시 확인/);
   assert.match(chief, /안전 조건으로 지정된 도구[^\n]*보류하고 보고하며, 보호 수준이 낮은 경로로 바꾸지 않는다/);
   assert.match(chief, /진행 중인 작업자를 직접 재개·중단하거나 lane을 인수하지 않는다/);
