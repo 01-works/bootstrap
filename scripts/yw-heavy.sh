@@ -83,7 +83,6 @@ init() {
   fi
   # 검증 자리: 일반 자리와 같은 코드를 대기열·실행 lock·순환 파일만 바꿔 쓴다. 편집 잠금·기록·모드·제출 중지는 공유한다.
   MQ="$Q" MXL="$XL" LQ="$Q.verifier" LXL="$XL.verifier"
-  MAIN_LOCKS=("$MXL" "$MXL.2" "$MXL.3")
 }
 use_lane() { Q="$LQ" XL="$LXL" RING="$LQ.rotation"; }
 use_main() { Q="$MQ" XL="$MXL" RING="$MQ.rotation"; }
@@ -499,11 +498,9 @@ unlock_queue() {
 # reclaim_dead [보호할 ID]: 사망이 확정된 실행 lock holder와 v2 대기 줄을 지운다.
 # 보호할 ID는 같은 ID 재시도가 이어받을 줄이다. 그 줄은 지우지 않고 위치를 유지한다.
 reclaim_dead() {
-  local locks=("$XL")
-  local XL protect="${1:-}" owner task holder hs st age held='' drop='' l id pid start kept='' changed=0
+  local XL="$XL" protect="${1:-}" owner task holder hs st age held='' drop='' l id pid start kept='' changed=0
   [ -e "$NR" ] && return 0
-  [ "$Q" != "$MQ" ] || locks=("${MAIN_LOCKS[@]}")
-  for XL in "${locks[@]}"; do
+  for XL in "$XL" "$XL.2" "$XL.3"; do
     [ -d "$XL" ] || continue
     owner="$(owner_read)"
     task="$(json_str "$owner" task)"
@@ -519,14 +516,13 @@ reclaim_dead() {
       st="$(proc_state "$holder" "${hs:--}")"
       case "$st" in
         dead:*)
-          if [ "$(owner_read)" = "$owner" ] && rm -f "$XL/owner.txt"; then
+          if [ "$(owner_read)" = "$owner" ]; then
+            rm -f "$XL/owner.txt"
             if rmdir "$XL" 2>/dev/null; then
               note "reclaim kind=exec task=$task pid=$holder start=${hs:--} reason=${st#dead:}"
               [ "$task" = "$protect" ] || drop="$drop $task "
               continue
             fi
-            # 다른 파일 등으로 lock이 남으면 다음 회수에서도 그 줄을 보호한다.
-            [ ! -d "$XL" ] || printf '%s\n' "$owner" >"$XL/owner.txt"
           fi
           ;;
       esac
@@ -537,7 +533,7 @@ reclaim_dead() {
     [ -n "$l" ] || continue
     id="$(line_id "$l")"
     # 실행 lock을 가진 ID의 줄은 실행 lock을 회수할 때만 함께 지운다.
-    if [[ "$drop" == *" $id "* && "$held" != *" $id "* ]]; then
+    if [[ "$drop" == *" $id "* ]]; then
       changed=1
       continue
     fi
@@ -599,11 +595,10 @@ holder_dead() {
   return 1
 }
 
-# 기본 대기열은 heavy-mode와 같은 고정 경로를 사용한다. 편집 lock 안에서 매번 확인한다.
+# 기본 대기열은 heavy-mode와 같은 고정 경로를 사용한다. 획득할 때 편집 lock 안에서 매번 확인한다.
 compat_slot_limit() {
   local n=1 path="$HOME/.config/bootstrap/heavy-slots"
-  if [ -z "$SAVED" ]; then n="${YW_HEAVY_SLOTS:-1}"
-  elif [ -f "$path" ]; then n="$(cat "$path" 2>/dev/null)"; fi
+  if [ -n "$SAVED" ] && [ -f "$path" ]; then n="$(cat "$path" 2>/dev/null)"; fi
   case "$n" in
     2 | 3) if [ "$(mode_read)" = compat ] && gate_open; then printf '%s\n' "$n"; return; fi ;;
   esac
@@ -619,7 +614,7 @@ compat_ready() {
 }
 
 do_acquire() {
-  local registered=0 l pid start capped=0 last_note="$SECONDS" n active slot task held target i
+  local registered=0 l pid start head capped=0 last_note="$SECONDS" n active slot task held target
   while :; do
     lock_queue || return $?
     if holder_dead; then
@@ -636,7 +631,7 @@ do_acquire() {
       reclaim_dead
     fi
     active=0 held=''
-    for slot in "${MAIN_LOCKS[@]}"; do
+    for slot in "$XL" "$XL.2" "$XL.3"; do
       [ -d "$slot" ] || continue
       active=$((active + 1))
       task="$(json_str "$(owner_read "$slot")" task)"
@@ -700,9 +695,10 @@ do_acquire() {
         say "$ID: holder ${HOLDER}가 끝나 대기를 그만둡니다"
         return 3
       fi
-      for ((i = 0; i < n; i++)); do
-        slot="${MAIN_LOCKS[i]}"
+      for slot in "$XL" "$XL.2" "$XL.3"; do
         if [ ! -e "$slot" ]; then target="$slot"; break; fi
+        n=$((n - 1))
+        [ "$n" -gt 0 ] || break
       done
     fi
     if [ -n "$target" ] && mkdir "$target" 2>/dev/null; then
@@ -722,7 +718,8 @@ do_acquire() {
     unlock_queue
     if [ $((SECONDS - last_note)) -ge 600 ]; then
       last_note="$SECONDS"
-      say "waiting $ID: $(q_lines | awk -v id="$ID" '$1 == id { k = NR } END { print k "/" NR }'), head=$(line_id "$(q_lines | head -1)"), running=${held:--}"
+      head="$(line_id "$(q_lines | head -1)")"
+      say "waiting $ID: $(q_lines | awk -v id="$ID" '$1 == id { k = NR } END { print k "/" NR }'), head=${head:--}, lock=$(json_str "$(owner_read)" task)"
     fi
     pause_poll || return $?
   done
@@ -731,29 +728,27 @@ do_acquire() {
 # 차례를 내려놓는다: 실행 lock(그 ID의 것일 때)과 그 ID의 줄.
 # 실행 lock을 지우지 못했으면 줄만 지웠다고 알리고 1을 돌려준다.
 release_id() {
-  local locks=("$XL") owned=() slot owner ownerless=0 rc=0
+  local owned='' slot owner ownerless=0 rc=0
   lock_queue || return $?
   if [ "$(lf "$(q_line "$ID")" v)" = 3 ]; then
     unlock_queue; say "v3 차례는 세대·token·lease로 해제해야 합니다"; return 6
   fi
-  [ "$Q" != "$MQ" ] || locks=("${MAIN_LOCKS[@]}")
-  for slot in "${locks[@]}"; do
+  for slot in "$XL" "$XL.2" "$XL.3"; do
     [ -d "$slot" ] || continue
     owner="$(owner_read "$slot")"
     if [ "$(json_num "$owner" v)" = 3 ]; then
       unlock_queue; say "v3 차례는 세대·token·lease로 해제해야 합니다"; return 6
     fi
-    if [ "$(json_str "$owner" task)" = "$ID" ]; then owned+=("$slot")
-    elif [ ! -s "$slot/owner.txt" ]; then ownerless=1; fi
+    if [ "$(json_str "$owner" task)" = "$ID" ]; then owned="$slot"; break; fi
+    [ -s "$slot/owner.txt" ] || ownerless=1
   done
-  for slot in "${owned[@]}"; do
-    rm -f "$slot/owner.txt"
-    if ! rmdir "$slot" 2>/dev/null; then
-      say "$ID: 실행 lock을 지우지 못했습니다 (${slot}에 다른 파일이 있음). 대기 줄만 지웠습니다"
+  if [ -n "$owned" ]; then
+    rm -f "$owned/owner.txt"
+    if ! rmdir "$owned" 2>/dev/null; then
+      say "$ID: 실행 lock을 지우지 못했습니다 (${owned}에 다른 파일이 있음). 대기 줄만 지웠습니다"
       rc=1
     fi
-  done
-  if [ "${#owned[@]}" = 0 ] && [ "$ownerless" = 1 ]; then
+  elif [ "$ownerless" = 1 ]; then
     say "$ID: owner 없는 실행 lock이 남아 있어 누구 것인지 알 수 없습니다. 대기 줄만 지웠습니다 (yw-heavy status, agents/heavy-queue.md)"
   fi
   [ -z "$(q_line "$ID")" ] || q_drop "$ID"
@@ -862,7 +857,7 @@ rr_turns() {
     }'
 }
 status_slot() {
-  local locks=("$XL") slot found=0 l n=0 id pid start st turns queued='' other=0
+  local slot found=0 l n=0 id pid start st turns queued='' other=0
   LEGACY=0
   while IFS= read -r l; do
     [ -n "$l" ] || continue
@@ -888,8 +883,7 @@ $(q_lines)
 EOF
   [ "$n" -gt 0 ] || printf '  (비어 있음)\n'
 
-  [ "$Q" != "$MQ" ] || locks=("${MAIN_LOCKS[@]}")
-  for slot in "${locks[@]}"; do
+  for slot in "$XL" "$XL.2" "$XL.3"; do
     [ -e "$slot" ] || continue
     status_lock "$slot"
     found=1
@@ -928,10 +922,9 @@ json_val() {
 }
 num_val() { case "$1" in 0 | [1-9]*) case "$1" in *[!0-9]*) printf null ;; *) printf '%s' "$1" ;; esac ;; *) printf null ;; esac; }
 slot_json() {
-  local locks=("$XL") owners=() slot owner i l id pid st v queued='' other=0 waiting='' turns=null w running=''
+  local owners=() slot owner i l id pid st v queued='' other=0 waiting='' turns=null w running=''
   # compat은 실행 중인 줄을 release까지 큐에 남긴다. 실행 중인 작업을 대기로 다시 내지 않는다.
-  [ "$Q" != "$MQ" ] || locks=("${MAIN_LOCKS[@]}")
-  for slot in "${locks[@]}"; do
+  for slot in "$XL" "$XL.2" "$XL.3"; do
     [ -e "$slot" ] || continue
     owner="$(owner_read "$slot")"
     owners+=("$owner")
@@ -1003,13 +996,15 @@ do_status_json() {
 }
 
 do_status() {
-  local pid target age owner legacy
+  local pid target age owner legacy serial=''
   printf '모드: %s, 신규 제출: ' "$(mode_read)"
   if [ -e "$PAUSED" ]; then printf '중지\n'; else printf '허용\n'; fi
   if [ "$(mode_read)" = round-robin ]; then printf '감독자 순환: %s\n' "$(ring_read | tr '\n' ' ')"; fi
   last_mode_change
   if role_shared && [ "$(mode_read)" = round-robin ]; then printf 'verifier 역할: 공유 (verifier-loop는 검증 자리, 다른 요청은 일반 대기열)\n'
-  elif role_shared; then printf 'verifier 역할: 공유, 그러나 compat이라 검증 자리 없음 (verifier-loop도 일반 대기열)\n'
+  elif role_shared; then
+    if [ "$(compat_slot_limit)" = 1 ] && [ ! -d "$XL.2" ] && [ ! -d "$XL.3" ]; then serial=', 동시 실행 안 함'; fi
+    printf 'verifier 역할: 공유, 그러나 compat이라 검증 자리 없음 (verifier-loop도 일반 대기열%s)\n' "$serial"
   elif [ -f "$ROLE_FILE" ]; then printf 'verifier 역할: 전용 (verifier-loop만 허용)\n'; fi
   printf '대기열: %s\n' "$Q"
   status_slot
