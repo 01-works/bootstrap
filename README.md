@@ -13,7 +13,7 @@
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/01-works/bootstrap/main/install.sh)"
    ```
 
-3. **로그인**: 설치가 끝나며 열어 준 앱과 Chrome Beta(에이전트 전용)에 로그인, 터미널에서 `claude`·`codex` 첫 실행. Antigravity 프로필(Gemini Cross-check·Scan Reviewer·Opus (agy))을 쓸 기기는 `agy` 첫 실행, Helper를 쓸 기기는 [OpenRouter 가져오기](agents/paseo.md#openrouter-모델-opencode), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
+3. **로그인**: 설치가 끝나며 열어 준 앱(Tailscale 포함)과 Chrome Beta(에이전트 전용)에 로그인, 터미널에서 `infisical login` 후 `~/dev/bootstrap/bootstrap.sh --only paseo`([Tailscale 연결](agents/paseo.md#tailscale-연결)), `claude`·`codex` 첫 실행. Antigravity 프로필(Gemini Cross-check·Scan Reviewer·Opus (agy))을 쓸 기기는 `agy` 첫 실행, Helper를 쓸 기기는 [OpenRouter 가져오기](agents/paseo.md#openrouter-모델-opencode), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
 4. **화면 설정**: 새 터미널에서 `~/dev/bootstrap/bootstrap.sh doctor`. 실패·대기를 해결하고 마지막의 "직접 확인할 것"을 처리한다 (5분)
 
 한 줄 설치는 Xcode 명령줄 도구(설치 창 없이)부터 저장소 받기(`~/dev/bootstrap`), 모든 단계, 최종 doctor까지 이어서 한다. 중간에 멈추면 같은 한 줄을 다시 실행한다. 이미 받은 기기에서는 저장소를 갱신(fast-forward)한 뒤 실행한다. 할 일만 보려면 끝에 ` install --dry-run`, 다른 위치에 받으려면 앞에 `BOOTSTRAP_DIR=<경로>`를 붙인다.
@@ -53,7 +53,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 | runtimes | Node(fnm) 기본 버전, pnpm, Vercel CLI | [development/node.md](development/node.md) |
 | agents | Claude Code, Codex CLI, OpenCode 설치 (공식 스크립트) | [agents/](agents/README.md) |
 | browser | Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser.md](agents/browser.md) |
-| paseo | 사용자 스킬 연결, Paseo 데몬 첫 설정(앱 없이), 없는 프로필 추가, Paseo 도구 켜기, 기본 플러그인 설치·버전 맞춤, Paseo 기본 스킬 첫 설치, Infisical 로그인·프로젝트 접근이 있는 기기는 API 프로필 등록, 데스크톱은 로그인 시 데몬 시작과 Paseo 새 버전 올리기 | [agents/paseo.md](agents/paseo.md) |
+| paseo | 사용자 스킬 연결, Paseo 데몬 첫 설정(앱 없이, relay 끔), 없는 프로필 추가, Paseo 도구 켜기, 기본 플러그인 설치·버전 맞춤, Paseo 기본 스킬 첫 설치, Infisical 로그인·프로젝트 접근이 있는 기기는 API 프로필 등록, 데스크톱은 로그인 시 데몬 시작과 Paseo 새 버전 올리기, Tailscale 연결(데몬 비밀번호·배치표 기기 host 자동 등록·ui 기기 Dock 숨김) | [agents/paseo.md](agents/paseo.md) |
 | heavy | 공용 heavy 대기열 도구 `yw-heavy`를 `~/.local/bin`에 설치 (모든 기기) | [agents/heavy-queue.md](agents/heavy-queue.md) |
 | auth | GitHub 로그인, 데스크톱 자동 로그인, 남은 로그인 안내와 로그인할 앱 열기 | [development/git.md](development/git.md) |
 | autoupdate | 저장소 자동 갱신 등록 (로그인할 때와 10분마다) | 아래 "변경 전파" |
@@ -85,7 +85,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 - 사람이 필요한 일: 자동 갱신은 관리자 비밀번호(전원 설정·자동 로그인·Homebrew 설치), 설치 창(Xcode 명령줄 도구), GitHub 로그인, 배경화면 제어 허용 창을 띄우지 않고 "수동 작업 대기"로 남긴다. 터미널에서 `./bootstrap.sh update`를 실행하면 대기 단계까지 다시 실행한다. 관리자 비밀번호가 필요한 cask는 자동 갱신에서 실패로 표시된다.
 - 실패: 적용 기록은 앞으로 옮기고, 실패한 단계만 `status`의 `failed`에 남겨 다음 실행 때 다시 실행한다. 자동 갱신은 같은 커밋이면 한 시간 뒤, 새 커밋이 오면 바로 다시 시도한다. 전체 설치(`./bootstrap.sh`)의 실패·대기도 같은 상태에 남아 `./bootstrap.sh update`가 이어서 실행한다. 전체 설치는 실패가 있으면 적용 기록을 옮기지 않는다.
 - 에이전트 CLI: 저장소와 별개로 Claude Code·Codex CLI·OpenCode를 공식 업데이트 명령(`claude update`, `codex update`, `opencode upgrade`)으로 올린다. 자동 갱신은 하루에 한 번, 터미널의 `./bootstrap.sh update`는 매번 확인한다. 저장소가 보류 상태여도 올리고, 네트워크가 없으면 건너뛴다. 새 버전은 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 쓴다. 실패해도 저장소 반영은 계속하고 `update.log`에 남기며, 한 시간 뒤 다시 시도한다. 단계보다 먼저 올리므로 새 CLI가 필요한 프로필 변경도 같은 실행에서 적용된다. 버전이 바뀐 때만 기록한다.
-- Infisical 배치표로 Paseo host의 `work`도 매 주기 맞춘다([작업 배치](agents/paseo.md#작업-배치) 참조).
+- Infisical 배치표로 Paseo [Tailscale 연결](agents/paseo.md#tailscale-연결)과 host의 `work`도 매 주기 맞춘다([작업 배치](agents/paseo.md#작업-배치) 참조).
 - Paseo 플러그인: 처음 설치할 때 최신본을 받는다. 이후에는 `paseo plugin update --all`에서 후보 버전을 확인하고 승인해 갱신한다. [플러그인 갱신](agents/paseo.md#플러그인-갱신)
 - 알림: 결과가 바뀔 때 한 번 macOS 알림을 띄운다. 새 터미널은 실패·대기·보류이거나 하루 넘게 저장소를 확인하지 못했을 때 한 줄 보여 주고, `doctor`도 같은 상태를 검사한다. 기록은 `~/.local/state/bootstrap/update/` (`update.log`, `status`, `applied`).
 - 휴대폰 알림(선택): `~/.config/bootstrap/notify-url`에 주소 한 줄(예: [ntfy](https://docs.ntfy.sh/publish/)의 `https://ntfy.sh/<추측하기 어려운 주제>`)을 두면 실패·대기·보류를 보낸다. 기기 이름과 단계 이름이 그 서비스로 나간다. 주제는 아는 사람 누구나 구독할 수 있으므로 비밀값처럼 다루고(권한 600) 저장소에 넣지 않는다.
@@ -100,15 +100,14 @@ bootstrap으로 세팅한 모든 기기는 기본적으로 **작업 기기**다.
 
 ### 작업 기기를 Paseo host로 등록 (처음 한 번)
 
-감독 기기에서 작업 기기에 lane을 보내려면 다음 순서로 등록한다.
+기기 사이 연결은 Tailscale로 하고 자동으로 등록된다([Tailscale 연결](agents/paseo.md#tailscale-연결)). 사람이 할 일은 두 가지다.
 
-1. 작업 기기에서 `paseo daemon start`로 데몬을 켠다. 릴레이 연결은 `paseo daemon pair`로 연결 링크를 받는다.
-2. 감독 기기에서 `paseo host add '<연결>'`을 실행한다. `<연결>`에는 작업 기기의 연결 링크나 접근 가능한 데몬 endpoint를 넣는다. 선택적으로 `--label <이름>`을 붙인다.
-3. pairing 승인은 사람이 한다. 등록 후 감독 기기에서 `paseo host ls`로 확인한다.
+1. 새 기기에서 Tailscale 앱과 Infisical에 로그인한다(`infisical login`). bootstrap이 데몬 비밀번호를 맞추고 Tailscale 주소를 열고 relay를 끈다.
+2. 그 기기의 serverId(`paseo daemon status`)와 work 값을 배치표 `HOST_WORK`에 한 줄 넣는다. 다음 자동 갱신(10분 이내)에 tailnet의 다른 기기들이 이 기기를 host로 등록하고, 이 기기도 배치표의 다른 기기를 등록한다. `paseo host ls`로 확인한다.
 
-다른 사람도 연결하는 공용 기기에는 다른 기기를 host로 등록하지 않고(공용 기기의 `paseo host ls`가 비어 있게) 감독도 돌리지 않는다. 등록은 감독 기기 → 공용 기기 방향만 한다. 공용 기기에 연결한 사람은 그 기기에 등록된 기기까지 경유로 조작할 수 있기 때문이다([연결 링크의 권한](agents/paseo.md#새-기기에서)). 공용 기기의 작업자는 감독에게 직접 보고하지 못하고 결과를 세션 응답에 남긴다.
+다른 사람도 연결하는 공용 기기에는 다른 기기를 host로 등록하지 않고(공용 기기의 `paseo host ls`가 비어 있게) 감독도 돌리지 않는다. 배치표에서 그 기기의 work에 `공용`을 붙이면 자동 등록이 그 기기에서는 다른 기기를 등록하지 않는다. 다른 기기가 공용 기기를 등록하는 방향(감독 기기 → 공용 기기)만 남는다. 공용 기기에 연결한 사람은 그 기기에 등록된 기기까지 경유로 조작할 수 있기 때문이다([데몬 권한](agents/paseo.md#새-기기에서)). 공용 기기의 작업자는 감독에게 직접 보고하지 못하고 결과를 세션 응답에 남긴다.
 
-기기 이름·주소·키·연결 링크는 이 공개 저장소에 기록하지 않는다. 데몬 설치·시작과 host 등록은 별개다([Paseo](agents/paseo.md#새-기기에서)).
+기기 이름·주소·키·비밀번호는 이 공개 저장소에 기록하지 않는다. 데몬 설치·시작과 host 등록은 별개다([Paseo](agents/paseo.md#새-기기에서)).
 
 ### verifier
 

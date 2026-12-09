@@ -9,7 +9,7 @@
 #   4. 결과를 상태 파일에 남기고, --auto는 결과가 바뀔 때만 알린다 (macOS 알림, 설정했으면 휴대폰).
 #   5. 실패해도 적용 기록은 앞으로 옮기고, 실패한 단계만 이어서 다시 시도한다 (같은 커밋은 한 시간 뒤).
 #   6. 저장소와 별개로 에이전트 CLI(Claude Code·Codex·OpenCode)를 단계보다 먼저 올린다. --auto는 하루에 한 번, 터미널에서는 매번 확인한다.
-#   7. 받은 뒤 매번 저장소 밖 개인 배치표로 Paseo host의 work 값을 맞춘다 (scripts/paseo-host-work.mjs).
+#   7. 받은 뒤 매번 저장소 밖 개인 배치표로 Paseo Tailscale 연결과 host의 work 값을 맞춘다 (scripts/paseo-tailnet.mjs, scripts/paseo-host-work.mjs).
 # pull로 이 파일이 바뀌어도 읽던 내용이 섞이지 않도록 전체를 함수로 정의한 뒤 맨 끝에서 부른다.
 
 BOOTSTRAP_ROOT="${BOOTSTRAP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -59,7 +59,7 @@ steps_for_paths() {
       bootstrap.sh | scripts/lib.sh) out="$out $(auto_steps)" ;;
       scripts/launch-agents.mjs) out="$out browser paseo autoupdate" ;;
       scripts/skill-paths.mjs) out="$out browser paseo" ;;
-      scripts/agent-skills.mjs | scripts/paseo-profiles.mjs | scripts/paseo-plugins.mjs | scripts/paseo-skills.mjs | scripts/paseo-skills-client.mjs | scripts/paseo-plugins-settings-client.mjs | scripts/paseo-app-connect.mjs) out="$out paseo" ;;
+      scripts/agent-skills.mjs | scripts/paseo-profiles.mjs | scripts/paseo-plugins.mjs | scripts/paseo-skills.mjs | scripts/paseo-skills-client.mjs | scripts/paseo-plugins-settings-client.mjs | scripts/paseo-app-connect.mjs | scripts/paseo-tailnet.mjs | scripts/paseo-tailnet-client.mjs | scripts/paseo-host-work.mjs) out="$out paseo" ;;
       scripts/paseo-api-key.py | scripts/paseo-infisical-provider.sh) out="$out paseo" ;;
       scripts/browser-use-setup.mjs) out="$out browser" ;;
       scripts/agent-memory.mjs) out="$out agents" ;;
@@ -221,25 +221,31 @@ update_clis() {
   export BOOTSTRAP_CLIS_CHECKED=1
 }
 
-# 개인 배치표대로 Paseo host의 work 값을 맞춘다 (scripts/paseo-host-work.mjs). 배치표가 저장소 밖이라 바뀐 파일과 관계없이
-# 매번 확인한다. 결과는 단계 성공·실패에 넣지 않고 자기 상태 파일에 남긴다. 출력이 있을 때만 기록한다.
-# 스크립트가 Paseo 호출을 20초 안에 SIGKILL로 끝내고, 스크립트 자체가 25초를 넘기면 limited가 끝낸다.
+# 개인 배치표대로 Paseo 기기 연결과 host의 work 값을 맞춘다. 배치표가 저장소 밖이라 바뀐 파일과 관계없이 매번 확인한다.
+# 먼저 Tailscale 연결(scripts/paseo-tailnet.mjs: 데몬 비밀번호·Tailscale 주소·relay 끄기, 배치표 기기 host 등록, ui 기기 Dock),
+# 다음에 work 값(scripts/paseo-host-work.mjs). 결과는 단계 성공·실패에 넣지 않고 각자 상태 파일에 남긴다. 출력이 있을 때만 기록한다.
+# host work는 Paseo 호출을 20초 안에 SIGKILL로 끝내고, 스크립트 자체가 25초를 넘기면 limited가 끝낸다.
+# Tailscale 연결은 30초 제한 안에서 Infisical을 읽고, 앱 런타임에서 기기마다 4초까지 접속해 본다. 45초를 넘기면 끝낸다.
 sync_host_work() {
   has node || return 0
   if [[ "$DRY_RUN" == 1 ]]; then
-    info '[dry-run] 개인 배치표로 Paseo host work 맞춤 확인'
+    info '[dry-run] 개인 배치표로 Paseo Tailscale 연결·host work 맞춤 확인'
     return 0
   fi
-  local out line flag='' st=0
+  local out tailnet line flag='' st=0
   [[ "$AUTO" != 1 ]] || flag=--auto
-  out="$(mktemp "$STATE/host-work-out.XXXXXX")" || return 0
+  tailnet="$(mktemp "$STATE/tailnet-out.XXXXXX")" || return 0
+  limited 45 "$tailnet" node "$BOOTSTRAP_ROOT/scripts/paseo-tailnet.mjs" ${flag:+"$flag"} || st=$?
+  [[ "$st" != 124 ]] || printf 'Tailscale 연결 시간 초과(45초): 끝내고 넘어갑니다\n' >>"$tailnet"
+  st=0
+  out="$(mktemp "$STATE/host-work-out.XXXXXX")" || { rm -f "$tailnet"; return 0; }
   limited 25 "$out" node "$BOOTSTRAP_ROOT/scripts/paseo-host-work.mjs" ${flag:+"$flag"} || st=$?
   [[ "$st" != 124 ]] || printf 'host work 맞춤 시간 초과(25초): 끝내고 넘어갑니다\n' >>"$out"
-  if [[ -s "$out" ]]; then
+  if [[ -s "$tailnet" || -s "$out" ]]; then
     header
-    while IFS= read -r line; do info "$line"; done <"$out"
+    while IFS= read -r line; do info "$line"; done < <(cat "$tailnet" "$out")
   fi
-  rm -f "$out"
+  rm -f "$tailnet" "$out"
 }
 
 main() {

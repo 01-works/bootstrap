@@ -12,6 +12,7 @@
 | 스크롤 속도 | `com.apple.scrollwheel.scaling 1` | 〃 | `macos` (재로그인 후 반영) |
 | Dock 아이콘 크기 | 42 | | `macos` |
 | Dock 최근 사용한 앱 | 숨김 | 고정 항목만 보이게 | `macos` |
+| Dock 자동 숨김 | 메인 작업 기기(배치표 work에 `ui`)만 켬. 나머지는 끔 | 메인 화면을 넓게. 아래로 마우스를 내리면 올라온다 | `paseo`·자동 갱신 ([Tailscale 연결](../agents/paseo.md#tailscale-연결)) |
 | Dock 고정 항목 | 노트북: 앱, Google Chrome, Claude, ChatGPT, Paseo, 터미널, 시스템 설정 \| 다운로드. 데스크톱: 앱, Google Chrome, 터미널, 시스템 설정 \| 다운로드 | 데스크톱은 원격으로 쓰는 기기라 기본 앱만. Chrome Beta는 고정하지 않는다(Dock에서 띄우면 에이전트 전용 프로필이 아님) | `macos`, 처음 한 번만. 이후 직접 바꾼 Dock은 유지. 다시 적용하려면 `~/.local/state/bootstrap/dock-applied`를 지우고 `./bootstrap.sh --only macos` |
 | 트랙패드 드래그 | 세 손가락으로 드래그하기 | 누른 채로 힘주지 않고 창·파일 이동 | `macos` |
 | 배경화면 | 검정 단색 | | `macos` (처음 바꿀 때 System Events 제어 허용을 한 번 묻는다) |
@@ -34,7 +35,7 @@
 
 | 하려는 일 | 경로 |
 |---|---|
-| 에이전트 작업·워크스페이스·파일·터미널 | Paseo 릴레이 ([Paseo](../agents/paseo.md#새-기기에서)) |
+| 에이전트 작업·워크스페이스·파일·터미널 | Tailscale + Paseo 직접 연결 (데몬 비밀번호, [Tailscale 연결](../agents/paseo.md#tailscale-연결)) |
 | 화면 조작 | Tailscale + 화면 공유: Finder > 이동 > 서버에 연결(⌘K)에서 `vnc://<이 기기 Tailscale 이름>` |
 | 터미널만 | Tailscale + `ssh <사용자>@<이 기기 Tailscale 이름>` ([SSH 키](../development/git.md#ssh-키)) |
 

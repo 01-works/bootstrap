@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 사용자 스킬 연결, Paseo 데몬 첫 설정(앱 없이), 빠진 프로필 추가와 에이전트용 Paseo 도구 켜기·머지 후 자동 아카이브 끄기, 기본 플러그인 설치·버전 맞춤, 기본 스킬 첫 설치.
+# 사용자 스킬 연결, Paseo 데몬 첫 설정(앱 없이), 빠진 프로필 추가와 에이전트용 Paseo 도구 켜기·머지 후 자동 아카이브 끄기, 기본 플러그인 설치·버전 맞춤, 기본 스킬 첫 설치,
+# Tailscale 연결(데몬 비밀번호·Tailscale 주소·relay 끄기, 배치표 기기 host 등록, ui 기기 Dock 숨김. scripts/paseo-tailnet.mjs).
 # 늘 켜두는 기기는 로그인할 때 데몬을 자동으로 띄우고, 한 시간마다 Paseo 새 버전을 확인해 올린다(scripts/paseo-upgrade.sh).
 # 기존 프로필 수정은 --update.
 set -euo pipefail
@@ -34,14 +35,14 @@ if ! has paseo; then
 fi
 
 # 첫 설정: 앱의 첫 실행 화면 대신 공식 CLI로 설정을 만들고 데몬을 띄운다.
-# 고정값: 원격(릴레이) 연결 켬, 음성 기능 끔. 이미 설정이 있으면 건드리지 않는다.
+# 고정값: relay 끔(기기 연결은 Tailscale로, 아래 paseo-tailnet.mjs), 음성 기능 끔. 이미 설정이 있으면 건드리지 않는다.
 paseo_home="${PASEO_HOME:-$HOME/.paseo}"
 if [[ -f "$paseo_home/config.json" ]]; then
   ok "Paseo 설정 ($(pretty "$paseo_home"))"
 else
   # 데몬이 이 실행의 환경을 물려받지 않게 한다. 데몬이 띄운 에이전트가 bootstrap을 자동 갱신으로 착각하지 않도록.
   run env -u BOOTSTRAP_UNATTENDED -u BOOTSTRAP_LOCKED -u BOOTSTRAP_RESULTS \
-    paseo onboard --home "$paseo_home" --relay --voice disable --timeout 600 </dev/null
+    paseo onboard --home "$paseo_home" --no-relay --voice disable --timeout 600 </dev/null
 fi
 
 # 자동 시작 등록이 실패해도 프로필 설정은 계속한다. 실패(1)가 수동 작업 대기(2)보다 우선한다.
@@ -85,8 +86,20 @@ api_profiles=0
 if has infisical && has python3; then
   run python3 "$BOOTSTRAP_ROOT/scripts/paseo-api-key.py" --infisical --if-ready --home "$paseo_home" </dev/null || api_profiles=$?
 fi
+# Tailscale 연결: Tailscale·Infisical·Paseo 앱이 준비되지 않은 기기는 건너뛴다(안내만). 실패·남은 일은 수동 작업 대기로 알린다.
+tailnet=0
+if [[ "$DRY_RUN" == 1 ]]; then
+  info '[dry-run] Paseo Tailscale 연결: 데몬 비밀번호·Tailscale 주소·relay 끄기, 배치표 기기 host 등록, ui 기기 Dock 숨김'
+else
+  while IFS= read -r line; do
+    case "$line" in
+      'Tailscale 연결 실패'* | 'Tailscale 연결 남음'*) warn "$line"; tailnet=2 ;;
+      *) info "$line" ;;
+    esac
+  done < <(node "$BOOTSTRAP_ROOT/scripts/paseo-tailnet.mjs" 2>&1 || echo 'Tailscale 연결 실패: 스크립트 오류')
+fi
 st=0
-for s in "$links" "$autostart" "$upgrade" "$profiles" "$plugins" "$skills" "$api_profiles"; do
+for s in "$links" "$autostart" "$upgrade" "$profiles" "$plugins" "$skills" "$api_profiles" "$tailnet"; do
   [[ "$s" == 0 || "$s" == 2 ]] || exit 1
   [[ "$s" == 0 ]] || st=2
 done

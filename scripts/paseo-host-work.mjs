@@ -70,7 +70,7 @@ function why(result) {
 
 // 자식을 새 프로세스 그룹으로 띄운다. 끝나거나 시간이 지나면 그룹 전체를 SIGKILL로 끝낸다
 // (만료된 Infisical 세션이 띄우는 브라우저 재로그인 같은 손자 프로세스를 남기지 않는다).
-function runGroup(command, args, options, deadline) {
+export function runGroup(command, args, options, deadline) {
   return new Promise(resolvePromise => {
     const timeout = deadline - Date.now();
     if (timeout <= 0) return resolvePromise({ error: { code: 'ETIMEDOUT' } });
@@ -91,10 +91,11 @@ function runGroup(command, args, options, deadline) {
   });
 }
 
-// Infisical에서 배치표 값을 읽는다. { text } 또는 { code }(짧은 건너뜀 이유). 키가 없으면 CLI는 종료 0에 빈 값을 낸다.
+// Infisical /paseo-hosts에서 값 하나를 읽는다(기본 배치표). { text } 또는 { code }(짧은 건너뜀 이유). 키가 없으면 CLI는 종료 0에 빈 값을 낸다.
+// paseo-tailnet.mjs도 데몬 비밀번호(PASEO_DAEMON_PASSWORD)를 같은 방식으로 읽는다.
 // 읽기 전에 scripts/paseo-api-key.py의 active_infisical_project와 같이 로그인·프로젝트 접근을 확인한다. 만료된 세션에서
 // secrets get이 재로그인을 띄우지 않게 하고, 오프라인이면 CLI의 백업 값 대신 건너뛴다.
-async function readTable(run) {
+export async function readSecret(run, key = INFISICAL.key) {
   const env = { ...process.env };
   delete env.INFISICAL_TOKEN;  // 로그인 프로필로만 읽는다
   const infisical = args => run('infisical', [...args, '--silent'], { cwd: '/', env });
@@ -111,7 +112,7 @@ async function readTable(run) {
     if (cliCode(checked)) return { code: cliCode(checked) };
     if (checked.status !== 0) return { code };
   }
-  const got = await infisical(['secrets', 'get', INFISICAL.key, ...scope, '--projectId', INFISICAL.projectId,
+  const got = await infisical(['secrets', 'get', key, ...scope, '--projectId', INFISICAL.projectId,
     '--env', INFISICAL.env, '--path', INFISICAL.path, '--plain', '--expand=false', '--secret-overriding=false', '--include-imports=false']);
   if (cliCode(got)) return { code: cliCode(got) };
   // 오프라인이면 CLI가 마지막 백업을 내고 stderr에 경고한다. 백업은 --secret-overriding·--include-imports 범위를 구분하지 않아
@@ -125,7 +126,7 @@ async function readTable(run) {
 async function sync(home, deadline) {
   const run = (command, args, options = {}) => runGroup(command, args, options, deadline);
   const paseo = args => run('paseo', [...args, '--home', home]);
-  const { text, code } = await readTable(run);
+  const { text, code } = await readSecret(run);
   if (code) return { result: `host work 맞춤 건너뜀: 배치표 조회 안 됨 (${code})`, lines: [] };
   let table;
   try { table = parseTable(text); } catch (error) {
