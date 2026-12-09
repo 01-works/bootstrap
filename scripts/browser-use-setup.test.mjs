@@ -5,7 +5,7 @@ import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { setup } from './browser-use-setup.mjs';
+import { setup, harnessVersion } from './browser-use-setup.mjs';
 
 const official = '---\nname: browser-use\ndescription: Official test fixture\n---\n';
 function fixture(fn) {
@@ -16,7 +16,7 @@ function skill(path, text = official) {
   mkdirSync(path, { recursive: true });
   writeFileSync(join(path, 'SKILL.md'), text);
 }
-function cli({ absent = false, broken = false, alias = false, installFails = false } = {}) {
+function cli({ absent = false, broken = false, alias = false, installFails = false, version = 'browser-use 1.0.12 (browser-harness 0.1.16)\n' } = {}) {
   const calls = [];
   let installed = !absent;
   const run = (command, args) => {
@@ -25,7 +25,7 @@ function cli({ absent = false, broken = false, alias = false, installFails = fal
       if (!installed) return { error: { code: 'ENOENT' } };
       if (broken) return { status: 1, stderr: 'broken' };
       assert.ok(['--version', '--help', 'skill'].includes(args[0]), '설치 검사에서 daemon/브라우저 명령 금지');
-      return { status: 0, stdout: args[0] === 'skill' ? official : '0.1.13\n' };
+      return { status: 0, stdout: args[0] === 'skill' ? official : version };
     }
     if (command === '/bin/sh') return { status: alias ? 0 : 1, stdout: alias ? '/personal/bu' : '' };
     assert.equal(command, 'uv');
@@ -113,6 +113,19 @@ test('CLI/별칭/uv 실패 보존과 doctor 누락·다른 내용 검출', () =>
     skill(codexSkill(home), 'personal');
     assert.throws(() => setup({ home, env: {}, check: true, run: state.run }), /다릅니다/);
   });
+});
+
+test('owner 격리 이전 browser-harness는 설치·doctor 모두 실패하고 스킬·CLI를 바꾸지 않는다', () => {
+  assert.equal(harnessVersion('0.1.13\n'), '0.1.13');
+  assert.equal(harnessVersion('browser-use 1.0.12 (browser-harness 0.1.16)\n'), '0.1.16');
+  assert.equal(harnessVersion('unexpected'), null);
+  for (const version of ['0.1.13\n', 'browser-use 1.0.0 (browser-harness 0.1.15)\n', 'unexpected\n']) fixture(home => {
+    const state = cli({ version });
+    for (const check of [false, true]) assert.throws(() => setup({ home, env: {}, check, run: state.run }), /owner별 탭 격리/);
+    assert.equal(existsSync(join(home, '.agents')), false);
+    assert.equal(state.calls.some(c => c[0] === 'uv'), false);
+  });
+  fixture(home => setup({ home, env: {}, run: cli({ version: 'browser-use 1.1.0 (browser-harness 0.2.0)\n' }).run }));
 });
 
 const step = fileURLToPath(new URL('./steps/62-browser.sh', import.meta.url));

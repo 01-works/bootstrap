@@ -19,6 +19,20 @@ export function skillPlan({ home, env, official }) {
   return { plan: destinations.filter(path => !present(path)), paths: destinations.filter(present) };
 }
 
+// owner별 탭 격리(agents/browser.md#탭-owner)가 들어간 browser-harness 최소 버전.
+export const MIN_HARNESS = '0.1.16';
+
+// `browser-use --version`: 예전 형식은 harness 버전만("0.1.13"), 지금은 "browser-use 1.0.12 (browser-harness 0.1.16)".
+export function harnessVersion(output) {
+  return output.match(/browser-harness (\d+\.\d+\.\d+)/)?.[1] ?? output.match(/^\s*(\d+\.\d+\.\d+)\s*$/)?.[1] ?? null;
+}
+
+const older = (a, b) => {
+  const [x, y] = [a, b].map(v => v.split('.').map(Number));
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i];
+  return false;
+};
+
 export function setup({ home = homedir(), env = process.env, check = false, dryRun = false, run = spawnSync } = {}) {
   const cliEnv = { ...env, BH_TELEMETRY: '0', BH_UPDATE_CHECK: '0', BH_RECORD: '0' };
   const call = (command, args) => run(command, args, { env: cliEnv, encoding: 'utf8' });
@@ -51,6 +65,10 @@ export function setup({ home = homedir(), env = process.env, check = false, dryR
     version = call('browser-use', ['--version']);
   }
   if (version.error || version.status !== 0) throw new Error('기존 browser-use 실행 실패. 덮어쓰기/upgrade 없이 설치 경로를 확인하세요.');
+  const harness = harnessVersion(version.stdout);
+  if (!harness || older(harness, MIN_HARNESS)) {
+    throw new Error(`browser-harness ${harness ?? `버전 확인 불가(${version.stdout.trim()})`}에는 owner별 탭 격리가 없습니다(${MIN_HARNESS} 이상 필요). 브라우저를 쓰는 에이전트가 없을 때 uv tool upgrade browser-use 후 두 browser-use 스킬 폴더를 지우고 ./bootstrap.sh --only browser를 실행하세요.`);
+  }
   checked('browser-use', ['--help']);
   const official = checked('browser-use', ['skill']);
   if (!/^name: browser-use\s*$/m.test(official) || !official.startsWith('---\n')) {

@@ -185,7 +185,7 @@ archive하면 그 에이전트의 heartbeat에 완료 처리가 시도되고 PR�
 
 ### Browser Use daemon
 
-runtime 폴더(기본 `~/.config/browser-harness/runtime`)의 `bu-<이름>.pid` 경로를 `pidfile`에 넣는다. 양의 정수나 JSON 객체의 양의 정수 `pid`만 유효하다. 읽기 실패나 실행 파일 이름 불일치 시 보존한다. PID·실행 파일 이름과 해당 PID의 TCP `ESTABLISHED`만 확인한다. [에이전트별 daemon](https://github.com/01-works/bootstrap/blob/main/agents/browser.md#에이전트별-daemon)
+runtime 폴더(기본 `~/.config/browser-harness/runtime`)의 `bu-<이름>.pid` 경로를 `pidfile`에 넣는다. 양의 정수나 JSON 객체의 양의 정수 `pid`만 유효하다. 읽기 실패나 실행 파일 이름 불일치 시 보존한다. PID·실행 파일 이름과 해당 PID의 TCP `ESTABLISHED`만 확인한다. 이전 방식의 에이전트별 daemon이다([탭 owner](https://github.com/01-works/bootstrap/blob/main/agents/browser.md#탭-owner)).
 
 ```sh
 node -e 'try {
