@@ -185,7 +185,7 @@ archive하면 그 에이전트의 heartbeat에 완료 처리가 시도되고 PR�
 
 ### Browser Use daemon
 
-runtime 폴더(기본 `~/.config/browser-harness/runtime`)의 `bu-<이름>.pid` 경로를 `pidfile`에 넣는다. 양의 정수나 JSON 객체의 양의 정수 `pid`만 유효하다. 읽기 실패나 실행 파일 이름 불일치 시 보존한다. PID·실행 파일 이름과 해당 PID의 TCP `ESTABLISHED`만 확인한다. [에이전트별 daemon](https://github.com/01-works/bootstrap/blob/main/agents/browser.md#에이전트별-daemon)
+runtime 폴더(기본 `~/.config/browser-harness/runtime`)의 `bu-<이름>.pid` 경로를 `pidfile`에 넣는다. 양의 정수나 JSON 객체의 양의 정수 `pid`만 유효하다. 읽기 실패나 실행 파일 이름 불일치 시 보존한다. PID·실행 파일 이름과 해당 PID의 TCP `ESTABLISHED`만 확인한다. 이전 방식의 에이전트별 daemon이다([탭 owner](https://github.com/01-works/bootstrap/blob/main/agents/browser.md#탭-owner)).
 
 ```sh
 node -e 'try {
@@ -198,9 +198,10 @@ node -e 'try {
 
 - **A 후보:** 완료와 archive 적용을 확인한 에이전트의 전체 ID 또는 `<그 ID>-<접미사>` 이름을 가진 daemon. 이미 보관된 에이전트도 완료 근거가 있어야 한다. 근거가 없으면 B로, 비보관 에이전트의 daemon은 보존한다.
 - A에는 CDP 연결이 에이전트 Chrome(9333)으로 가 있거나 연결이 없는 daemon만 넣는다. 다른 포트(개인 Chrome 9222 등)에 연결된 daemon은 B로 보낸다.
-- **B:** 소유자를 모르는 이름(`default`, `personal`, 예전 작업 이름 등)은 PID 생존·시작 시각·CDP 연결을 보고한다. `personal`은 사용자에게 묻는다.
+- `default`는 에이전트들이 같이 쓰는 daemon이므로 보존한다. 9333이 아닌 곳에 연결돼 있으면 B로 보고한다.
+- **B:** 소유자를 모르는 이름(`personal`, 예전 작업 이름 등)은 PID 생존·시작 시각·CDP 연결을 보고한다. `personal`은 사용자에게 묻는다.
 - 유효한 PID의 프로세스가 없으면 pid·socket 파일은 목록에만 넣는다. 다음 실행 때 browser-use가 다시 쓴다.
-- 종료하면 daemon이 만든 전용 탭이 닫힌다. 사용자가 보던 화면인지 계획에 적고, 따로 열린 창·탭은 보존하고 보고한다.
+- 종료해도 그 daemon이 연 탭·창은 닫히지 않고 남는다. 남은 창은 보존하고 보고한다.
 
 ### 디렉터리 제거 공통 조건
 
@@ -281,7 +282,7 @@ B의 결정은 보존할지, 추가 작업을 어디까지 할지를 정하는 �
    - 같은 방식으로 읽은 `bu-<이름>.pid`의 PID, 실행 파일 이름, 연결 대상이 계획과 같은지
    - 실행 셸에 `BH_HOME`·`BH_RUNTIME_DIR`·`BH_TMP_DIR`이 설정돼 있지 않은지. 이 값이 있으면 `--reload`가 이름과 다른 socket으로 가서 다른 daemon을 내릴 수 있다.
 
-   그런 다음 `BU_NAME=<이름> browser-use --reload`로 하나씩 내린다. 하나라도 다르면 그 항목은 보류한다. `pkill`이나 PID 지정 kill은 쓰지 않는다.
+   그런 다음 `BU_NAME=<이름> BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`로 하나씩 내린다. `BH_NAMED_LOCAL_DAEMON=1`이 없으면 그 이름의 daemon이 사라진 직후 CLI가 `default`를 내린다. 하나라도 다르면 그 항목은 보류한다. `pkill`이나 PID 지정 kill은 쓰지 않는다.
 
 ## 결과 확인과 부분 실패
 
