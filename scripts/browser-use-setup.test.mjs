@@ -1,11 +1,22 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, existsSync, rmSync, readlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { setup, harnessVersion } from './browser-use-setup.mjs';
+import { setup, harnessVersion, focusPatch } from './browser-use-setup.mjs';
+
+const anchor = '        method, params, sid = req["method"], req.get("params") or {}, req.get("session_id")\n';
+const daemonText = `    async def _send(self, key, o, req):\n${anchor}        if self.deny:\n`;
+function tools(dir = mkdtempSync(join(tmpdir(), 'bootstrap-uv-tools-')), text = daemonText) {
+  const pkg = join(dir, 'browser-use/lib/python3.12/site-packages/browser_harness');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, 'daemon.py'), text);
+  return { dir, daemon: join(pkg, 'daemon.py') };
+}
+const shared = tools();
+after(() => rmSync(shared.dir, { recursive: true, force: true }));
 
 const official = '---\nname: browser-use\ndescription: Official test fixture\n---\n';
 function fixture(fn) {
@@ -16,7 +27,7 @@ function skill(path, text = official) {
   mkdirSync(path, { recursive: true });
   writeFileSync(join(path, 'SKILL.md'), text);
 }
-function cli({ absent = false, broken = false, alias = false, installFails = false, version = 'browser-use 1.0.12 (browser-harness 0.1.16)\n' } = {}) {
+function cli({ toolDir = shared.dir, absent = false, broken = false, alias = false, installFails = false, version = 'browser-use 1.0.12 (browser-harness 0.1.16)\n' } = {}) {
   const calls = [];
   let installed = !absent;
   const run = (command, args) => {
@@ -29,6 +40,7 @@ function cli({ absent = false, broken = false, alias = false, installFails = fal
     }
     if (command === '/bin/sh') return { status: alias ? 0 : 1, stdout: alias ? '/personal/bu' : '' };
     assert.equal(command, 'uv');
+    if (args[0] === 'tool' && args[1] === 'dir') return { status: 0, stdout: `${toolDir}\n` };
     if (args[0] === 'tool') {
       assert.deepEqual(args.slice(0, 5), ['tool', 'install', '--python', '3.12', 'browser-use']);
       if (installFails) return { status: 1, stderr: 'offline' };
@@ -52,14 +64,14 @@ test('새 기기: dry-run 무변경, uv 신규 설치, 양쪽 공식 스킬, 반
   assert.equal(existsSync(join(home, '.codex')), false, 'Codex 이전 경로에는 설치하지 않음');
   setup({ home, env: {}, run: state.run });
   setup({ home, env: {}, check: true, run: state.run });
-  assert.equal(state.calls.filter(c => c[0] === 'uv' && c[1] === 'tool').length, 1);
+  assert.equal(state.calls.filter(c => c[0] === 'uv' && c[1] === 'tool' && c[2] === 'install').length, 1);
 }));
 
 test('Intel Mac만 cryptography를 휠이 있는 50.x로 고정해 설치한다(#209)', () => fixture(home => {
   for (const [arch, extra] of [['arm64', []], ['x64', ['--with', 'cryptography<51']]]) {
     const state = cli({ absent: true });
     setup({ home: join(home, arch), env: {}, run: state.run, arch });
-    assert.deepEqual(state.calls.find(c => c[0] === 'uv' && c[1] === 'tool'), ['uv', 'tool', 'install', '--python', '3.12', 'browser-use', ...extra]);
+    assert.deepEqual(state.calls.find(c => c[0] === 'uv' && c[1] === 'tool' && c[2] === 'install'), ['uv', 'tool', 'install', '--python', '3.12', 'browser-use', ...extra]);
   }
 }));
 
@@ -135,6 +147,24 @@ test('owner 격리 이전 browser-harness는 설치·doctor 모두 실패하고 
   });
   for (const version of ['0.1.100\n', 'browser-use 1.1.0 (browser-harness 0.2.0)\n']) fixture(home => setup({ home, env: {}, run: cli({ version }).run }));
 });
+
+test('daemon의 raw Target.createTarget을 background로 바꾸는 패치: dry-run·doctor는 쓰지 않고 반복해도 한 번만', () => fixture(home => {
+  const { dir, daemon } = tools(join(home, 'tools'));
+  const run = cli({ toolDir: dir }).run;
+  setup({ home, env: {}, dryRun: true, run });
+  assert.equal(readFileSync(daemon, 'utf8'), daemonText);
+  setup({ home, env: {}, run });
+  assert.throws(() => setup({ home, env: {}, check: true, run: cli({ toolDir: tools(join(home, 'fresh')).dir }).run }), /패치 누락/);
+  setup({ home, env: {}, run });
+  setup({ home, env: {}, check: true, run });
+  const patched = readFileSync(daemon, 'utf8');
+  assert.equal(patched.split('background-create-target').length, 2);
+  assert.ok(patched.startsWith(`    async def _send(self, key, o, req):\n${anchor}        if method == "Target.createTarget":`));
+  assert.match(patched, /params = \{\*\*params, "background": True\}\n        if self\.deny:/);
+  writeFileSync(daemon, 'def _send(self):\n    pass\n');
+  assert.throws(() => focusPatch(daemon), /구조가 바뀌어/);
+  assert.equal(readFileSync(daemon, 'utf8'), 'def _send(self):\n    pass\n');
+}));
 
 const step = fileURLToPath(new URL('./steps/62-browser.sh', import.meta.url));
 

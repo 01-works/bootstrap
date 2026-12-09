@@ -35,9 +35,10 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   - 다른 데스크탑에 있는 창도 visible로 약 60fps를 유지했고 스크린샷도 정상이었다(2026-12-09 측정).
 - **기본 연결**: Browser Use의 `.env`(`~/.config/browser-harness/agent-workspace/.env`)에 `BU_CDP_URL=http://127.0.0.1:9333`을 넣는다. 그래서 별도 설정 없이 실행하면 에이전트 Chrome에 연결된다. 같은 파일의 다른 값은 보존하고, 다른 `BU_CDP_URL`이 있으면 덮어쓰지 않는다.
 - **개인 Chrome**: bootstrap은 건드리지 않는다. 개인 Chrome의 설정 파일을 밖에서 쓰면 macOS가 막거나 Chrome 업데이트로 형식이 바뀔 수 있어서다. 처음 사용할 때 한 번 직접 켠다 ([개인 Chrome 사용](#개인-chrome-사용-요청-시)).
+- **포커스 보존 패치**: 설치 단계가 browser-harness daemon에 한 줄을 넣는다. 그래서 raw `cdp("Target.createTarget")` 탭·창은 늘 `background=True`로 만들어진다. 측정해 보니 `background` 없이 만든 탭·창은 사용자 앱의 포커스를 Chrome으로 가져갔다. `background=True`로 만들면 가져가지 않았다(2026-12-09, Chrome Beta 160, 경우마다 2회). `activate_tab`과 `switch_tab(activate=True)`는 그대로 앞으로 띄운다. upstream 갱신으로 패치가 빠지면 doctor가 실패로 알린다. 패치는 daemon이 새로 뜰 때 적용된다.
 - 설치·doctor 검사는 사이트 로그인을 확인하지 않는다.
 
-갱신: `uv tool upgrade browser-use` 후 `browser-use skill` 내용이 바뀌면 `node scripts/browser-use-setup.mjs --check`가 불일치한 스킬 폴더를 알린다. 그 폴더만 지우고(직접 고친 내용이 있으면 다른 곳으로 옮겨 보존한다) `./bootstrap.sh --only browser`로 다시 배치한다. Intel Mac에서 고정 없이(또는 `browser-use==버전`으로) 설치돼 upgrade가 실패하거나 멈춰 있으면 `uv tool install --force --python 3.12 browser-use --with 'cryptography<51'`로 다시 설치한다.
+갱신: `uv tool upgrade browser-use` 뒤에는 `./bootstrap.sh --only browser`로 [포커스 보존 패치](#설치와-확인)를 다시 넣는다. daemon 구조가 바뀌어 패치가 실패하면 위 측정을 새 버전에서 다시 한다. `browser-use skill` 내용이 바뀌면 `node scripts/browser-use-setup.mjs --check`가 불일치한 스킬 폴더를 알린다. 그 폴더만 지우고(직접 고친 내용이 있으면 다른 곳으로 옮겨 보존한다) `./bootstrap.sh --only browser`로 다시 배치한다. Intel Mac에서 고정 없이(또는 `browser-use==버전`으로) 설치돼 upgrade가 실패하거나 멈춰 있으면 `uv tool install --force --python 3.12 browser-use --with 'cryptography<51'`로 다시 설치한다.
 
 ### 이전 구성을 쓰던 기기
 
