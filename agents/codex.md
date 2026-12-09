@@ -21,9 +21,15 @@ ChatGPT 앱(Codex 앱 포함)은 따로 `cask "chatgpt"`로 설치한다. 둘의
 
 Codex는 새 폴더에서 실행될 때마다 신뢰 폴더 목록(`[projects."/Users/..."]`)을 이 파일에 추가한다. 그래서 기기마다 다르고, 링크하면 커밋할 때마다 의미 없는 변경이 생기고 프로젝트 경로가 저장소에 남는다. 플러그인 목록, ChatGPT 앱 내부 경로, `node_repl` MCP 설정, `notify` 명령도 앱이 관리한다. 이런 항목은 각 기기에 그대로 두고 seed로 옮기지 않는다.
 
-seed에는 직접 고른 값만 넣었다: 모델, 추론 강도, 에이전트 수, 기능 플래그, 데스크톱 설정, Figma MCP.
+seed에는 모델, 추론 강도, 에이전트 수, 기능 플래그, 데스크톱 설정을 넣었다.
 
 seed를 바꿔도 이미 `config.toml`이 있는 기기에는 반영되지 않는다. 각 기기에서 직접 고친다. 예외로 메모리 끄기와, 최상위에 없을 때의 `model_auto_compact_token_limit`(200,000)은 `agents` 단계가 적용한다 ([메모리](README.md#메모리), [자동 요약](claude-code.md#자동-요약)).
+
+### Figma MCP
+
+OAuth 인증이 없는 환경에서 세션을 시작할 때마다 오류가 날 수 있어 Figma MCP는 필요한 경우 사용하는 Codex 설정에 직접 등록한다. [Figma의 Codex CLI 설정 안내](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/#codex-cli)
+
+이전 seed로 만든 설정에서 OAuth 오류가 반복되면 `[mcp_servers.figma]`에 `enabled = false`를 넣고 새 Codex 세션을 시작한다. 계정별 OAuth 인증은 관련 이슈에서 다룬다. [#82](https://github.com/01-works/bootstrap/issues/82)
 
 ## 로그인
 
