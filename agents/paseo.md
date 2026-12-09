@@ -62,11 +62,10 @@ Helper는 Paseo 내장 OpenCode provider로 OpenRouter 모델을 쓴다. `agents
 
 bootstrap의 `paseo` 단계는 Infisical CLI, Claude Code, Codex CLI가 있으면 로그인과 프로젝트 접근을 확인한 뒤 프로필을 자동 등록한다. 준비되지 않은 기기는 이 등록만 건너뛴다. 자동 갱신을 쓰는 기기에도 같은 조건이 적용된다.
 
-처음 연결할 Mac에서 Infisical CLI를 설치하고 로그인한다. 초기 Paseo 설정을 마친 뒤 bootstrap 저장소 루트에서 다음 명령을 실행한다.
+처음 연결할 Mac에서 Infisical CLI에 로그인한다. 초기 Paseo 설정을 마친 뒤 bootstrap 저장소 루트에서 다음 명령을 실행한다.
 
 ```sh
-brew install infisical/get-cli/infisical
-infisical login
+infisical login  # CLI는 Brewfile이 설치한다
 ./bootstrap.sh --only paseo
 ```
 
@@ -171,6 +170,23 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 - 표에서 행을 지워도 work는 남는다. 원래 값이 있었으면 표에 되돌리고, 없었으면 그 host를 등록한 각 데몬에서 `paseo host update <등록 ID> --remove-meta work` 후 `paseo host inspect`로 확인한다. work 밖 metadata 때문에 자동 갱신이 건너뛴 host도 각 데몬에서 수동으로 맞춘다.
 
 예를 들어 감독 기기의 디스크가 부족하면, 새 worktree가 필요하거나 패키지 설치·전체 빌드를 하는 작업은 기존 배치 기준이 허용하고 디스크 여유가 있는 실행 호스트에 workspace를 만들고 그곳에 작업자를 띄운다. 기존 로컬 체크아웃에서 설치 없이 돌릴 수 있는 단일 테스트 등 가벼운 확인은 배치 기준이 허용하는 범위에서 로컬 작업자에게 맡긴다.
+
+## Tailscale 연결
+
+기기 사이 Paseo 연결은 모두 Tailscale로 한다. relay와 연결 링크(`paseo daemon pair`)는 쓰지 않는다. `paseo` 단계와 자동 갱신(10분마다)이 `scripts/paseo-tailnet.mjs`로 맞춘다.
+
+1. 이 기기 데몬
+   - 데몬 비밀번호를 Infisical `bootstrap` 프로젝트 `prod` `/paseo-hosts`의 `PASEO_DAEMON_PASSWORD`와 같게 둔다. 모든 기기가 같은 값을 쓴다. tailnet에 다른 사람 기기가 있어도 비밀번호 없이는 데몬에 붙지 못한다.
+   - Tailscale 주소(`<Tailscale IP>:6767`)에서도 접속을 받게 한다. 앱 Settings → 호스트 → Devices의 Tailscale과 같은 설정이다. `127.0.0.1:6767`은 그대로 둔다.
+   - relay를 끈다.
+2. 다른 기기 등록: tailnet에서 온라인인 Mac마다 Tailscale 주소로 비밀번호를 넣어 붙어 serverId를 읽는다. [배치표](#작업-배치)(`HOST_WORK`)에 있는 기기만 `tcp://<Tailscale IP>:6767?password=…` 연결로 host 등록하고 metadata `work`도 함께 넣는다. 이미 등록된 기기(예전 연결 링크 등)는 등록 ID와 metadata를 유지한 채 연결만 바꾸고, 같은 기기의 중복 등록은 지운다. 배치표에 없는 기기는 등록하지 않는다. 새 기기는 배치표에 한 줄 넣으면 다음 주기에 모든 기기에 등록된다.
+3. 메인 작업 기기: 배치표에서 이 기기의 work에 `ui`가 있으면 Dock을 자동으로 숨기고, 없으면 늘 보이게 한다.
+4. 공용 기기: 이 기기의 work에 `공용`이 있으면 2를 하지 않는다([공용 기기 규칙](../README.md#작업-기기를-paseo-host로-등록-처음-한-번)).
+
+- Tailscale 앱 로그인, Infisical 로그인과 `/paseo-hosts` 읽기 권한, Paseo 앱이 준비되지 않은 기기는 건너뛴다. 결과는 `~/.local/state/bootstrap/update/tailnet`. 비밀번호·주소·serverId는 출력과 기록에 남기지 않는다.
+- 휴대폰 앱: Tailscale을 켜고 Settings → Add host → Direct connection에서 Host에 기기의 Tailscale IP, Port `6767`, Use SSL 끔, 데몬 비밀번호를 넣는다 ([Paseo Connectivity](https://paseo.sh/docs/connectivity.md)).
+- 비밀번호 교체: Infisical 값을 바꾸면 각 기기가 다음 주기에 자기 데몬 비밀번호를 바꾸고, 예전 비밀번호로 저장된 host 등록(오류 상태)의 연결을 새 값으로 다시 쓴다. 휴대폰 앱은 직접 고친다.
+- Tailscale 주소는 기기마다 고정이라 바뀌지 않는다. 기기를 tailnet에서 지웠다 다시 넣어 주소가 바뀌면 다음 주기에 연결을 다시 쓴다.
 
 ## 총괄 운영 스킬
 
@@ -293,7 +309,7 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 
 ## 새 기기에서
 
-`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --relay --voice disable`. 고정값은 원격(릴레이) 연결 켬, 음성 기능 끔이다. 이어서 같은 단계에서 프로필과 Paseo 도구 설정까지 끝난다. 다른 기기(노트북·휴대폰)의 앱은 데스크톱 데몬에서 `paseo daemon pair`로 받은 연결 링크로 붙는다(릴레이). 에이전트는 같은 링크를 `paseo --host '<링크>' ls`처럼 CLI에 준다. 링크는 데몬 접속 권한 자체라 저장소·공유 문서에 넣지 않는다. 연결한 사람은 누구나 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(0.18.1 기준, 사람별 권한 없음). 다른 사람에게 링크를 줄 기기는 README의 공용 기기 규칙을 따른다. 감독 기기에 작업 기기를 host로 등록하는 절차는 [README](../README.md#작업-기기를-paseo-host로-등록-처음-한-번)를 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
+`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다. 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(0.18.1 기준, 사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
 
 늘 켜두는 기기(배터리 없음)는 LaunchAgent `local.bootstrap.paseo`가 로그인할 때 `paseo daemon start`를 실행한다. 이미 실행 중이면 아무것도 하지 않는다. 이 등록 내용(예: PATH)이 바뀌면 `paseo` 단계가 등록을 내렸다 올리고, 이때 데몬과 에이전트가 함께 끝난다. 그래서 자동 갱신, Paseo 에이전트 안, 실행 중인 에이전트가 있을 때는 올리지 않고 대기로 남긴다. 에이전트가 끝난 뒤(또는 `paseo daemon stop`으로 직접 끈 뒤) 터미널에서 `./bootstrap.sh update`를 실행한다. 노트북은 앱을 열 때 데몬이 함께 뜬다. 이 데몬은 기본값으로 앱을 종료하면 에이전트와 함께 끝나므로, 노트북은 앱 Settings에서 Keep daemon running after quit를 켠다. 앱 업데이트로 재시작할 때는 이 설정과 관계없이 데몬이 교체되므로 실행 중인 에이전트가 없을 때 한다 ([Paseo 배포 모델](https://github.com/getpaseo/paseo/blob/main/docs/architecture.md#deployment-models)). 데스크톱에서 끄려면 `launchctl bootout gui/$(id -u)/local.bootstrap.paseo` 후 `~/Library/LaunchAgents/local.bootstrap.paseo.plist`를 지운다. 설치한 스킬이 현재 세션에 보이지 않으면 새 에이전트를 연다.
 

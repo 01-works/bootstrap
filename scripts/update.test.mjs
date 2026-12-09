@@ -73,6 +73,10 @@ esac
       "appendFileSync(process.env.MOCK + '/host-work', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
       "if (existsSync(process.env.MOCK + '/host-work-out')) process.stdout.write(readFileSync(process.env.MOCK + '/host-work-out'));\n" +
       "if (existsSync(process.env.MOCK + '/host-work-hang')) { writeFileSync(process.env.MOCK + '/host-work-pid', String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }\n",
+    // Tailscale 연결 대역: 인자를 남기고, $MOCK/tailnet-out이 있으면 그 내용을 출력한다.
+    'scripts/paseo-tailnet.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
+      "appendFileSync(process.env.MOCK + '/tailnet', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
+      "if (existsSync(process.env.MOCK + '/tailnet-out')) process.stdout.write(readFileSync(process.env.MOCK + '/tailnet-out'));\n",
     'scripts/paseo-profiles.mjs': "import { appendFileSync } from 'node:fs';\n" +
       "appendFileSync(process.env.MOCK + '/calls', `paseo-profiles ${process.argv.slice(2).join(' ')}\\n`);\n",
     'README.md': 'readme\n', 'Brewfile': 'brew "git"\n', 'home/zsh/.zshrc': '# zsh\n', 'agents/paseo-profiles.json': '[]\n',
@@ -662,6 +666,21 @@ test('host work 맞춤은 바뀐 파일과 관계없이 매번 실행하고, 출
   assert.match(readFileSync(runs, 'utf8'), /run \n$/, '터미널에서는 --auto 없이');
 });
 
+test('Tailscale 연결도 매번 host work보다 먼저 실행하고, 두 출력을 함께 기록한다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  rmSync(join(f.mock, 'tailnet'));
+  writeFileSync(join(f.mock, 'tailnet-out'), 'Tailscale 연결 켬\n');
+  writeFileSync(join(f.mock, 'host-work-out'), 'host work 1개 변경\n');
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.equal(readFileSync(join(f.mock, 'tailnet'), 'utf8'), 'run --auto\n');
+  assert.match(result.stdout, /^\n\[[0-9-]+ [0-9:]+\]\n {4}Tailscale 연결 켬\n {4}host work 1개 변경\n$/);
+  assert.equal(f.status().result, 'ok', '단계 결과에 넣지 않는다');
+  assert.deepEqual(readdirSync(f.state).filter(name => /^(tailnet|host-work)-out/.test(name)), [], '임시 파일 정리');
+});
+
 test('멈춘 host work 맞춤은 TERM을 무시해도 시간 제한 뒤 끝내고 단계 적용을 계속한다', t => {
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
@@ -682,7 +701,8 @@ test('dry-run은 host work 맞춤을 실행하지 않는다', t => {
   const f = fixture(t);
   const result = f.update('--dry-run');
   assert.equal(result.status, 0, output(result));
-  assert.match(result.stdout, /\[dry-run\] 개인 배치표로 Paseo host work 맞춤 확인/);
+  assert.match(result.stdout, /\[dry-run\] 개인 배치표로 Paseo Tailscale 연결·host work 맞춤 확인/);
+  assert.equal(existsSync(join(f.mock, 'tailnet')), false);
   assert.equal(existsSync(join(f.mock, 'host-work')), false);
 });
 

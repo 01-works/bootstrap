@@ -43,6 +43,7 @@ fi
 # 직접 해야 하는 로그인을 마지막에 한 번에 보여 준다.
 printf '\n    남은 로그인:\n'
 printf '      %s\n' \
+  'infisical       infisical login 후 ./bootstrap.sh --only paseo (Paseo Tailscale 연결·API 프로필)' \
   'claude          터미널에서 처음 실행하면 로그인 안내' \
   'codex           터미널에서 처음 실행하면 "Sign in with ChatGPT"' \
   'agy             터미널에서 처음 실행하면 Google 로그인 (Antigravity 프로필)' \
