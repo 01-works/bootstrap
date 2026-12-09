@@ -1,5 +1,5 @@
 // Browser Use 설치·공식 스킬 배치/검사만 수행한다. daemon/Chrome에는 연결하지 않는다.
-import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,29 @@ const older = (a, b) => {
 // uv receipt에 남으므로 이후 `uv tool upgrade`도 이 고정을 지킨다.
 export function installArgs(arch = process.arch) {
   return ['tool', 'install', '--python', '3.12', 'browser-use', ...(arch === 'x64' ? ['--with', 'cryptography<51'] : [])];
+}
+
+// daemon은 raw cdp("Target.createTarget")를 그대로 넘긴다. background 없이 만든 탭·창은 Chrome을 앞으로 가져와
+// 사용자 입력 포커스를 뺏으므로(agents/browser.md#작업-창) 항상 background로 만든다. activate_tab은 그대로 둔다.
+const FOCUS_ANCHOR = '        method, params, sid = req["method"], req.get("params") or {}, req.get("session_id")\n';
+const FOCUS_MARK = '# bootstrap: background-create-target';
+const FOCUS_PATCH = `        if method == "Target.createTarget":  ${FOCUS_MARK}\n            params = {**params, "background": True}\n`;
+
+export function focusPatch(daemon, { check = false, dryRun = false } = {}) {
+  const text = readFileSync(daemon, 'utf8');
+  if (text.includes(FOCUS_MARK)) return console.log(`포커스 보존 패치 확인: ${daemon}`);
+  if (text.split(FOCUS_ANCHOR).length !== 2) throw new Error(`browser-harness daemon 구조가 바뀌어 포커스 보존 패치를 넣지 못했습니다: ${daemon}. agents/browser.md#작업-창을 보고 다시 측정하세요.`);
+  if (check) throw new Error('browser-harness 포커스 보존 패치 누락. ./bootstrap.sh --only browser 후 default daemon을 재시작하세요.');
+  if (dryRun) return console.log(`[dry-run] 포커스 보존 패치: ${daemon}`);
+  writeFileSync(daemon, text.replace(FOCUS_ANCHOR, FOCUS_ANCHOR + FOCUS_PATCH));
+  console.log(`포커스 보존 패치 적용: ${daemon} (실행 중인 daemon은 재시작 후 적용)`);
+}
+
+function daemonPath(toolDir) {
+  const lib = join(toolDir, 'browser-use/lib');
+  const python = readdirSync(lib).filter(name => name.startsWith('python'));
+  if (python.length !== 1) throw new Error(`browser-use tool 환경의 Python 경로를 하나로 정하지 못했습니다: ${lib}`);
+  return join(lib, python[0], 'site-packages/browser_harness/daemon.py');
 }
 
 export function setup({ home = homedir(), env = process.env, check = false, dryRun = false, run = spawnSync, arch = process.arch } = {}) {
@@ -91,6 +114,7 @@ export function setup({ home = homedir(), env = process.env, check = false, dryR
     writeFileSync(join(path, 'SKILL.md'), official, { flag: 'wx' });
   }
   if (check && plan.length) throw new Error('Browser Use 공식 스킬 누락. ./bootstrap.sh --only browser');
+  focusPatch(daemonPath(checked('uv', ['tool', 'dir']).trim()), { check, dryRun });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
