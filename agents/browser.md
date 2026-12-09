@@ -29,6 +29,10 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 - 공식 스킬(`browser-use skill` 출력)을 Codex용 `~/.agents/skills/browser-use`와 Claude용 `~/.claude/skills/browser-use`에 둔다. 다른 내용의 같은 이름 스킬이 있으면 덮어쓰지 않고 중단한다. Codex 이전 경로 `~/.codex/skills/browser-use`가 있으면 중복으로 보이므로 중단한다. 내용을 확인하고 지우거나 `~/.agents/skills`로 옮긴다.
 - **에이전트 Chrome**: LaunchAgent `local.bootstrap.agent-chrome`으로 등록한다. 늘 켜두는 기기(배터리 없음)는 로그인할 때 시작하고 비정상 종료 시 다시 띄운다. 노트북은 필요할 때 시작한다. 시작 명령은 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome`. 자동 시작을 없애려면 `launchctl bootout gui/$(id -u)/local.bootstrap.agent-chrome` 후 `~/Library/LaunchAgents/local.bootstrap.agent-chrome.plist`를 지운다(doctor는 실패로 표시한다).
 - **실행 플래그**: `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling`을 붙인다. 에이전트마다 창을 따로 쓰면 창이 서로 겹치기 때문이다. 플래그 없이 측정했을 때, 다른 창 뒤에 가려진 창은 1~2초 뒤 hidden으로 바뀌어 `requestAnimationFrame`이 멈췄다. 백그라운드 탭의 10ms 타이머는 초당 2회로 줄었다. 플래그를 넣고 같은 창 3개를 겹쳐 띄우자 모두 visible로 60fps를 유지했고 백그라운드 탭 타이머도 정상이었다. 다만 백그라운드 탭의 `requestAnimationFrame`은 플래그가 있어도 돌지 않는다. 2026-12-01, Chrome Beta 159에서 측정했다.
+- **창 숨기기(선택, 수동)**: 에이전트 창이 작업 화면을 가리면 Chrome Beta를 다른 데스크탑(Space)에 둔다.
+  - Mission Control에서 주 디스플레이에 데스크탑을 하나 추가하고, 그 데스크탑에서 Dock의 Chrome Beta 아이콘 → 옵션 → 할당 대상 "이 데스크탑"을 고른다. 데스크탑이 하나뿐이면 할당 메뉴가 나오지 않는다. 보조 모니터의 데스크탑은 늘 보이므로 숨김 대상이 아니다.
+  - 에이전트가 창을 열 때 화면이 그 데스크탑으로 넘어가면 `defaults write com.apple.dock workspaces-auto-swoosh -bool false && killall Dock`으로 앱 전환 시 Space 이동을 끈다(모든 앱에 적용된다).
+  - 다른 데스크탑에 있는 창도 visible로 약 60fps를 유지했고 스크린샷도 정상이었다(2026-12-09 측정).
 - **기본 연결**: Browser Use의 `.env`(`~/.config/browser-harness/agent-workspace/.env`)에 `BU_CDP_URL=http://127.0.0.1:9333`을 넣는다. 그래서 별도 설정 없이 실행하면 에이전트 Chrome에 연결된다. 같은 파일의 다른 값은 보존하고, 다른 `BU_CDP_URL`이 있으면 덮어쓰지 않는다.
 - **개인 Chrome**: bootstrap은 건드리지 않는다. 개인 Chrome의 설정 파일을 밖에서 쓰면 macOS가 막거나 Chrome 업데이트로 형식이 바뀔 수 있어서다. 처음 사용할 때 한 번 직접 켠다 ([개인 Chrome 사용](#개인-chrome-사용-요청-시)).
 - 설치·doctor 검사는 사이트 로그인을 확인하지 않는다.
