@@ -780,8 +780,16 @@ do_enqueue_legacy() {
   echo "enqueued $ID"
 }
 
+worktree_uses_heavy_lock() {
+  local root hook
+  root="$("$@" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [ -n "$root" ] || return 1
+  hook="$root/.husky/pre-push"
+  [ -f "$hook" ] && grep -Fq 'heavy-machine-lock' "$hook" 2>/dev/null
+}
+
 is_self_locking_push() {
-  local git_cmd="$1" root hook
+  local git_cmd="$1"
   local -a global_opts
   global_opts=()
   [ "${git_cmd##*/}" = git ] || return 1
@@ -801,10 +809,28 @@ is_self_locking_push() {
     esac
   done
   [ "${1:-}" = push ] || return 1
-  root="$("$git_cmd" "${global_opts[@]}" rev-parse --show-toplevel 2>/dev/null)" || return 1
-  [ -n "$root" ] || return 1
-  hook="$root/.husky/pre-push"
-  [ -f "$hook" ] && grep -Fq 'heavy-machine-lock' "$hook" 2>/dev/null
+  worktree_uses_heavy_lock "$git_cmd" "${global_opts[@]}"
+}
+
+invokes_pre_push_hook() {
+  local target="$1"
+  case "${target##*/}" in
+    sh | bash | zsh | dash)
+      shift
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --) shift; break ;;
+          --*) shift ;;
+          -*c*) [[ "${2:-}" = *'.husky/pre-push'* ]]; return $? ;;
+          -?*) shift ;;
+          *) break ;;
+        esac
+      done
+      target="${1:-}"
+      ;;
+  esac
+  case "$target" in .husky/pre-push | */.husky/pre-push) return 0 ;; esac
+  return 1
 }
 
 do_run() {
@@ -1552,8 +1578,8 @@ main() {
     run)
       [ "${1:-}" = -- ] && [ $# -ge 2 ] || { usage >&2; return 2; }
       shift
-      if is_self_locking_push "$@"; then
-        say '자체 잠금 push는 yw-heavy로 감싸지 않습니다. 같은 감독 ID(YW_HEAVY_SUPERVISOR)로 원래 git push를 직접 실행하세요. agents/heavy-queue.md#호환-모드-사용법'
+      if is_self_locking_push "$@" || { invokes_pre_push_hook "$@" && worktree_uses_heavy_lock git; }; then
+        say '자체 잠금 pre-push hook과 git push는 yw-heavy로 감싸지 않습니다. 같은 감독 ID(YW_HEAVY_SUPERVISOR)로 원래 명령을 직접 실행하세요. agents/heavy-queue.md#호환-모드-사용법'
         return 2
       fi
       do_run "$@"
