@@ -15,7 +15,8 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
   ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>]
-  ws edit-task <할 일 번호> [--due <날짜>] [--body <내용>]   마감일(""는 지움)이나 내용 전체를 새 값으로
+  ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--body <내용>]
+                                               제목·마감일(""는 지움)·라벨 전체·내용 전체를 새 값으로
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
                                                task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
   ws style                                     보낼 문구(메일·슬랙·카톡)에 쓸 사용자 말투 안내(workspace 서버의 Hermes 파일)
@@ -103,12 +104,12 @@ function request(cmd, args) {
       return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(labels ? { labels } : {}), ...(body ? { body } : {}) };
     }
     case 'edit-task': {
-      const usage = 'ws edit-task <할 일 번호> [--due <YYYY-MM-DD 또는 "">] [--body <내용 또는 ->]';
-      const { opts, left } = options(args.slice(1), ['--due', '--body'], usage);
-      if (args.length < 1 || left.length || (opts.due === undefined && opts.body === undefined)) fail(usage); // before stdin is read
-      const due = opts.due;
+      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--body <내용 또는 ->] (라벨은 전체를 바꿈)';
+      const { opts, left } = options(args.slice(1), ['--title', '--due', '--label', '--body'], usage, ['--label']);
+      const { title, due, label: labels } = opts;
+      if (args.length < 1 || left.length || [title, due, labels, opts.body].every((v) => v === undefined)) fail(usage); // before stdin is read
       const body = bodyOf(opts.body, usage);
-      return { op: 'task_edit', task_id: args[0], ...(due !== undefined ? { due_date: due } : {}), ...(body ? { replace_body: body } : {}) };
+      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(body ? { replace_body: body } : {}) };
     }
     case 'style':
       if (args.length) fail('ws style');
