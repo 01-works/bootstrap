@@ -21,18 +21,14 @@ import warnings
 
 INFISICAL_DOMAIN = "https://app.infisical.com/api"
 INFISICAL_PROJECT_ID = "7cc30bec-94ce-45b0-b1c7-e1613de839fd"
-INFISICAL_PROFILES = (
-    ('claude-api-office', 'Claude API (Office)', 'claude', 'ANTHROPIC_API_KEY_OFFICE'),
-    ('claude-api-k', 'Claude API (K)', 'claude', 'ANTHROPIC_API_KEY_K'),
-    ('claude-api-y', 'Claude API (Y)', 'claude', 'ANTHROPIC_API_KEY_Y'),
-    ('claude-api-hi', 'Claude API (HI)', 'claude', 'ANTHROPIC_API_KEY_HI'),
-    ('codex-api-office', 'GPT API (Office)', 'codex', 'GPT_API_KEY_OFFICE'),
-    ('codex-api-k', 'GPT API (K)', 'codex', 'GPT_API_KEY_K'),
-)
-CLAUDE_PROFILES = {
-    provider: (provider.removeprefix('claude-api-') + ' api', secret)
-    for provider, _, backend, secret in INFISICAL_PROFILES if backend == 'claude'
-}
+# Infisical /ai의 이 이름들이 Paseo 프로필과 OpenCode 계정이 된다. 키를 추가·교체·삭제하면 자동 갱신이 맞춘다.
+API_SECRET = re.compile(r'(ANTHROPIC|GPT)_API_KEY_([A-Z0-9]+)')
+API_KEY = re.compile(r'sk-[A-Za-z0-9_-]+')
+API_FAMILIES = {'ANTHROPIC': ('claude', 'Claude', 'anthropic'), 'GPT': ('codex', 'GPT', 'openai')}
+OPENCODE_ID_PREFIX = 'cred_bootstrap_'
+# ZeroSub 가져오기는 처음 정한 네 계정만 다룬다.
+CLAUDE_PROFILES = {f'claude-api-{name.lower()}': (f'{name.lower()} api', f'ANTHROPIC_API_KEY_{name}')
+                   for name in ('OFFICE', 'K', 'Y', 'HI')}
 ZEROSUB_SELECTION = 'bootstrap-zerosub-claude.json'
 OPENROUTER_SECRET = 'OPENROUTER_API_KEY'
 ANSI = re.compile(rb'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.')
@@ -128,6 +124,37 @@ def infisical_secret(cli, profile, secret, env):
                             cwd='/', env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True, timeout=15)
     return '' if result.returncode else result.stdout.strip()
+
+
+def infisical_api_keys(cli, profile, env):
+    """/ai의 Claude·GPT 키를 {이름: 값}으로 읽는다. 값은 출력하지 않는다."""
+    result = subprocess.run([cli, 'secrets', '--profile', profile, '--domain', INFISICAL_DOMAIN,
+                             '--projectId', INFISICAL_PROJECT_ID, '--env', 'prod', '--path', '/ai',
+                             '--output', 'json', '--expand=false', '--silent'],
+                            cwd='/', env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True, timeout=20)
+    try:
+        secrets = {s['secretKey']: s['secretValue'] for s in json.loads(result.stdout)} if not result.returncode else None
+    except (ValueError, TypeError, KeyError):
+        secrets = None
+    if secrets is None:
+        raise ValueError('Infisical /ai 목록을 읽지 못했습니다. 로그인과 접근 권한을 확인하세요.')
+    keys = {name: value.strip() for name, value in secrets.items() if API_SECRET.fullmatch(name)}
+    if not keys:
+        # 목록이 비면 동기화가 기존 프로필·계정을 모두 지우게 되므로 멈춘다.
+        raise ValueError('Infisical /ai에 Claude·GPT API 키가 없습니다.')
+    return keys
+
+
+def api_profiles(names):
+    """(provider ID, 프로필 이름, backend, Infisical 이름, OpenCode ID, OpenCode 이름, OpenCode integration)"""
+    for name in sorted(names):
+        family, suffix = API_SECRET.fullmatch(name).groups()
+        backend, title, integration = API_FAMILIES[family]
+        label = suffix.title() if len(suffix) > 2 else suffix  # OFFICE → Office, HI → HI
+        yield (f'{backend}-api-{suffix.lower()}', f'{title} API ({label})',
+               backend, name, f'{OPENCODE_ID_PREFIX}{title.lower()}_{suffix.lower()}', f'{title} {label}',
+               integration)
 
 
 def zerosub_enabled(config):
@@ -287,6 +314,7 @@ def enable_opencode_provider(config):
 
 
 def install_infisical_profiles(config_path, original, config, if_ready=False):
+    """Infisical /ai의 Claude·GPT 키 목록에 Paseo 프로필과 OpenCode 계정을 맞춘다. 준비되지 않았으면(if_ready) None."""
     binaries = {}
     for name in ('infisical', 'claude', 'codex'):
         binary = shutil.which(name)
@@ -305,9 +333,16 @@ def install_infisical_profiles(config_path, original, config, if_ready=False):
         raise ValueError('Infisical 로그인 프로필 조회 시간이 초과되었습니다.') from None
     if not profile_name:
         raise ValueError('Infisical 로그인 프로필이 없습니다. infisical login을 실행하세요.')
+    env = os.environ.copy()
+    env.pop('INFISICAL_TOKEN', None)
+    try:
+        keys = infisical_api_keys(binaries['infisical'], profile_name, env)
+    except subprocess.TimeoutExpired:
+        raise ValueError('Infisical /ai 목록 조회 시간이 초과되었습니다.') from None
 
     runner = config_path.with_name('paseo-infisical-provider')
     legacy_runner = config_path.with_name('infisical-api-provider')
+    runners = ([str(runner)], [str(legacy_runner)])
     runner_source = Path(__file__).with_name('paseo-infisical-provider.sh').read_bytes()
     previous_runner = runner.read_bytes() if runner.is_file() and not runner.is_symlink() else None
     if runner.is_symlink() or (runner.exists() and (
@@ -316,36 +351,89 @@ def install_infisical_profiles(config_path, original, config, if_ready=False):
 
     covered = covered_by_zerosub(config_path.parent, config)
     providers = config.setdefault('agents', {}).setdefault('providers', {})
-    for provider_id, label, backend, secret in INFISICAL_PROFILES:
+    wanted = list(api_profiles(keys))
+    for provider_id, label, backend, secret, *_ in wanted:
         if provider_id in covered:
             continue
         if provider_id in providers:
             provider = providers[provider_id]
-            if (provider.get('extends') != backend or provider.get('command') not in
-                    ([str(runner)], [str(legacy_runner)]) or
+            if (provider.get('extends') != backend or provider.get('command') not in runners or
                     provider.get('env', {}).get('PASEO_INFISICAL_API_SECRET') != secret):
                 raise ValueError(f'다른 설정과 provider ID가 충돌합니다. ({provider_id})')
         else:
             provider = providers[provider_id] = {'extends': backend, 'label': label, 'env': {}}
-        env = provider.get('env', {})
-        if env.get('ANTHROPIC_API_KEY') or env.get('OPENAI_API_KEY') or env.get('ANTHROPIC_AUTH_TOKEN'):
+        provider_env = provider.get('env', {})
+        if provider_env.get('ANTHROPIC_API_KEY') or provider_env.get('OPENAI_API_KEY') or provider_env.get('ANTHROPIC_AUTH_TOKEN'):
             raise ValueError(f'기존 API 키가 설정 파일에 있습니다. ({provider_id})')
         provider['command'] = [str(runner)]
-        env.update(PASEO_INFISICAL_API_SECRET=secret, PASEO_INFISICAL_PROFILE=profile_name,
-                   PASEO_INFISICAL_CLI=binaries['infisical'], PASEO_API_BACKEND=binaries[backend])
-        provider['env'] = env
+        provider_env.update(PASEO_INFISICAL_API_SECRET=secret, PASEO_INFISICAL_PROFILE=profile_name,
+                            PASEO_INFISICAL_CLI=binaries['infisical'], PASEO_API_BACKEND=binaries[backend])
+        provider['env'] = provider_env
         model = 'claude-sonnet-5-5' if backend == 'claude' else 'gpt-6.2-sol'
         if backend == 'codex':
             provider.setdefault('models', [{'id': model, 'label': 'GPT-6.2 Sol', 'isDefault': True}])
         profile = add_profile(config, provider_id, label)
         if profile is not None:
             profile['model'] = model
+    # Infisical에서 지운 키의 provider와 그 생성 프로필을 지운다. 이 스크립트가 만든 것만 대상이다.
+    for provider_id, provider in list(providers.items()):
+        if not isinstance(provider, dict) or provider.get('command') not in runners:
+            continue
+        secret = provider.get('env', {}).get('PASEO_INFISICAL_API_SECRET')
+        if isinstance(secret, str) and API_SECRET.fullmatch(secret) and secret not in keys:
+            del providers[provider_id]
+            remove_covered_profiles(config, {provider_id})
 
-    if previous_runner != runner_source or runner.stat().st_mode & 0o777 != 0o700:
+    changed = previous_runner != runner_source or runner.stat().st_mode & 0o777 != 0o700
+    if changed:
         replace_file(runner, previous_runner, runner_source, mode=0o700)
     if config != json.loads(original):
         save_config(config_path, original, config)
-    return len(INFISICAL_PROFILES) - len(covered)
+        changed = True
+    opencode = shutil.which('opencode') or str(Path.home() / '.opencode/bin/opencode')
+    synced = sync_opencode(opencode, keys, wanted) if os.access(opencode, os.X_OK) else None
+    return changed, len(wanted) - len(covered), synced
+
+
+def opencode_auth(opencode, *args, data=None):
+    # 키는 stdin으로만 넘긴다. 출력에 키가 섞일 수 있어 오류 원문은 보이지 않는다.
+    try:
+        result = subprocess.run([opencode, 'auth', *args], cwd='/', input=data, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise ValueError(f'OpenCode auth {args[0]} 시간이 초과됐습니다. 다시 실행하세요.') from None
+    if result.returncode:
+        raise ValueError(f'OpenCode auth {args[0]} 실패. 터미널에서 opencode auth list로 상태를 확인하세요.')
+    return result.stdout
+
+
+def sync_opencode(opencode, keys, wanted):
+    """OpenCode에 저장된 bootstrap 계정(ID 접두사)을 Infisical에 맞춘다. 직접 추가한 계정은 건드리지 않는다. 바꾼 개수를 돌려준다."""
+    try:
+        exported = json.loads(opencode_auth(opencode, 'export'))
+        stored = {c['id']: c for c in exported if str(c.get('id', '')).startswith(OPENCODE_ID_PREFIX)}
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise ValueError(str(error) if isinstance(error, ValueError) and str(error).startswith('OpenCode') else
+                         'OpenCode 계정 목록을 해석하지 못했습니다.') from None
+    target = {credential_id: {'id': credential_id, 'integrationID': integration, 'label': label, 'active': False,
+                              'value': {'type': 'key', 'key': keys[secret]}}
+              for _, _, _, secret, credential_id, label, integration in wanted if API_KEY.fullmatch(keys[secret])}
+    changes = 0
+    for credential_id, current in stored.items():
+        new = target.get(credential_id)
+        if new and (current.get('label'), current.get('value')) == (new['label'], new['value']):
+            del target[credential_id]
+            continue
+        opencode_auth(opencode, 'logout', current.get('integrationID', ''), credential_id)
+        if new is None:
+            changes += 1
+        elif current.get('active'):
+            new['active'] = True  # 쓰던 계정의 키를 바꿨으면 다시 고른다
+    if target:
+        opencode_auth(opencode, 'import', data=json.dumps(list(target.values())))
+        for credential in target.values():
+            if credential['active']:
+                opencode_auth(opencode, 'switch', credential['integrationID'], credential['id'])
+    return changes + len(target)
 
 
 def daemon_stopped(cli, home, env):
@@ -410,11 +498,18 @@ def main():
               'OpenCode에 OpenRouter가 이미 있어 등록을 건너뜁니다. 키를 바꾸려면 opencode auth logout 후 다시 실행하세요.')
         print('Paseo OpenCode provider 켜짐.')
     elif args.infisical:
-        count = install_infisical_profiles(config_path, original, config, args.if_ready)
-        if count is None:
-            print('Infisical API 프로필 건너뜀 (CLI·로그인·프로젝트 접근 상태 확인).')
+        # 자동 갱신이 매번 실행하므로 --if-ready는 바뀐 것이 있을 때만 출력한다.
+        result = install_infisical_profiles(config_path, original, config, args.if_ready)
+        if result is None:
             return 0
-        print(f'Infisical API 프로필 {count}개 설정 완료.')
+        changed, count, synced = result
+        if changed or not args.if_ready:
+            print(f'Infisical API 프로필 {count}개 {"맞춤" if changed else "변경 없음"}.')
+        if synced or not args.if_ready:
+            print('OpenCode 없음: OpenCode 계정은 건너뜁니다.' if synced is None else
+                  f'OpenCode API 계정 {synced}개 반영.' if synced else 'OpenCode API 계정 변경 없음.')
+        if not changed:
+            return 0
     else:
         print(f'대상: {provider_id} ({config_path})')
         # 터미널이 없을 때 getpass가 평문 입력으로 전환하지 않게 한다.

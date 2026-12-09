@@ -60,7 +60,7 @@ Helper는 Paseo 내장 OpenCode provider로 OpenRouter 모델을 쓴다. `agents
 
 **Paseo API 대체 프로필**은 Infisical의 직접 API 키로 실행하는 Claude·GPT 프로필을 통칭한다. “Paseo API 대체 프로필 가져와 줘”는 Paseo 호스트에 아래 명령으로 이 프로필들을 등록해 달라는 뜻이다.
 
-bootstrap의 `paseo` 단계는 Infisical CLI, Claude Code, Codex CLI가 있으면 로그인과 프로젝트 접근을 확인한 뒤 프로필을 자동 등록한다. 준비되지 않은 기기는 이 등록만 건너뛴다. 자동 갱신을 쓰는 기기에도 같은 조건이 적용된다.
+bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI, Claude Code, Codex CLI가 있으면 로그인과 프로젝트 접근을 확인한 뒤 프로필을 맞춘다. 준비되지 않은 기기는 건너뛴다.
 
 처음 연결할 Mac에서 Infisical CLI에 로그인한다. 초기 Paseo 설정을 마친 뒤 bootstrap 저장소 루트에서 다음 명령을 실행한다.
 
@@ -69,14 +69,20 @@ infisical login  # CLI는 Brewfile이 설치한다
 ./bootstrap.sh --only paseo
 ```
 
-프로필만 직접 가져오려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다. Infisical Cloud 로그인에는 `default` 프로젝트의 `prod` 환경 `/ai` 경로 읽기 권한이 필요하다.
+바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다. Infisical Cloud 로그인에는 `default` 프로젝트의 `prod` 환경 `/ai` 경로 읽기 권한이 필요하다.
 
-| 새 에이전트 모델 선택기의 **Profiles** | Infisical 키 이름 |
-| --- | --- |
-| Claude API (Office), (K), (Y), (HI) | `ANTHROPIC_API_KEY_OFFICE`, `ANTHROPIC_API_KEY_K`, `ANTHROPIC_API_KEY_Y`, `ANTHROPIC_API_KEY_HI` |
-| GPT API (Office), (K) | `GPT_API_KEY_OFFICE`, `GPT_API_KEY_K` |
+키 목록은 저장소에 두지 않고 Infisical `/ai`의 이름에서 정한다. 키를 추가·삭제하면 다음 주기에 프로필도 생기거나 지워진다(이 스크립트가 만든 provider만).
 
-명령은 Paseo home에 실행 스크립트를 복사하고 프로필을 병합한 뒤 데몬에 다시 로드한다. 각 프로필로 새 에이전트를 시작하면 해당 키 하나를 Infisical에서 읽어 Anthropic 또는 OpenAI 공식 API에 연결한다. 이 방식은 키 이름만 저장한다. 키를 교체하면 다음 실행부터 반영된다. 로그인이 만료되면 `infisical login`을 다시 실행하고, 다른 로그인 프로필로 바꿨다면 가져오기 명령도 다시 실행한다.
+| Infisical 키 이름 | 새 에이전트 모델 선택기의 **Profiles** | OpenCode 계정 |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY_<이름>` | Claude API (<이름>) | Anthropic · Claude <이름> |
+| `GPT_API_KEY_<이름>` | GPT API (<이름>) | OpenAI · GPT <이름> |
+
+`<이름>`은 영문 대문자·숫자다. 세 글자 이상이면 첫 글자만 대문자로 보인다(`OFFICE` → Office, `HI` → HI).
+
+Paseo 프로필은 실행 파일만 Paseo home에 복사하고 키 이름만 저장한다. 각 프로필로 새 에이전트를 시작하면 해당 키 하나를 Infisical에서 읽어 Anthropic 또는 OpenAI 공식 API에 연결하므로, 키를 교체하면 다음 실행부터 반영된다. 로그인이 만료되면 `infisical login`을 다시 실행하고, 다른 로그인 프로필로 바꿨다면 가져오기 명령도 다시 실행한다.
+
+OpenCode는 키를 이 기기에 저장한다(Infisical 로그인이 만료돼도 쓸 수 있다). 같은 주기에 저장된 계정을 Infisical 값에 맞춰 추가·교체·로그아웃한다. 쓰던 계정의 키를 교체하면 그 계정을 다시 고른다. 대상은 bootstrap이 넣은 계정(ID `cred_bootstrap_…`)뿐이고, `opencode auth login`으로 직접 넣은 계정은 건드리지 않는다. 계정 전환은 `opencode auth switch anthropic "Claude <이름>"`.
 
 등록과 API 호출은 별개다. Claude Console에 사용 가능한 잔액이 필요하다. ChatGPT에 연결된 월간 API 크레딧 혜택을 이용하는 조직은 일반 OpenAI Responses API가 성공해도 Codex의 API 키 요청이 거절될 수 있다. [OpenAI의 API 크레딧 혜택 안내](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
 

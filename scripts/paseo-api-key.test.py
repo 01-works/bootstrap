@@ -16,6 +16,11 @@ api_key = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api_key)
 
 
+DEFAULT_LISTING = {name: f'sk-fixture-{name}' for name in (
+    'ANTHROPIC_API_KEY_OFFICE', 'ANTHROPIC_API_KEY_K', 'ANTHROPIC_API_KEY_Y', 'ANTHROPIC_API_KEY_HI',
+    'GPT_API_KEY_OFFICE', 'GPT_API_KEY_K', 'OPENROUTER_API_KEY')}
+
+
 class ApiKeyTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -33,10 +38,28 @@ class ApiKeyTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.config))
 
     def run_script(self, key='new-fixture-value', args=(), reload_code=0, login='fixture-profile', status=0, project=0,
-                   selection=None, lookup_code=0, zerosub_code=0, stored=(), secret=None, login_ok=True, daemon='running'):
+                   selection=None, lookup_code=0, zerosub_code=0, stored=(), secret=None, login_ok=True, daemon='running',
+                   listing=None, opencode=None):
         output = io.StringIO()
         stored = list(stored)
+        listing = DEFAULT_LISTING if listing is None else listing
+        self.opencode = [] if opencode is None else opencode
         def run(command, **kwargs):
+            if command[1:3] == ['auth', 'export']:
+                return subprocess.CompletedProcess(command, 0, stdout=json.dumps(self.opencode))
+            if command[1:3] == ['auth', 'logout']:
+                self.opencode[:] = [c for c in self.opencode if c['id'] != command[4]]
+                return subprocess.CompletedProcess(command, 0)
+            if command[1:3] == ['auth', 'import']:
+                self.opencode.extend(json.loads(kwargs['input']))
+                return subprocess.CompletedProcess(command, 0)
+            if command[1:3] == ['auth', 'switch']:
+                for c in self.opencode:
+                    c['active'] = c['id'] == command[4] if c['integrationID'] == command[3] else c['active']
+                return subprocess.CompletedProcess(command, 0)
+            if command[1:3] == ['secrets', '--profile']:
+                return subprocess.CompletedProcess(command, lookup_code, stdout=json.dumps(
+                    [{'secretKey': k, 'secretValue': v} for k, v in listing.items()]))
             if command[1:3] == ['auth', 'list']:
                 listed = b'\x1b[1mOpenRouter\x1b[0m  OpenRouter  stored\n' if stored.pop(0) else b'No authenticated integrations\n'
                 return subprocess.CompletedProcess(command, 0, stdout=listed)
@@ -172,7 +195,9 @@ class ApiKeyTests(unittest.TestCase):
         result, run = self.run_script(args=('--infisical', '--if-ready'))
         self.assertEqual(result, 0)
         calls = [call.args[0] for call in run.call_args_list]
-        self.assertEqual([call[1] for call in calls], ['profile', 'login', 'secrets-manager', 'reload'])
+        self.assertEqual([call[1:3] for call in calls],
+                         [['profile', 'current'], ['login', 'status'], ['secrets-manager', 'projects'],
+                          ['secrets', '--profile'], ['auth', 'export'], ['auth', 'import'], ['reload', '--home']])
         self.assertIn(api_key.INFISICAL_PROJECT_ID, calls[2])
         self.assertEqual(len(json.loads(self.path.read_text())['daemon']['agentProfiles']), 7)
 
@@ -183,8 +208,64 @@ class ApiKeyTests(unittest.TestCase):
                 result, run = self.run_script(args=('--infisical', '--if-ready'), reload_code=1, daemon=daemon)
                 self.assertEqual(result, expected)
                 self.assertTrue(any(call.args[0][1] == 'reload' for call in run.call_args_list))
+        self.path.write_text(json.dumps(self.config))
         result, _ = self.run_script(args=('--infisical',), reload_code=1, daemon='stopped')
         self.assertEqual(result, 1, '직접 실행은 reload 실패를 그대로 알린다')
+        result, run = self.run_script(args=('--infisical', '--if-ready'), reload_code=1)
+        self.assertEqual(result, 0, '바뀐 것이 없으면 reload하지 않는다')
+        self.assertFalse(any(call.args[0][1] == 'reload' for call in run.call_args_list))
+
+    def test_infisical_names_add_and_remove_profiles(self):
+        listing = DEFAULT_LISTING | {'ANTHROPIC_API_KEY_CONTACT': 'sk-fixture-c', 'GPT_API_KEY_KDNHYK': 'sk-fixture-g',
+                                     'ANTHROPIC_API_KEY_lower': 'sk-fixture-x'}
+        self.assertEqual(self.run_script(args=('--infisical', '--no-reload'), listing=listing)[0], 0)
+        config = json.loads(self.path.read_text())
+        providers = config['agents']['providers']
+        self.assertEqual(providers['claude-api-contact']['label'], 'Claude API (Contact)')
+        self.assertEqual(providers['codex-api-kdnhyk']['env']['PASEO_INFISICAL_API_SECRET'], 'GPT_API_KEY_KDNHYK')
+        self.assertEqual(providers['claude-api-hi']['label'], 'Claude API (HI)')
+        self.assertFalse(any('lower' in p or 'openrouter' in p for p in providers))
+        self.assertEqual(len(config['daemon']['agentProfiles']), 9)
+
+        del listing['GPT_API_KEY_KDNHYK']
+        self.assertEqual(self.run_script(args=('--infisical', '--no-reload'), listing=listing)[0], 0)
+        config = json.loads(self.path.read_text())
+        self.assertNotIn('codex-api-kdnhyk', config['agents']['providers'])
+        self.assertIn('claude-api', config['agents']['providers'], '직접 만든 provider는 남긴다')
+        self.assertNotIn('local-api-codex-api-kdnhyk', [p['id'] for p in config['daemon']['agentProfiles']])
+
+        before = self.path.read_bytes()
+        for broken in ({'listing': {'OPENROUTER_API_KEY': 'sk-or-x'}}, {'lookup_code': 1}):
+            with self.subTest(broken=broken), self.assertRaisesRegex(ValueError, 'Infisical /ai'):
+                self.run_script(args=('--infisical', '--no-reload'), **broken)
+            self.assertEqual(self.path.read_bytes(), before)
+
+    def test_opencode_accounts_follow_infisical_and_keep_manual_ones(self):
+        manual = {'id': 'cred_manual', 'integrationID': 'anthropic', 'label': 'Mine', 'active': True,
+                  'value': {'type': 'key', 'key': 'sk-fixture-manual'}}
+        store = [manual]
+        self.run_script(args=('--infisical', '--no-reload'), opencode=store)
+        ids = {c['id']: c for c in store}
+        self.assertEqual(set(ids), {'cred_manual', 'cred_bootstrap_claude_office', 'cred_bootstrap_claude_k',
+                                    'cred_bootstrap_claude_y', 'cred_bootstrap_claude_hi',
+                                    'cred_bootstrap_gpt_office', 'cred_bootstrap_gpt_k'})
+        self.assertEqual(ids['cred_bootstrap_gpt_office']['label'], 'GPT Office')
+
+        # 변경이 없으면 목록만 읽는다.
+        _, run = self.run_script(args=('--infisical', '--no-reload'), opencode=store)
+        self.assertEqual([c.args[0][1:3] for c in run.call_args_list if c.args[0][1] == 'auth'], [['auth', 'export']])
+
+        # 쓰던 계정의 키를 바꾸면 다시 고르고, 지운 키의 계정은 로그아웃한다. 직접 넣은 계정은 그대로다.
+        for c in store:
+            c['active'] = c['id'] == 'cred_bootstrap_claude_y' if c['integrationID'] == 'anthropic' else c['active']
+        listing = DEFAULT_LISTING | {'ANTHROPIC_API_KEY_Y': 'sk-fixture-rotated'}
+        del listing['GPT_API_KEY_K']
+        self.run_script(args=('--infisical', '--no-reload'), listing=listing, opencode=store)
+        ids = {c['id']: c for c in store}
+        self.assertNotIn('cred_bootstrap_gpt_k', ids)
+        self.assertEqual(ids['cred_bootstrap_claude_y']['value']['key'], 'sk-fixture-rotated')
+        self.assertTrue(ids['cred_bootstrap_claude_y']['active'])
+        self.assertEqual(ids['cred_manual'], manual | {'active': False})
 
     def test_infisical_install_stops_on_missing_login_or_manual_provider(self):
         original = self.path.read_bytes()
@@ -234,7 +315,7 @@ class ApiKeyTests(unittest.TestCase):
         self.assertTrue(set(selection) <= providers.keys())
         profiles = json.loads(self.path.read_text())['daemon']['agentProfiles']
         self.assertEqual([p['id'] for p in profiles],
-                         ['other', 'local-api-codex-api-office', 'local-api-codex-api-k', 'custom'])
+                         ['other', 'local-api-codex-api-k', 'local-api-codex-api-office', 'custom'])
         data = json.loads(state.read_text())
         data['accounts'][0]['disabled'] = True
         state.write_text(json.dumps(data))
