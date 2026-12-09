@@ -1,6 +1,6 @@
 ---
 name: yw-supervisor
-description: Manage multiple tasks through Paseo agents without implementing them yourself. Use only when the target repository's agent instructions (AGENTS.md or CLAUDE.md) name this skill for coordinating its work, or the user asks for a supervisor skill by name. Other requests to coordinate work are handled as ordinary work in the current conversation. Ordinary implementation, a one-off second opinion, and a single task handoff do not activate this workflow.
+description: Manage multiple tasks through Paseo agents without implementing them yourself. Use only when the target repository's agent instructions (AGENTS.md or CLAUDE.md) name this skill for coordinating its work, or the user asks for a supervisor skill by name. Ordinary implementation, a one-off second opinion, and a single task handoff do not activate this workflow.
 ---
 
 # YW Supervisor
