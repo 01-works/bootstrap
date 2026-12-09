@@ -49,13 +49,13 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 에이전트들은 default daemon 하나를 같이 쓴다. 탭은 daemon이 아니라 owner로 나뉜다. daemon이 owner마다 탭과 current tab을 따로 기억하기 때문이다.
 
 - owner는 `BH_OWNER` 값으로 정해진다. 다른 owner의 탭은 `list_tabs()`에서 url·title이 비어 보인다. `switch_tab`·`close_tab`·`activate_tab`을 시도하면 `tab-taken`으로 거부된다.
-- 2026-12-09에 browser-use 1.0.12로 측정했다. daemon 하나에 owner 2~3개가 동시에 30회씩 입력했을 때 남의 탭 조작은 0건이었다. 한 owner가 한 호출 안에서 150회 조작하는 동안 다른 owner가 탭을 30회 바꿔도 0건이었다. 반대로 두 프로세스가 owner 하나를 같이 쓰면, 한쪽이 30회 모두 상대 탭에서 실행됐다. 이전 버전(0.1.13)에서는 owner 구분이 없어 30회 중 13~17회가 남의 탭에서 실행됐다(#90).
+- 2026-12-09 측정(#206): owner가 다르면 동시에 조작해도 남의 탭 조작은 0건이었고, 두 프로세스가 owner 하나를 같이 쓰면 30회 모두 상대 탭에서 실행됐다.
 
 규칙:
 
 - 모든 호출에 `BH_OWNER`를 붙인다.
   - Paseo 에이전트: `BH_OWNER="$PASEO_AGENT_ID"`
-  - 같은 에이전트 안에서 동시에 브라우저를 쓰는 하위 작업(서브에이전트 등): `BH_OWNER="$PASEO_AGENT_ID-<접미사>"`
+  - 같은 에이전트 안에서 동시에 브라우저를 쓰는 하위 작업(서브에이전트 등): `BH_OWNER="$PASEO_AGENT_ID-<접미사>"`. 접미사는 부모가 하위 작업마다 겹치지 않게 정해 준다.
   - Paseo 밖 세션: 세션마다 겹치지 않는 이름을 정한다.
 - `BH_OWNER`를 빠뜨리면 두 가지 문제가 생긴다.
   - Claude 세션 id·Codex thread id가 owner가 되므로, 같은 id를 물려받은 하위 작업이 부모 탭을 조작한다.
@@ -91,12 +91,13 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   ```sh
   BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
   for tid in ["<기록한 target ID>", ...]:
-      close_tab(tid)
+      try: close_tab(tid)
+      except Exception as e: print(tid, e)  # 이미 닫혔거나 반납된 창
   release_tabs()
   PY
   ```
 
-  사용자가 화면을 봐야 하거나 정해진 후속 작업이 있으면 남겨 두고, owner 이름과 창을 보고한다. owner가 30분 동안 호출하지 않으면 current tab을 뺀 탭이 반납되고, current tab은 24시간 뒤 반납된다(`BH_OWNER_IDLE`·`BH_OWNER_FORGET`). 반납된 창은 닫히지 않고 남는다.
+  사용자가 화면을 봐야 하거나 정해진 후속 작업이 있으면 남겨 두고, owner 이름과 창을 보고한다. owner가 30분 동안 호출하지 않으면 current tab까지 다른 owner가 가져갈 수 있고, current tab을 뺀 탭은 반납된다. current tab은 24시간 뒤 반납된다(`BH_OWNER_IDLE`·`BH_OWNER_FORGET`). 반납된 창은 닫히지 않고 남는다.
 
 ### 공유 상태
 
@@ -118,7 +119,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 ### 실패와 복구
 
 - 에이전트 Chrome이 응답하지 않으면(`curl -fsS http://127.0.0.1:9333/json/version` 실패) `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome`를 한 번 실행하고 다시 확인한다. 실행 중인 Chrome을 강제로 종료하거나 재시작하지 않는다. 다른 에이전트의 작업이 함께 끝나기 때문이다.
-- `current_tab()`이나 doctor의 `cdp_disconnected`는 daemon이 끊긴 게 아니라 붙어 있던 탭이 닫힌 결과일 수 있다. `Target.getTargets`가 응답하는데 자기 target만 목록에서 사라졌다면, daemon을 내리지 말고 위 예시로 새 창을 연다. 이 상태에서는 `current_tab()`이 오류를 내므로 부르지 않는다.
+- `tab-closed`는 daemon이 끊긴 게 아니라 자기 current tab이 닫힌 것이다. daemon을 내리지 말고 위 예시로 새 창을 연다.
 - CDP 연결이 끊기면 daemon은 스스로 종료되고, 다음 호출에서 새 daemon이 뜬다. owner와 탭 정보는 재시작 뒤에도 유지된다. 자기 창이 사라졌으면 새 창을 연다. daemon이 응답하지 않는다는 이유로 default daemon을 `--reload`하지 않는다. 다른 에이전트의 호출이 함께 끊기기 때문이다. 보고한다.
 - timeout은 취소의 증거가 아니다. 결과를 모르는 명령은 다시 실행하지 않는다. 자동 재연결을 반복하지 않는다.
 - 복구가 한 번에 안 되면 반복하지 말고, 이유와 확인하지 못한 항목을 보고한다. 다른 이름의 daemon, 개인 Chrome, cloud 브라우저로 임의로 대체하지 않는다.

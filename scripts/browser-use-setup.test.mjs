@@ -119,13 +119,13 @@ test('owner 격리 이전 browser-harness는 설치·doctor 모두 실패하고 
   assert.equal(harnessVersion('0.1.13\n'), '0.1.13');
   assert.equal(harnessVersion('browser-use 1.0.12 (browser-harness 0.1.16)\n'), '0.1.16');
   assert.equal(harnessVersion('unexpected'), null);
-  for (const version of ['0.1.13\n', 'browser-use 1.0.0 (browser-harness 0.1.15)\n', 'unexpected\n']) fixture(home => {
+  for (const version of ['0.1.13\n', '0.1.9\n', 'browser-use 1.0.0 (browser-harness 0.1.15)\n', 'browser-use 1.0.12 (browser-harness 0.1.16rc1)\n', 'unexpected\n']) fixture(home => {
     const state = cli({ version });
     for (const check of [false, true]) assert.throws(() => setup({ home, env: {}, check, run: state.run }), /owner별 탭 격리/);
     assert.equal(existsSync(join(home, '.agents')), false);
     assert.equal(state.calls.some(c => c[0] === 'uv'), false);
   });
-  fixture(home => setup({ home, env: {}, run: cli({ version: 'browser-use 1.1.0 (browser-harness 0.2.0)\n' }).run }));
+  for (const version of ['0.1.100\n', 'browser-use 1.1.0 (browser-harness 0.2.0)\n']) fixture(home => setup({ home, env: {}, run: cli({ version }).run }));
 });
 
 const step = fileURLToPath(new URL('./steps/62-browser.sh', import.meta.url));

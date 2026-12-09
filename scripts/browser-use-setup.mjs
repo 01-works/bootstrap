@@ -24,7 +24,7 @@ export const MIN_HARNESS = '0.1.16';
 
 // `browser-use --version`: 예전 형식은 harness 버전만("0.1.13"), 지금은 "browser-use 1.0.12 (browser-harness 0.1.16)".
 export function harnessVersion(output) {
-  return output.match(/browser-harness (\d+\.\d+\.\d+)/)?.[1] ?? output.match(/^\s*(\d+\.\d+\.\d+)\s*$/)?.[1] ?? null;
+  return output.match(/browser-harness (\d+\.\d+\.\d+)\)/)?.[1] ?? output.match(/^\s*(\d+\.\d+\.\d+)\s*$/)?.[1] ?? null;
 }
 
 const older = (a, b) => {
