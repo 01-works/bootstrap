@@ -1,11 +1,11 @@
 #!/bin/bash
-# 공용 heavy 대기열: 같은 기기의 무거운 작업(전체 테스트·빌드·dev 서버 등)을 감독 세션·worktree를 넘어 하나씩 실행한다.
+# 공용 heavy 대기열: 같은 기기의 무거운 작업(전체 테스트·빌드·dev 서버 등)을 감독 세션·worktree를 넘어 실행 상한 안에서 돌린다.
 # 모든 기기에 ~/.local/bin/yw-heavy로 설치된다 (heavy 단계). 사용법·생존 판정·회수 규칙·전환과 롤백은 agents/heavy-queue.md.
 # 새 Mac의 bash 3.2로 실행한다. 설치본이 실행 중에 바뀌어도 읽던 내용이 섞이지 않도록 전체를 함수로 정의한 뒤 맨 끝에서 부른다.
 #
 # 파일 (테스트는 환경 변수로 바꾼다):
 #   대기열 YW_HEAVY_QUEUE (/tmp/yw-heavy-queue)      한 줄에 하나: <ID> worker=<w> supervisor=<s> v=2 pid=<P|-> start=<S|->
-#   실행 lock YW_HEAVY_EXEC_LOCK (/tmp/yw-heavy-check.lock/owner.txt)
+#   실행 lock YW_HEAVY_EXEC_LOCK (/tmp/yw-heavy-check.lock), compat 추가 자리: 같은 경로에 .2, .3
 #   편집 lock YW_HEAVY_FLOCK ($Q.flock, 커널 flock) + 호환 표지 파일 YW_HEAVY_EDIT_LOCK (/tmp/yw-heavy-queue.edit.lock)
 #   회수 기록 YW_HEAVY_LOG ($Q.log), 회수 끄기 YW_HEAVY_NO_RECLAIM ($Q.no-reclaim), 대기 주기 YW_HEAVY_POLL (30초)
 #   v3 모드 $Q.mode (없으면 compat, 단 v3 대기·실행이 남아 있으면 round-robin), 신규 제출 중지 $Q.paused, 감독자 순환 $Q.rotation
@@ -249,7 +249,7 @@ q_set_ps() {
     { print }')"
 }
 
-owner_read() { cat "$XL/owner.txt" 2>/dev/null; }
+owner_read() { cat "${1:-$XL}/owner.txt" 2>/dev/null; }
 json_str() { printf '%s' "$1" | sed -nE "s/.*\"$2\":[[:space:]]*\"([^\"]*)\".*/\\1/p" | head -1; }
 json_num() { printf '%s' "$1" | sed -nE "s/.*\"$2\":[[:space:]]*([0-9]+).*/\\1/p" | head -1; }
 json_esc() {
@@ -346,7 +346,8 @@ lock_queue() {
 # APFS는 atime이 mtime보다 새로우면 읽어도 atime을 바꾸지 않아 읽기만 하는 상태 파일과 flock 파일이 지워진다.
 # 잠금을 잡은 프로세스와 실행 중인 run이 주기마다 mtime을 갱신한다. 없는 파일은 만들지 않는다.
 keep_paths() {
-  touch -c "$FL" "$MQ" "$MXL/owner.txt" "$MQ.rotation" "$LQ" "$LXL/owner.txt" "$LQ.rotation" "$MODE" "$PAUSED" "$NR" "$LOG" "$EVENTS" 2>/dev/null 9>&- || true
+  touch -c "$FL" "$MQ" "$MXL/owner.txt" "$MXL.2/owner.txt" "$MXL.3/owner.txt" "$MQ.rotation" \
+    "$LQ" "$LXL/owner.txt" "$LQ.rotation" "$MODE" "$PAUSED" "$NR" "$LOG" "$EVENTS" 2>/dev/null 9>&- || true
 }
 state_keep() {
   [ "$KEPT_AT" -lt 0 ] || [ $((SECONDS - KEPT_AT)) -ge "${KEEP_SECS:-0}" ] || return 0
@@ -497,43 +498,46 @@ unlock_queue() {
 # reclaim_dead [보호할 ID]: 사망이 확정된 실행 lock holder와 v2 대기 줄을 지운다.
 # 보호할 ID는 같은 ID 재시도가 이어받을 줄이다. 그 줄은 지우지 않고 위치를 유지한다.
 reclaim_dead() {
-  local protect="${1:-}" owner task holder hs st age drop='' l id pid start kept='' changed=0
+  local XL="$XL" protect="${1:-}" owner task holder hs st age held='' drop='' l id pid start kept='' changed=0
   [ -e "$NR" ] && return 0
-  owner="$(owner_read)"
-  task="$(json_str "$owner" task)"
-  holder="$(json_num "$owner" holder)"
-  # 구형식 owner(pid가 ${PPID}라 믿을 수 없음)·zsh 형식·holder 없는 lock은 회수하지 않는다.
-  # owner 없는 실행 lock: 실행 lock을 만들거나 지우던 프로세스가 그 사이에 끝났다. 새 버전은 flock 아래에서만 만들고 지우며,
-  # 관문이 열려 있으면 구버전 acquire가 mkdir과 owner 기록 사이에 있을 수 없다. 그래도 한동안 바뀌지 않은 것만 지운다.
-  if [ -z "$owner" ] && age="$(ownerless_age)" && [ "$age" -ge "$OWNERLESS_AGE" ] && gate_open; then
-    rm -f "$XL/owner.txt"
-    rmdir "$XL" 2>/dev/null && note "reclaim kind=exec task=- pid=- start=- reason=ownerless-stale age=${age}s"
-  fi
-  if [ -n "$holder" ] && owner_v2 "$owner" && gate_open; then
-    hs="$(json_str "$owner" holderStart)"
-    st="$(proc_state "$holder" "${hs:--}")"
-    case "$st" in
-      dead:*)
-        if [ "$(owner_read)" = "$owner" ]; then
-          rm -f "$XL/owner.txt"
-          if rmdir "$XL" 2>/dev/null; then
-            note "reclaim kind=exec task=$task pid=$holder start=${hs:--} reason=${st#dead:}"
-            [ "$task" = "$protect" ] || drop="$task"
-            task=''
+  for XL in "$XL" "$XL.2" "$XL.3"; do
+    [ -d "$XL" ] || continue
+    owner="$(owner_read)"
+    task="$(json_str "$owner" task)"
+    holder="$(json_num "$owner" holder)"
+    # 관문이 열려 있어도 owner 없는 lock은 한동안 바뀌지 않은 것만 지운다.
+    if [ -z "$owner" ] && age="$(ownerless_age)" && [ "$age" -ge "$OWNERLESS_AGE" ] && gate_open; then
+      rm -f "$XL/owner.txt"
+      rmdir "$XL" 2>/dev/null && note "reclaim kind=exec task=- pid=- start=- reason=ownerless-stale age=${age}s"
+    fi
+    # 구형식 owner·zsh 형식·holder 없는 lock은 회수하지 않는다.
+    if [ -n "$holder" ] && owner_v2 "$owner" && gate_open; then
+      hs="$(json_str "$owner" holderStart)"
+      st="$(proc_state "$holder" "${hs:--}")"
+      case "$st" in
+        dead:*)
+          if [ "$(owner_read)" = "$owner" ]; then
+            rm -f "$XL/owner.txt"
+            if rmdir "$XL" 2>/dev/null; then
+              note "reclaim kind=exec task=$task pid=$holder start=${hs:--} reason=${st#dead:}"
+              [ "$task" = "$protect" ] || drop="$drop $task "
+              continue
+            fi
           fi
-        fi
-        ;;
-    esac
-  fi
+          ;;
+      esac
+    fi
+    [ -z "$task" ] || held="$held $task "
+  done
   while IFS= read -r l; do
     [ -n "$l" ] || continue
     id="$(line_id "$l")"
-    if [ -n "$drop" ] && [ "$id" = "$drop" ]; then
+    # 실행 lock을 가진 ID의 줄은 실행 lock을 회수할 때만 함께 지운다.
+    if [[ "$drop" == *" $id "* ]]; then
       changed=1
       continue
     fi
-    # 실행 lock을 가진 ID의 줄은 실행 lock을 회수할 때만 함께 지운다.
-    if is_v2 "$l" && [ "$id" != "$task" ] && [ "$id" != "$protect" ]; then
+    if [[ "$held" != *" $id "* && "$id" != "$protect" ]] && is_v2 "$l"; then
       pid="$(lf "$l" pid)"
       start="$(lf "$l" start)"
       st="$(proc_state "$pid" "${start:--}")"
@@ -582,7 +586,7 @@ write_owner() {
     json="$json,\"holder\":$HOLDER"
     [ "$HOLDER_START" = - ] || json="$json,\"holderStart\":\"$HOLDER_START\""
   fi
-  printf '%s%s}\n' "$json" "$(override_owner_field)" >"$XL/owner.txt"
+  printf '%s%s}\n' "$json" "$(override_owner_field)" >"$1/owner.txt"
 }
 
 holder_dead() {
@@ -591,8 +595,26 @@ holder_dead() {
   return 1
 }
 
+# 기본 대기열은 heavy-mode와 같은 고정 경로를 사용한다. 획득할 때 편집 lock 안에서 매번 확인한다.
+compat_slot_limit() {
+  local n=1 path="$HOME/.config/bootstrap/heavy-slots"
+  if [ -n "$SAVED" ] && [ -f "$path" ]; then n="$(cat "$path" 2>/dev/null)"; fi
+  case "$n" in
+    2 | 3) if [ "$(mode_read)" = compat ] && gate_open; then printf '%s\n' "$n"; return; fi ;;
+  esac
+  printf '1\n'
+}
+
+# 실행 중인 줄은 release까지 큐에 남아 있으므로 대기 순위에서 뺀다.
+compat_ready() {
+  q_lines | awk -v id="$ID" -v held="$1" -v free="$2" '
+    BEGIN { split(held, ids); for (i in ids) running[ids[i]] = 1 }
+    !($1 in running) { rank++; if ($1 == id && rank <= free) ready = 1 }
+    END { exit !ready }'
+}
+
 do_acquire() {
-  local registered=0 l pid start head capped=0 last_note="$SECONDS"
+  local registered=0 l pid start head capped=0 last_note="$SECONDS" n active slot task held target
   while :; do
     lock_queue || return $?
     if holder_dead; then
@@ -605,7 +627,18 @@ do_acquire() {
       if [ "$(mode_read)" = round-robin ]; then unlock_queue; rr_acquire; return $?; fi
       if [ -e "$PAUSED" ]; then unlock_queue; say "신규 제출이 중지됐습니다"; return 4; fi
       reclaim_dead "$ID"
-      if [ "$(json_str "$(owner_read)" task)" = "$ID" ]; then
+    else
+      reclaim_dead
+    fi
+    active=0 held=''
+    for slot in "$XL" "$XL.2" "$XL.3"; do
+      [ -d "$slot" ] || continue
+      active=$((active + 1))
+      task="$(json_str "$(owner_read "$slot")" task)"
+      [ -z "$task" ] || held="$held $task "
+    done
+    if [ "$registered" = 0 ]; then
+      if [[ "$held" == *" $ID "* ]]; then
         unlock_queue
         say "$ID: 이미 차례를 가진 ID입니다. 끝났으면 yw-heavy release $ID"
         return 3
@@ -640,7 +673,6 @@ do_acquire() {
         registered=1
       fi
     else
-      reclaim_dead
       l="$(q_line "$ID")"
       if [ -z "$l" ]; then
         unlock_queue
@@ -654,19 +686,27 @@ do_acquire() {
         return 3
       fi
     fi
-    head="$(line_id "$(q_lines | head -1)")"
-    if [ "$head" = "$ID" ] && holder_dead; then
-      q_drop "$ID"
-      unlock_queue
-      say "$ID: holder ${HOLDER}가 끝나 대기를 그만둡니다"
-      return 3
-    fi
-    if [ "$head" = "$ID" ] && mkdir "$XL" 2>/dev/null; then
-      if ! write_owner; then
-        rm -f "$XL/owner.txt"
-        rmdir "$XL" 2>/dev/null
+    n="$(compat_slot_limit)"
+    target=''
+    if [ "$active" -lt "$n" ] && compat_ready "$held" "$((n - active))"; then
+      if holder_dead; then
+        q_drop "$ID"
         unlock_queue
-        say "$ID: 실행 lock owner를 쓰지 못했습니다: $XL"
+        say "$ID: holder ${HOLDER}가 끝나 대기를 그만둡니다"
+        return 3
+      fi
+      for slot in "$XL" "$XL.2" "$XL.3"; do
+        if [ ! -e "$slot" ]; then target="$slot"; break; fi
+        n=$((n - 1))
+        [ "$n" -gt 0 ] || break
+      done
+    fi
+    if [ -n "$target" ] && mkdir "$target" 2>/dev/null; then
+      if ! write_owner "$target"; then
+        rm -f "$target/owner.txt"
+        rmdir "$target" 2>/dev/null
+        unlock_queue
+        say "$ID: 실행 lock owner를 쓰지 못했습니다: $target"
         return 1
       fi
       # 줄은 언제나 "이 항목이 끝났는지 판단할 프로세스"를 가리킨다. 획득 뒤에는 holder다.
@@ -678,6 +718,7 @@ do_acquire() {
     unlock_queue
     if [ $((SECONDS - last_note)) -ge 600 ]; then
       last_note="$SECONDS"
+      head="$(line_id "$(q_lines | head -1)")"
       say "waiting $ID: $(q_lines | awk -v id="$ID" '$1 == id { k = NR } END { print k "/" NR }'), head=${head:--}, lock=$(json_str "$(owner_read)" task)"
     fi
     pause_poll || return $?
@@ -687,18 +728,27 @@ do_acquire() {
 # 차례를 내려놓는다: 실행 lock(그 ID의 것일 때)과 그 ID의 줄.
 # 실행 lock을 지우지 못했으면 줄만 지웠다고 알리고 1을 돌려준다.
 release_id() {
-  local rc=0
+  local owned='' slot owner ownerless=0 rc=0
   lock_queue || return $?
-  if [ "$(json_num "$(owner_read)" v)" = 3 ] || [ "$(lf "$(q_line "$ID")" v)" = 3 ]; then
+  if [ "$(lf "$(q_line "$ID")" v)" = 3 ]; then
     unlock_queue; say "v3 차례는 세대·token·lease로 해제해야 합니다"; return 6
   fi
-  if [ "$(json_str "$(owner_read)" task)" = "$ID" ]; then
-    rm -f "$XL/owner.txt"
-    if ! rmdir "$XL" 2>/dev/null; then
-      say "$ID: 실행 lock을 지우지 못했습니다 (${XL}에 다른 파일이 있음). 대기 줄만 지웠습니다"
+  for slot in "$XL" "$XL.2" "$XL.3"; do
+    [ -d "$slot" ] || continue
+    owner="$(owner_read "$slot")"
+    if [ "$(json_num "$owner" v)" = 3 ]; then
+      unlock_queue; say "v3 차례는 세대·token·lease로 해제해야 합니다"; return 6
+    fi
+    if [ "$(json_str "$owner" task)" = "$ID" ]; then owned="$slot"; break; fi
+    [ -s "$slot/owner.txt" ] || ownerless=1
+  done
+  if [ -n "$owned" ]; then
+    rm -f "$owned/owner.txt"
+    if ! rmdir "$owned" 2>/dev/null; then
+      say "$ID: 실행 lock을 지우지 못했습니다 (${owned}에 다른 파일이 있음). 대기 줄만 지웠습니다"
       rc=1
     fi
-  elif [ -d "$XL" ] && [ ! -s "$XL/owner.txt" ]; then
+  elif [ "$ownerless" = 1 ]; then
     say "$ID: owner 없는 실행 lock이 남아 있어 누구 것인지 알 수 없습니다. 대기 줄만 지웠습니다 (yw-heavy status, agents/heavy-queue.md)"
   fi
   [ -z "$(q_line "$ID")" ] || q_drop "$ID"
@@ -807,7 +857,7 @@ rr_turns() {
     }'
 }
 status_slot() {
-  local l n=0 id pid start st owner task holder hs turns queued='' other=0
+  local slot found=0 l n=0 id pid start st turns queued='' other=0
   LEGACY=0
   while IFS= read -r l; do
     [ -n "$l" ] || continue
@@ -833,31 +883,37 @@ $(q_lines)
 EOF
   [ "$n" -gt 0 ] || printf '  (비어 있음)\n'
 
-  if [ -e "$XL" ]; then
-    owner="$(owner_read)"
-    task="$(json_str "$owner" task)"
-    holder="$(json_num "$owner" holder)"
-    hs="$(json_str "$owner" holderStart)"
-    if [ -z "$owner" ] && [ -e "$NR" ]; then
-      printf '실행 lock: %s (owner 없음, %s초 전 변경). 회수가 꺼져 있어 자동 회수하지 않음\n' "$XL" "$(ownerless_age || echo '?')"
-    elif [ -z "$owner" ]; then
-      printf '실행 lock: %s (owner 없음, %s초 전 변경). 관문이 열려 있고 %s초가 지나면 자동 회수\n' "$XL" "$(ownerless_age || echo '?')" "$OWNERLESS_AGE"
-    elif printf '%s' "$owner" | grep -q '"PID"'; then
-      printf '실행 lock: %s (zsh 형식, 자동 회수 안 함)\n' "$owner"
-    elif ! owner_v2 "$owner"; then
-      printf '실행 lock: task=%s pid=%s (구형식, 자동 회수 안 함)\n' "$task" "$(json_num "$owner" pid)"
-    elif [ -z "$holder" ]; then
-      printf '실행 lock: task=%s (v2, holder 없음, 자동 회수 안 함)\n' "$task"
-    else
-      printf '실행 lock: task=%s holder=%s %s\n' "$task" "$holder" "$(proc_state "$holder" "${hs:--}")"
-    fi
-  else
-    printf '실행 lock: 없음\n'
-  fi
+  for slot in "$XL" "$XL.2" "$XL.3"; do
+    [ -e "$slot" ] || continue
+    status_lock "$slot"
+    found=1
+  done
+  [ "$found" = 1 ] || printf '실행 lock: 없음\n'
   # 기존 줄의 순서와 이웃 관계는 바꾸지 않는다.
   turns=''
   if [ "$LEGACY" = 0 ] && [ "$other" = 0 ]; then turns="$(rr_turns "$queued")"; fi
   [ -z "$turns" ] || printf '예상 차례: %s\n' "$(printf '%s' "$turns" | sed 's/ / → /g')"
+}
+
+status_lock() {
+  local XL="$1" owner task holder hs
+  owner="$(owner_read)"
+  task="$(json_str "$owner" task)"
+  holder="$(json_num "$owner" holder)"
+  hs="$(json_str "$owner" holderStart)"
+  if [ -z "$owner" ] && [ -e "$NR" ]; then
+    printf '실행 lock: %s (owner 없음, %s초 전 변경). 회수가 꺼져 있어 자동 회수하지 않음\n' "$XL" "$(ownerless_age || echo '?')"
+  elif [ -z "$owner" ]; then
+    printf '실행 lock: %s (owner 없음, %s초 전 변경). 관문이 열려 있고 %s초가 지나면 자동 회수\n' "$XL" "$(ownerless_age || echo '?')" "$OWNERLESS_AGE"
+  elif printf '%s' "$owner" | grep -q '"PID"'; then
+    printf '실행 lock: %s (zsh 형식, 자동 회수 안 함)\n' "$owner"
+  elif ! owner_v2 "$owner"; then
+    printf '실행 lock: task=%s pid=%s (구형식, 자동 회수 안 함)\n' "$task" "$(json_num "$owner" pid)"
+  elif [ -z "$holder" ]; then
+    printf '실행 lock: task=%s (v2, holder 없음, 자동 회수 안 함)\n' "$task"
+  else
+    printf '실행 lock: task=%s holder=%s %s\n' "$task" "$holder" "$(proc_state "$holder" "${hs:--}")"
+  fi
 }
 
 # 화면·도구용 status. 사람이 읽는 status와 같은 판정이며 token·lease·세대·명령은 내보내지 않는다.
@@ -866,13 +922,19 @@ json_val() {
 }
 num_val() { case "$1" in 0 | [1-9]*) case "$1" in *[!0-9]*) printf null ;; *) printf '%s' "$1" ;; esac ;; *) printf null ;; esac; }
 slot_json() {
-  local l id pid st v owner holder hs started queued='' other=0 waiting='' turns=null w running=''
+  local owners=() slot owner i l id pid st v queued='' other=0 waiting='' turns=null w running=''
   # compat은 실행 중인 줄을 release까지 큐에 남긴다. 실행 중인 작업을 대기로 다시 내지 않는다.
-  [ ! -e "$XL" ] || running="$(json_str "$(owner_read)" task)"
+  for slot in "$XL" "$XL.2" "$XL.3"; do
+    [ -e "$slot" ] || continue
+    owner="$(owner_read "$slot")"
+    owners+=("$owner")
+    id="$(json_str "$owner" task)"
+    [ -z "$id" ] || running="$running $id "
+  done
   while IFS= read -r l; do
     [ -n "$l" ] || continue
     id="$(line_id "$l")" v="$(lf "$l" v)"
-    [ -z "$running" ] || [ "$id" != "$running" ] || continue
+    [[ "$running" != *" $id "* ]] || continue
     if is_v2 "$l"; then
       pid="$(lf "$l" pid)"
       if [ "${pid:--}" = - ]; then st=no-holder; else st="$(proc_state "$pid" "$(lf "$l" start)")"; fi
@@ -895,22 +957,32 @@ EOF
     turns="[$turns]"
   fi
   printf '{"name":"%s","running":' "$1"
-  if [ -e "$XL" ]; then
-    owner="$(owner_read)"; holder="$(json_num "$owner" holder)"
-    st=unknown
-    if owner_v2 "$owner"; then
-      if [ -z "$holder" ]; then st=no-holder
-      else hs="$(json_str "$owner" holderStart)"; st="$(proc_state "$holder" "${hs:--}")"; fi
-    fi
-    started="$(json_num "$owner" started)"
-    # v2 owner는 epoch 대신 startedAt(UTC)을 쓴다.
-    [ -n "$started" ] || started="$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$(json_str "$owner" startedAt)" +%s 2>/dev/null)"
-    printf '{"id":%s,"pid":%s,"supervisor":%s,"queued":%s,"started":%s,"state":"%s"}' "$(json_val "$(json_str "$owner" task)")" "$(num_val "$holder")" \
-      "$(json_val "$(json_str "$owner" supervisor)")" "$(num_val "$(json_num "$owner" queued)")" "$(num_val "$started")" "$st"
+  if [ "${#owners[@]}" -gt 0 ]; then
+    running_json "${owners[0]}"
   else
     printf null
   fi
   printf ',"waiting":[%s],"turns":%s}' "$waiting" "$turns"
+  for ((i = 1; i < ${#owners[@]}; i++)); do
+    printf ',{"name":"%s-%d","running":' "$1" "$((i + 1))"
+    running_json "${owners[i]}"
+    printf ',"waiting":[],"turns":null}'
+  done
+}
+
+running_json() {
+  local owner="$1" holder hs started st
+  holder="$(json_num "$owner" holder)"
+  st=unknown
+  if owner_v2 "$owner"; then
+    if [ -z "$holder" ]; then st=no-holder
+    else hs="$(json_str "$owner" holderStart)"; st="$(proc_state "$holder" "${hs:--}")"; fi
+  fi
+  started="$(json_num "$owner" started)"
+  # v2 owner는 epoch 대신 startedAt(UTC)을 쓴다.
+  [ -n "$started" ] || started="$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$(json_str "$owner" startedAt)" +%s 2>/dev/null)"
+  printf '{"id":%s,"pid":%s,"supervisor":%s,"queued":%s,"started":%s,"state":"%s"}' "$(json_val "$(json_str "$owner" task)")" "$(num_val "$holder")" \
+    "$(json_val "$(json_str "$owner" supervisor)")" "$(num_val "$(json_num "$owner" queued)")" "$(num_val "$started")" "$st"
 }
 do_status_json() {
   local paused=false
@@ -924,13 +996,15 @@ do_status_json() {
 }
 
 do_status() {
-  local pid target age owner legacy
+  local pid target age owner legacy serial=''
   printf '모드: %s, 신규 제출: ' "$(mode_read)"
   if [ -e "$PAUSED" ]; then printf '중지\n'; else printf '허용\n'; fi
   if [ "$(mode_read)" = round-robin ]; then printf '감독자 순환: %s\n' "$(ring_read | tr '\n' ' ')"; fi
   last_mode_change
   if role_shared && [ "$(mode_read)" = round-robin ]; then printf 'verifier 역할: 공유 (verifier-loop는 검증 자리, 다른 요청은 일반 대기열)\n'
-  elif role_shared; then printf 'verifier 역할: 공유, 그러나 compat이라 검증 자리 없음 (verifier-loop도 일반 대기열, 동시 실행 안 함)\n'
+  elif role_shared; then
+    if [ "$(compat_slot_limit)" = 1 ] && [ ! -d "$XL.2" ] && [ ! -d "$XL.3" ]; then serial=', 동시 실행 안 함'; fi
+    printf 'verifier 역할: 공유, 그러나 compat이라 검증 자리 없음 (verifier-loop도 일반 대기열%s)\n' "$serial"
   elif [ -f "$ROLE_FILE" ]; then printf 'verifier 역할: 전용 (verifier-loop만 허용)\n'; fi
   printf '대기열: %s\n' "$Q"
   status_slot
@@ -1065,7 +1139,8 @@ control() {
     pause) (umask 077; touch "$PAUSED") ;;
     resume) rm -f "$PAUSED" ;;
     mode)
-      if [ ! -e "$PAUSED" ] || [ -n "$(q_lines)" ] || [ -e "$XL" ] || [ -n "$(use_lane; q_lines)" ] || [ -e "$LXL" ]; then
+      if [ ! -e "$PAUSED" ] || [ -n "$(q_lines)" ] || [ -e "$MXL" ] || [ -e "$MXL.2" ] || [ -e "$MXL.3" ] ||
+         [ -n "$(use_lane; q_lines)" ] || [ -e "$LXL" ]; then
         unlock_queue; say "전환 거절: pause 후 실행·대기자(구버전·검증 자리 포함)를 모두 drain해야 합니다"; return 4
       fi
       prev="$(mode_read)"

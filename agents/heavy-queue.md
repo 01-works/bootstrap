@@ -1,6 +1,6 @@
 # 공용 heavy 대기열 (yw-heavy)
 
-전체 타입 검사·테스트·빌드, dev 서버처럼 메모리를 많이 쓰는 명령은 같은 기기에서 하나씩 실행한다. 감독 세션과 worktree가 달라도 같은 대기열을 쓴다. 원본은 `scripts/yw-heavy.sh`이고, 모든 기기에서 `heavy` 단계가 `~/.local/bin/yw-heavy`로 설치한다. 자동 갱신이 원본 변경을 전파하되 실행 중 참여자가 있으면 교체를 미룬다.
+전체 타입 검사·테스트·빌드, dev 서버처럼 메모리를 많이 쓰는 명령은 기기의 실행 자리 수 안에서 돌린다. 감독 세션과 worktree가 달라도 같은 대기열을 쓴다. 원본은 `scripts/yw-heavy.sh`이고, 모든 기기에서 `heavy` 단계가 `~/.local/bin/yw-heavy`로 설치한다. 자동 갱신이 원본 변경을 전파하되 실행 중 참여자가 있으면 교체를 미룬다.
 
 전체 검사가 실패하거나 중단되면 다시 제출하기 전에 로그에서 실패·중단 지점을 확인한다. 범위를 좁힐 수 있으면 그 단계부터 검증하고, 좁힌 명령도 무거우면 아래 차례 규칙을 따른다(2026-11-26, 한 lane에서 18~42분짜리 전체 검증이 세 번 연속 실패한 뒤 같은 형태로 다시 제출됐다).
 
@@ -20,7 +20,7 @@ supervisor는 호출자가 주는 운영 식별자다. 이 제한은 같은 OS �
 - **round-robin**이면 supervisor가 `verifier-loop`인 새 획득은 **검증 자리**를 쓴다. 그래서 일반 작업 1개와 검증 1개가 동시에 실행된다.
   - 검증 자리는 일반 자리와 같은 v3 코드를 대기열·실행 lock·순환 파일만 바꿔 쓴다. 대기열은 `$YW_HEAVY_QUEUE.verifier`, 실행 lock은 `$YW_HEAVY_EXEC_LOCK.verifier`, 순환 파일은 `$YW_HEAVY_QUEUE.verifier.rotation`이다. 편집 잠금·기록·이벤트·모드·제출 중지 파일은 일반 자리와 같이 쓴다.
   - 실행 슬롯은 1개라 검증 요청이 둘이면 나중 요청은 검증 자리에서 기다린다.
-- **compat**이면 검증 자리를 쓰지 않는다. verifier-loop도 일반 대기열에서 함께 차례를 받으므로 동시에 돌지 않는다. 두 v2 대기열에 같은 ID가 등록되면 `release <ID>`가 어느 자리를 풀지 모호해지므로 지원하지 않는다. `role status verifier`는 공유 역할인데 round-robin이 아니면 수동 작업 대기(2)로 알린다.
+- **compat**이면 verifier-loop도 일반 대기열에서 차례를 받아 그 기기의 실행 자리 수 안에서 함께 돈다. `role status verifier`는 공유 역할인데 round-robin이 아니면 수동 작업 대기(2)로 알린다.
 - 자리 선택은 기존 재진입 계약을 먼저 따른다.
   1. 상속한 token(`YW_HEAVY_GENERATION`·`YW_HEAVY_TOKEN`)은 세대가 같은 자리를 쓴다.
   2. token이 없으면 호출자가 그 자리 holder의 자손인 자리를 쓴다.
@@ -81,7 +81,7 @@ yw-heavy release --generation GENERATION --token TOKEN --lease LEASE
 - 해제는 응답의 `generation`, `token`, `lease` 세 값을 그대로 보낸다. stdout은 비어 있고 성공 코드는 0이다. 빌린 lease·중복 해제·오래된 세대 해제는 no-op이다. 현재 세대의 잘못된 token·root lease는 코드 6이다. `release REQUEST`는 v3 실행·대기 항목을 해제하지 않는다. 활성 모드에서 ID 기반 해제 코드를 계속 쓰면 안 된다.
 - `run`은 호출자의 umask를 그대로 명령에 전달한다. 내부 상태 파일의 600·실행 lock 디렉터리의 700 권한은 생성 구간에만 적용한다. 빌린 차례를 해제해도 바깥 차례를 유지한다. TERM·INT·HUP는 자식이 끝날 때까지 차례를 유지하고 신호 코드를 돌려준다. SIGKILL 후 고아 자식 감지는 기존과 같이 제공하지 않는다.
 - pending 한도는 실행 중 항목을 제외해 감독자별 128개(`YW_HEAVY_MAX_PENDING_SUPERVISOR`), 전체 1024개(`YW_HEAVY_MAX_PENDING`)다. 초과하면 등록하지 않고 사유와 현재 수를 stderr에 쓰며 즉시 코드 5로 끝난다. 소비자는 무한 즉시 재시도를 하지 말고 backoff·제출 제한을 적용한다. 운영 한도를 바꿀 때 같은 기기의 호출자 환경을 일치시킨다.
-- 인계는 `YW_HEAVY_FAST_POLL`(기본 0.2초) 내부 재확인으로 진행하며 기존 `YW_HEAVY_POLL`(30초)을 기다리지 않는다. 선점·가중치·동시 슬롯 확대는 제공하지 않는다.
+- 인계는 `YW_HEAVY_FAST_POLL`(기본 0.2초) 내부 재확인으로 진행하며 기존 `YW_HEAVY_POLL`(30초)을 기다리지 않는다. round-robin에서는 선점·가중치를 제공하지 않으며 일반 자리와 공유 verifier의 검증 자리는 각각 1개다.
 
 추가 종료 코드: **4** 제출 중지·비활성 프로토콜·전환 거절·잘못 들어온 구버전 줄, **5** pending 한도 초과, **6** lease·재진입·조상 검증 실패. 0~3과 `run`의 명령 종료 코드 전달은 아래 호환 규칙과 같다.
 
@@ -104,7 +104,7 @@ yw-heavy release --generation GENERATION --token TOKEN --lease LEASE
 운영 감독자가 **신규 제출 중지 → 구 대기자 drain → 설치 → resume** 순서로 전환한다.
 
 1. 모든 감독 세션과 helper의 신규 제출을 멈춘다. 현재 도구가 지원하면 `yw-heavy pause`를 쓴다. pause를 모르는 구버전과 아직 큐에 등록하지 않은 poller는 호출자 쪽에서도 제출을 보류해야 한다. 기존 실행과 등록된 대기는 계속 진행시킨다.
-2. `yw-heavy status`와 소유 세션의 프로세스 목록을 대조해 실행·대기자·구 helper가 모두 자연히 끝났는지 확인한다. `.flock`이나 살아 있는 프로세스를 지우거나 강제로 바꾸지 않는다. 새 버전으로 release만 먼저 실행하는 방식도 쓰지 않는다.
+2. `yw-heavy status`와 소유 세션의 프로세스 목록을 대조해 실행·대기자·구 helper가 모두 자연히 끝났는지 확인한다. `acquire --holder`는 도구 프로세스가 끝난 뒤에도 실행 자리를 유지할 수 있으므로 모든 자리의 실행 lock이 사라졌는지 확인한다. 교체할 원본이 있는 체크아웃에서 `./bootstrap.sh --only heavy --dry-run`으로 큐 밖 poller까지 설치 guard를 통과하는지 확인한다. `.flock`이나 살아 있는 프로세스를 지우거나 강제로 바꾸지 않는다. 새 버전으로 release만 먼저 실행하는 방식도 쓰지 않는다.
 3. 저장소의 `./bootstrap.sh --only heavy` 또는 `./bootstrap.sh update`로 설치한다. 설치 단계가 사용 중이라고 알리면 계속 보류한다. `.flock`·큐·mode·pause 상태는 설치 단계가 변경하지 않는다.
 4. 설치본과 원본이 같은지 `cmp`로 확인한 뒤 `yw-heavy resume`으로 제출을 열고, 차례 인계와 release를 확인한다.
 
@@ -134,6 +134,17 @@ macOS `com.apple.tmp_cleaner`는 매일 로컬 0시에 atime·mtime·ctime이 �
 
 롤백은 먼저 새 구현의 compat로 한다. 신규 제출 조율 → `pause` → v3 세대·대기자 drain → `mode compat` → `capabilities` 확인 → `resume`. 바이너리까지 구버전으로 내릴 때는 compat 전환 후 다시 제출을 중지하고, 실행 lock·대기열(검증 자리 포함)이 비어 있고 v3 실행 프로세스가 남지 않았으며 구버전이 읽을 상태 형식인지 확인한 뒤 원자적으로 교체한다. 활성 상태에서 파일만 되돌리거나 실행 lock을 지우지 않는다.
 
+## compat의 기기별 실행 자리 수
+
+기본 대기열의 compat 실행 자리 수는 `~/.config/bootstrap/heavy-slots`에 정수 `1`~`3`으로 지정한다. 호출자의 `XDG_CONFIG_HOME`과 관계없이 같은 파일을 읽는다. 파일이 없거나 값이 유효하지 않으면 1개다. 격리 대기열과 구형식 줄이 남아 관문이 닫힌 대기열의 상한은 1개다. 01-software의 pre-push·real-DB처럼 자체 기기 잠금을 쓰는 명령은 이 상한 밖에서 1개 더 돌 수 있다.
+
+자리 수를 올리는 결정은 해당 기기의 메모리 근거를 바탕으로 사용자가 내리고, 감독·작업자는 대기를 줄이기 위해 설정을 바꾸지 않으며, 운영 감독은 필요할 때 즉시 1로 내릴 수 있다.
+
+대기자는 편집 잠금 아래에서 상한과 현재 점유 수를 확인한다. 첫 빈 자리부터 쓰며, 자리 수에서 점유 수를 뺀 만큼 대기열 앞쪽의 작업이 시작할 수 있다. 실행 중인 작업의 줄은 대기 순위에서 뺀다.
+
+1. 자리 수만 되돌리려면 설정 파일을 지우거나 `1`을 쓴다. 이미 실행 중인 작업은 마칠 때까지 자리를 유지하고, 점유 수가 새 상한 미만일 때 다음 작업이 시작한다.
+2. 코드까지 revert할 때는 자리 수를 올린 기기마다 1단계를 적용해 추가 실행 lock `/tmp/yw-heavy-check.lock.2`와 `/tmp/yw-heavy-check.lock.3`이 모두 사라졌는지 확인한 뒤 revert한다. 이전 구현을 설치하기 전에는 [설치본 갱신 절차](#설치본-갱신-spin-대기에서-backoff-대기로)에 따라 신규 제출 중지·drain·dry-run을 진행한다.
+
 ## 호환 모드 사용법
 
 ```sh
@@ -154,9 +165,10 @@ yw-heavy status                                              # 읽기 전용
 - 차례를 잡은 명령은 할 일이 끝나면 프로세스도 끝나야 한다. DB·Redis 연결을 여는 일회성 node 스크립트(seed 등)는 성공·실패 모두 `finally`에서 연결을 닫거나 `process.exit`로 끝낸다. 그러지 않으면 출력은 끝났는데 프로세스가 남아 차례를 계속 쥔다(2026-11-01 두 번, 각 30~50분 정체).
 - 완료 알림과 자기 세션 재개 callback(`paseo send` 등)은 차례를 소유한 바깥 호출자가 차례를 푼 뒤 실행한다. `run`의 명령 안에 넣지 않고, 알림에는 시간 한도를 두며 알림 실패가 검사 결과의 종료 코드를 바꾸지 않게 한다(2026-11-12 자기 turn 대기, 2026-11-18 알림 정체로 약 1시간 점유).
 - 무거운 실행이 끝나고 사람 확인이나 외부 신호 대기만 남으면 차례를 풀고 기다린다.
+- dev 서버는 빈 포트를 골라 명령에 지정한다. 같은 기기에서 함께 도는 서버와 포트가 겹치면 기동이 실패하거나 다른 작업의 서버를 검증할 수 있다.
 - 차례는 무거운 명령 단위로 잡는다. 설치부터 push까지의 작업 흐름 전체를 한 차례로 잡지 않는다. 다만 의존성 설치·`build-deps`는 따로 제출하지 않고 바로 뒤의 첫 검증과 한 `run`으로 묶는다(앞 단계가 실패하면 거기서 멈춘다). 첫 검증이 자체 기기 잠금을 쓰면(아래) 묶지 않고, push는 묶지 않는다. 저장소가 자체 기기 잠금을 제공하면(예: pre-push 내부) 그 잠금이 감싸는 구간은 다시 감싸지 않고, 잠금 밖의 무거운 단계만 차례에 넣는다. 감독자가 작업자 지침에 대기열에 넣을 명령 목록을 줄 때는 이런 구간을 명시적으로 뺀다. 예를 들어 01-software의 pre-push가 도는 `git push`와 공식 real-DB wrapper는 `scripts/heavy-machine-lock.mjs`를 스스로 잡는다. compat 기기에서 이를 다시 감싸면 push 하나가 감독자의 대기 줄을 몇 분씩 차지한다(2026-11-09, 감독자 줄 2개가 push와 "설치→push" 묶음으로 막혔다). round-robin 기기에서는 01-software dev `0c00fd9` 이후의 helper가 이 차례를 yw-heavy에 위임하고 재진입하므로, 감싸든 감싸지 않든 같은 차례를 쓴다. 이때 helper가 위임할 때 쓰는 supervisor는 `YW_HEAVY_SUPERVISOR`(감독 세션 전체 Paseo agent ID, dev `aa73c82` 이후)로 넘긴다. 지정하지 않으면 `01-software`로 묶여 감독 세션 사이 순환을 받지 못한다. 그보다 오래된 base의 worktree는 별도 저장소 잠금을 잡으므로 round-robin 기기에서는 heavy 전에 rebase한다.
 - launchd·Python 등 PATH가 다른 곳에서는 절대 경로 `~/.local/bin/yw-heavy`를 쓴다.
-- ID·worker·supervisor는 공백·따옴표·역슬래시 없이 쓴다. 감독자마다 대기 줄은 2개까지다. 세 번째는 자리가 날 때까지 기다린다.
+- ID·worker·supervisor는 공백·따옴표·역슬래시 없이 쓴다. 감독자마다 대기열의 줄은 2개까지다(실행 중 포함). 세 번째는 자리가 날 때까지 기다린다.
 
 | 종료 코드 | 뜻 |
 |---|---|
@@ -204,11 +216,12 @@ yw-heavy status                                              # 읽기 전용
 관문: 닫힘 (구형식 줄 1개). 실행 lock은 자동 회수하지 않음
 ```
 
-- `status --json`은 화면·도구용 한 줄 JSON이다(읽기 전용). 최상위는 `schema`(1)·`mode`·`paused`·`slots`, slot은 `name`(`main`, 검증 자리가 있으면 `verifier`)·`running`·`waiting`·`turns`다. `running`은 실행 중이 아니면 `null`, 그 외와 `waiting` 항목은 `id`·`pid`(대기자·holder, 모르면 `null`)·`supervisor`·`queued`·`state`(실행 중은 `started`도, epoch 초)를 갖고, 예상 차례를 알 수 없으면 `turns`는 `null`이다. 실행 중인 작업은 `waiting`에 넣지 않는다. 등록 시각을 적지 않는 v2 줄의 `queued`는 `null`이다. token·lease·세대·명령은 내보내지 않는다. 이 옵션을 모르는 구버전은 사람용 문장을 출력하므로 소비자는 JSON으로 읽지 못하면 미지원으로 다룬다.
+- `status --json`은 화면·도구용 한 줄 JSON이다(읽기 전용). 최상위는 `schema`(1)·`mode`·`paused`·`slots` 배열이고, 각 항목은 `name`·`running`·`waiting`·`turns`를 갖는다. 일반 대기열에서 점유된 자리를 번호순으로 읽어 첫 자리를 `main.running`에 넣는다. 추가 자리는 점유된 목록의 순서대로 `main-2`, `main-3`으로 이름을 붙이며 각각 `waiting: []`와 `turns: null`을 갖는다. 예를 들어 1·3번 lock만 차 있으면 3번은 `main-2`로 표시한다. 일반 대기는 모두 `main.waiting`에 들어가고 실행 중인 ID는 여기서 뺀다. 검증 자리가 있으면 `verifier` 항목도 포함한다.
+- `running`은 점유된 자리가 없으면 `null`이다. `running` 객체와 `waiting` 항목은 `id`·`pid`(대기자·holder, 모르면 `null`)·`supervisor`·`queued`·`state`(실행 중은 `started`도, epoch 초)를 갖는다. 예상 차례를 알 수 없으면 `turns`는 `null`이다. 등록 시각을 적지 않는 v2 줄의 `queued`는 `null`이다. token·lease·세대·명령은 내보내지 않는다. 이 옵션을 모르는 구버전은 사람용 문장을 출력하므로 소비자는 JSON으로 읽지 못하면 미지원으로 다룬다.
 - round-robin에서 줄 번호는 등록 순서다. 실제로 실행될 순서는 `예상 차례:` 줄로 본다. 지금 등록된 v3 줄과 감독자별 최근 사용 시간으로 계산한 예상이라 새 제출·취소·회수나 앞 작업의 실행 시간에 따라 바뀐다. 회수될 줄은 빼고, 회수가 꺼져 있거나 v3가 아닌 줄이 섞여 있으면 표시하지 않는다.
 - 줄 상태: `alive`, `unknown`(판단 불가, 보존), `dead:…`(다음 대기자가 회수), `holder 없음`(차례를 얻은 뒤 holder 없이 실행 중, 자동 회수 안 함).
 - 관문이 닫혀 있으면 구버전 대기자가 남아 있다는 뜻이다. 그동안 v2 holder가 끝나면 `release <ID>`로 직접 푼다.
-- `실행 lock: … (owner 없음, N초 전 변경)`: 관문이 열려 있으면 60초 뒤 다음 대기자가 회수한다. 관문이 닫혀 있어 계속 남으면, 구버전 대기자 중 차례를 막 얻은 것이 없는지(`pgrep -f 'cc-yw-heavy.sh|heavy.sh'`, 그 대기자의 출력) 확인한 뒤 flock 아래에서 지운다:
+- `실행 lock: … (owner 없음, N초 전 변경)`: 관문이 열려 있으면 60초 뒤 다음 대기자가 회수한다. 관문이 닫혀 있어 계속 남으면, 구버전 대기자 중 차례를 막 얻은 것이 없는지(`pgrep -f 'cc-yw-heavy.sh|heavy.sh'`, 그 대기자의 출력) 확인한 뒤 flock 아래에서 지운다. 아래 명령의 `x`에는 `status`가 보여 준 실행 lock 경로를 넣는다.
 
   ```sh
   /usr/bin/lockf -k -t 30 /tmp/yw-heavy-queue.flock /bin/sh -c 'x=/tmp/yw-heavy-check.lock; [ -d "$x" ] && [ ! -s "$x/owner.txt" ] && rm -f "$x/owner.txt" && rmdir "$x"; true'
