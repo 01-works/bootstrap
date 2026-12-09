@@ -27,16 +27,16 @@ test('Tailscale 상태: 온라인 Mac의 IPv4만 고르고, 연결 안 됨은 �
 test('Dock 자동 숨김은 이 기기 work에 ui가 있을 때만, 다를 때만 쓴다', () => {
   const writes = [];
   const write = on => writes.push(on);
-  assert.equal(dockAutohide('ui,01-software', () => '0', write), 'Dock 자동 숨김 켬 (ui 기기)');
+  assert.equal(dockAutohide('ui,product', () => '0', write), 'Dock 자동 숨김 켬 (ui 기기)');
   assert.equal(dockAutohide('ui', () => '1', write), null);
-  assert.equal(dockAutohide('01-software', () => '1', write), 'Dock 자동 숨김 끔 (ui 아님)');
+  assert.equal(dockAutohide('product', () => '1', write), 'Dock 자동 숨김 끔 (ui 아님)');
   assert.equal(dockAutohide('build-ui', () => '', write), null, 'ui는 쉼표로 나눈 값 하나와 같아야 한다');
   assert.equal(dockAutohide(undefined, () => '', write), null, '배치표에 없는 기기는 기본(보임)');
   assert.deepEqual(writes, [true, false]);
 });
 
 test('host 계획: 배치표 기기만 등록하고, 기존 등록은 연결만 바꾸며, 중복은 정리한다', () => {
-  const table = { srv_a: '01-software', srv_b: '외주', srv_c: '실험', srv_self: 'ui' };
+  const table = { srv_a: 'product', srv_b: '외주', srv_c: '실험', srv_self: 'ui' };
   const reachable = [
     { ip: '100.64.0.2', name: 'a', serverId: 'srv_a' },      // 새 기기 → 등록
     { ip: '100.64.0.3', name: 'b', serverId: 'srv_b' },      // relay로 등록됨 → 연결 교체
@@ -51,7 +51,7 @@ test('host 계획: 배치표 기기만 등록하고, 기존 등록은 연결만 
   ];
   const actions = planHosts(hosts, reachable, table, 'srv_self');
   assert.deepEqual(actions.map(a => [a.kind, a.host?.registrationId ?? a.peer.serverId, a.work]), [
-    ['add', 'srv_a', '01-software'],
+    ['add', 'srv_a', 'product'],
     ['update', 'r_b', undefined],
     ['remove', 'r_c2', undefined]
   ]);

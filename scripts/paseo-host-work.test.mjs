@@ -9,7 +9,7 @@ import { INFISICAL, parseTable, plan } from './paseo-host-work.mjs';
 const script = new URL('./paseo-host-work.mjs', import.meta.url).pathname;
 
 test('배치표: 줄마다 serverId와 work 값, #부터는 주석. 허용 문자 밖이거나 틀린 줄이 있으면 전체를 거부한다', () => {
-  assert.deepEqual([...parseTable('# 배치\n\nsrv_a 외주,01-software\n  srv-b\t실험  # 메모\n')], [['srv_a', '외주,01-software'], ['srv-b', '실험']]);
+  assert.deepEqual([...parseTable('# 배치\n\nsrv_a 외주,product\n  srv-b\t실험  # 메모\n')], [['srv_a', '외주,product'], ['srv-b', '실험']]);
   assert.equal(parseTable('# 주석만\n').size, 0);
   assert.throws(() => parseTable('srv_a 외주\nsrv_b\n'), /줄 2/);
   assert.throws(() => parseTable('srv_a 외주 실험\n'), /줄 1/);
@@ -145,14 +145,14 @@ process.exit(9);
 
 test('CLI: 배치표에 있는 등록 host만 바꾸고, work 밖 metadata가 있는 host·배치표 밖 host는 그대로, 같은 값이면 무변경', t => {
   const f = fixture(t);
-  f.writeTable('# 개인 배치\nsrv_a 외주,01-software\nsrv_b verifier\nsrv_d 외주\nsrv_z 실험\n');
+  f.writeTable('# 개인 배치\nsrv_a 외주,product\nsrv_b verifier\nsrv_d 외주\nsrv_z 실험\n');
   let result = f.run(['--auto']);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(f.calls(), ['host ls --json', 'host update reg-a --meta work=외주,01-software']);
+  assert.deepEqual(f.calls(), ['host ls --json', 'host update reg-a --meta work=외주,product']);
   assert.equal(result.stdout, 'host work 1개 변경\nhost work 맞춤 남음: work 밖 metadata 1개는 수동으로 맞춤\n');
   assert.doesNotMatch(result.stdout + f.state(), /srv_|외주|verifier|reg-|\bA\b|\bD\b/, '기록에는 serverId·host 이름·work 값을 남기지 않는다');
   assert.deepEqual(f.hosts().map(host => host.metadata), [
-    { work: '외주,01-software' }, { work: 'verifier' }, { work: '실험' }, { work: '실험', team: 'x' },
+    { work: '외주,product' }, { work: 'verifier' }, { work: '실험' }, { work: '실험', team: 'x' },
   ]);
 
   result = f.run(['--auto']);
