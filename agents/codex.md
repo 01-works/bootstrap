@@ -27,7 +27,7 @@ seed를 바꿔도 이미 `config.toml`이 있는 기기에는 반영되지 않�
 
 ### Figma MCP
 
-OAuth 인증이 없는 환경에서 세션을 시작할 때마다 오류가 날 수 있어 Figma MCP는 필요한 경우 사용하는 Codex 설정에 직접 등록한다. [Figma의 Codex CLI 설정 안내](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/#set-up-the-codex-cli)
+OAuth 인증이 없는 환경에서 세션을 시작할 때마다 오류가 날 수 있어 Figma MCP는 필요한 경우 사용하는 Codex 설정에 직접 등록한다. [Figma의 Codex CLI 설정 안내](https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/#codex-cli)
 
 이전 seed로 만든 설정에서 OAuth 오류가 반복되면 `[mcp_servers.figma]`에 `enabled = false`를 넣고 새 Codex 세션을 시작한다. 계정별 OAuth 인증은 관련 이슈에서 다룬다. [#82](https://github.com/01-works/bootstrap/issues/82)
 
