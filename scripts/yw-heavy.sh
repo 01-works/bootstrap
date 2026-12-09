@@ -36,7 +36,7 @@ usage() {
 verifier 역할 기기: acquire·run은 supervisor=verifier-loop만 허용한다.
   예외: YW_HEAVY_VERIFIER_OVERRIDE_REASON='<사유>' (owner와 진단 로그에 기록)
   공유 역할(role add verifier --shared): 다른 요청도 허용. round-robin이면 verifier-loop는 별도 검증 자리 1개
-종료 코드: 0 성공, 1 내부 오류, 2 사용법 오류·holder가 처음부터 끝나 있음,
+종료 코드: 0 성공, 1 내부 오류, 2 사용법 오류·holder가 처음부터 끝나 있음·자체 잠금 push·pre-push hook 거절,
            4 verifier 역할 거절·제출 중지·모드 비활성·전환 거절, 5 pending 한도 초과, 6 lease·생존 검증 실패,
            3 대기 줄 제거·이어받힘·holder 종료·같은 ID가 이미 차례를 가짐·같은 ID의 구버전 줄
 EOF
@@ -778,6 +778,71 @@ do_enqueue_legacy() {
     sleep "$POLL"
   done
   echo "enqueued $ID"
+}
+
+# git push는 전역 옵션 -C와 -c를 처리해 대상 worktree의 hook을 확인한다.
+# hook 직접 실행과 sh·bash·zsh·dash의 스크립트 인자는 지정된 hook 파일을 확인한다.
+# 셸 -c 코드는 .husky/pre-push 부분 문자열을 찾고 현재 worktree의 hook을 확인한다.
+# 그 밖의 래퍼, Git 별칭, env·nice·timeout 접두어는 판별하지 않는다.
+hook_uses_heavy_lock() {
+  [ -f "$1" ] && grep -Fq -- 'heavy-machine-lock' "$1" 2>/dev/null
+}
+
+worktree_uses_heavy_lock() {
+  local root
+  root="$("$@" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [ -n "$root" ] || return 1
+  hook_uses_heavy_lock "$root/.husky/pre-push"
+}
+
+is_self_locking_push() {
+  local git_cmd="$1"
+  local -a global_opts
+  global_opts=()
+  [ "${git_cmd##*/}" = git ] || return 1
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -C | -c)
+        [ $# -ge 2 ] || return 1
+        global_opts+=("$1" "$2")
+        shift 2
+        ;;
+      *) break ;;
+    esac
+  done
+  [ "${1:-}" = push ] || return 1
+  worktree_uses_heavy_lock "$git_cmd" "${global_opts[@]}"
+}
+
+is_self_locking_hook() {
+  local target="$1"
+  case "${target##*/}" in
+    sh | bash | zsh | dash)
+      shift
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --) shift; break ;;
+          --*) shift ;;
+          -*o | +o)
+            [ $# -ge 2 ] || return 1
+            shift 2
+            ;;
+          -*c*)
+            [[ "${2:-}" = *'.husky/pre-push'* ]] && worktree_uses_heavy_lock git
+            return $?
+            ;;
+          -?*) shift ;;
+          *) break ;;
+        esac
+      done
+      target="${1:-}"
+      ;;
+  esac
+  case "$target" in
+    .husky/pre-push | */.husky/pre-push) hook_uses_heavy_lock "$target" ;;
+    *) return 1 ;;
+  esac
 }
 
 do_run() {
@@ -1525,6 +1590,10 @@ main() {
     run)
       [ "${1:-}" = -- ] && [ $# -ge 2 ] || { usage >&2; return 2; }
       shift
+      if is_self_locking_push "$@" || is_self_locking_hook "$@"; then
+        say '자체 잠금 pre-push hook과 git push는 yw-heavy로 감싸지 않습니다. 같은 감독 ID(YW_HEAVY_SUPERVISOR)로 원래 명령을 직접 실행하세요. agents/heavy-queue.md'
+        return 2
+      fi
       do_run "$@"
       ;;
     *)
