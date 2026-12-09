@@ -6,7 +6,7 @@ source "$BOOTSTRAP_ROOT/scripts/lib.sh"
 
 restart_dock=0
 
-# set_default <domain> <key> <-int|-string|-bool> <value> <설명>
+# set_default <domain> <key> <-int|-float|-string|-bool> <value> <설명>
 set_default() {
   local domain="$1" key="$2" type="$3" value="$4" label="$5" current expected="$4"
   current="$(defaults read "$domain" "$key" 2>/dev/null || true)"
@@ -26,6 +26,11 @@ set_default() {
 set_default NSGlobalDomain KeyRepeat -int 2 "키 반복 속도 빠르게"
 set_default NSGlobalDomain InitialKeyRepeat -int 15 "키 반복 시작 빠르게"
 set_default NSGlobalDomain AppleInterfaceStyle -string Dark "다크 모드 (로그아웃 후 완전히 반영)"
+# 마우스·트랙패드·스크롤 속도. 값은 시스템 설정 슬라이더의 위치(마우스 3은 최대). 재로그인 후 반영된다.
+# 정수로 끝나는 값은 defaults read가 소수점 없이 돌려주므로 비교용으로 그 모양 그대로 적는다(예: 3).
+set_default NSGlobalDomain com.apple.mouse.scaling -float 3 "마우스 이동 속도 3 (최대, 재로그인 후 반영)"
+set_default NSGlobalDomain com.apple.trackpad.scaling -float 1.5 "트랙패드 이동 속도 1.5 (재로그인 후 반영)"
+set_default NSGlobalDomain com.apple.scrollwheel.scaling -float 1 "스크롤 속도 1 (재로그인 후 반영)"
 set_default com.apple.dock tilesize -int 42 "Dock 아이콘 크기 42"
 set_default com.apple.dock show-recents -bool false "Dock 최근 사용한 앱 숨기기"
 

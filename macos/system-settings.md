@@ -7,6 +7,9 @@
 | 키 반복 속도 | 빠르게 (`KeyRepeat 2`) | 터미널에서 커서 이동 | `macos` |
 | 키 반복 시작 | 짧게 (`InitialKeyRepeat 15`) | 〃 | `macos` |
 | 화면 모드 | 다크 | | `macos` |
+| 마우스 이동 속도 | 최대 (`com.apple.mouse.scaling 3`) | 기존 기기에서 쓰던 값 | `macos` (재로그인 후 반영) |
+| 트랙패드 이동 속도 | `com.apple.trackpad.scaling 1.5` | 〃 | `macos` (재로그인 후 반영) |
+| 스크롤 속도 | `com.apple.scrollwheel.scaling 1` | 〃 | `macos` (재로그인 후 반영) |
 | Dock 아이콘 크기 | 42 | | `macos` |
 | Dock 최근 사용한 앱 | 숨김 | 고정 항목만 보이게 | `macos` |
 | Dock 고정 항목 | 노트북: 앱, Google Chrome, Claude, ChatGPT, Paseo, 터미널, 시스템 설정 \| 다운로드. 데스크톱: 앱, Google Chrome, 터미널, 시스템 설정 \| 다운로드 | 데스크톱은 원격으로 쓰는 기기라 기본 앱만. Chrome Beta는 고정하지 않는다(Dock에서 띄우면 에이전트 전용 프로필이 아님) | `macos`, 처음 한 번만. 이후 직접 바꾼 Dock은 유지. 다시 적용하려면 `~/.local/state/bootstrap/dock-applied`를 지우고 `./bootstrap.sh --only macos` |
