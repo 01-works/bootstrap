@@ -129,15 +129,16 @@ exit 17
   for (const [cwd, args] of [
     [locking, ['git', 'push']],
     [plain, ['git', '-C', '../locking worktree', 'push']],
-    [locking, [git, '-c', 'color.ui=false', '--no-pager', 'push']],
+    [locking, [git, '-c', 'color.ui=false', 'push']],
     [locking, ['sh', '.husky/pre-push', 'origin', 'example.invalid']],
     [locking, ['sh', '-c', hookCommand]],
     [locking, ['/bin/bash', '-lc', hookCommand]],
-    [locking, [join(locking, '.husky/pre-push')]],
+    [locking, ['bash', '-euo', 'pipefail', '-c', hookCommand]],
+    [plain, [join(locking, '.husky/pre-push')]],
   ]) {
     const p = run(cwd, args);
     assert.equal(await f.finish(p), 2, p.err);
-    assert.match(p.err, /YW_HEAVY_SUPERVISOR.*agents\/heavy-queue\.md#호환-모드-사용법/);
+    assert.match(p.err, /YW_HEAVY_SUPERVISOR.*agents\/heavy-queue\.md\s*$/);
     assert.equal(p.out, '');
     assert.deepEqual(tree(f.dir), before, '거절된 호출은 큐 상태를 바꾸지 않는다');
   }
@@ -145,7 +146,7 @@ exit 17
     [locking, ['git', 'status']],
     [locking, ['git', '-C', plain, 'push']],
     [locking, ['git', '--no-replace-objects', 'push']],
-    [plain, ['sh', '.husky/pre-push']],
+    [locking, ['sh', join(plain, '.husky/pre-push')]],
     [plain, ['sh', '-c', hookCommand]],
   ]) {
     const p = run(cwd, args);
