@@ -39,7 +39,7 @@ export function appRuntime(pathEnv = process.env.PATH ?? '') {
     const runtime = {
       helper: join(resources, '../Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper'),
       runner: join(resources, 'app.asar.unpacked/dist/daemon/node-entrypoint-runner.js'),
-      client: join(resources, 'app.asar/node_modules/@getpaseo/cli/dist/utils/client.js')
+      client: join(resources, 'app.asar/node_modules/@getpaseo/client/dist/node/index.js')
     };
     // app.asar 안은 Paseo 런타임만 읽을 수 있어 client는 여기서 확인하지 않는다.
     return existsSync(runtime.helper) && existsSync(runtime.runner) && existsSync(join(resources, 'app.asar')) ? runtime : null;

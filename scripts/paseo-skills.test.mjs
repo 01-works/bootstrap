@@ -50,7 +50,7 @@ test('런타임: 앱 안의 CLI일 때만 찾는다', () => {
     mkdirSync(join(resources, 'app.asar.unpacked/dist/daemon'), { recursive: true });
     writeFileSync(join(resources, 'app.asar.unpacked/dist/daemon/node-entrypoint-runner.js'), '');
     writeFileSync(join(resources, 'app.asar'), '');
-    assert.match(appRuntime(bin).client, /app\.asar\/node_modules\/@getpaseo\/cli\/dist\/utils\/client\.js$/);
+    assert.match(appRuntime(bin).client, /app\.asar\/node_modules\/@getpaseo\/client\/dist\/node\/index\.js$/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
