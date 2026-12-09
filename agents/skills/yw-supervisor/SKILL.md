@@ -1,6 +1,6 @@
 ---
 name: yw-supervisor
-description: Manage multiple tasks through Paseo agents without implementing them yourself. Use when the user asks you to supervise, assign, prioritize, or coordinate ongoing work across agents or projects. Ordinary implementation, a one-off second opinion, and a single task handoff do not activate this workflow.
+description: Manage multiple tasks through Paseo agents without implementing them yourself. Use only when the target repository's agent instructions (AGENTS.md or CLAUDE.md) name this skill for coordinating its work, or the user asks for a supervisor skill by name. Other requests to coordinate work are handled as ordinary work in the current conversation. Ordinary implementation, a one-off second opinion, and a single task handoff do not activate this workflow.
 ---
 
 # YW Supervisor
@@ -21,7 +21,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 
 ## 시작과 기록
 
-- `paseo` 스킬(없으면 도구 설명·CLI 도움말)과 대상 저장소의 `AGENTS.md`·`CLAUDE.md`와 규칙 문서를 작업 checkout이 아니라 `origin/<병합 대상 브랜치>`에서 읽되, 저장소 정책을 위임 근거로 쓸 때는 계약 2번대로 기본 브랜치에 병합된 것만 인정한다. 도구가 없으면 보고하고 직접 구현으로 바꾸지 않는다. 맡거나 인계받은 목표만 관리하며 생성된 ID는 도구 반환값을 쓴다.
+- `paseo` 스킬(없으면 도구 설명·CLI 도움말)과 대상 저장소의 `AGENTS.md`·`CLAUDE.md`와 규칙 문서를 작업 checkout이 아니라 `origin/<병합 대상 브랜치>`에서 읽되, 저장소 정책을 위임 근거로 쓸 때는 계약 2번대로 기본 브랜치에 병합된 것만 인정한다. 도구가 없으면 보고하고 직접 구현으로 바꾸지 않는다. 맡거나 인계받은 목표만 관리하며 생성된 ID는 도구 반환값을 쓴다. 새 목표를 맡기 전, 그 지침이 이 스킬을 지정하지 않았고 사용자가 감독·총괄 스킬을 이름으로 요청하지도 않았으면 이 스킬로 맡지 않는다. 이미 감독 중인 대화라면 직접 구현하지 않고 별도 작업 대화가 맞다고 사용자에게 알린다.
 - **감독 거처:** 이미 연 사용자 대화는 그대로 두고 기록은 저장소 밖 `${XDG_STATE_HOME:-$HOME/.local/state}/yw-supervisor/<lane>/`에 둔다. lane은 고유한 `<목표 slug>-<날짜>-<짧은 임의값>`으로 정하며 총괄 감사는 `-chief`를 붙인다. 기존·인계 lane 이름은 유지한다.
 - 감독이 되면 대화 제목을 `감독: <목표>`로 바꾼다(`update_agent`의 `name`).
 - `tasks.md`는 매 턴 읽고 상태 전이 때 갱신한다. 경로는 사용자·후임에게 알리며 제품 저장소에 커밋하지 않는다. 기록 불가면 대화에 유지하고 지속성 한계를 알린다. 첫 두 줄은 `감독: <provider/model> <전체 agent ID> @ <serverId>`, `상태: 진행|완료`다. 그 아래 `## 현재 목표·원칙` 절에 누적 목표와 사용자가 정한 원칙·결정을 20줄 안팎으로 요약한다. 절이 없으면 다음에 기록을 읽을 때 만들고 사용자 요청·결정 때 갱신하며, 새 지시·인계·사용자 질문 전에 이 절과 대조한다. 누적 요청은 따로 짧은 마크다운 목록으로 남기고, 300줄을 넘으면 미보관 ID·유효 승인이 없는 닫힌 절을 같은 폴더의 날짜 붙은 파일로 옮긴다.

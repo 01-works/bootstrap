@@ -192,12 +192,13 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 ## 총괄 운영 스킬
 
 작업 대화에서 `yw-supervisor 스킬로 <목표와 완료 조건>을 총괄해줘`라고 요청한다.
+감독은 저장소 지침이 이 스킬을 지정한 저장소의 작업에 쓰고, 그 밖의 작업은 기본으로 감독 없이 작업 대화 하나로 진행한다.
 
 감독 복귀는 Better Paseo Tasks의 자식 카드 Open parent를 쓴다.
 
 lane 이름·`tasks.md`·감독 ID·인계·승인·종료는 [감독 계약](skills/yw-supervisor/SKILL.md#시작과-기록)을 따른다. 작업자·리뷰어는 코드 worktree의 `workspaceId`를 명시한다. 도구가 없으면 `./bootstrap.sh --only paseo` 후 새 에이전트를 연다.
 
-여러 감독 세션을 함께 감사할 때는 [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md)를 쓴다. 감독 1개 운영은 `yw-supervisor`가 맡는다.
+여러 감독 세션을 함께 감사할 때는 [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md)를 쓴다.
 
 > yw-chief-supervisor 스킬로 여러 감독의 lane 현황과 규칙 준수를 감사해줘. 다른 모델 계열의 독립 검토자와 지적·조치에 합의하고, 소유 감독에게 전달한 조치와 내 결정이 필요한 항목을 보고해줘.
 
