@@ -1009,7 +1009,7 @@ do_status() {
   if [ "$(mode_read)" = round-robin ]; then printf '감독자 순환: %s\n' "$(ring_read | tr '\n' ' ')"; fi
   last_mode_change
   if role_shared && [ "$(mode_read)" = round-robin ]; then printf 'verifier 역할: 공유 (verifier-loop는 검증 자리, 다른 요청은 일반 대기열)\n'
-  elif role_shared; then printf 'verifier 역할: 공유 (compat에서는 verifier-loop도 일반 대기열)\n'
+  elif role_shared; then printf 'verifier 역할: 공유, 그러나 compat이라 검증 자리 없음 (verifier-loop도 일반 대기열)\n'
   elif [ -f "$ROLE_FILE" ]; then printf 'verifier 역할: 전용 (verifier-loop만 허용)\n'; fi
   printf '대기열: %s\n' "$Q"
   status_slot
