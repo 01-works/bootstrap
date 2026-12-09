@@ -1,8 +1,9 @@
 // 개인 배치표대로 이 기기 데몬에 등록된 Paseo host의 metadata.work를 맞춘다 (agents/paseo.md "작업 배치").
-// 배치표: Infisical bootstrap 프로젝트 prod /paseo-hosts의 HOST_WORK. 줄마다 "serverId work값", #부터 줄 끝은 주석인 여러 줄 값.
+// 배치표: Infisical bootstrap 프로젝트 prod /paseo-hosts의 HOST_WORK. 줄마다 "serverId work값 [이름]", #부터 줄 끝은 주석인 여러 줄 값.
+// 이름을 적은 기기는 등록 host의 라벨(Paseo에 보이는 기기 이름)도 그 이름으로 맞춘다.
 // 로그인한 Infisical CLI 프로필로 읽는다(scripts/paseo-api-key.py와 같은 방식). 배치표 원문은 출력·로그·명령 인자에 남기지 않고,
 // 기록에는 건수와 오류 코드만 남긴다.
-// 등록된 host 중 배치표에 있는 것만, 값이 다를 때만 paseo host update <등록 ID> --meta work=<값>.
+// 등록된 host 중 배치표에 있는 것만, 값이 다를 때만 paseo host update <등록 ID> --meta work=<값>, 이름이 다르면 --label <이름>.
 // host 추가·삭제·켜고 끄기, work 밖의 metadata, 데몬 시작은 하지 않는다. Paseo CLI의 --meta는 조회한 metadata 전체에 넘긴 키를
 // 합쳐 통째로 바꾸므로, work 밖의 키가 있는 host는 동시에 바뀐 그 키를 되돌리지 않도록 자동으로 쓰지 않는다.
 // 배치표 조회 실패·형식 오류·데몬 응답 실패는 짧은 코드로 알리고 0으로 끝난다(자동 갱신을 막지 않는다). 결과 한 줄을 상태 파일에 남긴다.
@@ -18,6 +19,7 @@ const pretty = path => path.startsWith(`${homedir()}/`) ? `~/${path.slice(homedi
 const SERVER_ID = /^[A-Za-z0-9_-]+$/;
 const WORK = /^[가-힣A-Za-z0-9_-]+(,[가-힣A-Za-z0-9_-]+)*$/;
 const WORK_MAX = 256;  // Paseo는 metadata 값을 4096자까지 받는다
+const LABEL = /^[가-힣A-Za-z0-9_.-]{1,64}$/;  // 공백은 줄의 칸 구분이라 쓰지 않는다
 const TIMEOUT_MS = 20_000;
 export const INFISICAL = { domain: 'https://app.infisical.com/api', projectId: '3ce526b3-d09b-4c7e-b116-873ce8a9cd2f', env: 'prod', path: '/paseo-hosts', key: 'HOST_WORK' };
 // host ls --json은 stderr에 JSON 오류를, host update는 "Error: <메시지>" 텍스트를 낸다. 텍스트에서는 알려진 코드만 뽑는다.
@@ -25,27 +27,29 @@ export const INFISICAL = { domain: 'https://app.infisical.com/api', projectId: '
 const OFFLINE_BACKUP = /serving secrets from last successful fetch|Unable to fetch the latest secret/i;
 const KNOWN_ERRORS = [['DAEMON_NOT_RUNNING', /DAEMON_NOT_RUNNING|Daemon is not running/], ['permission_denied', /permission_denied/i]];
 
-// 배치표 내용 → Map(serverId → work 값). 틀린 줄이 하나라도 있으면 전체를 쓰지 않는다(일부만 맞추지 않는다).
-export function parseTable(text) {
+// 배치표 내용 → Map(serverId → { work, label }). 이름을 적지 않은 줄은 label이 없다.
+// 틀린 줄이 하나라도 있으면 전체를 쓰지 않는다(일부만 맞추지 않는다).
+export function parseHosts(text) {
   const table = new Map();
   text.split('\n').forEach((raw, index) => {
     const fields = raw.replace(/#.*/, '').trim().split(/\s+/).filter(Boolean);
     if (!fields.length) return;
-    const [id, work] = fields;
-    if (fields.length !== 2 || !SERVER_ID.test(id) || !WORK.test(work) || work.length > WORK_MAX) {
-      throw new Error(`줄 ${index + 1}: "serverId work값" 형식이 아닙니다 (serverId는 영숫자·_·-, work는 한글·영숫자·_·-를 쉼표로 이은 ${WORK_MAX}자 이하)`);
+    const [id, work, label] = fields;
+    if (fields.length < 2 || fields.length > 3 || !SERVER_ID.test(id) || !WORK.test(work) || work.length > WORK_MAX
+        || (label !== undefined && !LABEL.test(label))) {
+      throw new Error(`줄 ${index + 1}: "serverId work값 [이름]" 형식이 아닙니다 (serverId는 영숫자·_·-, work는 한글·영숫자·_·-를 쉼표로 이은 ${WORK_MAX}자 이하, 이름은 공백 없이 한글·영숫자·_·.·- 64자 이하)`);
     }
     if (table.has(id)) throw new Error(`줄 ${index + 1}: serverId가 중복됩니다`);
-    table.set(id, work);
+    table.set(id, label === undefined ? { work } : { work, label });
   });
   return table;
 }
 
-// 등록 host 목록과 배치표 → 바꿀 것과, 바꿔야 하지만 work 밖 metadata가 있어 건너뛸 것.
+// 등록 host 목록과 배치표(parseHosts) → 바꿀 것과, 바꿔야 하지만 work 밖 metadata가 있어 건너뛸 것.
 export function plan(hosts, table) {
   const changes = [], skipped = [];
   for (const host of hosts) {
-    const want = table.get(host?.serverId);
+    const want = table.get(host?.serverId)?.work;
     if (want === undefined || !host.registrationId) continue;
     const from = host.metadata?.work ?? '';
     if (from === want) continue;
@@ -53,6 +57,17 @@ export function plan(hosts, table) {
     (others.length ? skipped : changes).push({ host, from, to: want, others });
   }
   return { changes, skipped };
+}
+
+// 등록 host 목록과 배치표(parseHosts) → 라벨을 바꿀 것. 이름을 적은 기기만, 라벨이 다를 때만. 라벨은 metadata와 따로 바뀐다.
+export function planLabels(hosts, table) {
+  const changes = [];
+  for (const host of hosts) {
+    const want = table.get(host?.serverId)?.label;
+    if (want === undefined || !host.registrationId || host.label === want) continue;
+    changes.push({ host, from: host.label ?? '', to: want });
+  }
+  return changes;
 }
 
 // 오류는 코드만 남긴다(메시지에는 경로 등이 들어간다). 코드를 못 찾으면 종료 코드만.
@@ -129,7 +144,7 @@ async function sync(home, deadline) {
   const { text, code } = await readSecret(run);
   if (code) return { result: `host work 맞춤 건너뜀: 배치표 조회 안 됨 (${code})`, lines: [] };
   let table;
-  try { table = parseTable(text); } catch (error) {
+  try { table = parseHosts(text); } catch (error) {
     return { result: `host work 맞춤 건너뜀: 배치표 형식 오류 (${error.message})`, lines: [] };
   }
   if (!table.size) return { result: 'host work 맞춤 건너뜀: 배치표가 비어 있음', lines: [] };
@@ -150,7 +165,16 @@ async function sync(home, deadline) {
     if (updated.status === 0) changed++;
     else failures.push(why(updated));
   }
-  const lines = changed ? [`host work ${changed}개 변경`] : [];
+  let renamed = 0;
+  for (const { host, to } of planLabels(hosts, table)) {
+    // 이름도 비밀이 아닌 배치 정보다(work 값과 같은 이유로 인자로 넘긴다).
+    const updated = await paseo(['host', 'update', host.registrationId, '--label', to]);
+    if (updated.status === 0) renamed++;
+    else failures.push(why(updated));
+  }
+  const lines = [];
+  if (changed) lines.push(`host work ${changed}개 변경`);
+  if (renamed) lines.push(`host 이름 ${renamed}개 변경`);
   const problems = [];
   if (skipped.length) problems.push(`work 밖 metadata ${skipped.length}개는 수동으로 맞춤`);
   if (failures.length) problems.push(`실패 ${failures.length}개 (${[...new Set(failures)].join(', ')})`);

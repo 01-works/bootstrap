@@ -53,7 +53,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 | runtimes | Node(fnm) 기본 버전, pnpm, Vercel CLI | [development/node.md](development/node.md) |
 | agents | Claude Code, Codex CLI, OpenCode 설치 (공식 스크립트) | [agents/](agents/README.md) |
 | browser | Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser.md](agents/browser.md) |
-| paseo | 사용자 스킬 연결, Paseo 데몬 첫 설정(앱 없이, relay 끔), 없는 프로필 추가, Paseo 도구 켜기, 기본 플러그인 설치·버전 맞춤, Paseo 기본 스킬 첫 설치, Infisical 로그인·프로젝트 접근이 있는 기기는 API 프로필 등록, 데스크톱은 로그인 시 데몬 시작과 Paseo 새 버전 올리기, Tailscale 연결(데몬 비밀번호·배치표 기기 host 자동 등록·ui 기기 Dock 숨김) | [agents/paseo.md](agents/paseo.md) |
+| paseo | 사용자 스킬 연결, Paseo 데몬 첫 설정(앱 없이, relay 끔), 없는 프로필 추가, Paseo 도구 켜기, 기본 플러그인 설치·버전 맞춤, Paseo 기본 스킬 첫 설치, Infisical 로그인·프로젝트 접근이 있는 기기는 API 프로필 등록, 데스크톱은 로그인 시 데몬 시작과 Paseo 새 버전 올리기, Tailscale 연결(데몬 비밀번호·배치표 기기 host 자동 등록·이름 맞춤·ui 기기와 dock-autohide 기기 Dock 숨김) | [agents/paseo.md](agents/paseo.md) |
 | heavy | 공용 heavy 대기열 도구 `yw-heavy`를 `~/.local/bin`에 설치 (모든 기기) | [agents/heavy-queue.md](agents/heavy-queue.md) |
 | auth | GitHub 로그인, 데스크톱 자동 로그인, 남은 로그인 안내와 로그인할 앱 열기 | [development/git.md](development/git.md) |
 | autoupdate | 저장소 자동 갱신 등록 (로그인할 때와 10분마다) | 아래 "변경 전파" |
@@ -103,7 +103,7 @@ bootstrap으로 세팅한 모든 기기는 기본적으로 **작업 기기**다.
 기기 사이 연결은 Tailscale로 하고 자동으로 등록된다([Tailscale 연결](agents/paseo.md#tailscale-연결)). 사람이 할 일은 두 가지다.
 
 1. 새 기기에서 Tailscale 앱과 Infisical에 로그인한다(`infisical login`). bootstrap이 데몬 비밀번호를 맞추고 Tailscale 주소를 열고 relay를 끈다.
-2. 그 기기의 serverId(`paseo daemon status`)와 work 값을 배치표 `HOST_WORK`에 한 줄 넣는다. 다음 자동 갱신(10분 이내)에 tailnet의 다른 기기들이 이 기기를 host로 등록하고, 이 기기도 배치표의 다른 기기를 등록한다. `paseo host ls`로 확인한다.
+2. 그 기기의 serverId(`paseo daemon status`)와 work 값, Paseo에 보일 이름(선택)을 배치표 `HOST_WORK`에 한 줄 넣는다. 다음 자동 갱신(10분 이내)에 tailnet의 다른 기기들이 이 기기를 host로 등록하고, 이 기기도 배치표의 다른 기기를 등록한다. `paseo host ls`로 확인한다.
 
 다른 사람도 연결하는 공용 기기에는 다른 기기를 host로 등록하지 않고(공용 기기의 `paseo host ls`가 비어 있게) 감독도 돌리지 않는다. 배치표에서 그 기기의 work에 `공용`을 붙이면 자동 등록이 그 기기에서는 다른 기기를 등록하지 않는다. 다른 기기가 공용 기기를 등록하는 방향(감독 기기 → 공용 기기)만 남는다. 공용 기기에 연결한 사람은 그 기기에 등록된 기기까지 경유로 조작할 수 있기 때문이다([데몬 권한](agents/paseo.md#새-기기에서)). 공용 기기의 작업자는 감독에게 직접 보고하지 못하고 결과를 세션 응답에 남긴다.
 
