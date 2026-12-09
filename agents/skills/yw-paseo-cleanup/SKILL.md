@@ -159,7 +159,7 @@ archive하면 그 에이전트의 heartbeat에 완료 처리가 시도되고 PR�
 - 수집에는 전역 CLI 목록과 저장 레코드의 `workspaceId`를 대조하고 보관된 구성원도 보호한다. archive 직전 공통 MCP 구성원 조회가 200개면 보류한다.
 - 비보관 구성원이 모두 이번 계획에서 archive되고 readback까지 끝났다. 또는 비보관 구성원이 없다.
 - 허브, schedule cwd, 감독 관리 범위가 아니다.
-- 터미널과 실행 중인 workspace script가 없다. workspace archive는 cwd가 아니라 **workspaceId에 속한 터미널을 모두 종료**하며, 에이전트가 만든 터미널은 cwd와 상관없이 그 에이전트의 workspace에 속한다. 그래서 전역 `list_terminals`의 cwd 목록은 터미널이 없다는 근거가 되지 않는다. archive 직전에 workspace ID 기준(`paseo terminal ls --workspace <workspace ID> --json`)으로 확인한다. 이 조회를 쓸 수 없으면 그 workspace는 보류한다.
+- 터미널과 실행 중인 workspace script가 없다. workspace archive는 cwd가 아니라 **workspaceId에 속한 터미널을 모두 종료**하며, 에이전트가 만든 터미널은 cwd와 상관없이 그 에이전트의 workspace에 속한다. 그래서 전역 `list_terminals`의 cwd 목록은 터미널이 없다는 근거가 되지 않는다. archive 직전에 workspace ID 기준(`paseo terminal ls --workspace <전체 workspace ID> --json`)으로 확인한다. 이 조회를 쓸 수 없으면 그 workspace는 보류한다.
 - 제거할 실제 경로를 다른 곳에서 쓰지 않는다. realpath와 경로 포함 관계로 다음을 확인한다: 자기 작업, 다른 workspace, 에이전트, schedule, 터미널·script, 관측 가능한 프로세스.
 
 디렉터리 처리는 workspace 종류에 따라 다르다.
@@ -329,7 +329,7 @@ B의 결정은 보존할지, 추가 작업을 어디까지 할지를 정하는 �
 
 ## 버전
 
-확인한 기준 버전은 Paseo 0.17.1이다.
+터미널·예약 조회는 Paseo 0.20.2에서 확인했다.
 
 동작 변경이 확인되면 문서와 수집기를 함께 고친다.
 

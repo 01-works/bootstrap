@@ -21,19 +21,13 @@ AI 코딩 에이전트를 돌리는 데몬과 앱.
 
 Gemini 모델과 `Opus (agy)`는 Paseo 내장 Antigravity provider로 쓴다. `Brewfile`의 `cask "antigravity-cli"`가 `agy`를 설치하고, Paseo 설정은 따로 하지 않는다. 기기마다 사용자가 터미널에서 `agy`를 한 번 실행해 Google 계정으로 로그인한다. 확인은 `paseo provider diagnostic antigravity`(Ready)와 `agy models`. 모델 목록은 계정에 따라 다르다. 구독 쿼터는 Gemini 모델 묶음(Neon 등), Claude·GPT 묶음(Opus 5.5 등), Gemini 4 Argon이 따로 계산된다.
 
-2026-11-21 점검에서 agy로 실행한 에이전트는 셸·파일 도구를 썼지만 Paseo 도구와 이 저장소의 스킬은 보이지 않았다. agy는 `~/.gemini/config`를 읽어서 `~/.claude/CLAUDE.md`·`~/.codex/AGENTS.md`의 공통 지시(프로세스 출력 제한, 브라우저 규칙 등)와 `browser-use` 스킬도 적용되지 않는다. 그래서 agy 프로필에는 감독 작업과 브라우저 작업을 맡기지 않고, 필요한 규칙은 지시문에 적는다.
+Paseo 0.20.2는 설정된 MCP 서버를 agy에 전달한다. 2026-11-21 점검에서는 Paseo 도구와 이 저장소의 스킬이 보이지 않았고, Claude·Codex의 공통 지시와 `browser-use` 스킬도 적용되지 않았다. agy 프로필에는 감독·브라우저 작업을 맡기지 않고, 필요한 규칙은 지시문에 적는다.
 
 Gemini CLI(`gemini --acp`)를 ACP provider로 붙이는 방법은 쓰지 않는다. 2026-11-21 기준 개인 Google 계정 로그인이 "no longer supported for Gemini Code Assist for individuals"로 거부되고 Antigravity로 이전하라고 안내한다. 공식 문서: [Antigravity provider](https://paseo.sh/docs/supported-providers/antigravity.md).
 
-### 다른 Mac에서 Antigravity 사용량 확인
+### Antigravity 사용량 확인
 
-현재 CLI 계정은 로컬 터미널에서 `agy -p /usage`로 조회한다. 첫 실행이면 `agy`에서 Google 로그인을 먼저 한다. 모델 그룹별로 5시간·주간 잔여 비율이 표시된다.
-
-여러 Google 계정을 ZeroSub 화면에서 확인하려면 아래처럼 요청한다.
-
-> 이 Mac에 bootstrap의 ZeroSub macOS 사용량 패치를 적용해 줘. 기존 계정과 설정을 보존하고, 내가 계정별로 로그인하면 5시간·주간 사용량이 뜨는지 확인해 줘.
-
-공식 ZeroSub v1.35.0은 Linux에서 Antigravity 계정을 추가할 수 있다. macOS용 패치는 별도로 설치한다. [macOS 설치·계정 추가·인증 오류 해결](zerosub-macos.md) · [ZeroSub v1.35.0 안내](https://github.com/kapybara-org/zerosub/blob/v1.35.0/README.md#antigravity-accounts)
+Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `agy -p /usage`를 실행해 모델 그룹별 사용량을 확인한다. 공식 ZeroSub v1.35.0의 Antigravity 계정 추가는 Linux용이다. macOS에서는 [ZeroSub macOS 패치](zerosub-macos.md)를 쓴다.
 
 ## OpenRouter 모델 (OpenCode)
 
@@ -102,7 +96,7 @@ python3 scripts/paseo-api-key.py --zerosub
 
 가져오기가 끝나면 해당 Claude 계정과 중복되는 bootstrap 프로필을 제거한다. 이후에도 ZeroSub 계정이 활성 상태인 동안 `paseo` 단계는 해당 프로필의 자동 등록을 건너뛴다. 이 기기의 Paseo home에 있는 `bootstrap-zerosub-claude.json`은 계정 연결만 기록한다. 프로필로 돌아가려면 그 파일을 지운 뒤 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
 
-ZeroSub에 저장한 키는 이 기기에 남으므로 실행할 때 Infisical에 다시 로그인할 필요가 없다. 키를 교체하면 ZeroSub의 해당 계정에서 키도 교체한다. 다른 기기에서는 필요할 때 그 기기에서 가져오기 명령을 한 번 실행한다. ZeroSub 1.20.3에서는 등록한 Claude API 계정 사이의 전환을 계정 선택에서 직접 한다.
+ZeroSub에 저장한 키는 이 기기에 남으므로 실행할 때 Infisical에 다시 로그인할 필요가 없다. 키를 교체하면 ZeroSub의 해당 계정에서 키도 교체한다. 다른 기기에서는 필요할 때 그 기기에서 가져오기 명령을 한 번 실행한다. 등록한 Claude API 계정은 계정 선택에서 직접 바꾼다.
 
 ### 로컬에 키를 입력하는 방식
 
@@ -140,10 +134,10 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 | Deep Reviewer | Claude Opus 5.5 | high | bypassPermissions |
 | Policy Reviewer (Fable) | Claude Fable 5.2 | high | bypassPermissions |
 | Policy Reviewer (Astra) | GPT-6.2 Astra | xhigh | auto-review |
-| Scan Reviewer | Gemini 4 Neon High (Antigravity) | 모델에 포함 | full-access (유일한 모드) |
+| Scan Reviewer | Gemini 4 Neon High (Antigravity) | 모델에 포함 | full-access |
 | Helper | DeepSeek V4.1 Flash 1017 (OpenRouter) | 모델 기본값 | OpenCode plan |
-| Gemini Cross-check | Gemini 4 Neon High (Antigravity) | 모델에 포함 | full-access (유일한 모드) |
-| Opus (agy) | Claude Opus 5.5 High (Antigravity) | 모델에 포함 | full-access (유일한 모드) |
+| Gemini Cross-check | Gemini 4 Neon High (Antigravity) | 모델에 포함 | full-access |
+| Opus (agy) | Claude Opus 5.5 High (Antigravity) | 모델에 포함 | full-access |
 
 - Supervisor는 여러 작업·프로젝트의 우선순위·의존성·할당·진행·검증·완료를 관리한다. 직접 구현하지 않고 수정·테스트·통합과 큰 탐색은 Paseo 작업자에게 맡긴다. 내장 서브에이전트는 짧은 읽기 전용 확인에만 쓴다.
 - 기본 흐름: Builder 구현 → 새 Reviewer 세션에서 독립 리뷰 → Supervisor가 결과 확인. 리뷰 좌석 수와 추가 리뷰는 [yw-supervisor의 진행과 검증](skills/yw-supervisor/SKILL.md#진행과-검증)을 따른다.
@@ -316,7 +310,7 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 
 ## 새 기기에서
 
-`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다. 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(0.18.1 기준, 사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
+`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다. 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
 
 늘 켜두는 기기(배터리 없음)는 LaunchAgent `local.bootstrap.paseo`가 로그인할 때 `paseo daemon start`를 실행한다. 이미 실행 중이면 아무것도 하지 않는다. 이 등록 내용(예: PATH)이 바뀌면 `paseo` 단계가 등록을 내렸다 올리고, 이때 데몬과 에이전트가 함께 끝난다. 그래서 자동 갱신, Paseo 에이전트 안, 실행 중인 에이전트가 있을 때는 올리지 않고 대기로 남긴다. 에이전트가 끝난 뒤(또는 `paseo daemon stop`으로 직접 끈 뒤) 터미널에서 `./bootstrap.sh update`를 실행한다. 노트북은 앱을 열 때 데몬이 함께 뜬다. 이 데몬은 기본값으로 앱을 종료하면 에이전트와 함께 끝나므로, 노트북은 앱 Settings에서 Keep daemon running after quit를 켠다. 앱 업데이트로 재시작할 때는 이 설정과 관계없이 데몬이 교체되므로 실행 중인 에이전트가 없을 때 한다 ([Paseo 배포 모델](https://github.com/getpaseo/paseo/blob/main/docs/architecture.md#deployment-models)). 데스크톱에서 끄려면 `launchctl bootout gui/$(id -u)/local.bootstrap.paseo` 후 `~/Library/LaunchAgents/local.bootstrap.paseo.plist`를 지운다. 설치한 스킬이 현재 세션에 보이지 않으면 새 에이전트를 연다.
 
