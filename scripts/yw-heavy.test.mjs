@@ -129,7 +129,7 @@ for (const mode of ['compat', 'round-robin']) {
       if (reason === undefined) delete f.env.YW_HEAVY_VERIFIER_OVERRIDE_REASON;
       else f.env.YW_HEAVY_VERIFIER_OVERRIDE_REASON = reason;
       for (const args of [
-        ['acquire', 'VERIFIER-01-software', 'nightly-local', 'ordinary'],
+        ['acquire', 'VERIFIER-PRODUCT', 'nightly-local', 'ordinary'],
         ['run', 'ORDINARY', 'w', 'verifier-loop-other', '--', '/bin/sh', '-c', `touch ${quote(join(f.dir, 'ran'))}`],
       ]) {
         const result = f.sync(...args);
@@ -148,10 +148,10 @@ for (const mode of ['compat', 'round-robin']) {
     if (mode === 'round-robin') enable(f);
     enableVerifierRole(f);
     // verifier-loop.mjs acquireFifo: FIFO_ID, STATUS_CONTEXT, supervisor, --holder loop PID.
-    const p = f.start(['-c', `${quote(script)} acquire VERIFIER-01-software nightly-local verifier-loop --holder $$ && read -r _`]);
+    const p = f.start(['-c', `${quote(script)} acquire VERIFIER-PRODUCT nightly-local verifier-loop --holder $$ && read -r _`]);
     await f.wait(() => p.out.trim(), 'verifier acquired');
     const owner = JSON.parse(f.ownerText());
-    assert.equal(owner.task, 'VERIFIER-01-software');
+    assert.equal(owner.task, 'VERIFIER-PRODUCT');
     assert.equal(owner.supervisor, 'verifier-loop');
     assert.equal(owner.holder, p.pid);
     assert.equal(owner.verifierOverrideReason, undefined);
@@ -276,10 +276,10 @@ test('verifier 공유 (compat): 검증 자리 없이 verifier-loop도 일반 대
   const f = fixture(t);
   enableVerifierRole(f, { shared: true });
   // verifier-loop.mjs의 compat FIFO 호출과 같다.
-  const v = f.start(['-c', `${quote(script)} acquire VERIFIER-01-software nightly-local verifier-loop --holder $$ && read -r _`]);
+  const v = f.start(['-c', `${quote(script)} acquire VERIFIER-PRODUCT nightly-local verifier-loop --holder $$ && read -r _`]);
   await f.wait(() => v.out.trim(), 'verifier acquired');
-  assert.equal(v.out.trim(), 'ACQUIRED VERIFIER-01-software');
-  assert.equal(JSON.parse(f.ownerText()).task, 'VERIFIER-01-software');
+  assert.equal(v.out.trim(), 'ACQUIRED VERIFIER-PRODUCT');
+  assert.equal(JSON.parse(f.ownerText()).task, 'VERIFIER-PRODUCT');
   assert.equal(nice(v.pid), baseNice, 'compat은 검증 자리가 아니라 그대로');
   const run = f.cli('run', 'ORDINARY', 'w', 'S', '--', '/bin/sh', '-c', 'exit 17');
   await f.wait(() => read(f.q).includes('ORDINARY '), 'ordinary queued, not rejected');

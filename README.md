@@ -120,7 +120,7 @@ bootstrap으로 세팅한 모든 기기는 기본적으로 **작업 기기**다.
 - heavy: 다른 요청도 거절하지 않고 일반 대기열에서 차례를 받는다. round-robin이면 `verifier-loop` 요청은 일반 대기열과 분리된 검증 자리 1개를 써서, 일반 작업 1개와 검증 1개가 동시에 돈다. 검증 holder의 nice는 10으로 올린다. compat이면 검증 자리 없이 함께 차례를 받는다. 켠 모드는 재시동 뒤에도 유지된다([공유 역할](agents/heavy-queue.md#공유-역할-role-add-verifier---shared)).
 - 자동 시작: 에이전트 Chrome, Paseo 데몬, Paseo 업그레이드를 끄지 않고 이 기기 종류의 원래 등록을 유지한다. 작업 기기의 에이전트가 이 기기에서 Paseo와 브라우저 작업을 계속 쓰기 때문이다. 재적용은 실행 중인 등록을 내렸다 올리지 않는다(감독 세션 보호). 내용이 바뀌었으면 수동 작업 대기로 알리고 paseo·browser 단계에 맡긴다.
 
-메모리는 기존 `--colima-memory`로 정한다. VM은 작업과 검증이 같이 쓰므로 `max(지금 값, 6)` 이상을 준다. 선택지 없이 처음 켜면 기본 6 GiB로 줄일 수 있다. 검증 피크는 VM 약 6 GiB, 호스트 node 최대 약 6 GiB다. 01-software 검증은 VM CPU 4개를 요구하는데 role은 `cpu:`를 바꾸지 않으므로 직접 확인한다.
+메모리는 기존 `--colima-memory`로 정한다. VM은 작업과 검증이 같이 쓰므로 `max(지금 값, 6)` 이상을 준다. 선택지 없이 처음 켜면 기본 6 GiB로 줄일 수 있다. 검증 피크는 VM 약 6 GiB, 호스트 node 최대 약 6 GiB다. 제품 저장소의 검증은 VM CPU 4개를 요구하는데 role은 `cpu:`를 바꾸지 않으므로 직접 확인한다.
 
 ```sh
 ./bootstrap.sh role add verifier --ssh-key <공개키 파일>   # 처음 한 번. 로그를 읽을 기기의 공개키
@@ -152,7 +152,7 @@ override 생성 직전에 상태 파일에 `clock_override=role`을 기록한다
 
 로그 읽기 키는 하나만 저장한다. 다른 키로 add하면 거절한다. 로그를 읽을 작업 기기를 바꾸려면 먼저 아래 [run 사이 점검·정리 절차](#run-사이-점검정리-절차)의 1·2단계로 실행이 없는지 확인하고 loop를 내린다. remove가 role이 등록한 colima 서비스를 멈춰 진행 중인 회차를 끊을 수 있기 때문이다. 그다음 `role remove verifier`(위 끄기)와 새 키로 `role add verifier --ssh-key <새 공개키 파일>`을 실행하고, `role status verifier`가 0이 된 뒤 7단계로 loop를 올린다. remove가 상태 파일을 지우므로 기본값이 아닌 `--colima-memory`·`--shared`도 함께 준다.
 
-verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치는 [01-software runbook의 이전 절](https://github.com/01-office/01-software/blob/dev/docs/runbooks/verifier-machine.md#move-the-verifier-to-another-machine)을 따른다.
+verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치는 제품 저장소 verifier runbook의 기기 이전 절을 따른다.
 
 `role status`는 **clock override·실행 중인 기본 guest의 drop-in·unit CapabilityBoundingSet**, **colima 자동 시작 설정**, **지금 Docker 응답**, **heavy 공유·전용**을 따로 보고한다. 공유 역할은 세 자동 시작이 등록돼 있는지와 heavy 모드가 round-robin인지(아니면 2), 전용 역할은 자동 시작이 꺼졌는지 확인한다. Docker는 현재 context·`DOCKER_HOST` 대신 기본 colima 소켓(`~/.colima/default/docker.sock`, `COLIMA_HOME` 반영)에 `docker info`로 확인한다. 종료 코드는 다음과 같다(실패 1이 대기 2보다 우선):
 
@@ -169,15 +169,15 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 `./bootstrap.sh role status verifier`와 verifier 역할을 켠 기기의 `./bootstrap.sh doctor`는 swap 사용량 8 GiB 이상(macOS는 swap 총량이 동적이라 비율은 저하를 나타내지 못한다), `fseventsd` RSS 2 GiB 이상을 경고한다. `nightly-local-check` 실행이 없는데 `console-<uuid>-*` 컨테이너가 2시간 넘게 실행 중이어도 경고한다. 컨테이너 검사는 기본 colima가 없거나 꺼져 있으면 건너뛴다. 이 경고는 기존 종료 코드를 바꾸지 않으며, 삭제·재시작·sudo를 자동 실행하지 않는다.
 
-경고가 있으면 사람이 다음 순서로 점검한다. 실행 중인 run이 있으면 끝날 때까지 기다린다.
+경고가 있으면 사람이 다음 순서로 점검한다. 실행 중인 run이 있으면 끝날 때까지 기다린다. 아래 `<verifier-loop 라벨>`에 넣을 실제 값은 제품 저장소 verifier runbook을 따른다.
 
 1. Paseo Verifier 화면이나 `pgrep -f nightly-local-check`(PID만 출력)로 실행이 없는지 확인한다.
-2. 새 run이 시작되지 않도록 loop를 내린다: `launchctl bootout gui/$(id -u)/local.01-software.verifier-loop`. 내리는 사이 실행이 시작됐을 수 있으므로 프로세스 종료도 다시 확인한다.
-3. [01-software runbook의 termination-unconfirmed 복구 절차](https://github.com/01-office/01-software/blob/dev/docs/runbooks/verifier-machine.md#9-recover-a-termination-unconfirmed-marker)를 확인한다. marker가 있으면 lane·프로세스 종료 확인과 복구 조건을 따른다. 살아 있거나 소유자를 모르는 작업은 정리하지 않는다.
+2. 새 run이 시작되지 않도록 `launchctl bootout "gui/$(id -u)/<verifier-loop 라벨>"`로 loop를 내린다. 내리는 사이 실행이 시작됐을 수 있으므로 프로세스 종료도 다시 확인한다.
+3. 제품 저장소 verifier runbook의 `termination-unconfirmed` 복구 절을 확인한다. marker가 있으면 lane·프로세스 종료 확인과 복구 조건을 따른다. 살아 있거나 소유자를 모르는 작업은 정리하지 않는다.
 4. `docker --host "unix://${COLIMA_HOME:-$HOME/.colima}/default/docker.sock" ps`로 남은 `console-<uuid>-*` lane 컨테이너를 확인하고, 종료된 run의 잔여물임을 확인한 이름만 같은 소켓의 `docker rm -f <확인한 컨테이너 이름...>`로 삭제한다.
 5. `fseventsd` 메모리가 큰 경우 `sudo killall fseventsd`로 재시작한다. 사람이 직접 실행하며 관리자 인증이 필요하다.
 6. swap 대부분을 colima VM이 차지하면(`top -o cmprs`에서 `com.apple.Virtualization.VirtualMachine`) `brew services restart colima`로 VM을 다시 띄운다. 오래 켜 둔 VM은 게스트 메모리를 놓지 않아 호스트에서 압축·swap으로 쌓인다. 데이터 볼륨은 유지되며, 같은 VM의 다른 컨테이너도 잠시 멈췄다가 다시 뜬다.
-7. loop를 다시 올린다: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.01-software.verifier-loop.plist`.
+7. `launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/<verifier-loop 라벨>.plist"`로 loop를 다시 올린다.
 
 **`~/Library/Caches/pnpm`은 지우지 않는다.** 이 절차의 정리 대상이 아니며 다음 run에서 의존성을 다시 받는 부담을 만든다. nightly 실행·복구·대기열의 자세한 절차는 위 runbook을 따른다.
 

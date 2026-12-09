@@ -6,7 +6,7 @@
 
 ## verifier 역할 기기
 
-`${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap/roles/verifier` 파일이 있고 전용 역할이면(아래 공유 역할이 아니면) compat·round-robin 모두 `acquire`·`run`의 supervisor가 정확히 `verifier-loop`일 때만 허용한다. 기존 verifier 호출은 `acquire VERIFIER-01-software nightly-local verifier-loop --holder <루프 PID>`이며, 호출을 바꿀 필요가 없다. 역할이 꺼져 있으면 기존 동작 그대로다. 조회·해제·제어 명령에는 이 제한을 적용하지 않는다.
+`${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap/roles/verifier` 파일이 있고 전용 역할이면(아래 공유 역할이 아니면) compat·round-robin 모두 `acquire`·`run`의 supervisor가 정확히 `verifier-loop`일 때만 허용한다. 기존 verifier 호출은 `acquire <검증 작업 ID> nightly-local verifier-loop --holder <루프 PID>`이며, 호출을 바꿀 필요가 없다. 역할이 꺼져 있으면 기존 동작 그대로다. 조회·해제·제어 명령에는 이 제한을 적용하지 않는다.
 
 다른 요청은 대기열에 넣기 전에 코드 **4**로 거절한다. 예외 실행은 `YW_HEAVY_VERIFIER_OVERRIDE_REASON='<사유>' yw-heavy run ...`처럼 명시한다. 제어 문자를 제거한 뒤 비어 있거나 공백뿐인 사유는 거절한다. 사유는 실행 lock의 `owner.txt`에 `verifierOverrideReason`으로, 제출 시 진단 로그(`$YW_HEAVY_LOG`)에도 남긴다. 비밀값을 쓰지 않는다.
 
@@ -29,19 +29,19 @@ supervisor는 호출자가 주는 운영 식별자다. 이 제한은 같은 OS �
   그래서 검증 holder의 자식은 감독자가 달라도 검증 자리를 빌리고, 일반 holder의 자식은 `verifier-loop`여도 일반 자리를 빌린다. `release --generation …`도 세대로 자리를 찾으므로 lease를 잡은 뒤 역할을 바꿔도 풀 수 있다.
 - `reclaim`은 두 자리를 함께 회수한다. `mode` 전환은 검증 자리의 실행·대기도 drain돼야 한다. `pause` 중에는 검증 자리의 신규 등록도 막는다.
 - 역할(`--shared`·`--dedicated`)을 바꿔도 이미 잡은 lease는 원래 자리에 남는다. 그 사이 새 verifier-loop 요청은 다른 자리에 verifier-loop 실행·대기가 남아 있으면 그 자리에서 기다리므로, verifier-loop 실행은 하나로 유지된다. 그래도 전환은 실행 중 검증이 없을 때 하는 것이 단순하다.
-- 역할 파일은 `${XDG_CONFIG_HOME:-$HOME/.config}`에서 찾는다. 호출자가 이 값을 다르게 넘기면 공유를 모른다. 01-software 루프는 `XDG_CONFIG_HOME`을 넘기지 않으므로 공유 기기는 기본 경로(`~/.config`)를 쓴다.
+- 역할 파일은 `${XDG_CONFIG_HOME:-$HOME/.config}`에서 찾는다. 호출자가 이 값을 다르게 넘기면 공유를 모른다. 비공개 제품 저장소 루프는 `XDG_CONFIG_HOME`을 넘기지 않으므로 공유 기기는 기본 경로(`~/.config`)를 쓴다.
 - `capabilities`의 `verifier-shared-slot`은 설치본이 검증 자리를 안다는 뜻이다. `role status verifier`가 이것과 `mode`로 실제 적용 여부를 판정한다.
 - `status`는 `verifier 역할: 공유|전용` 한 줄을 보인다. round-robin 공유이거나 검증 자리에 줄·lock이 남아 있으면 `검증 자리:` 아래에 대기 줄과 실행 lock을 따로 보인다.
 - 호스트 프로세스 우선순위: 검증 자리를 직접 얻은 holder가 그 `yw-heavy`의 조상 프로세스면 nice를 10으로 올린다.
   - 대상은 `acquire --holder <루프 PID>`이면 루프, `run`이면 그 `yw-heavy`다.
   - nice는 그 뒤에 생기는 자식이 상속하므로 검증 명령과 호스트 node가 작업 쪽보다 낮은 우선순위로 돈다. 상한이 아니라 우선순위라 남는 CPU는 그대로 쓰고, 기기가 한가할 때 검증이 느려지지 않는다.
   - 이미 10 이상이면 그대로 두고, 빌린 lease는 바꾸지 않는다.
-  - 낮춘 nice는 root 없이 되돌릴 수 없지만, 01-software 루프는 launchd가 회차마다 새로 띄우는 프로세스라 다음 회차에는 원래 값으로 시작한다.
+  - 낮춘 nice는 root 없이 되돌릴 수 없지만, 비공개 제품 저장소 루프는 launchd가 회차마다 새로 띄우는 프로세스라 다음 회차에는 원래 값으로 시작한다.
   - Colima VM은 루프의 자식이 아니라 영향을 받지 않는다. VM의 CPU 상한은 `colima.yaml`의 `cpu:`다.
 - `taskpolicy -b`(darwin background)는 쓰지 않는다. CPU뿐 아니라 디스크 I/O도 낮은 등급으로 묶고 Apple Silicon에서 효율 코어로 보내서, 기기가 한가해도 95~98분 걸리는 검증이 크게 늘어날 수 있다.
-- 메모리는 새로 막지 않는다. 01-software 검증(`nightly-local-check`)은 시작할 때와 lane마다 여유 메모리 35% 이상·swap 8 GiB 미만을 확인하고, 모자라면 최대 3시간 기다리거나 미룬다.
+- 메모리는 새로 막지 않는다. 비공개 제품 저장소 검증(`nightly-local-check`)은 시작할 때와 lane마다 여유 메모리 35% 이상·swap 8 GiB 미만을 확인하고, 모자라면 최대 3시간 기다리거나 미룬다.
 
-01-software의 heavy lock(`scripts/heavy-machine-lock.mjs`)은 round-robin에서 작업과 검증을 모두 yw-heavy에 위임하므로, 바꾸지 않아도 공유 역할에서 동시에 돈다. compat에서는 자기 저장소 lock 하나를 쓴다. 전용 역할이면 verifier-loop가 아닌 요청을 스스로 거절하고, 공유 역할이면 작업과 검증을 그 lock으로 차례대로 실행한다.
+비공개 제품 저장소의 heavy lock(`scripts/heavy-machine-lock.mjs`)은 round-robin에서 작업과 검증을 모두 yw-heavy에 위임하므로, 바꾸지 않아도 공유 역할에서 동시에 돈다. compat에서는 자기 저장소 lock 하나를 쓴다. 전용 역할이면 verifier-loop가 아닌 요청을 스스로 거절하고, 공유 역할이면 작업과 검증을 그 lock으로 차례대로 실행한다.
 
 ## 모드와 전환 원칙
 
@@ -67,7 +67,7 @@ yw-heavy release --generation GENERATION --token TOKEN --lease LEASE
 {"protocol":3,"mode":"compat","paused":false,"capabilities":["lease-json","generation-release","token-reentry","ancestor-reentry","supervisor-round-robin","events-jsonl","verifier-shared-slot"]}
 ```
 
-소비자는 `protocol >= 3`, 필요한 capability, `mode == "round-robin"`을 확인한다. compat의 `acquire --json`은 코드 4로 거절한다. 아직 활성화되지 않았을 때 소비자의 기존 경로·fallback 정책은 소비자가 정한다. 이 저장소는 01-software의 helper를 바꾸지 않는다.
+소비자는 `protocol >= 3`, 필요한 capability, `mode == "round-robin"`을 확인한다. compat의 `acquire --json`은 코드 4로 거절한다. 아직 활성화되지 않았을 때 소비자의 기존 경로·fallback 정책은 소비자가 정한다. 이 저장소는 비공개 제품 저장소의 helper를 바꾸지 않는다.
 
 활성 모드의 `acquire`는 `--json` 유무에 관계없이 아래 JSON **한 줄만** stdout에 쓴다. 진단은 stderr다. 필드 `requestId`는 사람이 준 ID, `generation`은 등록 때 만든 192비트 무작위 세대, `token`은 획득 때 만든 별도의 192비트 무작위 값이다. `lease`는 획득 응답마다 다르다.
 
@@ -136,7 +136,7 @@ macOS `com.apple.tmp_cleaner`는 매일 로컬 0시에 atime·mtime·ctime이 �
 
 ## compat의 기기별 실행 자리 수
 
-기본 대기열의 compat 실행 자리 수는 `~/.config/bootstrap/heavy-slots`에 정수 `1`~`8`로 지정한다. 호출자의 `XDG_CONFIG_HOME`과 관계없이 같은 파일을 읽는다. 파일이 없거나 값이 유효하지 않으면 1개다. 격리 대기열과 구형식 줄이 남아 관문이 닫힌 대기열의 상한은 1개다. 01-software의 pre-push·real-DB처럼 자체 기기 잠금을 쓰는 명령은 이 상한 밖에서 1개 더 돌 수 있다.
+기본 대기열의 compat 실행 자리 수는 `~/.config/bootstrap/heavy-slots`에 정수 `1`~`8`로 지정한다. 호출자의 `XDG_CONFIG_HOME`과 관계없이 같은 파일을 읽는다. 파일이 없거나 값이 유효하지 않으면 1개다. 격리 대기열과 구형식 줄이 남아 관문이 닫힌 대기열의 상한은 1개다. 비공개 제품 저장소의 pre-push·real-DB처럼 자체 기기 잠금을 쓰는 명령은 이 상한 밖에서 1개 더 돌 수 있다.
 
 자리 수를 올리는 결정은 해당 기기의 메모리 근거를 바탕으로 사용자가 내리고, 감독·작업자는 대기를 줄이기 위해 설정을 바꾸지 않으며, 운영 감독은 필요할 때 즉시 1로 내릴 수 있다.
 
@@ -166,7 +166,7 @@ yw-heavy status                                              # 읽기 전용
 - 완료 알림과 자기 세션 재개 callback(`paseo send` 등)은 차례를 소유한 바깥 호출자가 차례를 푼 뒤 실행한다. `run`의 명령 안에 넣지 않고, 알림에는 시간 한도를 두며 알림 실패가 검사 결과의 종료 코드를 바꾸지 않게 한다(2026-11-12 자기 turn 대기, 2026-11-18 알림 정체로 약 1시간 점유).
 - 무거운 실행이 끝나고 사람 확인이나 외부 신호 대기만 남으면 차례를 풀고 기다린다.
 - dev 서버는 빈 포트를 골라 명령에 지정한다. 같은 기기에서 함께 도는 서버와 포트가 겹치면 기동이 실패하거나 다른 작업의 서버를 검증할 수 있다.
-- 차례는 무거운 명령 단위로 잡는다. 설치부터 push까지의 작업 흐름 전체를 한 차례로 잡지 않는다. 다만 의존성 설치·`build-deps`는 따로 제출하지 않고 바로 뒤의 첫 검증과 한 `run`으로 묶는다(앞 단계가 실패하면 거기서 멈춘다). 첫 검증이 자체 기기 잠금을 쓰면(아래) 묶지 않고, push는 묶지 않는다. 저장소가 자체 기기 잠금을 제공하면(예: pre-push 내부) 그 잠금이 감싸는 구간은 다시 감싸지 않고, 잠금 밖의 무거운 단계만 차례에 넣는다. 감독자가 작업자 지침에 대기열에 넣을 명령 목록을 줄 때는 이런 구간을 명시적으로 뺀다. 예를 들어 01-software의 pre-push가 도는 `git push`와 공식 real-DB wrapper는 `scripts/heavy-machine-lock.mjs`를 스스로 잡는다. compat 기기에서 이를 다시 감싸면 push 하나가 감독자의 대기 줄을 몇 분씩 차지한다(2026-11-09, 감독자 줄 2개가 push와 "설치→push" 묶음으로 막혔다). round-robin 기기에서는 01-software dev `0c00fd9` 이후의 helper가 이 차례를 yw-heavy에 위임하고 재진입하므로, 감싸든 감싸지 않든 같은 차례를 쓴다. 이때 helper가 위임할 때 쓰는 supervisor는 `YW_HEAVY_SUPERVISOR`(감독 세션 전체 Paseo agent ID, dev `aa73c82` 이후)로 넘긴다. 지정하지 않으면 `01-software`로 묶여 감독 세션 사이 순환을 받지 못한다. 그보다 오래된 base의 worktree는 별도 저장소 잠금을 잡으므로 round-robin 기기에서는 heavy 전에 rebase한다.
+- 차례는 무거운 명령 단위로 잡는다. 설치부터 push까지의 작업 흐름 전체를 한 차례로 잡지 않는다. 다만 의존성 설치·`build-deps`는 따로 제출하지 않고 바로 뒤의 첫 검증과 한 `run`으로 묶는다(앞 단계가 실패하면 거기서 멈춘다). 첫 검증이 자체 기기 잠금을 쓰면(아래) 묶지 않고, push는 묶지 않는다. 저장소가 자체 기기 잠금을 제공하면(예: pre-push 내부) 그 잠금이 감싸는 구간은 다시 감싸지 않고, 잠금 밖의 무거운 단계만 차례에 넣는다. 감독자가 작업자 지침에 대기열에 넣을 명령 목록을 줄 때는 이런 구간을 명시적으로 뺀다. 예를 들어 비공개 제품 저장소의 pre-push가 도는 `git push`와 공식 real-DB wrapper는 `scripts/heavy-machine-lock.mjs`를 스스로 잡는다. compat 기기에서 이를 다시 감싸면 push 하나가 감독자의 대기 줄을 몇 분씩 차지한다(2026-11-09, 감독자 줄 2개가 push와 "설치→push" 묶음으로 막혔다). round-robin 기기에서는 비공개 제품 저장소의 dev `0c00fd9` 이후의 helper가 이 차례를 yw-heavy에 위임하고 재진입하므로, 감싸든 감싸지 않든 같은 차례를 쓴다. 이때 helper가 위임할 때 쓰는 supervisor는 `YW_HEAVY_SUPERVISOR`(감독 세션 전체 Paseo agent ID, dev `aa73c82` 이후)로 넘긴다. 지정하지 않으면 저장소 기본 식별자로 묶여 감독 세션 사이 순환을 받지 못한다. 그보다 오래된 base의 worktree는 별도 저장소 잠금을 잡으므로 round-robin 기기에서는 heavy 전에 rebase한다.
 - launchd·Python 등 PATH가 다른 곳에서는 절대 경로 `~/.local/bin/yw-heavy`를 쓴다.
 - ID·worker·supervisor는 공백·따옴표·역슬래시 없이 쓴다. 감독자마다 대기열의 줄은 2개까지다(실행 중 포함). 세 번째는 자리가 날 때까지 기다린다.
 

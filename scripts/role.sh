@@ -31,7 +31,7 @@ ROLES=verifier
 VERIFIER_DEFAULT_MEMORY=6
 # 읽기 전용 기기 상태 경고 임계값. 경고는 역할 준비 상태/종료 코드에 영향을 주지 않는다.
 # swap은 비율이 아니라 사용량(MiB)으로 본다. macOS는 swap 총량이 동적이라 정상(2.6/3.0 GiB)도 비율이 80%를 넘는다.
-# 저하 실측은 11.7 GiB(RAM 16 GiB)였다(01-software #10193, #10321).
+# 저하 실측은 11.7 GiB(RAM 16 GiB)였다(비공개 제품 저장소 이슈 10193, 10321).
 VERIFIER_SWAP_WARN_MIB=8192
 VERIFIER_FSEVENTSD_WARN_KIB=2097152 # 2 GiB (ps RSS는 KiB)
 VERIFIER_CONTAINER_WARN_SECONDS=7200 # 실행 시작 후 2시간 초과
