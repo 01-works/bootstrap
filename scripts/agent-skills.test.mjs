@@ -51,6 +51,12 @@ test('archive 공통 절: 후손 재귀 조회·보류·강제 및 MCP 우회 �
   const archivePath = safety.split('- **에이전트 archive 경로:** ')[1]?.split('\n- ')[0] ?? '';
   assert.match(archivePath, /이미 archive된 응답은[^\n]*그 밖의 거절 시 보존하고 거절 사유와 실제 상태를 기록한다/);
   const cleanup = readFileSync(new URL('../agents/skills/yw-paseo-cleanup/SKILL.md', import.meta.url), 'utf8');
+  const workspaceCheck = safety.match(/^- \*\*workspace 추가 조건:\*\* .+/m)?.[0] ?? '';
+  assert.match(workspaceCheck, /archive 직전 `paseo terminal ls --workspace <workspace ID> --json`/);
+  assert.doesNotMatch(workspaceCheck, /list_terminals/);
+  const readback = safety.match(/^- \*\*상태 변경 확인:\*\* .+/m)?.[0] ?? '';
+  assert.match(readback, /schedule은 `inspect_schedule`/);
+  assert.match(readback, /heartbeat는 `paseo schedule ls --all --json`.*ID의 상태나 삭제 후 부재/);
   const workspace = supervisor.match(/^- \*\*새 workspace:\*\* .+/m)?.[0] ?? '';
   assert.ok(safety.includes('](../yw-paseo-cleanup/SKILL.md#디렉터리-제거-공통-조건)'), '공통 안전 대조에 cleanup 디렉터리 제거 조건 링크 필요');
   assert.equal([...cleanup.matchAll(/^#{1,6} 디렉터리 제거 공통 조건[ \t]*$/gm)].length, 1, 'cleanup 디렉터리 제거 조건 제목은 하나여야 한다');
