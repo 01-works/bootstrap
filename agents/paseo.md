@@ -184,6 +184,7 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 4. 공용 기기: 이 기기의 work에 `공용`이 있으면 2를 하지 않는다([공용 기기 규칙](../README.md#작업-기기를-paseo-host로-등록-처음-한-번)).
 
 - Tailscale 앱 로그인, Infisical 로그인과 `/paseo-hosts` 읽기 권한, Paseo 앱이 준비되지 않은 기기는 건너뛴다. 결과는 `~/.local/state/bootstrap/update/tailnet`. 비밀번호·주소·serverId는 출력과 기록에 남기지 않는다.
+- 다른 기기 데몬에 CLI `--host tcp://<Tailscale IP>:6767`로 붙을 때는 같은 `PASEO_DAEMON_PASSWORD`를 그 명령에만 `PASEO_PASSWORD` 환경변수로 넘긴다. 없으면 `AUTH_REQUIRED`로 거절되고, `--host`의 `?password=`는 CLI가 받지 않는다.
 - 휴대폰 앱: Tailscale을 켜고 Settings → Add host → Direct connection에서 Host에 기기의 Tailscale IP, Port `6767`, Use SSL 끔, 데몬 비밀번호를 넣는다 ([Paseo Connectivity](https://paseo.sh/docs/connectivity.md)).
 - 비밀번호 교체: Infisical 값을 바꾸면 각 기기가 다음 주기에 자기 데몬 비밀번호를 바꾸고, 예전 비밀번호로 저장된 host 등록(오류 상태)의 연결을 새 값으로 다시 쓴다. 휴대폰 앱은 직접 고친다.
 - Tailscale 주소는 기기마다 고정이라 바뀌지 않는다. 기기를 tailnet에서 지웠다 다시 넣어 주소가 바뀌면 다음 주기에 연결을 다시 쓴다.
