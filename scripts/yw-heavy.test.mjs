@@ -24,7 +24,7 @@ function assertLiveUntouched(before) {
   assert.deepEqual(snapshot(strictLivePaths), before, '실제 heavy 경로의 inode/mtime은 바꾸지 않는다');
 }
 // 실제 대기열·owner는 다른 세션이 쓰므로 읽지 않는다. 대신 모든 상태 경로가 임시 디렉터리를 가리키는지 확인한다.
-const statePaths = ['YW_HEAVY_QUEUE', 'YW_HEAVY_EXEC_LOCK', 'YW_HEAVY_EDIT_LOCK', 'YW_HEAVY_FLOCK', 'YW_HEAVY_LOG', 'YW_HEAVY_NO_RECLAIM', 'YW_HEAVY_EVENTS'];
+const statePaths = ['YW_HEAVY_QUEUE', 'YW_HEAVY_EXEC_LOCK', 'YW_HEAVY_EDIT_LOCK', 'YW_HEAVY_FLOCK', 'YW_HEAVY_LOG', 'YW_HEAVY_NO_RECLAIM', 'YW_HEAVY_EVENTS', 'XDG_STATE_HOME'];
 function assertIsolated(env, dir) {
   for (const k of statePaths) assert.ok(env[k]?.startsWith(dir + '/'), `${k}는 임시 경로다: ${env[k]}`);
 }
@@ -55,7 +55,7 @@ function fixture(t, { waitTimeout = 60000 } = {}) {
   // 기본 대역에 셸 함수를 더한 BASH_ENV (특정 구간에서 자기 자신을 kill -9하는 shim 등).
   let hooks = 0;
   const hookWith = extra => { const path = join(dir, `bash-env-${++hooks}`); writeFileSync(path, baseHook + extra + '\n'); return path; };
-  const env = { ...process.env, HOME: join(dir, 'home'), XDG_CONFIG_HOME: join(dir, 'config'), YW_HEAVY_VERIFIER_OVERRIDE_REASON: '', BASH_ENV: hook, YW_HEAVY_QUEUE: q, YW_HEAVY_EXEC_LOCK: x, YW_HEAVY_EDIT_LOCK: e,
+  const env = { ...process.env, HOME: join(dir, 'home'), XDG_CONFIG_HOME: join(dir, 'config'), XDG_STATE_HOME: join(dir, 'state'), YW_HEAVY_VERIFIER_OVERRIDE_REASON: '', BASH_ENV: hook, YW_HEAVY_QUEUE: q, YW_HEAVY_EXEC_LOCK: x, YW_HEAVY_EDIT_LOCK: e,
     YW_HEAVY_FLOCK: join(dir, 'flock'), YW_HEAVY_LOG: join(dir, 'log'), YW_HEAVY_NO_RECLAIM: join(dir, 'no-reclaim'), YW_HEAVY_EVENTS: join(dir, 'events'), YW_HEAVY_FAST_POLL: '.05', YW_HEAVY_POLL: '.05', YW_HEAVY_GENERATION: '', YW_HEAVY_TOKEN: '',
     // 순환 순서 검사가 초 단위 보유 시간에 흔들리지 않게 사용 시간 비교를 끈다. 사용 시간 순서는 따로 검사한다.
     YW_HEAVY_FAIR_WINDOW: '0' };
@@ -1847,6 +1847,38 @@ test('기본 대기열은 호출자의 YW_HEAVY_FAIR_WINDOW·YW_HEAVY_EVENTS를 
   const ran = read(f.q + '.events').trim().split('\n').map(JSON.parse).filter(e => e.event === 'start').map(e => e.requestId);
   assert.deepEqual(ran.slice(-2), ['B1', 'A1']);
   assert.equal(read(other), '', '다른 이벤트 경로에는 쓰지 않는다');
+});
+
+test('작업 이벤트는 기본 대기열의 줄만 영구 사본에 추가한다', async t => {
+  const f = fixture(t); enable(f);
+  const persistent = join(f.env.XDG_STATE_HOME, 'yw-heavy', 'events.jsonl');
+  const isolated = f.cli('run', 'ISOLATED', 'w', 'S', '--', 'true');
+  assert.equal(await f.finish(isolated), 0, isolated.err);
+  assert.match(read(f.env.YW_HEAVY_EVENTS), /"event":"end","at":\d+,"requestId":"ISOLATED"/);
+  assert.equal(existsSync(persistent), false);
+
+  f.env.YW_HEAVY_DEFAULT_QUEUE = f.q;
+  const initial = f.cli('run', 'BEFORE-BOOT', 'w', 'S', '--', 'true');
+  assert.equal(await f.finish(initial), 0, initial.err);
+  const before = readFileSync(f.q + '.events', 'utf8');
+  assert.equal(readFileSync(persistent, 'utf8'), before);
+  assert.equal(lstatSync(join(f.env.XDG_STATE_HOME, 'yw-heavy')).mode & 0o777, 0o700);
+  assert.equal(lstatSync(persistent).mode & 0o777, 0o600);
+
+  rmSync(f.q + '.events');
+  const next = f.cli('run', 'AFTER-BOOT', 'w', 'S', '--', 'true');
+  assert.equal(await f.finish(next), 0, next.err);
+  assert.equal(readFileSync(persistent, 'utf8'), before + readFileSync(f.q + '.events', 'utf8'));
+});
+
+test('기본 대기열은 영구 이벤트 기록에 실패해도 작업을 마친다', async t => {
+  const f = fixture(t); enable(f);
+  f.env.YW_HEAVY_DEFAULT_QUEUE = f.q;
+  writeFileSync(f.env.XDG_STATE_HOME, '');
+  const p = f.cli('run', 'UNWRITABLE-STATE', 'w', 'S', '--', 'true');
+  assert.equal(await f.finish(p), 0, p.err);
+  assert.match(p.err, /영구 작업 이벤트를 기록하지 못했습니다/);
+  assert.match(read(f.q + '.events'), /"event":"end","at":\d+,"requestId":"UNWRITABLE-STATE"/);
 });
 
 test('v3 status의 예상 차례는 죽은 줄을 빼고, 회수가 꺼졌거나 v3가 아닌 줄이 있으면 표시하지 않는다', t => {
