@@ -75,14 +75,7 @@ heavy의 모드별 한도·전환·이전 ID 이행·회수 기준은 bootstrap 
 
 ### 모델 구성
 
-- `list_profiles`의 모든 notes를 읽고, 새 정책 설계 외 합의 대상에는 **총괄 감독과 다른 모델 계열의 읽기 전용 독립 검토자**를 고른다. 새 운영 정책 설계는 아래 표의 두 Policy Reviewer를 쓴다. 사용자가 모델을 지정하면 그 지정이 우선한다.
-
-| 총괄 감독 | 새 정책 설계 외 합의 대상 | 새 운영 정책 설계 |
-|---|---|---|
-| GPT(Astra) | Deep Reviewer (Opus) | Policy Reviewer (Fable)·(Astra) |
-| Claude(Opus) | Reviewer (Sol) | Policy Reviewer (Fable)·(Astra) |
-
-- 새 정책 설계 외 합의는 총괄 포함 2모델, 새 운영 정책 설계는 총괄과 두 Policy Reviewer의 합의다. 합의에는 표가 notes보다 우선한다.
+- `list_profiles`의 모든 notes를 확인하고, 사용자 지정이 우선하며 역할 배정은 프로필 JSON에 따른다(notes보다 우선). 일반 합의는 서로 다른 계열의 읽기 전용 독립 검토 2모델로 하며 총괄도 그중 하나로 셀 수 있다. GPT 작성에는 Deep Reviewer(Opus), Claude 작성에는 Reviewer(Sol)를 배정한다. 새 운영 정책 설계는 총괄과 별도 좌석인 Policy Reviewer(Fable)·(Astra), 세 모델이 합의한다.
 - 합의할 상대 모델이 없으면 미합의로 보존하거나 사용자 지정 대체 구성을 쓴다. 같은 계열의 새 세션은 교차 검토가 아니다.
 - 총괄 자신의 bootstrap PR 리뷰와 워크플로 정책 변경의 Policy Reviewer 검토는 [yw-supervisor의 "진행과 검증"](../yw-supervisor/SKILL.md#진행과-검증)을 따른다.
 
@@ -102,7 +95,7 @@ heavy의 모드별 한도·전환·이전 ID 이행·회수 기준은 bootstrap 
 
 ### 조치 전달과 확인
 
-- lane 범위·상태의 원천(`yw-heavy status`·lock·lane별 `tasks.md`·`paseo agent ls --json`(원격은 검증한 `--host`)·`gh`)만 조회한다. 가능 여부·누락은 사용자 행동 경로별로 현행 배포·열린 이슈·미병합 PR을 대조해 확인한 범위 안에서만 답한다(감독 회신·공유 원장 충돌은 `gh` 확인). 확인된 사실은 묻지 않고 범위 불명은 소유 확인을 따른다. 계정·한도 전환 재개는 같은 호스트·프로필 1개 성공 후 나머지에 보낸다. 상시 규칙은 반복 공지 없이 소유 문서에 반영한다. **소유 감독**(다중 lane 결정은 영향받는 활성 감독 전원)에게 요청 식별자·근거·조치·최종 확인 기준·보고 수신 `{serverId, agentId}`를 보낸다. `activeTurnBehavior: "steer"`, `notifyOnFinish: false`를 명시하고 가능하면 idle에 보낸다. 첫 진행 회신으로 닫지 않고 위임 후에도 조치별 최종 검증·차단·결정을 직접 받아 공유 기록·실제 상태와 대조한다.
+- lane 범위·상태의 원천(`yw-heavy status`·lock·lane별 `tasks.md`·`paseo agent ls --json`(원격은 검증한 `--host`)·`gh`)만 조회한다. 가능 여부·누락은 사용자 행동 경로별로 현행 배포·열린 이슈·미병합 PR을 대조해 확인한 범위 안에서만 답한다(감독 회신·공유 원장 충돌은 `gh` 확인). 확인된 사실은 묻지 않고 범위 불명은 소유 확인을 따른다. 계정·한도 전환 재개는 같은 호스트·프로필에서 대기 lane 1개 성공 후 나머지에 보낸다. 상시 규칙은 반복 공지 없이 소유 문서에 반영한다. **소유 감독**(다중 lane 결정은 영향받는 활성 감독 전원)에게 요청 식별자·근거·조치·최종 확인 기준·보고 수신 `{serverId, agentId}`를 보낸다. `activeTurnBehavior: "steer"`, `notifyOnFinish: false`를 명시하고 가능하면 idle에 보낸다. 첫 진행 회신으로 닫지 않고 위임 후에도 조치별 최종 검증·차단·결정을 직접 받아 공유 기록·실제 상태와 대조한다.
 - 후속 감독 없는 error이거나 요청 뒤 최신 감독이 idle 또는 closed인데 회신·진척이 없으면 응답 불가다. 진행 중인 작업자를 직접 재개·중단하거나 lane을 인수하지 않는다. 계약 3번으로 올리고, 사용자 승인이 필요한 조치는 합의만으로 실행하지 않는다.
 - 하위 감독의 질문·권장안은 판단 범위 표에 따라 처리하고 기존 권한 안에서 실행한다. 남은 사용자 결정만 공통 계약 형식으로 묶는다.
 
