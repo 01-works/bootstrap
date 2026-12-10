@@ -130,6 +130,28 @@ test('workspace with only archived members stays eligible with an absent parent 
     assert.ok(workspace.hold.includes('active_lane'), reason);
   }
 });
+test('#78 archive-time activity still protects members without independently verified completion', () => {
+  const recent = '2026-01-10T11:00:00Z';
+  const members = [
+    a('archive-only', { archivedAt: recent, lastActivityAt: recent, lastUserMessageAt: '2026-01-01' }),
+    a('new-request', { archivedAt: recent, lastActivityAt: recent, lastUserMessageAt: recent }),
+    a('archived-pending', { archivedAt: '2026-01-02', pendingCount: 1 }),
+  ];
+  const r = scan({ agents: members, workspaces: [w()] });
+  assert.equal(r.workspaces[0].verdict, 'exclude');
+  for (const member of members) assert.ok(r.workspaces[0].reasons.includes(`member requires protection:${member.id}`));
+});
+test('#78 merged PR and an archived owner never release ongoing re-review protection', () => {
+  const git = { ...base.fixtureGit, prs: [{ state: 'MERGED', headRefOid: base.fixtureGit.head }] };
+  const owner = a('owner', { archivedAt: '2026-01-02', workspaceId: null, cwd: '/fake/owner' });
+  const supervisors = [{ directory: 'review-example', ownerIds: [owner.id], paths: [w().cwd, o().path] }];
+  const retained = scan({ agents: [owner], supervisors, workspaces: [w({ git })], orphans: [o({ git })] });
+  assert.ok([...retained.workspaces, ...retained.orphans].every(r => r.hold.includes('supervisor_scope')));
+  const reviewer = a('reviewer', { workspaceId: null, cwd: o().path, lastStatus: 'running' });
+  const active = scan({ agents: [reviewer], orphans: [o({ git })] });
+  assert.equal(active.orphans[0].verdict, 'exclude');
+  assert.ok(active.orphans[0].hold.includes('active_lane'));
+});
 for (const git of [{ dirtyCount: 1 }, { untrackedCount: 1 }, { prs: [{ state: 'OPEN', headRefOid: 'abcdef1234' }] }, { mergedIntoDefault: false, prs: [{ state: 'MERGED', headRefOid: 'different' }] }, { errors: [{ command: 'status', code: 'exit:1' }] }]) test(`workspace data hold ${JSON.stringify(git)}`, () => {
   const r = scan({ workspaces: [w({ git: { ...base.fixtureGit, ...git } })] }).workspaces[0]; assert.ok(r.hold.includes('data')); assert.equal(r.verdict, 'review');
 });

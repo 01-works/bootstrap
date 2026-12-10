@@ -22,11 +22,11 @@ function auditSource(source) {
   assert.ok(subprocessCalls[0].index > runnerStart && subprocessCalls[0].index < runnerEnd);
   assert.match(runner, /assertReadOnlyCommand\(command, args\);\s+const r = spawnSync\(command, args,/);
   const runCalls = [...source.matchAll(/(?<!function )\brun\(\s*['"]([^'"]+)['"]\s*,\s*\[([^\]]*)\]/g)];
-  assert.equal(runCalls.length, 3);
+  assert.equal(runCalls.length, 4);
   for (const call of runCalls) {
     assert.ok(['git', 'gh'].includes(call[1]));
     if (call[1] === 'git') assert.match(call[2], /^'-C', path, \.\.\.args$/);
-    else assert.match(call[2], /^'pr', 'list', '--repo', g.origin, '--state', 'all', '--head', g.branch, '--limit', '100', '--json', 'number,state,headRefOid,mergedAt,url'$/);
+    else assert.match(call[2], /^(?:'pr', 'list', '--repo', g\.origin, '--state', 'all', '--head', g\.branch, '--limit', '100', '--json', 'number,state,headRefOid,mergedAt,url'|'api', '--hostname', 'github\.com', '--paginate', '--slurp', endpoint)$/);
   }
   for (const call of source.matchAll(/\bgit\(\s*(\[[^\]]*\])/g)) {
     const query = call[1].slice(1, -1).split(/\s*,\s*/).map(part => {
@@ -61,6 +61,12 @@ test('P2 runtime guard rejects destructive commands, writable query flags and ot
   }
   assert.throws(() => run('curl', [])); assert.throws(() => run('git', ['fetch']));
   assert.throws(() => assertReadOnlyCommand('gh', ['api', '--method', 'POST', '/fake']));
+  const api = ['api', '--hostname', 'github.com', '--paginate', '--slurp'];
+  const endpoint = 'repos/example/project/commits/' + 'a'.repeat(40) + '/pulls?per_page=100';
+  assert.doesNotThrow(() => assertReadOnlyCommand('gh', [...api, endpoint]));
+  assert.throws(() => assertReadOnlyCommand('gh', [...api, endpoint, '--method=POST']));
+  assert.throws(() => assertReadOnlyCommand('gh', [...api, endpoint.replace('/project/', '/../')]));
+  assert.throws(() => assertReadOnlyCommand('gh', [...api, endpoint.replace('/pulls?', '/comments?')]));
   assert.doesNotThrow(() => assertReadOnlyCommand('git', ['-C', '/fake', 'status', '--porcelain=v2', '-z', '--untracked-files=all']));
   assert.doesNotThrow(() => assertReadOnlyCommand('git', ['-C', '/fake', 'branch', '-a', '--contains', 'HEAD', '--format=%(refname)']));
 });
