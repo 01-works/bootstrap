@@ -67,7 +67,7 @@ test('archive 공통 절: 후손 재귀 조회·보류·강제 및 MCP 우회 �
   assert.match(workspace, /다른 호스트에서는 에이전트 대조를 통과한 구성원 에이전트만 archive하고/, '다른 호스트에서는 대조를 통과한 구성원만 archive');
 });
 
-test('교훈 경로: 설치 원본 직접 수정 금지와 bootstrap 단일 수신 경로를 유지한다', () => {
+test('교훈 경로: 설치 원본 직접 수정 금지와 열린 skill-lesson 이슈 목록 링크를 유지한다', () => {
   for (const name of ['yw-supervisor', 'yw-chief-supervisor']) {
     const skill = readFileSync(new URL(`../agents/skills/${name}/SKILL.md`, import.meta.url), 'utf8');
     assert.match(skill, /설치 경로[^\n]*링크 원본을 직접 고치지 않는다/, `${name}: 설치 원본 보호 필요`);
