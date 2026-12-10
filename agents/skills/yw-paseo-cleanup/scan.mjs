@@ -283,17 +283,26 @@ export function inspectGit(path, options, gaps, prCache) {
   return g;
 }
 const uuidPattern = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
-export function supervisorReferences(body) {
+export function supervisorReferences(body, { home, paseoHome } = {}) {
   const agentIds = [...new Set(body.match(uuidPattern) ?? [])];
   const workspaceMatches = [...body.matchAll(/\bwks_[A-Za-z0-9_-]+\b/g)];
   const workspaceIds = [...new Set(workspaceMatches.map(match => match[0]))];
   const pathTokens = body.match(/(?<![^\s`<>"'([|,;=])(?:\/(?!\/)|[~$])[^\s`<>"'()[\]\]|,;]+/g) ?? [];
-  const worktreePaths = pathTokens.filter(path => /\/worktrees(?:\/|$)/.test(path));
-  const paths = [...new Set(worktreePaths.filter(path => path.startsWith('/')).map(canonical))];
-  const scopeComplete = worktreePaths.every(path => path.startsWith('/')) && (body.match(/\bwks_/g) ?? []).length === workspaceMatches.length;
-  return { agentIds, workspaceIds, paths, scopeComplete };
+  const worktreeMarker = /\/worktrees(?=\/|$|[\s`<>"'()[\]\]|,;])/g;
+  const countMarkers = text => text.match(worktreeMarker)?.length ?? 0;
+  const worktreeTokens = pathTokens.filter(path => countMarkers(path) > 0);
+  const expanded = worktreeTokens.map(path => {
+    if (path.startsWith('~/') && home?.startsWith('/')) return join(home, path.slice(2));
+    const paseoPrefix = path.match(/^\$(?:PASEO_HOME|\{PASEO_HOME\})\//)?.[0];
+    if (paseoPrefix && paseoHome?.startsWith('/')) return join(paseoHome, path.slice(paseoPrefix.length));
+    return path;
+  });
+  const absolutePaths = expanded.filter(path => path.startsWith('/'));
+  const workspaceRefsIncomplete = (body.match(/\bwks_/g) ?? []).length !== workspaceMatches.length;
+  const scopeComplete = !workspaceRefsIncomplete && absolutePaths.length === worktreeTokens.length && countMarkers(body) === countMarkers(worktreeTokens.join('\n'));
+  return { agentIds, workspaceIds, paths: [...new Set(absolutePaths.map(canonical))], scopeComplete, ...(workspaceRefsIncomplete && { workspaceRefsIncomplete }) };
 }
-export function collectSupervisors(stateHome, gaps, dirsWithoutTasks = []) {
+export function collectSupervisors(stateHome, gaps, dirsWithoutTasks = [], homes) {
   const root = join(stateHome, 'yw-supervisor'), records = [];
   if (!existsSync(root)) { gaps.push({ source: root, reason: 'not found' }); return records; }
   for (const dir of readdirSync(root, { withFileTypes: true })) {
@@ -309,11 +318,10 @@ export function collectSupervisors(stateHome, gaps, dirsWithoutTasks = []) {
       const body = readFileSync(file, 'utf8');
       const lines = body.split('\n');
       const declarations = lines.map(line => line.match(/^\s*(?:[-*]\s+)?(?:\*\*)?(현재\s*소유\s*감독|소유\s*감독|감독자?|owner|supervisor)(?:\*\*)?\s*[:：](.*)$/i)).filter(Boolean);
-      const current = declarations.findLast(match => match[1].startsWith('현재'));
-      const declaredIds = [...new Set((current ? [current] : declarations).flatMap(match => match[2].match(uuidPattern) ?? []))];
+      const declaredIds = [...new Set(declarations.flatMap(match => match[2].match(uuidPattern) ?? []))];
       const titleIds = lines.find(line => /^\s*#\s+/.test(line))?.match(uuidPattern) ?? [];
       const titleHint = !declarations.length && titleIds.length === 1;
-      const record = { directory: dir.name, chief: dir.name.includes('-chief'), ownerIds: titleHint ? titleIds : declaredIds, ...(titleHint && { ownerSource: 'title' }), mtime: statSync(file).mtime.toISOString(), ...supervisorReferences(body) };
+      const record = { directory: dir.name, chief: dir.name.includes('-chief'), ownerIds: titleHint ? titleIds : declaredIds, ...(titleHint && { ownerSource: 'title' }), mtime: statSync(file).mtime.toISOString(), ...supervisorReferences(body, homes) };
       records.push(record);
       if (titleHint || !record.ownerIds.length || !record.scopeComplete) {
         const reason = titleHint || !record.ownerIds.length ? 'supervisor_owner_unknown' : 'supervisor_scope_incomplete';
@@ -620,7 +628,7 @@ export async function collect(options) {
     snapshot.schedules.push(s);
   }
   snapshot.meta.supervisorDirsWithoutTasks = [];
-  snapshot.supervisors = collectSupervisors(stateHome, gaps, snapshot.meta.supervisorDirsWithoutTasks);
+  snapshot.supervisors = collectSupervisors(stateHome, gaps, snapshot.meta.supervisorDirsWithoutTasks, { home, paseoHome });
   const context = protectionContext(snapshot);
   snapshot.supervisors = context.supervisors;
   gaps.push(...context.generatedGaps);

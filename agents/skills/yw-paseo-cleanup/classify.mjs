@@ -26,6 +26,8 @@ function gapAffects(gap, { id, path, workspaceId, memberIds = [], directory = fa
   return scope.agentIds?.includes(id) || scope.workspaceIds?.includes(id) || scope.workspaceIds?.includes(workspaceId) || memberIds.some(member => scope.agentIds?.includes(member)) || scope.paths?.some(p => overlaps(path, p));
 }
 export function supervisorGapScope(record) {
+  // A malformed workspace reference leaves its membership unknown too.
+  if (record.workspaceRefsIncomplete) return {};
   const scope = { agentIds: [...new Set([...(record.agentIds ?? []), ...(record.ownerIds ?? [])])], workspaceIds: record.workspaceIds ?? [], paths: record.paths ?? [] };
   if (!Object.values(scope).some(values => values.length)) return {};
   return { scope, ...(record.scopeComplete === false && { directoryGlobal: true }) };

@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, statSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { sanitizeAgent, serializeSnapshot, parseOptions, parseStatus, extractTranscript, collect, inspectGit, planMarkdown } from './scan.mjs';
+import { sanitizeAgent, serializeSnapshot, parseOptions, parseStatus, extractTranscript, collect, inspectGit, planMarkdown, supervisorReferences, collectSupervisors } from './scan.mjs';
 const observation = (kind, data) => ({ serverId: 'srv_fixture', observedAt: new Date().toISOString(), scope: kind === 'live' ? 'listed_agents' : kind === 'terminals' && data.observations ? 'cwd' : 'all', ...(kind === 'live' ? { agents: data } : kind === 'pending' ? { permissions: data } : data) });
 const oldWorkspace = { createdAt: '2026-01-01', updatedAt: '2026-01-01' };
 
@@ -516,7 +516,7 @@ test('#78 supervisor parse gaps use known scope and keep unlocated directories p
     const r = classify(snapshot); assert.equal(r.workspaces[0].verdict, 'review'); assert.equal(r.workspaces[1].verdict, 'review'); assert.equal(r.workspaces[2].verdict, 'batch_candidate');
     const unrelated = { ...fixture.fixtureAgent, id: 'other-agent', cwd: '/fake/elsewhere', workspaceId: 'wks_unrelated' };
     const scoped = { ...snapshot, agents: [{ ...fixture.fixtureAgent, id: member, workspaceId: 'wks_target' }, unrelated] };
-    for (const ambiguous of ['~/.paseo/worktrees/project/lane', '${PASEO_HOME}/worktrees/project/lane', 'wks_…']) {
+    for (const ambiguous of ['~/.paseo/worktrees/project/lane', '${PASEO_HOME}/worktrees/project/lane', `cwd:${worktree}`]) {
       writeFileSync(join(recordDir, 'tasks.md'), `agent ${member}\n${ambiguous}`);
       const incomplete = []; const records = collectSupervisors(dir, incomplete);
       assert.equal(records[0].scopeComplete, false);
@@ -531,8 +531,9 @@ test('#78 supervisor parse gaps use known scope and keep unlocated directories p
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('#78 collects a title owner hint and the latest explicit current owner beyond the first 100 lines', async () => {
-  const { collectSupervisors } = await import('./scan.mjs');
+test('#78 B2 keeps all explicit owners including the current owner beyond the first 100 lines', async () => {
+  const { classify } = await import('./classify.mjs');
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/base.json', import.meta.url)));
   const dir = mkdtempSync(join(tmpdir(), 'cleanup-owner-')), lane = join(dir, 'yw-supervisor/example');
   const previous = '11111111-1111-4111-8111-111111111111', current = '22222222-2222-4222-8222-222222222222';
   try {
@@ -544,10 +545,76 @@ test('#78 collects a title owner hint and the latest explicit current owner beyo
     assert.equal(hint.ownerSource, 'title');
     writeFileSync(file, `# Example lane (${previous})\n감독: ${previous}\n${'task note\n'.repeat(105)}- **현재 소유 감독:** ${current}\n`);
     const gaps = [], [record] = collectSupervisors(dir, gaps);
-    assert.deepEqual(record.ownerIds, [current]);
+    assert.deepEqual(record.ownerIds, [previous, current]);
     assert.deepEqual(record.agentIds, [previous, current]);
     assert.deepEqual(gaps, []);
+    const agents = [
+      { ...fixture.fixtureAgent, id: previous },
+      { ...fixture.fixtureAgent, id: current, archivedAt: '2026-01-02' },
+    ];
+    const result = classify({ ...fixture, agents, supervisors: [record] });
+    assert.ok(result.agents[0].hold.includes('supervisor_scope'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#78 B1 unparsed worktree paths make supervisor scope incomplete without matching prose', () => {
+  const worktree = '/example/.paseo/worktrees/project/lane';
+  for (const reference of [`위치→${worktree}`, `경로：${worktree}`, `작업 디렉터리는${worktree}`, `cwd:${worktree}`, '.paseo/worktrees/project/lane']) {
+    const result = supervisorReferences(`known ${worktree}\n${reference}`);
+    assert.equal(result.scopeComplete, false, reference);
+    assert.deepEqual(result.paths, [worktree]);
+  }
+  const prose = supervisorReferences(`known ${worktree}\nreview worktrees 정리\nworktrees/branches cleaned`);
+  assert.equal(prose.scopeComplete, true);
+  assert.deepEqual(prose.paths, [worktree]);
+});
+
+test('#78 B3 malformed workspace reference protects an otherwise eligible local workspace and agents', async () => {
+  const { dir, cwd, options } = syntheticStore();
+  try {
+    const member = { id: 'archived-member', workspaceId: 'wks_fake', cwd, lastStatus: 'closed', lastActivityAt: '2026-01-01', archivedAt: '2026-01-02' };
+    writeFileSync(join(dir, 'agents/fake/member.json'), JSON.stringify(member));
+    const ready = await collect(options);
+    assert.equal(ready.classification.workspaces[0].verdict, 'batch_candidate');
+    const file = join(options.stateHome, 'yw-supervisor/fake/tasks.md');
+    const header = readFileSync(file, 'utf8');
+    writeFileSync(file, `${header}\nworkspace wks_…\n`);
+    const guarded = await collect(options);
+    assert.ok(guarded.meta.gaps.some(g => g.reason === 'supervisor_scope_incomplete' && !g.scope && !g.directoryGlobal));
+    assert.ok(guarded.classification.agents.every(a => a.reasons.includes('protection_gap:supervisor_scope_incomplete')));
+    assert.notEqual(guarded.classification.workspaces[0].verdict, 'batch_candidate');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#78 supervisor home references expand only against known absolute homes', async () => {
+  const home = '/example/home', paseoHome = '/example/target';
+  const result = supervisorReferences('~/.paseo/worktrees/p/lane\n$PASEO_HOME/worktrees\n${PASEO_HOME}/worktrees/q/lane', { home, paseoHome });
+  assert.equal(result.scopeComplete, true);
+  assert.deepEqual(result.paths, [`${home}/.paseo/worktrees/p/lane`, `${paseoHome}/worktrees`, `${paseoHome}/worktrees/q/lane`]);
+  assert.equal(supervisorReferences('$PASEO_HOME/worktrees', { paseoHome: 'relative/home' }).scopeComplete, false);
+  assert.equal(supervisorReferences('~other/worktrees/p/lane', { home }).scopeComplete, false);
+  assert.equal(supervisorReferences('$OTHER/worktrees/p/lane', { paseoHome }).scopeComplete, false);
+
+  const { dir, options } = syntheticStore();
+  try {
+    const file = join(options.stateHome, 'yw-supervisor/fake/tasks.md');
+    writeFileSync(file, '$PASEO_HOME/worktrees/p/lane');
+    const snapshot = await collect(options);
+    assert.equal(snapshot.supervisors[0].scopeComplete, true);
+    assert.deepEqual(snapshot.supervisors[0].paths, [join(snapshot.meta.paseoHome, 'worktrees/p/lane')]);
+    assert.ok(!snapshot.meta.gaps.some(g => g.reason.startsWith('supervisor_') && g.directoryGlobal));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#78 cleanup instructions retain workspace gap and ignored review requirements', () => {
+  const skill = readFileSync(new URL('./SKILL.md', import.meta.url), 'utf8');
+  const gaps = skill.split('\n').find(line => line.includes('**누락 확인:**'));
+  const ignored = skill.split('\n').find(line => line.includes('**ignored 파일:**'));
+  assert.match(gaps, /필수 필드가 빠졌거나 형식이 다르면/);
+  assert.match(gaps, /저장 레코드에 없는 workspace/);
+  assert.match(gaps, /`wks_`.*전역 보류/);
+  assert.match(ignored, /저장소 기준 경로/);
+  assert.match(ignored, /이름이 `dist`라고 해서 재생성 가능하다고 보지 않는다/);
 });
 
 test('R3 P2 Unicode and plus refs agree with Git and query failures stay local', async () => {
