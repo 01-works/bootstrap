@@ -4,6 +4,8 @@
 
 전체 검사가 실패하거나 중단되면 다시 제출하기 전에 로그에서 실패·중단 지점을 확인한다. 범위를 좁힐 수 있으면 그 단계부터 검증하고, 좁힌 명령도 무거우면 아래 차례 규칙을 따른다(2026-11-26, 한 lane에서 18~42분짜리 전체 검증이 세 번 연속 실패한 뒤 같은 형태로 다시 제출됐다).
 
+heavy·push·real-DB 로그는 /tmp 대신 `~/.local/state/01-software/logs/` 아래에 mktemp -d로 만든다(재부팅 뒤 원인 조사용).
+
 ## verifier 역할 기기
 
 `${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap/roles/verifier` 파일이 있고 전용 역할이면(아래 공유 역할이 아니면) compat·round-robin 모두 `acquire`·`run`의 supervisor가 정확히 `verifier-loop`일 때만 허용한다. 기존 verifier 호출은 `acquire <검증 작업 ID> nightly-local verifier-loop --holder <루프 PID>`이며, 호출을 바꿀 필요가 없다. 역할이 꺼져 있으면 기존 동작 그대로다. 조회·해제·제어 명령에는 이 제한을 적용하지 않는다.
@@ -88,6 +90,8 @@ yw-heavy release --generation GENERATION --token TOKEN --lease LEASE
 ### 작업 이벤트
 
 활성 모드는 `$YW_HEAVY_QUEUE.events`(기본 `/tmp/yw-heavy-queue.events`)에 JSONL을 추가한다. 차례 계산이 이 기록을 읽으므로 기본 대기열은 `YW_HEAVY_EVENTS`를 무시하고, 격리 대기열만 그 값으로 바꾼다. 새 파일과 owner는 권한 600, 실행 lock 디렉터리는 700이다. 기존 `.log`는 편집 잠금 등 진단 기록으로 유지한다.
+
+기본 대기열은 재부팅 뒤 조사할 수 있도록 같은 줄을 `${XDG_STATE_HOME:-$HOME/.local/state}/yw-heavy/events.jsonl`에도 추가한다.
 
 ```json
 {"event":"end","at":1790000000,"requestId":"REQUEST","generation":"<hex>","supervisor":"S","waitSeconds":2,"heldSeconds":8,"exitCode":"0","signal":"unknown","peakRssBytes":104857600}

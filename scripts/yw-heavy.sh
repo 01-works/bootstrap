@@ -1285,8 +1285,14 @@ event() {
   esac
   [ "$wait" -ge 0 ] || wait=0; [ "$held" -ge 0 ] || held=0
   [ "$kind" != end ] || rss=",\"peakRssBytes\":$PEAK_RSS_BYTES"
-  (umask 077; printf '{"event":"%s","at":%s,"requestId":"%s","generation":"%s","supervisor":"%s","waitSeconds":%s,"heldSeconds":%s,"exitCode":"%s","signal":"%s"%s}\n' \
-      "$kind" "$now" "$(json_esc "$id")" "$gen" "$(json_esc "$sup")" "$wait" "$held" "$code" "$signal" "$rss" >>"$EVENTS") 2>/dev/null || say "작업 이벤트를 기록하지 못했습니다"
+  local line state_dir
+  line="$(printf '{"event":"%s","at":%s,"requestId":"%s","generation":"%s","supervisor":"%s","waitSeconds":%s,"heldSeconds":%s,"exitCode":"%s","signal":"%s"%s}' \
+      "$kind" "$now" "$(json_esc "$id")" "$gen" "$(json_esc "$sup")" "$wait" "$held" "$code" "$signal" "$rss")"
+  (umask 077; printf '%s\n' "$line" >>"$EVENTS") 2>/dev/null || say "작업 이벤트를 기록하지 못했습니다"
+  if [ -n "$SAVED" ]; then
+    state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/yw-heavy"
+    (umask 077; mkdir -p "$state_dir" && printf '%s\n' "$line" >>"$state_dir/events.jsonl") 2>/dev/null || say "영구 작업 이벤트를 기록하지 못했습니다"
+  fi
 }
 line_event() { event "$1" "$(line_id "$2")" "$(lf "$2" generation)" "$(lf "$2" supervisor)" "$(lf "$2" queued)" 0 unknown "${3:-unknown}"; }
 owner_event() { event "$1" "$(json_str "$2" task)" "$(json_str "$2" generation)" "$(json_str "$2" supervisor)" "$(json_num "$2" queued)" "$(json_num "$2" started)" "${3:-unknown}" "${4:-unknown}"; }
