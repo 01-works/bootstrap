@@ -4,7 +4,7 @@
 
 전체 검사가 실패하거나 중단되면 다시 제출하기 전에 로그에서 실패·중단 지점을 확인한다. 범위를 좁힐 수 있으면 그 단계부터 검증하고, 좁힌 명령도 무거우면 아래 차례 규칙을 따른다(2026-11-26, 한 lane에서 18~42분짜리 전체 검증이 세 번 연속 실패한 뒤 같은 형태로 다시 제출됐다).
 
-heavy·push·real-DB 로그는 /tmp 대신 `~/.local/state/01-software/logs/` 아래에 mktemp -d로 만든다(재부팅 뒤 원인 조사용).
+heavy·push·real-DB 로그는 /tmp 대신 `~/.local/state/<저장소 이름>/logs/` 아래에 만든다(`mkdir -p` 뒤 `mktemp -d`, 재부팅 뒤 원인 조사용). verifier 로그는 README의 기존 위치를 따른다.
 
 ## verifier 역할 기기
 
