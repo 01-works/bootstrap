@@ -17,13 +17,18 @@ function scopedGap(gap) {
   return true;
 }
 function gapAffects(gap, { id, path, workspaceId, memberIds = [], directory = false, agent = false }) {
-  // An absent workspace's directory is unknown, so anything that can remove a directory stays blocked.
+  // An unresolved directory can overlap any removal target.
   if (gap.directoryGlobal && (directory || !gap.scope)) return directory;
   // Agents whose workspace is unknown or prefix-matches the absent reference may belong to it.
   if (gap.absentWorkspaceRef && agent && (typeof workspaceId !== 'string' || !workspaceId || workspaceId.startsWith(gap.absentWorkspaceRef))) return true;
   const scope = gap.scope;
   if (!scope || !(scope.agentIds?.length || scope.paths?.length || scope.workspaceIds?.length)) return true;
   return scope.agentIds?.includes(id) || scope.workspaceIds?.includes(id) || scope.workspaceIds?.includes(workspaceId) || memberIds.some(member => scope.agentIds?.includes(member)) || scope.paths?.some(p => overlaps(path, p));
+}
+export function supervisorGapScope(record) {
+  const scope = { agentIds: [...new Set([...(record.agentIds ?? []), ...(record.ownerIds ?? [])])], workspaceIds: record.workspaceIds ?? [], paths: record.paths ?? [] };
+  if (!Object.values(scope).some(values => values.length)) return {};
+  return { scope, ...(record.scopeComplete === false && { directoryGlobal: true }) };
 }
 export const minWorkspacePrefixLength = 4;
 export function protectionContext(snapshot) {
@@ -55,7 +60,7 @@ export function protectionContext(snapshot) {
     }
     const normalized = { ...record, workspaceRefs, workspaceIds: [...workspaceIds], paths: [...paths] };
     if (record.ownerIds?.some(id => !agentIds.has(id))) {
-      generatedGaps.push({ domain: 'protection', source: `supervisor:${record.directory}`, reason: 'supervisor_owner_unresolved', ...(record.scopeComplete === false ? {} : { scope: { agentIds: [...new Set([...(record.agentIds ?? []), ...record.ownerIds])], workspaceIds: normalized.workspaceIds, paths: normalized.paths } }) });
+      generatedGaps.push({ domain: 'protection', source: `supervisor:${record.directory}`, reason: 'supervisor_owner_unresolved', ...supervisorGapScope(normalized) });
     }
     return normalized;
   });
@@ -148,7 +153,7 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     hold(r, 'schedule_dependency', `change-request-watch:${w.url}`);
   }
   for (const scope of supervisors) {
-    const unknownOwner = !scope.ownerIds?.length || scope.ownerIds.some(id => !byId.has(id));
+    const unknownOwner = scope.ownerSource === 'title' || !scope.ownerIds?.length || scope.ownerIds.some(id => !byId.has(id));
     if (unknownOwner || scope.ownerIds.some(id => byId.has(id) && !byId.get(id).archivedAt)) {
       for (const id of new Set([...(scope.agentIds ?? []), ...(scope.ownerIds ?? [])])) if (records.has(id)) hold(records.get(id), 'supervisor_scope', `${unknownOwner ? 'unresolved owner' : 'supervisor record'}:${scope.directory}`);
     }
@@ -204,7 +209,9 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     if (git?.prs?.some(p => p.state === 'OPEN')) hold(r, 'data', 'open pull request');
     const ownRef = git?.branch ? `refs/heads/${git.branch}` : null;
     const surviving = git?.reachableRefs?.filter(ref => ref !== ownRef) ?? [];
-    const preserved = git?.mergedIntoDefault || git?.prs?.some(p => p.state === 'MERGED' && p.headRefOid === git.head) || (git?.detached && surviving.length > 0);
+    const preserved = git?.detached
+      ? surviving.length > 0
+      : git?.mergedIntoDefault || git?.prs?.some(p => p.state === 'MERGED' && p.headRefOid === git.head);
     if (!preserved) hold(r, 'data', 'HEAD preservation not proven');
     if (git?.locked || git?.prunable) hold(r, 'data', 'worktree locked or registration marked stale');
   };
@@ -226,11 +233,13 @@ export function classify(snapshot, { now = snapshot.meta?.collectedAt, minAgeHou
     const ages = [ageHours(w.createdAt, now), ageHours(w.updatedAt, now)];
     if (ages.some(age => age === null || age < minAgeHours)) hold(r, 'recent', 'recent or unknown workspace time');
     if (selfWorkspaces.has(w.workspaceId) || workspacePaths(w).some(path => selfPaths.some(selfPath => overlaps(path, selfPath))) || members.some(a => records.get(a.id).hold.includes('self'))) hold(r, 'self', 'current cleanup workspace');
-    if (members.some(a => {
+    for (const a of members) {
       const record = records.get(a.id);
       const signals = waiting.includes(record.work) || record.hold.some(h => ['self', 'recent', 'active_lane', 'schedule_dependency', 'supervisor_scope'].includes(h));
-      return signals || (a.archivedAt && (protectedRecord(a, record) || record.work === 'unknown')) || (!a.archivedAt && record.work === 'unknown' && !record.reasons.some(reason => reason.startsWith('protection_gap:')));
-    })) hold(r, 'active_lane', 'member requires protection');
+      if (signals || (a.archivedAt && (protectedRecord(a, record) || record.work === 'unknown')) || (!a.archivedAt && record.work === 'unknown' && !record.reasons.some(reason => reason.startsWith('protection_gap:')))) {
+        hold(r, 'active_lane', `member requires protection:${a.id}`);
+      }
+    }
     if (active.length >= 15 || new Set(active.map(root)).size > 1) hold(r, 'hub', 'multiple independent lanes or at least 15 members');
     if (schedules.some(s => s.target?.type === 'new-agent' && workspacePaths(w).some(path => overlaps(s.cwd, path)))) hold(r, 'schedule_dependency', 'scheduled working directory');
     if ((snapshot.workspaces ?? []).some(other => other.workspaceId !== w.workspaceId && !other.archivedAt && workspacePaths(other).some(p => workspacePaths(w).some(path => overlaps(p, path))))) hold(r, 'active_lane', 'overlapping active workspace path');

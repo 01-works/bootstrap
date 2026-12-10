@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync, statSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { sanitizeAgent, serializeSnapshot, parseOptions, parseStatus, extractTranscript, collect } from './scan.mjs';
+import { sanitizeAgent, serializeSnapshot, parseOptions, parseStatus, extractTranscript, collect, inspectGit, planMarkdown } from './scan.mjs';
 const observation = (kind, data) => ({ serverId: 'srv_fixture', observedAt: new Date().toISOString(), scope: kind === 'live' ? 'listed_agents' : kind === 'terminals' && data.observations ? 'cwd' : 'all', ...(kind === 'live' ? { agents: data } : kind === 'pending' ? { permissions: data } : data) });
 const oldWorkspace = { createdAt: '2026-01-01', updatedAt: '2026-01-01' };
 
@@ -13,6 +13,12 @@ test('allowlisted agent fields and strings never emit credentials or unknown obj
   const a = serializeSnapshot(sanitizeAgent(raw)), json = JSON.stringify(a);
   assert.doesNotMatch(json, /Bearer |"config"|runtimeInfo|launchEnv|persistence|private/); assert.equal(a.labels.role.length, 512);
 });
+test('#78 collects supervisor discovery labels without exposing credential-like values', () => {
+  const labels = { 'yw.supervisor': 'owner-example', 'yw.role': 'builder', 'yw.task': 'Bearer fake-sensitive-value', 'yw.token': 'secret' };
+  assert.deepEqual(serializeSnapshot(sanitizeAgent({ labels })).labels, {
+    'yw.supervisor': 'owner-example', 'yw.role': 'builder', 'yw.task': '[REDACTED]',
+  });
+});
 test('CLI input contracts validate age and unknown options', () => {
   assert.deepEqual(parseOptions(['--live', '/fake/live.json', '--pending', '/fake/pending.json', '--gh']).gh, true);
   assert.throws(() => parseOptions(['--min-age-hours', '-1'])); assert.throws(() => parseOptions(['--delete'])); assert.throws(() => parseOptions(['--out']));
@@ -20,6 +26,80 @@ test('CLI input contracts validate age and unknown options', () => {
 test('porcelain parser handles rename source paths, embedded newlines and ignored entries', () => {
   const text = '1 M. N... 100644 100644 100644 abc abc file\0' + '2 R. N... 100644 100644 100644 abc abc R100 new\0? source-name\0? untracked\nname\0! node_modules/\0';
   assert.deepEqual(parseStatus(text), { dirtyCount: 2, untrackedCount: 1, ignoredCount: 1, ignoredPaths: ['node_modules/'] });
+});
+test('#78 ignored paths beyond the preview limit are retained for review', () => {
+  const paths = [...Array.from({ length: 30 }, (_, i) => `build/output-${i}`), 'build/.env'];
+  const status = parseStatus(paths.map(path => `! ${path}\0`).join(''));
+  assert.equal(status.ignoredCount, 31);
+  assert.deepEqual(status.ignoredPaths, paths);
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/base.json', import.meta.url)));
+  const plan = planMarkdown({ ...fixture, meta: { ...fixture.meta, gaps: [] },
+    orphans: [{ path: '/fake/orphan', git: status }],
+    classification: { orphans: [{ id: '/fake/orphan', verdict: 'review', hold: ['data'], reasons: ['ignored_present'] }] },
+  });
+  assert.match(plan, /ignored:31.*미리보기, 전체 목록은 scan.json/);
+});
+
+test('#78 detached HEAD observes associated PRs and proves preservation independently', async () => {
+  const { classify } = await import('./classify.mjs');
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/base.json', import.meta.url)));
+  const dir = mkdtempSync(join(tmpdir(), 'cleanup-detached-'));
+  const repo = join(dir, 'repo'), tree = join(dir, 'detached'), bin = join(dir, 'bin');
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const oldPath = process.env.PATH;
+  try {
+    mkdirSync(repo); mkdirSync(bin);
+    git('init', '-b', 'main');
+    git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.invalid');
+    git('config', 'remote.origin.url', 'https://github.com/example/project.git');
+    writeFileSync(join(repo, '.gitignore'), '/build/\n');
+    git('add', '.gitignore'); git('commit', '-m', 'fixture');
+    const sha = git('rev-parse', 'HEAD');
+    git('update-ref', 'refs/remotes/origin/main', sha);
+    git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    git('worktree', 'add', '--detach', tree);
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh
+[ "$*" = "api --hostname github.com --paginate --slurp repos/example/project/commits/${sha}/pulls?per_page=100" ] || exit 2
+cat ../pr-fixture.json
+`, { mode: 0o700 });
+    process.env.PATH = `${bin}:${oldPath}`;
+    const inspect = () => inspectGit(tree, { gh: true }, [], new Map());
+    const judge = git => classify({ ...fixture, orphans: [{
+      path: tree, git, modifiedAt: '2026-01-01', checks: { ...fixture.fixtureChecks, prs: git.prCheck },
+    }] }).orphans[0];
+    const reply = data => writeFileSync(join(dir, 'pr-fixture.json'), JSON.stringify(data));
+    reply([[]]);
+    const closed = inspect();
+    assert.equal(closed.prCheck, 'confirmed_none');
+    assert.ok(closed.reachableRefs.includes('refs/heads/main'));
+    assert.equal(judge(closed).verdict, 'batch_candidate', JSON.stringify(judge(closed).reasons));
+    reply([[], [{ number: 1, state: 'open', head: { sha } }]]);
+    const open = inspect();
+    assert.equal(open.prCheck, 'present');
+    assert.ok(judge(open).reasons.includes('open pull request'));
+    reply([[], [{ number: 2 }]]);
+    const unchecked = inspect();
+    assert.equal(unchecked.prCheck, 'unchecked');
+    assert.ok(judge(unchecked).reasons.includes('prs:unchecked'));
+    reply([[{ number: 3, state: 'closed', head: { sha }, merged_at: '2026-01-02' }]]);
+    const merged = inspect();
+    assert.equal(merged.prs[0].state, 'MERGED');
+    assert.ok(judge({ ...merged, reachableRefs: [] }).reasons.includes('HEAD preservation not proven'));
+
+    mkdirSync(join(tree, 'build'));
+    writeFileSync(join(tree, 'build/output'), 'generated');
+    writeFileSync(join(tree, 'build/.env'), 'fixture');
+    const withIgnored = inspect();
+    assert.deepEqual(withIgnored.ignoredPaths.sort(), ['build/.env', 'build/output']);
+    assert.ok(judge(withIgnored).reasons.includes('ignored_present'));
+  } finally {
+    process.env.PATH = oldPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 test('provider transcript extraction ignores tool results and reasoning, caps body', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cleanup-transcript-'));
@@ -420,7 +500,7 @@ test('R3 P1 malformed duplicate terminal observation overrides empty success ind
     assert.ok(global.meta.gaps.some(g => g.reason === 'invalid terminal observation' && !g.scope));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
-test('R3 P1 unknown supervisor scope contains agent, workspace and path references; incomplete scope is global', async () => {
+test('#78 supervisor parse gaps use known scope and keep unlocated directories protected', async () => {
   const { collectSupervisors } = await import('./scan.mjs');
   const { classify } = await import('./classify.mjs');
   const fixture = JSON.parse(readFileSync(new URL('./fixtures/base.json', import.meta.url)));
@@ -428,18 +508,45 @@ test('R3 P1 unknown supervisor scope contains agent, workspace and path referenc
   const member = '22222222-2222-4222-8222-222222222222', worktree = '/tmp/fake/.paseo/worktrees/project/lane';
   try {
     mkdirSync(recordDir, { recursive: true });
-    writeFileSync(join(recordDir, 'tasks.md'), `agent ${member}\nworkspace wks_target\npath ${worktree}`);
+    writeFileSync(join(recordDir, 'tasks.md'), `agent ${member}\nworkspace wks_target\npath ${worktree}\nreview worktrees 정리\nworktrees/branches cleaned`);
     const gaps = [], supervisors = collectSupervisors(dir, gaps);
     assert.deepEqual(gaps[0].scope, { agentIds: [member], workspaceIds: ['wks_target'], paths: [worktree] });
     const workspace = (id, cwd) => ({ ...oldWorkspace, workspaceId: id, cwd, kind: 'worktree', isPaseoOwnedWorktree: true, worktreeRoot: cwd, mainRepoRoot: '/fake/main', checks: fixture.fixtureChecks, git: fixture.fixtureGit });
     const snapshot = { ...fixture, meta: { ...fixture.meta, gaps }, supervisors, workspaces: [workspace('wks_target', '/fake/target'), workspace('wks_path', worktree), workspace('wks_unrelated', '/fake/unrelated')] };
     const r = classify(snapshot); assert.equal(r.workspaces[0].verdict, 'review'); assert.equal(r.workspaces[1].verdict, 'review'); assert.equal(r.workspaces[2].verdict, 'batch_candidate');
+    const unrelated = { ...fixture.fixtureAgent, id: 'other-agent', cwd: '/fake/elsewhere', workspaceId: 'wks_unrelated' };
+    const scoped = { ...snapshot, agents: [{ ...fixture.fixtureAgent, id: member, workspaceId: 'wks_target' }, unrelated] };
     for (const ambiguous of ['~/.paseo/worktrees/project/lane', '${PASEO_HOME}/worktrees/project/lane', 'wks_…']) {
       writeFileSync(join(recordDir, 'tasks.md'), `agent ${member}\n${ambiguous}`);
       const incomplete = []; const records = collectSupervisors(dir, incomplete);
-      assert.equal(records[0].scopeComplete, false); assert.equal(incomplete[0].scope, undefined);
-      const global = classify({ ...snapshot, meta: { ...fixture.meta, gaps: incomplete }, supervisors: records }); assert.ok(global.workspaces.every(w => w.verdict !== 'batch_candidate'));
+      assert.equal(records[0].scopeComplete, false);
+      assert.deepEqual(incomplete[0].scope.agentIds, [member]);
+      const partial = classify({ ...scoped, meta: { ...fixture.meta, gaps: incomplete }, supervisors: records });
+      assert.ok(partial.agents[0].reasons.includes('protection_gap:supervisor_owner_unknown'));
+      assert.deepEqual(partial.agents[1].hold, ['none']);
+      assert.ok(partial.workspaces.every(w => w.verdict !== 'batch_candidate'));
     }
+    const global = classify({ ...scoped, meta: { ...fixture.meta, gaps: [{ source: 'tasks.md', reason: 'read-error' }] } });
+    assert.ok(global.agents.every(a => a.reasons.includes('protection_gap:read-error')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('#78 collects a title owner hint and the latest explicit current owner beyond the first 100 lines', async () => {
+  const { collectSupervisors } = await import('./scan.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'cleanup-owner-')), lane = join(dir, 'yw-supervisor/example');
+  const previous = '11111111-1111-4111-8111-111111111111', current = '22222222-2222-4222-8222-222222222222';
+  try {
+    mkdirSync(lane, { recursive: true });
+    const file = join(lane, 'tasks.md');
+    writeFileSync(file, `# Example lane (${previous})\n`);
+    const [hint] = collectSupervisors(dir, []);
+    assert.deepEqual(hint.ownerIds, [previous]);
+    assert.equal(hint.ownerSource, 'title');
+    writeFileSync(file, `# Example lane (${previous})\n감독: ${previous}\n${'task note\n'.repeat(105)}- **현재 소유 감독:** ${current}\n`);
+    const gaps = [], [record] = collectSupervisors(dir, gaps);
+    assert.deepEqual(record.ownerIds, [current]);
+    assert.deepEqual(record.agentIds, [previous, current]);
+    assert.deepEqual(gaps, []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -643,6 +750,7 @@ test('a newer daemon version and additive record fields do not block a workspace
     const observed = await collect(options);
     assert.equal(observed.meta.paseoVersion, '0.16.3');
     assert.equal(observed.meta.paseoVersionSource, 'live_observation');
+    assert.ok(observed.meta.warnings.some(warning => warning.includes('0.16.3') && warning.includes('0.20.2')));
     assert.deepEqual(observed.meta.gaps.filter(g => g.source !== 'git'), []);
     assert.equal(observed.classification.workspaces[0].verdict, 'batch_candidate');
 
@@ -651,6 +759,8 @@ test('a newer daemon version and additive record fields do not block a workspace
     assert.equal(wrongHost.meta.paseoVersion, '0.16.2');
     assert.equal(wrongHost.meta.paseoVersionSource, 'paseo_home_version');
     assert.ok(wrongHost.meta.gaps.some(g => g.reason === 'input_server_mismatch_or_missing'));
+    writeFileSync(options.live, JSON.stringify({ ...live, daemonVersion: '0.20.2' }));
+    assert.deepEqual((await collect(options)).meta.warnings, []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('an invalid daemon version observation does not fall back to installed version metadata', async () => {
@@ -861,6 +971,7 @@ test('#68 R5 explicit and invalid selections never permit unselected excerpt rea
   try {
     const ids = join(dir, 'ids.json'), selected = '11111111-1111-4111-8111-111111111111';
     writeFileSync(ids, JSON.stringify([selected]));
+    writeFileSync(join(dir, 'version.json'), '{"version":"0.20.2"}');
     let s = await collect({ ...options, excerptIds: ids }); assert.deepEqual(s.meta.excerptSelection, { mode: 'selected_ids', count: 1 }); assert.ok(!s.meta.warnings.length); assert.ok(s.agents[0].excerptReason, 'explicit historical target is processed');
     for (const value of [null, ['short-id'], {}]) { writeFileSync(ids, JSON.stringify(value)); s = await collect({ ...options, excerpts: true, excerptIds: ids }); assert.equal(s.meta.excerptSelection.count, 0); assert.equal(s.agents[0].excerptReason, undefined); assert.ok(s.meta.gaps.some(g => g.reason === 'excerpt_ids_invalid')); }
     s = await collect({ ...options, excerpts: true }); assert.ok(s.meta.gaps.some(g => g.reason === 'excerpt_ids_required')); assert.equal(s.meta.excerptSelection.mode, 'blocked_missing_ids'); assert.equal(s.meta.excerptSelection.count, 0); assert.equal(s.agents[0].excerptReason, undefined);

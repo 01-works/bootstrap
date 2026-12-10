@@ -6,9 +6,9 @@ import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { classify, protectionContext, scanSummary, isOwnedWorkspace, isLocalWorkspace, within } from './classify.mjs';
+import { classify, protectionContext, scanSummary, supervisorGapScope, isOwnedWorkspace, isLocalWorkspace, within } from './classify.mjs';
 
-const labelKeys = new Set(['paseo.parent-agent-id', 'paseo.parent-server-id', 'zerosub.continued-from', 'handoff.from', 'handoff.profile', 'agent-list.continued-from', 'agent-list.original-title', 'supervisor', 'role', 'lane', 'issue', 'pr', 'task']);
+const labelKeys = new Set(['paseo.parent-agent-id', 'paseo.parent-server-id', 'zerosub.continued-from', 'handoff.from', 'handoff.profile', 'agent-list.continued-from', 'agent-list.original-title', 'supervisor', 'role', 'lane', 'issue', 'pr', 'task', 'yw.supervisor', 'yw.role', 'yw.task']);
 const agentFields = ['id', 'provider', 'cwd', 'workspaceId', 'createdAt', 'updatedAt', 'lastActivityAt', 'lastUserMessageAt', 'title', 'lastStatus', 'archivedAt', 'requiresAttention', 'attentionReason', 'internal'];
 export function redact(text, limit = 2000) {
   return String(text).replace(/Bearer\s+[^\s"'`]+/gi, '[REDACTED]')
@@ -84,6 +84,7 @@ export function parseOptions(argv) {
 const jsonReadFailed = Symbol('json-read-failed');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isVersion = value => typeof value === 'string' && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(value);
+const verifiedPaseoVersion = '0.20.2';
 export function validateObservation(kind, input, serverId, now, maxAgeMinutes = 30) {
   const metadata = { serverId: typeof input?.serverId === 'string' ? input.serverId : null, observedAt: typeof input?.observedAt === 'string' ? input.observedAt : null, scope: typeof input?.scope === 'string' ? input.scope : null, state: 'unchecked', issues: [] };
   if (!serverId || metadata.serverId !== serverId) metadata.issues.push('input_server_mismatch_or_missing');
@@ -161,11 +162,14 @@ export function validRefName(ref) {
   if (/[\x00-\x20\x7f~^:?*\[\\]/.test(ref)) return false;
   return ref.split('/').every(part => part.length > 0 && !part.startsWith('.') && !part.endsWith('.lock'));
 }
+const githubCommitPulls = /^repos\/[\w-]+\/(?!\.{1,2}\/)[\w.-]+\/commits\/[0-9a-f]{40}\/pulls\?per_page=100$/;
 export function assertReadOnlyCommand(command, args) {
   if (!Array.isArray(args) || args.some(a => typeof a !== 'string' || a.includes('\0'))) throw new Error('Invalid subprocess arguments');
   if (command === 'gh') {
     const fixed = ['pr', 'list', '--repo', null, '--state', 'all', '--head', null, '--limit', '100', '--json', 'number,state,headRefOid,mergedAt,url'];
     if (args.length === fixed.length && fixed.every((value, i) => value === null ? args[i].length > 0 && !args[i].startsWith('-') : args[i] === value)) return;
+    const commitQuery = ['api', '--hostname', 'github.com', '--paginate', '--slurp'];
+    if (args.length === 6 && commitQuery.every((value, i) => args[i] === value) && githubCommitPulls.test(args[5])) return;
     throw new Error('Command outside read-only allowlist');
   }
   if (command !== 'git' || args[0] !== '-C' || !args[1]) throw new Error('Command outside read-only allowlist');
@@ -175,7 +179,7 @@ export function assertReadOnlyCommand(command, args) {
     ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'],
     ['symbolic-ref', '--quiet', '--short', 'HEAD'], ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'],
     ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}'],
-    ['status', '--porcelain=v2', '-z', '--untracked-files=all'], ['status', '--ignored=matching', '--porcelain=v2', '-z'],
+    ['status', '--porcelain=v2', '-z', '--untracked-files=all'], ['status', '--ignored=traditional', '--porcelain=v2', '-z', '--untracked-files=all'],
     ['worktree', 'list', '--porcelain', '-z'], ['branch', '-a', '--contains', 'HEAD', '--format=%(refname)'],
     ['tag', '--contains', 'HEAD'], ['log', '-1', '--format=%cI', 'HEAD'], ['config', '--get', 'remote.origin.url'],
   ];
@@ -196,7 +200,7 @@ export function parseStatus(text) {
     else if (entry.startsWith('? ')) untrackedCount++;
     else if (entry.startsWith('! ')) ignored.push(entry.slice(2));
   }
-  return { dirtyCount, untrackedCount, ignoredCount: ignored.length, ignoredPaths: ignored.slice(0, 30) };
+  return { dirtyCount, untrackedCount, ignoredCount: ignored.length, ignoredPaths: ignored };
 }
 function safeOrigin(raw) {
   const github = raw.match(/^(?:https?:\/\/(?:[^/@]+@)?|ssh:\/\/git@|git@)([^/:]+)[:/]([^?#]+?)(?:\.git)?$/);
@@ -226,8 +230,8 @@ export function inspectGit(path, options, gaps, prCache) {
   const branch = git(['symbolic-ref', '--quiet', '--short', 'HEAD'], [1]); g.branch = branch.ok ? branch.text.trim() : null; g.detached = !branch.ok && branch.code === 1;
   const upstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], [128]); g.upstream = upstream.ok ? upstream.text.trim() : null;
   if (g.upstream) { const diff = git(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']); if (diff.ok) [g.ahead, g.behind] = diff.text.trim().split(/\s+/).map(Number); }
-  const status = git(['status', '--porcelain=v2', '-z', '--untracked-files=all']); if (status.ok) Object.assign(g, parseStatus(status.text));
-  const ignored = git(['status', '--ignored=matching', '--porcelain=v2', '-z']); if (ignored.ok) { const parsed = parseStatus(ignored.text); g.ignoredCount = parsed.ignoredCount; g.ignoredPaths = parsed.ignoredPaths; }
+  const status = git(['status', '--ignored=traditional', '--porcelain=v2', '-z', '--untracked-files=all']);
+  if (status.ok) Object.assign(g, parseStatus(status.text));
   const common = git(['rev-parse', '--git-common-dir']);
   if (common.ok) g.commonDir = canonical(resolve(path, common.text.trim()));
   const list = git(['worktree', 'list', '--porcelain', '-z']);
@@ -252,18 +256,28 @@ export function inspectGit(path, options, gaps, prCache) {
   }
   g.modifiedAt = Object.values(g.modificationTimes).every(t => Number.isFinite(Date.parse(t))) ? new Date(Math.max(...Object.values(g.modificationTimes).map(t => Date.parse(t)))).toISOString() : null;
   const origin = git(['config', '--get', 'remote.origin.url']); g.origin = origin.ok ? safeOrigin(origin.text.trim()) : null;
-  if (options.gh && g.branch && g.origin) {
-    const key = `${g.origin}:${g.branch}`;
+  const endpoint = g.detached && g.origin ? `repos/${g.origin.slice('github.com/'.length)}/commits/${g.head}/pulls?per_page=100` : null;
+  if (options.gh && g.origin && (g.branch || githubCommitPulls.test(endpoint ?? ''))) {
+    const key = endpoint ?? `${g.origin}:${g.branch}`;
     if (!prCache.has(key)) {
-      const r = run('gh', ['pr', 'list', '--repo', g.origin, '--state', 'all', '--head', g.branch, '--limit', '100', '--json', 'number,state,headRefOid,mergedAt,url'], path);
+      const r = endpoint
+        ? run('gh', ['api', '--hostname', 'github.com', '--paginate', '--slurp', endpoint], path)
+        : run('gh', ['pr', 'list', '--repo', g.origin, '--state', 'all', '--head', g.branch, '--limit', '100', '--json', 'number,state,headRefOid,mergedAt,url'], path);
       try {
         if (!r.ok) throw new Error(r.error);
-        const data = JSON.parse(r.text); if (!Array.isArray(data)) throw new Error('schema');
-        prCache.set(key, { prs: data.map(p => pick(p, ['number', 'state', 'headRefOid', 'mergedAt', 'url'])) });
+        const data = JSON.parse(r.text);
+        if (!Array.isArray(data)) throw new Error('schema');
+        if (endpoint && (!data.length || !data.every(page => Array.isArray(page) && page.every(p =>
+          Number.isSafeInteger(p?.number) && ['open', 'closed'].includes(p.state) && typeof p.head?.sha === 'string')))) throw new Error('schema');
+        const prs = endpoint ? data.flat().map(p => ({
+          number: p.number, state: p.state === 'open' ? 'OPEN' : p.merged_at ? 'MERGED' : 'CLOSED',
+          headRefOid: p.head.sha, mergedAt: p.merged_at, url: p.html_url,
+        })) : data;
+        prCache.set(key, { prs: prs.map(p => pick(p, ['number', 'state', 'headRefOid', 'mergedAt', 'url'])) });
       } catch { prCache.set(key, { error: r.error ?? 'invalid-json' }); gaps.push({ source: 'gh', path, reason: r.error ?? 'invalid-json' }); }
     }
     const cached = prCache.get(key);
-    if (cached.error) g.errors.push({ command: 'gh pr list', code: cached.error }); else { g.prs = cached.prs.map(p => ({ ...p, headMatches: p.headRefOid === g.head })); g.prCheck = g.prs.some(p => p.state === 'OPEN') ? 'present' : 'confirmed_none'; }
+    if (cached.error) g.errors.push({ command: endpoint ? 'gh api' : 'gh pr list', code: cached.error }); else { g.prs = cached.prs.map(p => ({ ...p, headMatches: p.headRefOid === g.head })); g.prCheck = g.prs.some(p => p.state === 'OPEN') ? 'present' : 'confirmed_none'; }
   }
   if (g.errors.length) gaps.push({ source: 'git', path, reason: 'command failures', commands: g.errors });
   return g;
@@ -273,12 +287,10 @@ export function supervisorReferences(body) {
   const agentIds = [...new Set(body.match(uuidPattern) ?? [])];
   const workspaceMatches = [...body.matchAll(/\bwks_[A-Za-z0-9_-]+\b/g)];
   const workspaceIds = [...new Set(workspaceMatches.map(match => match[0]))];
-  const matches = [...body.matchAll(/\/[^\s`<>"'()[\]\]|,;]*\bworktrees(?:\/[^\s`<>"'()[\]\]|,;]+)?/g)];
-  const safeMatches = matches.filter(match => !/[~$\w}:]/.test(body[match.index - 1] ?? ''));
-  const paths = [...new Set(safeMatches.map(match => canonical(match[0])))];
-  const pathMarkers = [...body.matchAll(/\bworktrees\b/g)];
-  const unresolvedEnvironmentPath = /(?:\$\{?PASEO_HOME\}?|~)[^\s`<>]*\/worktrees(?:\/|\b)/.test(body);
-  const scopeComplete = !unresolvedEnvironmentPath && pathMarkers.length === matches.length && safeMatches.length === matches.length && (body.match(/\bwks_/g) ?? []).length === workspaceMatches.length;
+  const pathTokens = body.match(/(?<![^\s`<>"'([|,;=])(?:\/(?!\/)|[~$])[^\s`<>"'()[\]\]|,;]+/g) ?? [];
+  const worktreePaths = pathTokens.filter(path => /\/worktrees(?:\/|$)/.test(path));
+  const paths = [...new Set(worktreePaths.filter(path => path.startsWith('/')).map(canonical))];
+  const scopeComplete = worktreePaths.every(path => path.startsWith('/')) && (body.match(/\bwks_/g) ?? []).length === workspaceMatches.length;
   return { agentIds, workspaceIds, paths, scopeComplete };
 }
 export function collectSupervisors(stateHome, gaps, dirsWithoutTasks = []) {
@@ -295,14 +307,17 @@ export function collectSupervisors(stateHome, gaps, dirsWithoutTasks = []) {
     }
     try {
       const body = readFileSync(file, 'utf8');
-      const headers = body.split('\n').slice(0, 100).filter(line => /(?:현재\s*소유\s*감독|소유\s*감독|감독자?|owner|supervisor)\s*[:：]/i.test(line));
-      const record = { directory: dir.name, chief: dir.name.includes('-chief'), ownerIds: [...new Set(headers.flatMap(line => line.match(uuidPattern) ?? []))], mtime: statSync(file).mtime.toISOString(), ...supervisorReferences(body) };
+      const lines = body.split('\n');
+      const declarations = lines.map(line => line.match(/^\s*(?:[-*]\s+)?(?:\*\*)?(현재\s*소유\s*감독|소유\s*감독|감독자?|owner|supervisor)(?:\*\*)?\s*[:：](.*)$/i)).filter(Boolean);
+      const current = declarations.findLast(match => match[1].startsWith('현재'));
+      const declaredIds = [...new Set((current ? [current] : declarations).flatMap(match => match[2].match(uuidPattern) ?? []))];
+      const titleIds = lines.find(line => /^\s*#\s+/.test(line))?.match(uuidPattern) ?? [];
+      const titleHint = !declarations.length && titleIds.length === 1;
+      const record = { directory: dir.name, chief: dir.name.includes('-chief'), ownerIds: titleHint ? titleIds : declaredIds, ...(titleHint && { ownerSource: 'title' }), mtime: statSync(file).mtime.toISOString(), ...supervisorReferences(body) };
       records.push(record);
-      if (!record.ownerIds.length) {
-        const gap = { domain: 'protection', source: file, reason: 'supervisor_owner_unknown' };
-        if (record.scopeComplete) gap.scope = { agentIds: record.agentIds, workspaceIds: record.workspaceIds, paths: record.paths };
-        else gap.scopeIncomplete = true;
-        gaps.push(gap);
+      if (titleHint || !record.ownerIds.length || !record.scopeComplete) {
+        const reason = titleHint || !record.ownerIds.length ? 'supervisor_owner_unknown' : 'supervisor_scope_incomplete';
+        gaps.push({ domain: 'protection', source: file, reason, ...supervisorGapScope(record) });
       }
     } catch (e) { gaps.push({ source: file, reason: e.code ?? 'read-error' }); }
   }
@@ -428,12 +443,15 @@ export function planMarkdown(snapshot) {
       counts[kind] ??= {}; counts[kind][verdict] ??= 0;
       if (r.verdict !== verdict) continue; counts[kind][verdict]++;
       const entity = kind === 'agents' ? snapshot.agents.find(a => a.id === r.id) : kind === 'workspaces' ? snapshot.workspaces.find(w => w.workspaceId === r.id) : snapshot.orphans.find(o => o.path === r.id);
-      const reasons = [...r.reasons, ...(kind === 'orphans' ? ['관측한 시각 기준; 마지막 작업 시각의 증명 아님'] : []), `remainingChecks:${(r.remainingChecks ?? []).join(',')}`,  `holds:${r.hold.join(',')}`, ...(entity?.git?.ignoredCount ? [`ignored:${entity.git.ignoredCount} ${entity.git.ignoredPaths.join(', ')}`] : [])];
+      const ignored = entity?.git?.ignoredPaths ?? [];
+      const preview = ignored.slice(0, 30).join(', ');
+      const reasons = [...r.reasons, ...(kind === 'orphans' ? ['관측한 시각 기준; 마지막 작업 시각의 증명 아님'] : []), `remainingChecks:${(r.remainingChecks ?? []).join(',')}`, `holds:${r.hold.join(',')}`, ...(entity?.git?.ignoredCount ? [`ignored:${entity.git.ignoredCount} ${preview}${entity.git.ignoredCount > 30 ? ' (미리보기, 전체 목록은 scan.json)' : ''}`] : [])];
       rows.push(`| ${kind} | ${cell(r.id)} | ${cell((entity?.title ?? entity?.displayName ?? '').slice(0, 60))} | ${cell(entity?.workspaceId)} | ${r.ageHours?.toFixed(1) ?? '?'} | ${cell(reasons.join('; '))} |`);
     }
     rows.push('');
   }
-  return `# Paseo cleanup plan draft\n\nCollected: ${snapshot.meta.collectedAt}\n\n입력별 관측 시각 및 출처: ${cell(JSON.stringify(snapshot.meta.inputObservations ?? {}))}\n\nThis draft is not approval. Gaps: ${snapshot.meta.gaps.length}. Git refs are local observations.\n\nLive 관측: ${summary.live.observed}/${summary.live.activeTotal} 비보관 agent; 저장값 대체 ${summary.live.storedFallback}.\n\n터미널 관측(고유 cwd): ${summary.terminals.confirmed_none + summary.terminals.present}/${summary.terminals.total}; confirmed_none=${summary.terminals.confirmed_none}, present=${summary.terminals.present}, unchecked=${summary.terminals.unchecked}.\n\n전역 차단 gap(사유별 건수): ${JSON.stringify(summary.globalBlockers)}.\n\nCounts: ${JSON.stringify(counts)}\n\n${rows.join('\n')}\n`;
+  const warnings = (snapshot.meta.warnings ?? []).map(warning => `- ${cell(warning)}\n`).join('');
+  return `# Paseo cleanup plan draft\n\nCollected: ${snapshot.meta.collectedAt}\n\n입력별 관측 시각 및 출처: ${cell(JSON.stringify(snapshot.meta.inputObservations ?? {}))}\n\nThis draft is not approval. Gaps: ${snapshot.meta.gaps.length}. Git refs are local observations.\n\n${warnings}${warnings ? '\n' : ''}Live 관측: ${summary.live.observed}/${summary.live.activeTotal} 비보관 agent; 저장값 대체 ${summary.live.storedFallback}.\n\n터미널 관측(고유 cwd): ${summary.terminals.confirmed_none + summary.terminals.present}/${summary.terminals.total}; confirmed_none=${summary.terminals.confirmed_none}, present=${summary.terminals.present}, unchecked=${summary.terminals.unchecked}.\n\n전역 차단 gap(사유별 건수): ${JSON.stringify(summary.globalBlockers)}.\n\nCounts: ${JSON.stringify(counts)}\n\n${rows.join('\n')}\n`;
 }
 // Paseo resolveWorktreesRoot와 같게 해석한다: ~ 확장, 상대 경로는 Paseo home 기준. 기본 위치는 설정과 상관없이 함께 본다(설정 전에 만든 worktree).
 export function worktreeRoots(paseoHome, home, gaps) {
@@ -488,6 +506,9 @@ export async function collect(options) {
     ? { version: isVersion(liveInput.input.daemonVersion) ? liveInput.input.daemonVersion : null, source: 'live_observation' }
     : readPaseoVersion(paseoHome, options.paseoInfoPlist);
   snapshot.meta.paseoVersion = version.version; snapshot.meta.paseoVersionSource = version.source;
+  if (version.version && version.version !== verifiedPaseoVersion) {
+    snapshot.meta.warnings.push(`Paseo version ${version.version} differs from verified version ${verifiedPaseoVersion}; recheck version-dependent behavior.`);
+  }
   const live = liveInput.input?.agents;
   const liveMapUsable = liveInput.trusted && isRecord(live);
   const fullLiveScope = liveInput.input?.scope === 'all';
@@ -659,7 +680,7 @@ Planning requires the runtime PASEO_AGENT_ID, the matching --self-agent and an a
 Every observation requires serverId matching the local server-id, observedAt (ISO 8601 with Z or an explicit UTC offset), and scope. Inputs older than --max-input-age-minutes (default 30), over one minute in the future, or missing metadata are unchecked.
 --live: {"serverId":"srv_example","observedAt":"2026-01-01T00:00:00Z","scope":"all","agents":{"full-agent-id":{"status":"closed","cwd":"/absolute/path","workspaceId":"wks_example","labels":{},"pendingPermissions":[],"backgroundWork":null}}}
 Use the verified same-host global CLI list for membership and status. Replace the leading ~ in cwd from that CLI with the CLI process's literal HOME (bare ~, ~/..., and ~suffix/...). Do not use shell expansion. Copy only observed MCP signals: backgroundWork.count or explicit null from closed detail paired with its pendingPermissions array. Missing signals block affected candidates. Legacy listed_agents scope is accepted as partial.
-Record daemonVersion from paseo daemon status --json for the selected host. Version metadata is informational.
+Record daemonVersion from paseo daemon status --json for the selected host. Recheck version-dependent behavior if it differs from the verified version.
 --pending: {"serverId":"srv_example","observedAt":"2026-01-01T00:00:00Z","scope":"all","permissions":[{"agentId":"full-agent-id","kind":"question"}]}
 --terminals (all cwd): {"serverId":"srv_example","observedAt":"2026-01-01T00:00:00Z","scope":"all","terminals":[{"cwd":"/absolute/path"}]} (absent cwd confirmed_none; terminal cwd inside target path present)
 --terminals (per cwd): {"serverId":"srv_example","observedAt":"2026-01-01T00:00:00Z","scope":"cwd","observations":[{"cwd":"/absolute/path","terminals":[]}]} (unobserved cwd unchecked)
