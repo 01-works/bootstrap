@@ -1,4 +1,5 @@
-# PR마다 macOS에서 검사한다. 병합 결과에서 agents/paseo.md 본문만 바뀌면 문서 검사만 돌리고, yw-heavy 테스트는 yw-heavy가 바뀐 PR에서만 돌린다.
+# PR마다 Ubuntu에서 검사하고, 관련 파일이 바뀌거나 diff를 확인할 수 없으면 macOS 검사도 실행한다.
+# agents/paseo.md 본문만 바뀌면 문서 검사만, yw-heavy 테스트는 기존 변경 감지 조건에 따라 실행한다.
 name: test
 on:
   pull_request:
@@ -7,15 +8,28 @@ permissions:
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
+env:
+  MACOS_TESTS: >-
+    scripts/bootstrap.test.mjs
+    scripts/heavy-install.test.mjs
+    scripts/install.test.mjs
+    scripts/paseo-upgrade.test.mjs
+    scripts/role.test.mjs
+    scripts/update.test.mjs
+    scripts/verifier-logs.test.mjs
+    scripts/yw-heavy.test.mjs
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      macos: ${{ steps.changes.outputs.macos }}
+      yw_heavy: ${{ steps.changes.outputs.yw_heavy }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
-      - name: Detect a Paseo documentation-only change
+      - name: Detect changes that affect test selection
         id: changes
         shell: bash
         run: |
@@ -27,12 +41,20 @@ jobs:
              merge_mode=$(git ls-tree --format='%(objectmode)' HEAD -- agents/paseo.md) &&
              [[ "$base_mode" == "$merge_mode" && ( "$base_mode" == 100644 || "$base_mode" == 100755 ) ]]; then
             echo 'paseo_doc_only=true' >> "$GITHUB_OUTPUT"
+            echo 'macos=false' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          # yw-heavy.test.mjs (about 4 of the 7 minutes) reads only these files; yw-heavy.sh sources nothing.
-          # Skipped only when git confirms no difference: a failed diff (128) runs it too.
-          if ! git diff --quiet HEAD^1 HEAD -- scripts/yw-heavy.sh scripts/yw-heavy.test.mjs scripts/steps/66-heavy.sh \
+          # bootstrap.test.mjs also checks every shell script under scripts/.
+          # A failed diff leaves the output unset so the affected tests still run.
+          read -r -a macos_tests <<< "$MACOS_TESTS"
+          if git diff --quiet --no-renames --ignore-submodules=none HEAD^1 HEAD -- \
+               "${macos_tests[@]}" bootstrap.sh install.sh Brewfile .githooks/ home/ macos/ \
+               ':(glob)scripts/**/*.sh' scripts/fixtures/ scripts/verifier-clock.mjs .github/workflows/test.yml; then
+            echo 'macos=false' >> "$GITHUB_OUTPUT"
+          fi
+          if git diff --quiet HEAD^1 HEAD -- scripts/yw-heavy.sh scripts/yw-heavy.test.mjs scripts/steps/66-heavy.sh \
                scripts/fixtures/cc-yw-heavy-legacy.sh scripts/fixtures/yw-heavy-v2.sh .github/workflows/test.yml; then
-            echo 'yw_heavy=true' >> "$GITHUB_OUTPUT"
+            echo 'yw_heavy=false' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@v7
         with:
@@ -45,16 +67,35 @@ jobs:
       - name: Skill character counts
         if: steps.changes.outputs.paseo_doc_only != 'true'
         continue-on-error: true
-        run: LC_ALL=en_US.UTF-8 wc -m agents/skills/*/SKILL.md
-      - name: Run the full tests
+        run: LC_ALL=C.UTF-8 wc -m agents/skills/*/SKILL.md
+      - name: Run portable tests
         if: steps.changes.outputs.paseo_doc_only != 'true'
-        env:
-          YW_HEAVY: ${{ steps.changes.outputs.yw_heavy }}
         shell: bash
         run: |
           tests=()
           for f in scripts/*.test.mjs agents/skills/*/*.test.mjs; do
-            [[ "$f" == scripts/yw-heavy.test.mjs && "$YW_HEAVY" != true ]] || tests+=("$f")
+            [[ " $MACOS_TESTS " == *" $f "* ]] || tests+=("$f")
           done
           node --test "${tests[@]}"
           python3 -I scripts/paseo-api-key.test.py
+  macos:
+    needs: test
+    if: ${{ !cancelled() && needs.test.outputs.macos != 'false' }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Run macOS tests
+        env:
+          YW_HEAVY: ${{ needs.test.outputs.yw_heavy }}
+        shell: bash
+        run: |
+          read -r -a macos_tests <<< "$MACOS_TESTS"
+          tests=()
+          for f in "${macos_tests[@]}"; do
+            [[ "$f" == scripts/yw-heavy.test.mjs && "$YW_HEAVY" == false ]] || tests+=("$f")
+          done
+          node --test "${tests[@]}"
