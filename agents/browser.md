@@ -42,6 +42,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 
 ### 이전 구성을 쓰던 기기
 
+- 에이전트 Chrome 프로필에 남은 로그인은 그 프로필을 쓰는 작업이 없을 때 수동으로 로그아웃한다.
 - 예전 bootstrap은 agent-browser와 그 스킬을 설치하고 Paseo Browser(`daemon.browserTools.enabled`)를 켰다. `brew uninstall agent-browser`, 스킬 폴더 `~/.agents/skills/agent-browser`와 `~/.claude/skills/agent-browser`를 지우고, Paseo Browser가 필요 없으면 Paseo 설정에서 끈다.
 - 개인 Chrome에 붙어 있던 기본 daemon은 설정을 바꿔도 그대로 재사용된다. 그 daemon을 쓰던 작업이 끝난 뒤 `browser-use --reload`로 내리면 다음 실행부터 에이전트 Chrome에 연결된다.
 - 에이전트마다 이름 있는 daemon(`BU_NAME="$PASEO_AGENT_ID"`)을 띄우던 방식에서 넘어올 때: 브라우저를 쓰는 에이전트가 없을 때 위의 갱신 절차로 browser-use를 올린다. 이전 버전의 default daemon이 남아 있으면 첫 호출이 `daemon-outdated`로 거부되므로, 그때 한 번만 `browser-use --reload`한다. 그 뒤 작업부터 [탭 owner](#탭-owner)를 쓴다. 남은 이름 있는 daemon은 `yw-paseo-cleanup`이 정리한다.
@@ -139,7 +140,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 
 ## 개인 Chrome 사용
 
-로그인이 필요한 작업은 개인 Chrome의 평소 로그인 프로필에서 한다. 사용자에게 넘길 결제·로그인·인증 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
+로그인이 필요한 작업은 개인 Chrome의 [선택한 프로필](#chrome-프로필-선택과-확인)에서 한다. 사용자에게 넘길 결제·로그인·인증 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
 
 - 처음 한 번: 사용자가 개인 Chrome 주소창에 `chrome://inspect/#remote-debugging`을 열고 원격 디버깅 허용을 켠다. 켠 상태는 유지된다. 에이전트가 대신 켜지 않는다.
 - 에이전트 Chrome의 기본 연결과 섞이지 않게 이름 있는 daemon을 쓰고 `BU_CDP_URL`을 비운다. `BH_NAMED_LOCAL_DAEMON=1`도 붙인다. 없으면 `personal` daemon이 없을 때 CLI가 이름을 `default`로 바꿔, 공유 default daemon을 쓰거나 개인 Chrome에 붙은 default를 띄운다.

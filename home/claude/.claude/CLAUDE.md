@@ -19,6 +19,6 @@
 `agents/` 경로는 이 지침 파일의 실제 링크 대상이 속한 bootstrap 저장소 기준이다. 찾지 못하면 추측하지 않는다.
 
 - 브라우저 상호작용은 Browser Use CLI(`browser-use`)를 기본으로 한다. 작업 전에 설치된 공식 `browser-use` 스킬과 `agents/browser.md`를 읽고 따르며, 이 문서가 스킬의 일반 지침보다 우선한다.
-- 사용자의 개인 Chrome은 사용자가 명시적으로 요청한 경우에만 연결한다.
+- 인증이 필요한 작업과 사용자에게 넘길 화면은 개인 Chrome에서 열고, 그 밖의 브라우저 작업은 에이전트 Chrome에서 한다.
 - 네이티브 GUI 작업 전에는 `agents/computer-use.md`를 읽고 따른다.
 - Chrome Allow·macOS 권한·앱 접근 승인 등 도구 자신의 권한을 GUI로 대신 승인하지 않는다.

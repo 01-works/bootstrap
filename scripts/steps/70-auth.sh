@@ -50,8 +50,7 @@ printf '      %s\n' \
   'opencode        python3 scripts/paseo-api-key.py --openrouter (Infisical) 또는 opencode auth login 후 Paseo에서 OpenCode provider 켜기 (Helper 프로필)' \
   'vercel          vercel login' \
   'cloudflared     고정 이름 터널을 쓸 때 cloudflared tunnel login' \
-  'Claude·ChatGPT 앱, Tailscale 앱' \
-  'Chrome Beta     에이전트 전용 창. 에이전트가 쓸 서비스에 한 번씩 로그인'
+  'Claude·ChatGPT 앱, Tailscale 앱'
 
 # 처음 한 번만 로그인할 앱을 열어 준다. 에이전트 Chrome은 전용 프로필로 띄워야 하므로 LaunchAgent로 시작한다.
 # 자동 갱신 중에는 갑자기 앱을 띄우지 않는다.
@@ -60,6 +59,6 @@ if [[ "$DRY_RUN" != 1 && ! -e "$marker" ]] && ! unattended; then
   for app in Claude ChatGPT Tailscale; do open -a "$app" 2>/dev/null || true; done
   launchctl kickstart "gui/$(id -u)/local.bootstrap.agent-chrome" 2>/dev/null || true
   mkdir -p "$BOOTSTRAP_STATE" && touch "$marker"
-  info '로그인할 앱을 열었습니다. Dock의 Chrome Beta 아이콘으로 새로 띄우면 전용 프로필이 아니니, 열린 창에서 로그인하세요'
+  info '로그인할 앱을 열었습니다. Chrome Beta의 에이전트 전용 창은 로그인 없이 사용하세요'
 fi
 exit "$pending"
