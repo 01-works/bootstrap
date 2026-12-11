@@ -9,31 +9,29 @@ import { mergeProfiles } from './paseo-profiles.mjs';
 const manifest = JSON.parse(readFileSync(new URL('../agents/paseo-profiles.json', import.meta.url), 'utf8'));
 const script = new URL('./paseo-profiles.mjs', import.meta.url).pathname;
 
-test('역할마다 프로필 하나: 감독은 Opus, 설계는 Astra, 구현·일상 리뷰는 Sol, Fable은 정책 검토·설계 전용', () => {
-  for (const [name, model, modeId, thinkingOptionId] of [
-    ['Supervisor', 'claude-opus-5-5', 'bypassPermissions', 'high'],
-    ['Builder', 'gpt-6.2-sol', 'full-access', 'high'],
-    ['Architect', 'gpt-6.2-astra', 'auto-review', 'xhigh'],
-    ['Deep Reviewer', 'claude-opus-5-5', 'bypassPermissions', 'high'],
-    ['Policy Reviewer (Fable)', 'claude-fable-5-2', 'bypassPermissions', 'high'],
-    ['Policy Reviewer (Astra)', 'gpt-6.2-astra', 'auto-review', 'xhigh'],
+test('총괄만 Claude 구독, 감독·화면 구현은 Claude API, 일반 구현·심층 리뷰는 Codex', () => {
+  for (const [name, provider, model, modeId, thinkingOptionId] of [
+    ['Chief Supervisor', 'claude', 'claude-opus-5-5', 'bypassPermissions', 'high'],
+    ['Supervisor', 'claude-api-hi', 'claude-opus-5-5', 'bypassPermissions', 'high'],
+    ['Frontend Builder', 'claude-api-hi', 'claude-opus-5-5', 'bypassPermissions', 'high'],
+    ['Builder', 'codex', 'gpt-6.2-sol', 'full-access', 'high'],
+    ['Reviewer', 'codex', 'gpt-6.2-sol', 'auto-review', 'xhigh'],
+    ['Architect', 'codex', 'gpt-6.2-astra', 'auto-review', 'xhigh'],
+    ['Deep Reviewer', 'codex', 'gpt-6.2-astra', 'auto-review', 'xhigh'],
+    ['Policy Reviewer (Astra)', 'codex', 'gpt-6.2-astra', 'auto-review', 'xhigh'],
   ]) {
     const profile = manifest.profiles.find(p => p.name === name);
-    assert.deepEqual([profile.model, profile.modeId, profile.thinkingOptionId],
-      [model, modeId, thinkingOptionId], name);
+    assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
+      [provider, model, modeId, thinkingOptionId], name);
   }
-  // 비용 때문에 Fable은 정책 검토·설계 프로필에만, Astra는 설계와 정책 검토·설계에만 둔다. 모델 대체 프로필은 두지 않는다.
-  assert.deepEqual(manifest.profiles.filter(p => /fable|astra/i.test(p.model ?? '')).map(p => p.name),
-    ['Architect', 'Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']);
-  for (const name of ['Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']) {
-    const notes = manifest.profiles.find(p => p.name === name).notes;
-    assert.match(notes, /에만 쓰는 읽기 전용 검토자/, name);
-    assert.match(notes, /그 밖의 리뷰에는 쓰지 않는다/, name);
-    assert.match(notes, /yw-chief-supervisor의 새 운영 정책 설계/, name);
-  }
-  for (const profile of manifest.profiles) {
-    assert.doesNotMatch(profile.notes ?? '', /한도 소진|대체 프로필/, profile.name);
-  }
+  assert.deepEqual(manifest.profiles.filter(p => p.provider === 'claude').map(p => p.name),
+    ['Chief Supervisor']);
+  assert.deepEqual(manifest.profiles.filter(p => /astra/i.test(p.model ?? '')).map(p => p.name),
+    ['Architect', 'Deep Reviewer', 'Policy Reviewer (Astra)']);
+  const policyReviewer = manifest.profiles.find(p => p.name === 'Policy Reviewer (Astra)');
+  assert.match(policyReviewer.notes, /yw-chief-supervisor의 새 운영 정책 설계에만 쓰는 읽기 전용 검토자/);
+  assert.match(policyReviewer.notes, /Gemini Cross-check와 함께/);
+  assert.match(policyReviewer.notes, /그 밖의 리뷰에는 쓰지 않는다/);
 });
 
 test('Opus (agy)는 역할 없이 사용자가 직접 고르는 선택용 프로필이다', () => {
@@ -62,11 +60,16 @@ test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권�
   for (const { id, name } of manifest.removed ?? []) {
     assert.ok(!manifest.profiles.some(p => p.id === id || p.name === name), name);
   }
-  // 이전에 설치된 Bug Hunter는 명시적 갱신에서 지워진다.
-  const old = [{ id: 'bootstrap-bug-hunter', name: 'Bug Hunter', provider: 'opencode', model: 'openrouter/moonshotai/kimi-k3.1-pro' }];
+  // 이전에 설치된 Bug Hunter와 Fable은 명시적 갱신에서 지워진다.
+  const old = [
+    { id: 'bootstrap-bug-hunter', name: 'Bug Hunter', provider: 'opencode' },
+    { id: 'bootstrap-policy-reviewer-fable', name: 'Policy Reviewer (Fable)', provider: 'claude' },
+  ];
   const updated = mergeProfiles(old, manifest, true);
-  assert.ok(updated.changes.includes('제거: Bug Hunter'));
-  assert.equal(updated.profiles.some(p => p.id === 'bootstrap-bug-hunter'), false);
+  for (const { id, name } of old) {
+    assert.ok(updated.changes.includes(`제거: ${name}`));
+    assert.equal(updated.profiles.some(p => p.id === id), false);
+  }
 });
 
 test('기존 개인 설정 유지, 누락 추가, 반복 실행 시 중복 없음', () => {
