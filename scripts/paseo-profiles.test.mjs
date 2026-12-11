@@ -13,10 +13,10 @@ test('역할마다 프로필 하나: 감독은 Opus, 설계는 Astra, 구현·�
   for (const [name, model, modeId, thinkingOptionId] of [
     ['Supervisor', 'claude-opus-5-5', 'bypassPermissions', 'high'],
     ['Builder', 'gpt-6.2-sol', 'full-access', 'high'],
-    ['Architect', 'gpt-6.2-astra', 'auto-review', 'xhigh'],
+    ['Architect', 'gpt-6.3-astra', 'auto-review', 'xhigh'],
     ['Deep Reviewer', 'claude-opus-5-5', 'bypassPermissions', 'high'],
     ['Policy Reviewer (Fable)', 'claude-fable-5-2', 'bypassPermissions', 'high'],
-    ['Policy Reviewer (Astra)', 'gpt-6.2-astra', 'auto-review', 'xhigh'],
+    ['Policy Reviewer (Astra)', 'gpt-6.3-astra', 'auto-review', 'xhigh'],
   ]) {
     const profile = manifest.profiles.find(p => p.name === name);
     assert.deepEqual([profile.model, profile.modeId, profile.thinkingOptionId],

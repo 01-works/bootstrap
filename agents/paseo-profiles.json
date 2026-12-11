@@ -43,7 +43,7 @@
       "id": "bootstrap-architect",
       "name": "Architect",
       "provider": "codex",
-      "model": "gpt-6.2-astra",
+      "model": "gpt-6.3-astra",
       "modeId": "auto-review",
       "thinkingOptionId": "xhigh",
       "featureValues": { "plan_mode": true },
@@ -71,7 +71,7 @@
       "id": "bootstrap-deep-reviewer-astra",
       "name": "Policy Reviewer (Astra)",
       "provider": "codex",
-      "model": "gpt-6.2-astra",
+      "model": "gpt-6.3-astra",
       "modeId": "auto-review",
       "thinkingOptionId": "xhigh",
       "notes": "비싼 최상위 모델이라 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경(예: 에이전트·모델 설정과 지시문, git 브랜치·머지·릴리스 규칙, CI·배포 흐름, 자동 갱신, 권한·보안 설정. 제품 기능 코드와 운영 방식이 그대로인 설명·문구·오타 수정은 제외)과 yw-chief-supervisor의 새 운영 정책 설계에만 쓰는 읽기 전용 검토자. 워크플로 정책 변경 PR은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고(Claude가 작성하면 Astra, GPT가 작성하면 Fable), 큰 새 정책 설계나 논쟁적인 지적에만 둘 다 쓴다. 둘이 엇갈리면 yw-chief-supervisor의 불일치 처리를 따른다. 새 근거 없이 반복하지 않는다. yw-chief-supervisor의 새 운영 정책 설계에는 둘 다 쓴다. 지적마다 근거·발생 조건·영향을 붙이고 직접 수정하지 않는다. 그 밖의 리뷰에는 쓰지 않는다."
