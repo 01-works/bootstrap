@@ -4,17 +4,17 @@
 
 ## 두 개의 Chrome
 
-| | 에이전트 Chrome (기본) | 개인 Chrome (요청 시) |
+| | 에이전트 Chrome | 개인 Chrome |
 |---|---|---|
 | 앱 | Google Chrome Beta | Google Chrome |
-| 프로필 | 전용 폴더 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome` | 사용자의 기존 프로필 |
+| 프로필 | 전용 폴더 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome` | 사용자가 평소 로그인하는 프로필 |
 | 연결 | `http://127.0.0.1:9333`. 승인 창 없음 | 연결할 때마다 Chrome의 Allow를 사용자가 승인 |
-| 로그인 | 에이전트가 쓸 서비스에 사용자가 한 번씩 로그인해 둔다 | 사용자의 평소 로그인 |
-| 사용 | 모든 브라우저 작업의 기본 | **사용자가 명시적으로 요청한 경우만** |
+| 로그인 | 서비스에 로그인하지 않음 | 기존 로그인 사용 |
+| 사용 | 로그인·계정·세션이 필요 없는 작업 | 로그인이 필요한 작업과 사용자에게 넘길 화면 |
 
-에이전트 Chrome을 따로 둔 이유: 개인 Chrome은 연결할 때마다 사용자가 승인해야 해서 무인 작업에 맞지 않고, 에이전트가 개인 탭·로그인을 건드리지 않게 하기 위해서다. 앱을 Chrome Beta로 나눈 것은 같은 Chrome 앱으로 두 번째 인스턴스를 띄우면 Dock 아이콘·다른 앱의 링크가 에이전트 창으로 열릴 수 있어서다.
+인증이 필요 없는 작업은 승인 없이 연결되는 전용 Chrome에서 처리해 개인 탭과 로그인에 접근하지 않는다. Chrome Beta로 앱을 분리하면 Dock이나 다른 앱에서 연 링크가 에이전트 창으로 넘어가는 일을 막을 수 있다.
 
-주의: 9333 포트는 승인 없이 열려 있으므로 이 Mac의 로컬 프로세스는 에이전트 Chrome을 조작할 수 있다. 에이전트 Chrome에는 작업에 필요한 계정만 로그인한다.
+로컬 프로세스가 9333 포트로 승인 없이 에이전트 Chrome을 조작할 수 있으므로 이 프로필에는 로그인 정보를 두지 않는다.
 
 ## 설치와 확인
 
@@ -34,7 +34,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   - 에이전트가 창을 열 때 화면이 그 데스크탑으로 넘어가면 `defaults write com.apple.dock workspaces-auto-swoosh -bool false && killall Dock`으로 앱 전환 시 Space 이동을 끈다(모든 앱에 적용된다).
   - 다른 데스크탑에 있는 창도 visible로 약 60fps를 유지했고 스크린샷도 정상이었다(2026-12-09 측정).
 - **기본 연결**: Browser Use의 `.env`(`~/.config/browser-harness/agent-workspace/.env`)에 `BU_CDP_URL=http://127.0.0.1:9333`을 넣는다. 그래서 별도 설정 없이 실행하면 에이전트 Chrome에 연결된다. 같은 파일의 다른 값은 보존하고, 다른 `BU_CDP_URL`이 있으면 덮어쓰지 않는다.
-- **개인 Chrome**: bootstrap은 건드리지 않는다. 개인 Chrome의 설정 파일을 밖에서 쓰면 macOS가 막거나 Chrome 업데이트로 형식이 바뀔 수 있어서다. 처음 사용할 때 한 번 직접 켠다 ([개인 Chrome 사용](#개인-chrome-사용-요청-시)).
+- **개인 Chrome**: bootstrap은 건드리지 않는다. 개인 Chrome의 설정 파일을 밖에서 쓰면 macOS가 막거나 Chrome 업데이트로 형식이 바뀔 수 있어서다. 처음 사용할 때 한 번 직접 켠다 ([개인 Chrome 사용](#개인-chrome-사용)).
 - **포커스 보존 패치**: 설치 단계가 browser-harness daemon에 한 줄을 넣는다. 그래서 raw `cdp("Target.createTarget")` 탭·창은 늘 `background=True`로 만들어진다. 측정해 보니 `background` 없이 만든 탭·창은 사용자 앱의 포커스를 Chrome으로 가져갔다. `background=True`로 만들면 가져가지 않았다(2026-12-09, Chrome Beta 160, 경우마다 2회). `activate_tab`과 `switch_tab(activate=True)`는 그대로 앞으로 띄운다. upstream 갱신으로 패치가 빠지면 doctor가 실패로 알린다. 패치는 daemon이 새로 뜰 때 적용된다.
 - 설치·doctor 검사는 사이트 로그인을 확인하지 않는다.
 
@@ -42,10 +42,11 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 
 ### 이전 구성을 쓰던 기기
 
+- 에이전트 Chrome 프로필에 남은 로그인은 그 프로필을 쓰는 작업이 없을 때 사용자가 수동으로 로그아웃한다.
 - 예전 bootstrap은 agent-browser와 그 스킬을 설치하고 Paseo Browser(`daemon.browserTools.enabled`)를 켰다. `brew uninstall agent-browser`, 스킬 폴더 `~/.agents/skills/agent-browser`와 `~/.claude/skills/agent-browser`를 지우고, Paseo Browser가 필요 없으면 Paseo 설정에서 끈다.
 - 개인 Chrome에 붙어 있던 기본 daemon은 설정을 바꿔도 그대로 재사용된다. 그 daemon을 쓰던 작업이 끝난 뒤 `browser-use --reload`로 내리면 다음 실행부터 에이전트 Chrome에 연결된다.
 - 에이전트마다 이름 있는 daemon(`BU_NAME="$PASEO_AGENT_ID"`)을 띄우던 방식에서 넘어올 때: 브라우저를 쓰는 에이전트가 없을 때 위의 갱신 절차로 browser-use를 올린다. 이전 버전의 default daemon이 남아 있으면 첫 호출이 `daemon-outdated`로 거부되므로, 그때 한 번만 `browser-use --reload`한다. 그 뒤 작업부터 [탭 owner](#탭-owner)를 쓴다. 남은 이름 있는 daemon은 `yw-paseo-cleanup`이 정리한다.
-- 실행 플래그가 추가되면 plist가 바뀐다. 자동 갱신은 실행 중인 에이전트 Chrome을 다시 시작하지 않고 수동 작업 대기로 알린다. 브라우저를 쓰는 에이전트가 없을 때 터미널에서 `./bootstrap.sh --only browser`를 실행하면 에이전트 Chrome이 다시 시작된다. 이때 열린 탭은 닫힌다. 로그인은 대부분 유지되지만, 세션 쿠키만 쓰는 사이트는 다시 로그인해야 할 수 있다. 노트북은 자동으로 다시 뜨지 않으므로 위의 `launchctl kickstart`로 시작한다.
+- 실행 플래그가 추가되면 plist가 바뀐다. 자동 갱신은 실행 중인 에이전트 Chrome을 다시 시작하지 않고 수동 작업 대기로 알린다. 브라우저를 쓰는 에이전트가 없을 때 터미널에서 `./bootstrap.sh --only browser`를 실행하면 에이전트 Chrome이 다시 시작된다. 이때 열린 탭은 닫힌다. 노트북은 자동으로 다시 뜨지 않으므로 위의 `launchctl kickstart`로 시작한다.
 
 ## 운영 규칙
 
@@ -72,7 +73,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   PY
   ```
 
-- 에이전트 Chrome 작업에는 `BU_NAME`을 붙이지 않는다. 이름 있는 daemon은 [개인 Chrome](#개인-chrome-사용-요청-시) 연결에만 쓴다.
+- 에이전트 Chrome 작업에는 `BU_NAME`을 붙이지 않는다. 이름 있는 daemon은 [개인 Chrome](#개인-chrome-사용) 연결에만 쓴다.
 - default daemon은 여러 에이전트가 같이 쓴다. `browser-use --reload`로 내리지 않는다.
 - `capture_screenshot()`을 경로 없이 부르면 모든 호출이 같은 파일(`shot.png`)에 쓴다. 그러면 다른 에이전트의 화면을 읽을 수 있다. 항상 자기 작업 경로를 넘긴다.
 
@@ -90,7 +91,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   ```
 
 - 다음 호출부터는 daemon이 owner의 current tab을 기억하므로 창을 다시 만들지 않는다. 페이지가 더 필요하면 같은 방식으로 창을 하나 더 열고, 그 target ID를 기록해 둔다.
-- 자기가 연 target만 `switch_tab`·이동·닫기 한다. owner가 30분 동안 호출하지 않은 탭과 원래 owner가 없는 사용자 탭은 daemon이 막지 않는다. `activate_tab`은 사용자가 보여 달라고 할 때만 쓴다.
+- 자기가 연 target만 `switch_tab`·이동·닫기 한다. owner가 30분 동안 호출하지 않은 탭과 원래 owner가 없는 사용자 탭은 daemon이 막지 않는다. 에이전트 Chrome에서는 사용자가 보여 달라고 한 작업 탭만 `activate_tab`으로 앞으로 띄운다.
 - 끝나면 자기가 연 창을 닫고 `release_tabs()`로 나머지 탭을 반납한다. `release_tabs()`는 `new_tab()`으로 연 탭만 닫고, `Target.createTarget`으로 만든 창은 반납만 하므로 먼저 직접 닫는다.
 
   ```sh
@@ -102,17 +103,17 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   PY
   ```
 
-  사용자가 화면을 봐야 하거나 정해진 후속 작업이 있으면 남겨 두고, owner 이름과 창을 보고한다. owner가 30분 동안 호출하지 않으면 current tab까지 다른 owner가 가져갈 수 있고, current tab을 뺀 탭은 반납된다. current tab은 24시간 뒤 반납된다(`BH_OWNER_IDLE`·`BH_OWNER_FORGET`). 반납된 창은 닫히지 않고 남는다.
+  사용자에게 넘길 화면은 [개인 Chrome](#개인-chrome-사용)에 남긴다. 정해진 후속 작업이 있는 창은 남겨 두고 owner 이름과 창을 보고한다. owner가 30분 동안 호출하지 않으면 current tab까지 다른 owner가 가져갈 수 있고, current tab을 뺀 탭은 반납된다. current tab은 24시간 뒤 반납된다(`BH_OWNER_IDLE`·`BH_OWNER_FORGET`). 반납된 창은 닫히지 않고 남는다.
 
 ### 공유 상태
 
-탭은 owner별로 나뉘지만 Chrome 프로필은 하나다. 따라서 다음은 모든 에이전트에 같이 적용된다.
+탭은 owner별로 나뉘지만 같은 Chrome 프로필의 상태는 공유된다.
 
-- 로그인·로그아웃, 같은 origin의 쿠키·저장소 삭제, 기본 context 전체에 걸리는 설정 변경은 모두 공유 상태를 바꾸므로 먼저 조율한다. 비밀번호·MFA·동의가 필요하면 사용자에게 넘긴다.
+- 같은 origin의 쿠키·저장소 삭제나 기본 context 전체에 걸리는 설정 변경은 공유 상태를 바꾸므로 먼저 조율한다.
 - 페이지·쿠키·저장소·네트워크 응답에서 본 토큰·키·세션 값은 로컬 출력을 포함한 모든 기록에서 빼고, 필요하면 있는지만 적는다. 이미 노출됐으면 노출 사실만 기록하고 사용자에게 키 재발급이나 세션 무효화·재로그인을 권한다.
-- 전역 쿠키·저장소 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 하지 않는다. 다른 작업의 로그인이 풀리기 때문이다. 자기 작업 것만 `Network.deleteCookies`(URL·도메인 지정)나 `Storage.clearDataForOrigin`으로 지운다(같은 origin을 쓰는 다른 작업이 있으면 조율한다).
+- 전역 쿠키·저장소 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 다른 작업에도 영향을 주므로 하지 않는다. 자기 작업 것만 `Network.deleteCookies`(URL·도메인 지정)나 `Storage.clearDataForOrigin`으로 지운다.
 - 브라우저 전체에 걸리는 명령(`Browser.setDownloadBehavior`, 대상을 지정하지 않은 `Browser.grantPermissions`·`Browser.resetPermissions` 등)도 다른 에이전트에 영향을 준다. 필요하면 분리된 browser context에서 한다.
-- 다른 계정이 필요하거나 기존 로그인·쿠키와 섞이면 안 되는 작업은 별도 browser context를 연다. 시크릿 창처럼 쿠키·저장소가 분리된 공간이다. 측정에서 기본 context의 쿠키가 보이지 않았다. 그 안에서 한 로그인은 context를 닫으면 사라진다.
+- 쿠키·저장소를 분리해야 하는 작업은 별도 browser context를 연다. 시크릿 창처럼 쿠키·저장소가 분리된 공간이다. 측정에서 기본 context의 쿠키가 보이지 않았다.
 
   ```python
   # disposeOnDetach: daemon이 내려가면 context와 그 창도 함께 사라진다. daemon은 같이 쓰므로 끝나면 직접 정리한다.
@@ -137,9 +138,9 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 - `Bash(browser-use mac-approve:*)`는 deny 규칙으로 차단한다. 해당 명령만 막는 규칙이고, Python 전체를 격리하는 샌드박스는 아니다. 위의 자동 승인·보안 완화 금지는 다른 호출 방식에도 적용된다.
 - allow 규칙은 미리 정해진 안전한 변수가 아닌 환경변수 대입이 앞에 붙은 명령과는 일치하지 않는다([Claude 권한 문서](https://code.claude.com/docs/en/permissions)). 그래서 확인 모드의 세션에서는 `BH_OWNER=… browser-use` 호출마다 승인을 요청할 수 있다. Paseo 작업자 프로필(`full-access`, `bypassPermissions`)은 이 영향을 받지 않는다. 승인을 피하려고 접두어를 빼지 않는다. 빼면 다른 작업과 owner를 공유할 수 있다.
 
-## 개인 Chrome 사용 (요청 시)
+## 개인 Chrome 사용
 
-사용자가 "내 Chrome으로", "로그인된 내 계정으로"처럼 **개인 Chrome 사용을 명시적으로 요청한 경우에만** 연결한다. 에이전트 Chrome에 로그인이 없다는 이유만으로 개인 Chrome으로 바꾸지 않는다. 그럴 때는 에이전트 Chrome에 로그인해 달라고 하거나 개인 Chrome 사용 여부를 묻는다.
+로그인이 필요한 작업은 개인 Chrome의 [선택한 프로필](#chrome-프로필-선택과-확인)에서 한다. 사용자에게 넘길 결제·로그인·인증 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
 
 - 처음 한 번: 사용자가 개인 Chrome 주소창에 `chrome://inspect/#remote-debugging`을 열고 원격 디버깅 허용을 켠다. 켠 상태는 유지된다. 에이전트가 대신 켜지 않는다.
 - 에이전트 Chrome의 기본 연결과 섞이지 않게 이름 있는 daemon을 쓰고 `BU_CDP_URL`을 비운다. `BH_NAMED_LOCAL_DAEMON=1`도 붙인다. 없으면 `personal` daemon이 없을 때 CLI가 이름을 `default`로 바꿔, 공유 default daemon을 쓰거나 개인 Chrome에 붙은 default를 띄운다.
@@ -151,7 +152,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   ```
 
 - 개인 Chrome에서는 daemon을 하나 연결할 때마다 사용자가 Allow를 승인해야 한다. 그래서 `personal` daemon 하나만 두고, 한 번에 한 에이전트만 쓴다. 다른 에이전트가 쓰고 있으면 끝날 때까지 기다리거나 사용자와 순서를 정한다.
-- 처음 연결할 때 Chrome이 Allow 창을 띄운다. 사용자에게 승인을 요청하고, 원래 명령을 다시 실행하지 말고 기다린다. 개인 Chrome을 강제 종료·재실행하지 않는다.
+- Chrome이 Allow 창을 띄우면 사용자에게 승인을 요청하고 기다린다. 에이전트가 대신 누르거나 원래 명령을 다시 실행하지 않는다. 개인 Chrome을 강제 종료·재실행하지 않는다.
 - 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 확인용으로 만든 own 탭만 닫는다. 작업이 끝나면 사용자에게 연결을 유지할지 묻고, 필요 없으면 `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`로 내린다.
 
 ### Chrome 프로필 선택과 확인
@@ -168,4 +169,4 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 1. Chrome `Local State`의 프로필 목록은 후보 이름·폴더 확인에만 쓴다. `last_used`나 탭 목록은 작업 탭의 프로필 증거가 아니다.
 2. 새 own 탭에서 `chrome://version/`의 프로필 경로를 읽어 선택한 `user_data_dir/profile_directory`와 대조한 뒤, **같은 탭**에서 작업 URL로 이동한다. 다른 탭에서 읽은 값으로 기존 탭의 프로필을 추정하지 않는다.
 3. 일치하지 않거나 확인할 수 없으면 그 프로필에 의존하는 작업을 멈추고 보고한다. 사용자와 실제 전환을 조율한 뒤 다시 대조한다. 창 선택이나 프로필 이름 지정만으로 연결 대상이 바뀌었다고 보지 않는다.
-4. 프로필 일치는 사이트 로그인 유효성의 증거가 아니다. 비밀번호·MFA·동의가 필요하면 사용자에게 넘긴다.
+4. 프로필을 확인한 뒤 사이트의 로그인 상태를 확인한다. 개인 프로필의 로그인·로그아웃을 바꾸기 전에 사용자와 조율하고, 비밀번호·MFA·동의가 필요하면 화면을 넘긴다.

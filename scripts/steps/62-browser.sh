@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 브라우저 작업의 기본 도구 Browser Use CLI와 공식 스킬, 에이전트 전용 Chrome(Chrome Beta) 자동 시작.
-# 개인 Chrome은 건드리지 않는다. 사용자가 요청할 때 처음 한 번 Chrome에서 직접 허용한다 (agents/browser.md).
+# 개인 Chrome의 원격 디버깅은 사용자가 처음 한 번 직접 허용한다 (agents/browser.md).
 set -euo pipefail
 source "$BOOTSTRAP_ROOT/scripts/lib.sh"
 
