@@ -42,7 +42,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 
 ### 이전 구성을 쓰던 기기
 
-- 에이전트 Chrome 프로필에 남은 로그인은 그 프로필을 쓰는 작업이 없을 때 수동으로 로그아웃한다.
+- 에이전트 Chrome 프로필에 남은 로그인은 그 프로필을 쓰는 작업이 없을 때 사용자가 수동으로 로그아웃한다.
 - 예전 bootstrap은 agent-browser와 그 스킬을 설치하고 Paseo Browser(`daemon.browserTools.enabled`)를 켰다. `brew uninstall agent-browser`, 스킬 폴더 `~/.agents/skills/agent-browser`와 `~/.claude/skills/agent-browser`를 지우고, Paseo Browser가 필요 없으면 Paseo 설정에서 끈다.
 - 개인 Chrome에 붙어 있던 기본 daemon은 설정을 바꿔도 그대로 재사용된다. 그 daemon을 쓰던 작업이 끝난 뒤 `browser-use --reload`로 내리면 다음 실행부터 에이전트 Chrome에 연결된다.
 - 에이전트마다 이름 있는 daemon(`BU_NAME="$PASEO_AGENT_ID"`)을 띄우던 방식에서 넘어올 때: 브라우저를 쓰는 에이전트가 없을 때 위의 갱신 절차로 browser-use를 올린다. 이전 버전의 default daemon이 남아 있으면 첫 호출이 `daemon-outdated`로 거부되므로, 그때 한 번만 `browser-use --reload`한다. 그 뒤 작업부터 [탭 owner](#탭-owner)를 쓴다. 남은 이름 있는 daemon은 `yw-paseo-cleanup`이 정리한다.

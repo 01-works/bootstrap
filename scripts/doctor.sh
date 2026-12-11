@@ -292,8 +292,7 @@ fi
 printf '\n%s직접 확인할 것%s (자동 검사 불가, 새 기기에서 한 번):\n' "$_bold" "$_reset"
 printf '    - %s\n' \
   'iCloud 사진·메시지 끄기: 시스템 설정 > Apple 계정 > iCloud' \
-  '디스플레이 가장 작은 배율("더 많은 공간"): 시스템 설정 > 디스플레이' \
-  'Chrome Beta(에이전트 전용 창)에서 에이전트가 쓸 서비스 로그인'
+  '디스플레이 가장 작은 배율("더 많은 공간"): 시스템 설정 > 디스플레이'
 if ! is_laptop; then
   printf '    - %s\n' \
     'Computer Use: Claude 앱 설정 > 이 컴퓨터에서 켜고, ChatGPT 앱 Plugins > Computer Use 설치' \
