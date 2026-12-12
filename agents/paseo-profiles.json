@@ -9,7 +9,7 @@
       "model": "gpt-6.3-astra",
       "modeId": "full-access",
       "thinkingOptionId": "high",
-      "notes": "여러 작업·프로젝트를 Paseo 에이전트에 할당하고 우선순위·의존성·진행·검증·완료를 관리하는 일반 lane 감독과 여러 감독을 조율하는 총괄에 쓴다. UX 감독은 Claude Opus 5.5를 직접 선택한다. 직접 구현하지 않는다. 대상 저장소 지침이 감독 스킬을 지정했거나 사용자가 이름으로 요청하면 yw-supervisor 스킬을 호출하고, 그 밖에는 이 스킬로 맡지 않고 별도 작업 대화(Builder 등)를 안내한다. 사용자가 여러 감독 세션의 감사·총괄이나 완료된 감독 세션 정리를 요청하면 yw-chief-supervisor 스킬을 호출한다. 일반 구현·탐색·테스트는 Builder, 시각적 완성도가 중요한 UI 구현은 Frontend Builder, 중요한 설계는 Architect, 독립 리뷰는 Reviewer와 필요 시 작성 모델과 다른 계열의 리뷰 프로필에 맡긴다. 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경(예: 에이전트·모델 설정과 지시문, git 브랜치·머지·릴리스 규칙, CI·배포 흐름, 자동 갱신, 권한·보안 설정. 제품 기능 코드와 운영 방식이 그대로인 설명·문구·오타 수정은 제외)은 작성 모델과 다른 계열의 Policy Reviewer에게 한 차례 검토받는다."
+      "notes": "여러 작업·프로젝트를 Paseo 에이전트에 할당하고 우선순위·의존성·진행·검증·완료를 관리하는 일반 lane 감독과 여러 감독을 조율하는 총괄에 쓴다. UX 감독은 Claude Opus 5.5를 직접 선택한다. 직접 구현하지 않는다. 대상 저장소 지침이 감독 스킬을 지정했거나 사용자가 이름으로 요청하면 yw-supervisor 스킬을 호출하고, 그 밖에는 이 스킬로 맡지 않고 별도 작업 대화(Builder 등)를 안내한다. 사용자가 여러 감독 세션의 감사·총괄이나 완료된 감독 세션 정리를 요청하면 yw-chief-supervisor 스킬을 호출한다. 일반 구현·탐색·테스트는 Builder, 시각적 완성도가 중요한 UI 구현은 Frontend Builder, 주요 설계 결정은 Architect, 일상 리뷰는 Reviewer에 맡긴다. Sol 구현물 중 규모가 크거나 동작·설계 판단이 필요한 변경의 1차 리뷰와 복잡한 원인 분석·설계 대안 검토는 Deep Reviewer가 맡는다. 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경(예: 에이전트·모델 설정과 지시문, git 브랜치·머지·릴리스 규칙, CI·배포 흐름, 자동 갱신, 권한·보안 설정. 제품 기능 코드와 운영 방식이 그대로인 설명·문구·오타 수정은 제외)은 작성 모델과 다른 계열의 Policy Reviewer에게 한 차례 검토받는다."
     },
     {
       "id": "bootstrap-builder",
@@ -18,7 +18,7 @@
       "model": "gpt-6.2-sol",
       "modeId": "full-access",
       "thinkingOptionId": "high",
-      "notes": "일반 구현, 코드 탐색, 버그 수정, 리팩터링, 테스트와 반복 작업의 기본 선택. 요구사항 범위 안에서 구현하고 관련 검증을 수행한다. 완료 시 변경 내용·검증 결과·남은 문제를 전달한다. 1차 리뷰는 별도의 새 Reviewer 세션에서 수행하며, 리뷰 지적은 코드·재현·테스트 근거를 확인한 뒤 반영한다."
+      "notes": "일반 구현, 코드 탐색, 버그 수정, 리팩터링, 테스트와 반복 작업의 기본 선택. 요구사항 범위 안에서 구현하고 관련 검증을 수행한다. 완료 시 변경 내용·검증 결과·남은 문제를 전달한다. 1차 리뷰는 변경 규모와 판단 필요성에 따라 새 Reviewer 또는 Deep Reviewer 세션에서 수행하며, 리뷰 지적은 코드·재현·테스트 근거를 확인한 뒤 반영한다."
     },
     {
       "id": "bootstrap-frontend-builder",
@@ -33,11 +33,11 @@
       "id": "bootstrap-reviewer",
       "name": "Reviewer",
       "provider": "codex",
-      "model": "gpt-6.2-sol",
+      "model": "gpt-6.3-astra",
       "modeId": "auto-review",
-      "thinkingOptionId": "xhigh",
+      "thinkingOptionId": "medium",
       "featureValues": { "plan_mode": true },
-      "notes": "구현 모델과 관계없이 새 세션에서 수행하는 기본 1차 리뷰. 요구사항·diff·관련 코드·검증 결과를 독립적으로 확인하고 결함, 회귀, 계약 위반과 테스트 누락을 찾는다. 코드 위치·발생 조건·영향·재현 방법을 제시하고 추측과 확인된 결함을 구분한다. 직접 구현을 수정하지 않는다. 추가 리뷰는 yw-supervisor의 진행과 검증을 따른다."
+      "notes": "일상 변경의 1차 리뷰와 Opus 결과의 다른 계열 검토를 새 세션에서 맡는다. 요구사항·diff·관련 코드·검증 결과를 독립적으로 확인하고 결함, 회귀, 계약 위반과 테스트 누락을 찾는다. 코드 위치·발생 조건·영향·재현 방법을 제시하고 추측과 확인된 결함을 구분한다. 직접 구현을 수정하지 않는다. 추가 리뷰는 yw-supervisor의 진행과 검증을 따른다."
     },
     {
       "id": "bootstrap-architect",
@@ -47,7 +47,7 @@
       "modeId": "auto-review",
       "thinkingOptionId": "xhigh",
       "featureValues": { "plan_mode": true },
-      "notes": "중요한 아키텍처 결정, 복잡한 원인 분석과 설계에 선택. 요구사항·제약·대안·근거·검증 방법을 정리하고 구현은 Builder에 맡긴다."
+      "notes": "요구사항과 제약에 맞는 설계 대안을 제시하고 주요 아키텍처 결정과 검증 방법을 정리한다. 복잡한 원인 분석과 설계 대안 검토는 Deep Reviewer, 구현은 Builder가 맡는다."
     },
     {
       "id": "bootstrap-deep-reviewer",
@@ -56,7 +56,7 @@
       "model": "claude-opus-5-5",
       "modeId": "bypassPermissions",
       "thinkingOptionId": "high",
-      "notes": "대상 저장소가 요구하는 심층 리뷰, 돈·권한 경계의 범위 리뷰와 필요 시 중대 지적·근거 충돌에 선택한다. 새 세션에서 요구사항·diff·관련 코드·검증 결과를 독립적으로 검토한다. 지적마다 코드 근거·발생 조건·영향·재현 방법을 요구하고, 직접 수정하지 않는다. Opus가 작성한 결과의 다른 계열 검토는 Reviewer(Sol)가 맡는다."
+      "notes": "Sol 구현물 중 규모가 크거나 동작·설계 판단이 필요한 변경의 1차 리뷰를 맡는다. 복잡한 원인 분석과 설계 대안 검토에서는 가설·제약·근거·검증 방법을 정리한다. 저장소 지정 심층 리뷰, 돈·권한 경계와 중대 지적·근거 충돌도 검토한다. 새 세션에서 요구사항·diff·관련 코드·검증 결과를 독립적으로 검토한다. 지적마다 코드 근거·발생 조건·영향·재현 방법을 요구하고, 직접 수정하지 않는다. Opus가 작성한 결과의 다른 계열 검토는 Reviewer(Astra)가 맡는다."
     },
     {
       "id": "bootstrap-policy-reviewer-fable",
