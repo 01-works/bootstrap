@@ -64,8 +64,8 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   ```
 
 - 다음 호출은 current tab을 재사용한다. owner가 없는 탭도 조작 가능하므로 직접 연 target만 전환·이동·닫는다. 에이전트 Chrome의 `activate_tab`은 사용자가 요청한 작업 탭에만 쓴다.
-- 종료 시 직접 연 창마다 `close_tab(tid)`를 시도하고, 이미 닫힌 창이 있어도 마지막에 `release_tabs()`한다. 반납은 `new_tab()` 탭만 닫고 CDP 창은 남긴다. 사용자 인계 화면은 [개인 Chrome](#개인-chrome-사용)에 둔다. 예정된 후속 작업 창은 유지하고 owner와 창을 보고한다.
-- 미호출 30분(`BH_OWNER_IDLE`) 후 다른 owner가 모든 탭을 가져갈 수 있다. 이때 current tab 외에는 반납되고 current tab은 24시간(`BH_OWNER_FORGET`) 뒤 반납된다.
+- 종료 시 직접 연 창마다 `close_tab(tid)`를 시도하고, 이미 닫힌 창이 있어도 마지막에 `release_tabs()`한다. `release_tabs()`는 `new_tab()` 탭만 닫고 CDP 창은 남긴다. 사용자 인계 화면은 [개인 Chrome](#개인-chrome-사용)에 둔다. 예정된 후속 작업 창은 유지하고 owner와 창을 보고한다.
+- 미호출 30분(`BH_OWNER_IDLE`) 후 다른 owner가 모든 탭을 가져갈 수 있다. 이때 current tab 외에는 반납되고 current tab은 24시간(`BH_OWNER_FORGET`) 뒤 반납된다. 유휴 반납은 창을 닫지 않는다.
 
 ### 공유 상태
 
