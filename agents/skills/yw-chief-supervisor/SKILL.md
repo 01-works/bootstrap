@@ -108,7 +108,7 @@ lane 밖 기기 전체 정리는 [yw-paseo-cleanup](../yw-paseo-cleanup/SKILL.md
 
 ## 완료 판정과 세션 정리
 
-- 모든 에이전트·workspace·옛 감독 정리는 [archive 전 공통 안전 대조](../yw-supervisor/SKILL.md#archive-전-공통-안전-대조)를 먼저 통과해야 한다. 공유 근거·소유·완료·안전 확인 불가나 archive 거절(공통 readback으로 확인한 이미 archive된 응답 제외) 시 에이전트·workspace를 보존하고 이유를 기록한다. 거절은 다음 완료 판정 때 재확인한다.
+- 모든 에이전트·workspace·옛 감독 정리는 [archive 전 공통 안전 대조](../yw-supervisor/SKILL.md#archive-전-공통-안전-대조)를 먼저 통과해야 한다. workspace 공유 여부·소유·완료·안전 확인 불가나 archive 거절(공통 readback으로 확인한 이미 archive된 응답 제외) 시 에이전트·workspace를 보존하고 이유를 기록한다. 거절은 다음 완료 판정 때 재확인한다.
 - 다른 감독 lane의 detach는 소유 감독에게 실행·readback·보고 경로 갱신을 요청한다. 총괄이 직접 실행하려면 계약 3번에 따라 기록한 사용자 위임이 필요하다. 동의 주체는 공통 대조를 따른다.
 - 감독과 총괄 자신의 **첫 목표부터 모든 사용자 요청**을 메시지·목표 기록·공유 기록과 대조한다. 현재 배정분 종료·병합·idle만으로 완료 처리하지 않는다. 열린 요청·답/결정 대기·미해결 조치가 없어야 하며, 범위 축소·연기는 사용자 결정 원문이나 위임 원문·합의 기록으로 확인한다. PR 상태와 하위의 running·백그라운드 대기 부재, 아래 heartbeat/schedule 종료도 대조한다.
 - **heartbeat/schedule 확인:** 호스트별 `paseo schedule ls --all --json`(원격은 검증한 `--host`)의 `target` 값 `agent:<7자 접두>`로 감독·인계 체인·소유 하위의 후보를 찾아 소유 기록의 전체 heartbeat ID로 대조한다. `active`·`paused`가 남거나 조회·소유 기록 대조가 불충분하면 닫지 않는다.

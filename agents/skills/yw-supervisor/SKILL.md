@@ -15,7 +15,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 
 ## 전제: 여러 사람·기기가 함께 작업한다
 
-- 다른 사람·기기·감독도 같은 저장소에서 작업한다. Paseo에는 `list_hosts` 등록 호스트만 보이며 push 전·검증/리뷰 중 작업도 Paseo·원격에서 빠질 수 있다.
+- 다른 사람·기기·감독도 같은 저장소에서 작업한다. Paseo에는 `list_hosts` 등록 호스트만 보이며 push 전·검증/리뷰 중 작업도 Paseo·원격에서 빠질 수 있다. 보이지 않는 것을 부재·종료의 증거로 쓰지 않는다.
 - **공유 기록이 원장이다.** 이슈·PR 또는 저장소 지정 조정 기록으로 소유·진행·인계를 판정한다. 로컬 기록은 내 작업자용 보조 자료다.
 - 타 lane은 claim·인계·PR/head로 판정하고 확인 불가는 기록한다. 로컬 원장 부재나 gh 소유자 계정 인증으로 외부·소유 없음을 판정하지 않는다. PR 본문·코멘트의 lane·리뷰·dev red 근거를 먼저 읽고 필요하면 공유 코멘트로 소유 lane에 묻는다.
 
@@ -76,7 +76,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 - **새 workspace:** 프로젝트 중복 등록을 막으려면 `list_workspaces`나 `paseo project ls`로 확인한 소유 `projectId`를 `create_workspace`에 넘긴다(저장소 밖 스냅샷·임시·상태 폴더의 `isolation: "local"` 포함). `workspaceId` 없이 `cwd`만으로 에이전트를 띄우거나 직접 만든 worktree를 등록하지 않는다. 브랜치 작업은 `isolation: "worktree"`, PR 리뷰는 `mode: "checkout-pr"`, 특정 커밋 검증은 `branch-off`의 `baseBranch`에 전체 SHA를 준다. 작업자·리뷰어는 코드 worktree의 `workspaceId`를 명시한다. 읽기 전용 리뷰어는 PR당 리뷰 workspace 하나를 재사용한다. 재리뷰는 활성 리뷰어가 없을 때 감독이 HEAD를 갱신한다. workspace의 모든 구성원이 끝났고(PR 병합·닫힘 또는 리뷰·조사 결과 기록), 후속 요청과 기록된 대기가 없으면 누적 목표 완료를 기다리지 않고 그 턴에 [archive 전 공통 안전 대조](#archive-전-공통-안전-대조)를 시작한다. 다른 호스트에서는 에이전트 대조를 통과한 구성원 에이전트만 archive하고 workspace는 그 기기의 [yw-paseo-cleanup](../yw-paseo-cleanup/SKILL.md)에 남긴다. 대조를 통과하지 못하면 사유를 기록하고 다음 대조 때 다시 확인한다.
 - 다른 에이전트·세션의 항목 정리: 소유 세션이 끝난 것이 확인된 대기 줄·잠금은 정리한 뒤 소유 감독 세션에 알린다. 프로세스·worktree와 살아 있거나 판단할 수 없는 항목은 소유 세션 동의를 먼저 확인하고, 없으면 계약 2·3번에 따라 보류한다(worktree에는 미커밋 작업이 남을 수 있다). 넓은 패턴의 프로세스 종료는 금지한다.
 - **heavy:** 전체 검사·설치·빌드·dev 서버·앱 설정 전체 로딩은 기기별 `yw-heavy` 차례로 직렬화한다. `yw-heavy capabilities`의 **mode**를 확인하고 [`agents/heavy-queue.md`](https://github.com/01-works/bootstrap/blob/main/agents/heavy-queue.md)의 제출·자체 잠금 제외·재진입·해제·재시도 규칙을 따른다. 제출 지시 직전 감독별 대기 한도를 대조한다. token·빌린 lease는 자체 잠금의 위임 지원 확인 후 직렬 중첩에만 쓴다. 프로토콜 지원만으로 자체 잠금 제외를 풀지 않는다. 메모리 확인 없이 병렬을 늘리거나 새 잠금·대기열을 만들지 않는다. 자동 갱신은 설치까지다. 전환은 운영 감독이 문서 절차에 따라 모든 소유 세션과 조율하며 작업자에게 맡기지 않는다.
-- 감독 전체 Paseo agent ID는 새 작업부터 적용한다. 기존 실행·대기·재시도는 등록 값을 유지하며 compat 2줄 한도에는 이전·새 값을 합산한다. (제거 조건: 모든 기기의 이전 값 작업·재시도 종료)
+- 새 작업의 `<supervisor>`에는 감독 전체 Paseo agent ID를 쓴다. 기존 실행·대기·재시도는 등록 값을 유지하며 compat 2줄 한도에는 이전·새 값을 합산한다. (제거 조건: 모든 기기의 이전 값 작업·재시도 종료)
 - 검증 SHA를 고정하고 전제가 깨진 후속 검사는 중단한다. 독립 검사는 정한 시간 한도에서 실패를 모은다. 짧은 연속 검증은 묶되 설치부터 push까지 묶지 않으며 검증 뒤 dev 서버를 종료한다. 무거운 검증은 리뷰·rebase 뒤 한 번 제출하며 같은 SHA에 중복 제출하거나 곧 무효가 될 SHA에 제출하지 않는다. 실패·중단 시 로그를 보고 가능한 범위부터 검증한 뒤 재제출한다. 전체 검사 통과 SHA와 range-diff상 패치가 같은 rebase는 새 base 영향 검사와 PR CI로 대체한다. 결제·계약 코드가 겹치는 PR과 영향이 불명확한 경우는 제외하며 더 엄격한 저장소 규칙이 우선한다.
 - 브라우저 작업은 `agents/browser.md`(Chrome 선택과 인계, 작업자별 owner·창, 탭 반납), 기기 GUI 작업은 `agents/computer-use.md`를 따른다. Paseo 작업자에게 GUI 작업을 기본으로 배정하지 않는다.
 - 작업자는 Paseo 에이전트로 만든다. 내장 서브에이전트는 판단 직전의 짧은 읽기 전용 조사에만 더 가벼운 모델로 쓴다.
@@ -108,7 +108,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 - **실행 직전 대조:** detach 뒤 남은 후손 전체를 다시 조회하고 archive 직전에 대상·후손 관계와 상태를 재확인한다. 누락·분리 실패·관계·상태 변화(후손 running·백그라운드 대기·새 요청 포함) 시 archive를 보류하고 이유를 보고한다. `--force`나 MCP로 우회하지 않는다.
 - **에이전트 archive 경로:** 로컬·원격 모두 `paseo agent archive <전체 agent ID>`를 `--force` 없이 쓴다. MCP `archive_agent`는 실행 중인 대상도 중단시키므로 금지한다. CLI의 running 거절은 대상 하나의 사전 검사이며 이후 실행·관계 변화나 후손의 running까지 보호하는 원자적 보장은 없다. 이미 archive된 응답은 readback하고 그 밖의 거절 시 보존하고 거절 사유와 실제 상태를 기록한다.
 - **상태 변경 확인:** 성공 반환이나 활성 목록 부재만으로 판정하지 않는다. 라벨·archive는 대상 ID로, schedule은 `inspect_schedule`로, heartbeat는 `paseo schedule ls --all --json`에서 소유 lane의 기록 ID로 상태를 확인·기록한다(삭제 후 부재 포함). 에이전트 archive 후 `paseo agent inspect <전체 ID> --json`으로 대상·영향받는 하위의 `Archived`·`ArchivedAt`·`ParentAgentId`를 확인한다. 이미 archive된 응답(`Error: Agent … is already archived`, `--json`에서만 `AGENT_ALREADY_ARCHIVED`)도 같은 readback으로 대상의 `Archived: true`·`ArchivedAt`을 확인해야 성공이며, 확인 불가면 보류한다.
-- **workspace 추가 조건:** MCP `list_agents(cwd, includeBackground: true, limit: 200)` 결과가 200개면 보류한다. workspaceId·cwd로 자신과 다른 살아 있는 감독의 workspace를 제외한다. 구성원 모두 정리 대상 lane 소속이며 완료·소유가 확인돼야 한다. running agent·미커밋 변경·터미널이 없어야 하며, 터미널은 archive 직전 `paseo terminal ls --workspace <전체 workspace ID> --json`으로 확인한다. git이 아닌 local 기록 workspace는 폴더를 보존하고 git·HEAD·미커밋 조건만 제외한다. Paseo 소유 worktree는 yw-paseo-cleanup의 [디렉터리 제거 공통 조건](../yw-paseo-cleanup/SKILL.md#디렉터리-제거-공통-조건)(ignored·HEAD 보존 등)도 충족해야 한다. 조건 미충족·확인 불가면 workspace를 남기고 보고한다.
+- **workspace 추가 조건:** MCP `list_agents(cwd, includeBackground: true, limit: 200)` 결과가 200개면 보류한다. workspaceId·cwd를 대조해 자기 workspace와 다른 살아 있는 감독의 workspace를 제외한다. 구성원 모두 정리 대상 lane 소속이며 완료·소유가 확인돼야 한다. running agent·미커밋 변경·터미널이 없어야 하며, 터미널은 archive 직전 `paseo terminal ls --workspace <전체 workspace ID> --json`으로 확인한다. git이 아닌 local 기록 workspace는 폴더를 보존하고 git·HEAD·미커밋 조건만 제외한다. Paseo 소유 worktree는 yw-paseo-cleanup의 [디렉터리 제거 공통 조건](../yw-paseo-cleanup/SKILL.md#디렉터리-제거-공통-조건)(ignored·HEAD 보존 등)도 충족해야 한다. 조건 미충족·확인 불가면 workspace를 남기고 보고한다.
 
 ## 진행과 검증
 
