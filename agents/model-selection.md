@@ -57,7 +57,8 @@
 
 ## 다시 볼 조건
 
-- Builder(Sol) 결과에서 Reviewer 재작업이나 Architect 이관이 Opus 때보다 눈에 띄게 늘면 Builder 모델을 다시 비교한다.
+- Builder(Sol) 결과에서 리뷰 후 재작업이나 설계·원인 분석 이관이 Opus 때보다 눈에 띄게 늘면 Builder 모델을 다시 비교한다.
+- 일상 리뷰나 Opus 결과의 교차 검토에서 누락이 늘거나 Opus 1차 리뷰가 자주 지연되면 리뷰 배정과 추론 강도를 다시 비교한다.
 - Architect(Astra)로 Codex 한도 막힘이나 설계 재작업이 눈에 띄게 늘면 설계 모델을 다시 비교한다.
 - 일반 감독이나 총괄이 재촉 없이 진행하지 못하거나 Codex 한도로 자주 멈추면 감독 모델을 다시 비교한다. 감독의 승인·위임 범위 위반이 반복될 때도 감독 모델을 다시 비교한다.
 - Scan Reviewer와 Gemini Cross-check를 함께 쓰다가 Gemini 쿼터에 자주 막히면 스캔 모델을 다시 비교한다.
