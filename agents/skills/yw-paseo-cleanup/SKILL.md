@@ -43,7 +43,7 @@ description: 이 기기(또는 사용자가 지정한 Paseo 호스트)의 끝난
 2. **MCP 조회:** `list_pending_permissions`는 별도 입력, `list_terminals(all: true)`는 모든 cwd를 관측한 입력으로 넘긴다.
 3. **live 수집**
    - [공통 목록 대조](../yw-supervisor/SKILL.md#소유-확인과-목록-대조)로 수집한 두 CLI 목록을 저장 레코드와 대조한다. 비보관 에이전트의 ID별 `status`·`workspaceId`·`cwd`·`labels`를 넘긴다. 누락·불일치가 있으면 해당 항목과 영향받는 관계·workspace·경로를 보류한다.
-   - `backgroundWork`는 후보 cwd의 공통 MCP `list_agents`와 후보별 `get_agent_status`에서 CLI의 ID·상태·소속을 대조해 보강한다. CLI만 관측됐거나 필드가 빠지면 미확인이다. 양수 count나 pending은 보호한다.
+   - `backgroundWork`는 후보 cwd의 공통 MCP `list_agents`와 후보별 `get_agent_status`에서 CLI의 ID·상태·소속을 대조해 보강한다. 수집 중 같은 호스트·cwd의 목록은 한 번 조회해 후보 간 재사용한다. CLI만 관측됐거나 필드가 빠지면 미확인이다. 양수 count나 pending은 보호한다.
    - `closed` 후보는 같은 상태의 상세 `snapshot.pendingPermissions`와 `snapshot.backgroundWork`를 기록한다. 상세는 저장값을 돌려줄 수 있다. 양수 관측을 유지하고, 상세의 명시적 `backgroundWork: null`은 0으로 바꾸지 않는다. 전역 pending과 대기·예약·감시·구독·소유 대조까지 통과해야 완료를 검토한다.
    - 매 실행에서 새로 조회하고 `node scan.mjs --help` 형식으로 실행 디렉터리에 저장한다. 입력마다 `serverId`·관측 시각·범위를, live 입력에는 `daemonVersion`도 적는다. 다른 호스트, 시각 누락, 기본 30분 초과 입력은 미확인이다.
 4. **수집기 실행:**
@@ -262,7 +262,7 @@ B의 결정은 보존할지, 추가 작업을 어디까지 할지를 정하는 �
 
 ## 실행 순서와 직전 재확인
 
-1. **실행 직전 재확인:** 승인된 계획과 현재 상태를 다시 대조한다.
+1. **실행 직전 재확인:** 새로 조회한 상태를 승인된 계획과 대조한다. 수집 때의 MCP 목록은 재사용하지 않는다.
    - 새 요청, 턴, 오류, 같은 호스트의 CLI 상태·소속과 MCP pending·backgroundWork
    - 후손·이어받기·구독의 추가와 변경
    - heartbeat·schedule, PR·MR 감시(대상과 영향받는 후손)
