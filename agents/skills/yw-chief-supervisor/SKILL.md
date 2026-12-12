@@ -108,12 +108,12 @@ lane 밖 기기 전체 정리는 [yw-paseo-cleanup](../yw-paseo-cleanup/SKILL.md
 
 ## 완료 판정과 세션 정리
 
-- 모든 에이전트·workspace·옛 감독 정리는 [archive 전 공통 안전 대조](../yw-supervisor/SKILL.md#archive-전-공통-안전-대조)를 먼저 통과해야 한다. workspace 공유 여부·소유·완료·안전 확인 불가나 archive 거절(공통 readback으로 확인한 이미 archive된 응답 제외) 시 에이전트·workspace를 보존하고 이유를 기록한다. 거절은 다음 완료 판정 때 재확인한다.
+- 모든 에이전트·workspace·옛 감독 정리는 [archive 전 공통 안전 대조](../yw-supervisor/SKILL.md#archive-전-공통-안전-대조)를 먼저 통과해야 한다. workspace 공유 여부·소유·완료·안전 확인 불가나 archive 거절(공통 readback으로 확인한 이미 archive된 응답 제외) 시 에이전트·workspace를 보존하고 이유를 기록한다.
 - 다른 감독 lane의 detach는 소유 감독에게 실행·readback·보고 경로 갱신을 요청한다. 총괄이 직접 실행하려면 계약 3번에 따라 기록한 사용자 위임이 필요하다. 동의 주체는 공통 대조를 따른다.
 - 감독과 총괄 자신의 **첫 목표부터 모든 사용자 요청**을 메시지·목표 기록·공유 기록과 대조한다. 현재 배정분 종료·병합·idle만으로 완료 처리하지 않는다. 열린 요청·답/결정 대기·미해결 조치가 없어야 하며, 범위 축소·연기는 사용자 결정 원문이나 위임 원문·합의 기록으로 확인한다. PR 상태와 하위의 running·백그라운드 대기 부재, 아래 heartbeat/schedule 종료도 대조한다.
 - **heartbeat/schedule 확인:** 호스트별 `paseo schedule ls --all --json`(원격은 검증한 `--host`)의 `target` 값 `agent:<7자 접두>`로 감독·인계 체인·소유 하위의 후보를 찾아 소유 기록의 전체 heartbeat ID로 대조한다. `active`·`paused`가 남거나 조회·소유 기록 대조가 불충분하면 닫지 않는다.
 - 누적 요청·출처·남은 조치·이유와 함께 `완료 / 미완료(남은 조치) / 판단 불가`를 기록한다. 요청·소유·실제 상태 불명은 판단 불가로 남기고 닫지 않는다. **완료와 정리 대상은 독립 검토의 모델 구성·절차로 합의한다.** 미완료 감독에게는 남은 조치를 전달하고 응답 불가는 결정 큐로 올린다.
-- 완료·소유가 확인된 감독과 하위는 현재 총괄 자신을 제외하고 공통 CLI 경로로 리프부터 archive한다. 호출 직전 미보관 후손 0, 새 실행·백그라운드 대기·미해결 조치 부재를 재확인하고 대상 `{serverId, agentId}`와 결과를 기록한다.
+- 완료·소유가 확인된 감독과 하위는 현재 총괄 자신을 제외하고 공통 CLI 경로로 리프부터 archive한다. 호출 직전 미보관 후손 0, 새 실행·백그라운드 대기·미해결 조치 부재를 재확인하고 대상 `{serverId, agentId}`와 결과를 기록한다. CLI archive 거절은 다음 완료 판정 때 재확인한다.
 - **옛 감독:** 최신 감독 완료 합의 뒤 옛 closed 세션은 재개 없이 정리한다(호출 직전 closed 확인). 발견 절차로 단일 인계 체인을 끝까지 확인하고 모든 세션의 요청과 각 부모의 하위를 완료 대조에 넣는다. 분기·순환·옛 세션 error·원격 후속 확인 불가·최신 감독 미완료 시 누적 요청·알림 중계 보호를 위해 보존한다.
 - 코드 workspace는 **브랜치가 머지됐거나 PR이 닫힌 뒤**, 저장소 밖 감독 local workspace는 목표 완료 합의 뒤 archive한다. 공통 대조에서 자기 workspace 기준은 현재 총괄이며 local 기록 폴더는 보존한다. 대상 호스트·정리 경로 확인 후 로컬 MCP `archive_workspace`를 쓰고, 확인 불가면 남기고 보고한다. 원격은 미커밋 변경 확인 수단이 이 문서에 정해질 때까지 보존한다. 그 뒤 원격 CLI `paseo workspace archive <workspace ID> --host <검증한 endpoint>`를 쓴다(MCP archive에는 `serverId` 없음).
 - 완료 후 archive 권한을 추가 정리 권한으로 확대하지 않는다. 미커밋 worktree·소유 불명 항목·stash·원격 브랜치 삭제·PR 닫기는 계약 2·3번을 따른다.

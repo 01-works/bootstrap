@@ -100,7 +100,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 
 ## archive 전 공통 안전 대조
 
-모든 에이전트·workspace archive에 적용한다. 부모 archive는 `--force` 없이도 같은 호스트 registry의 `paseo.parent-agent-id`를 따라 연쇄된다. 저장된 하위 중 다른 workspace이거나 열린 탭 라벨이 있으면 자동 분리하고 나머지는 closed 여부와 무관하게 archive한다. 아래 원격 CLI 호출에는 `--host <검증한 endpoint>`를 붙인다. [확인한 Paseo 기준 버전](../yw-paseo-cleanup/SKILL.md#버전)
+모든 에이전트·workspace archive에 적용한다. 부모 archive는 `--force` 없이도 같은 호스트 registry의 `paseo.parent-agent-id`를 따라 연쇄된다. 저장된 하위 중 다른 workspace이거나 열린 탭 라벨이 있으면 자동 분리하고 나머지는 closed 여부와 무관하게 archive한다. 아래 원격 조회·archive·상태 확인 CLI 호출에는 `--host <검증한 endpoint>`를 붙인다. [확인한 Paseo 기준 버전](../yw-paseo-cleanup/SKILL.md#버전)
 
 - **후손 전체 조회:** 대상 에이전트 또는 대상 workspace의 모든 에이전트부터 `paseo.parent-agent-id`로 자식을 찾아 재귀로 끝까지 조회한다. 각 노드에서 `paseo agent ls -g --background --label paseo.parent-agent-id=<전체 ID> --json`을 cursor 끝까지 조회한다. MCP `list_agents`는 최대 200개이며 cursor가 없어 후손 전체 조회에 쓰지 않는다. `sinceHours`는 보관 항목을 포함할 때 그 활동 시각에만 적용된다. 다른 workspace·별도 탭의 자동 detach 대상도 대조한다. parent 라벨 없는 workspace 구성원은 연쇄 대상에서 빠지므로 workspace 조건과 개별 대조로 확인한다.
 - **범위·완료·소유:** 관계·조회 범위를 확인할 수 없으면 archive를 보류한다. closed 후손과 인계 체인까지 완료·소유를 개별 판정한다. 정리 범위 밖 후손, 완료·소유 미확인 후손, 필요한 알림 중계가 남으면 기본적으로 부모 archive를 보류한다.
