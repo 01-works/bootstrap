@@ -4,7 +4,7 @@
 
 ## 두 개의 Chrome
 
-- 비인증 작업은 개인 탭과 분리된 Google Chrome Beta(기본 연결, `http://127.0.0.1:9333`). 로컬에서 승인 없이 제어하므로 전용 프로필 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome`에 로그인 정보를 두거나 로그인하지 않는다.
+- 비인증 작업은 개인 탭과 분리된 Google Chrome Beta(기본 연결, `http://127.0.0.1:9333`). 로컬에서 승인 없이 제어하므로 전용 프로필 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome`에 로그인 정보를 저장하지 않고 서비스에도 로그인하지 않는다.
 - 인증·사용자 인계는 [개인 Chrome](#개인-chrome-사용)의 기존 로그인과 사용자 Allow 승인을 쓴다.
 
 ## 설치와 확인
@@ -94,7 +94,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 ### 실패와 복구
 
 - `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다. 실행 중인 Chrome 강제 종료·재시작은 금지한다.
-- `tab-closed`면 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
+- `daemon-outdated`는 [이전 구성](#이전-구성을-쓰던-기기)의 갱신 조건을 확인한다. `tab-closed`면 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
 - timeout으로 취소를 단정하거나 결과 불명 명령을 재실행하지 않는다. daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
 - `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다.
 
