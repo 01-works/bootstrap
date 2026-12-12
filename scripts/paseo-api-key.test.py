@@ -241,7 +241,8 @@ class ApiKeyTests(unittest.TestCase):
 
     def test_voice_uses_infisical_key_and_keeps_user_choices(self):
         args = ('--infisical', '--no-reload')
-        listing = DEFAULT_LISTING | {api_key.VOICE_SECRET: 'sk-fixture-voice'}
+        no_voice = {k: v for k, v in DEFAULT_LISTING.items() if k not in api_key.VOICE_SECRETS}
+        listing = DEFAULT_LISTING | {'GPT_API_KEY_KDNHYK': 'sk-fixture-voice'}
         def sync(features=None, **kwargs):
             if features is not None:
                 self.path.write_text(json.dumps(self.config | {'features': features}))
@@ -249,7 +250,7 @@ class ApiKeyTests(unittest.TestCase):
             return json.loads(self.path.read_text()).get('features')
 
         off = {'dictation': {'enabled': False}, 'voiceMode': {'enabled': False}}
-        self.assertEqual(sync(off), off, '음성용 키가 없으면 그대로 둔다')
+        self.assertEqual(sync(off, listing=no_voice), off, '음성용 키가 없으면 그대로 둔다')
         stt = {'provider': 'openai', 'language': 'ko', 'apiKey': 'sk-fixture-voice'}
         features = sync(off, listing=listing)
         self.assertEqual(features, {
@@ -264,10 +265,35 @@ class ApiKeyTests(unittest.TestCase):
         features['dictation'] = {'enabled': False, 'stt': stt | {'model': 'gpt-4o-transcribe'}}
         features['voiceMode']['stt'] = {'provider': 'local'}
         features['voiceMode']['tts'] = {'provider': 'openai', 'baseUrl': 'https://tts.example/v1', 'apiKey': 'sk-fixture-own'}
-        rotated = sync(features, listing=listing | {api_key.VOICE_SECRET: 'sk-fixture-rotated'})
+        rotated = sync(features, listing=listing | {'GPT_API_KEY_KDNHYK': 'sk-fixture-rotated'})
         expected = copy.deepcopy(features)
         expected['dictation']['stt']['apiKey'] = 'sk-fixture-rotated'
         self.assertEqual(rotated, expected)
+
+    def test_voice_switches_key_only_after_credit_failure(self):
+        listing = DEFAULT_LISTING | {'GPT_API_KEY_KDNHYK': 'sk-fixture-voice'}
+        office, k = listing['GPT_API_KEY_OFFICE'], listing['GPT_API_KEY_K']
+        applied = {'msg': 'OpenAI speech provider initialized'}
+        def failure(code, msg='Transcription error'):
+            return {'err': {'type': 'RateLimitError', 'status': 429, 'code': code}, 'msg': msg}
+        def sync(log, working=()):
+            (self.home / 'daemon.log').write_text(''.join(json.dumps(e, separators=(',', ':')) + '\n' for e in log))
+            with patch.object(api_key, 'voice_key_works', side_effect=lambda key: key in working) as probe:
+                self.assertEqual(self.run_script(args=('--infisical', '--no-reload'), listing=listing)[0], 0)
+            features = json.loads(self.path.read_text())['features']
+            used = {features['dictation']['stt']['apiKey'], features['voiceMode']['stt']['apiKey'],
+                    features['voiceMode']['tts']['apiKey']}
+            self.assertEqual(len(used), 1)
+            return used.pop(), probe.call_count
+
+        spent = failure('credit_balance_exhausted')
+        self.assertEqual(sync([]), ('sk-fixture-voice', 0))
+        self.assertEqual(sync([applied, failure('rate_limit_exceeded')]), ('sk-fixture-voice', 0), '속도 제한은 넘어간다')
+        self.assertEqual(sync([applied, spent]), ('sk-fixture-voice', 3), '되는 키가 없으면 그대로 둔다')
+        self.assertEqual(sync([applied, spent], {office, k}), (office, 2))
+        self.assertEqual(sync([applied, spent, applied]), (office, 0), '바꾼 뒤에는 확인 요청 없이 유지한다')
+        self.assertEqual(sync([applied, failure('insufficient_quota', 'Speech synthesis error')], {k}), (k, 3))
+        self.assertEqual(sync([applied, spent], {'sk-fixture-voice'}), ('sk-fixture-voice', 1), '충전한 앞 키로 돌아온다')
 
     def test_opencode_accounts_follow_infisical_and_keep_manual_ones(self):
         manual = {'id': 'cred_manual', 'integrationID': 'anthropic', 'label': 'Mine', 'active': True,
@@ -344,7 +370,7 @@ class ApiKeyTests(unittest.TestCase):
         sent = json.loads(request.kwargs['input'])
         self.assertEqual([a['label'] for a in sent], ['office api', 'k api', 'y api', 'hi api'])
         self.assertNotIn('sk-fixture-', repr(request.args) + repr(request.kwargs['env']))
-        self.assertNotIn('sk-fixture-', self.path.read_text() + receipt.read_text())
+        self.assertNotIn('sk-fixture-ANTHROPIC', self.path.read_text() + receipt.read_text())
 
         self.run_script(args=('--infisical', '--if-ready'))
         providers = json.loads(self.path.read_text())['agents']['providers']

@@ -78,7 +78,7 @@ Paseo 프로필은 실행 파일만 Paseo home에 복사하고 키 이름만 저
 
 OpenCode는 키를 이 기기에 저장한다(Infisical 로그인이 만료돼도 쓸 수 있다). 같은 주기에 저장된 계정을 Infisical 값에 맞춰 추가·교체·로그아웃한다. 쓰던 계정의 키를 교체하면 그 계정을 다시 고른다. 대상은 bootstrap이 넣은 계정(ID `cred_bootstrap_…`)뿐이고, `opencode auth login`으로 직접 넣은 계정은 건드리지 않는다. 계정 전환은 `opencode auth switch anthropic "Claude <이름>"`.
 
-**Paseo 음성**(받아쓰기·음성 모드)도 같은 주기에 `GPT_API_KEY_KDNHYK`로 맞춘다. 음성 제공자를 정한 적 없는 기기에서는 두 기능을 켜고 인식·말하기를 OpenAI, 인식 언어를 한국어로 설정한다. 그 뒤에는 OpenAI를 쓰는 곳의 키만 Infisical 값으로 맞추므로, **Settings → Voice**에서 끄거나 로컬 모델·다른 서버 주소로 바꾼 설정은 유지된다. Paseo는 음성 키를 Infisical에서 바로 읽지 못해 이 기기의 `config.json`(권한 600)에 저장한다. 다른 키로 바꾸려면 `scripts/paseo-api-key.py`의 `VOICE_SECRET`을 고친다. [Paseo 음성 설정](https://paseo.sh/docs/voice.md)
+**Paseo 음성**(받아쓰기·음성 모드)도 같은 주기에 맞춘다. 키는 `GPT_API_KEY_KDNHYK` → `GPT_API_KEY_OFFICE` → `GPT_API_KEY_K` 순서다. 음성 제공자를 정한 적 없는 기기에서는 두 기능을 켜고 인식·말하기를 OpenAI, 인식 언어를 한국어로 설정한다. 그 뒤에는 OpenAI를 쓰는 곳의 키만 Infisical 값으로 맞추므로, **Settings → Voice**에서 끄거나 로컬 모델·다른 서버 주소로 바꾼 설정은 유지된다. Paseo는 음성 키를 Infisical에서 바로 읽지 못해 이 기기의 `config.json`(권한 600)에 저장한다. 음성 요청이 크레딧 소진으로 실패한 기록이 데몬 로그에 있으면 다음 주기에 앞에서부터 실제로 되는 키로 바꾼다. 실패가 없으면 확인 요청을 보내지 않고 쓰던 키를 유지한다. 순서는 `scripts/paseo-api-key.py`의 `VOICE_SECRETS`에서 고친다. [Paseo 음성 설정](https://paseo.sh/docs/voice.md)
 
 등록과 API 호출은 별개다. Claude Console에 사용 가능한 잔액이 필요하다. ChatGPT에 연결된 월간 API 크레딧 혜택을 이용하는 조직은 일반 OpenAI Responses API가 성공해도 Codex의 API 키 요청이 거절될 수 있다. [OpenAI의 API 크레딧 혜택 안내](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
 
@@ -118,7 +118,7 @@ python3 ~/dev/bootstrap/scripts/paseo-api-key.py --create --provider claude-api-
 
 Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해당 키를 사용한다. 새 프로필은 모델·모드·추론 수준을 고정하지 않으므로 생성 화면에서 선택한다. 이후 두 번째 키를 교체할 때는 `--provider claude-api-2`만 지정한다. 기존 provider에도 `--profile-name '원하는 이름'`을 붙이면 선택용 프로필을 추가할 수 있고, 이미 있는 프로필의 모델·모드 등은 보존한다. 같은 이름이 다른 provider에 쓰이면 중단한다.
 
-기본 home은 `PASEO_HOME`, 없으면 `~/.paseo`다. 다른 로컬 home은 `--home <경로>`, 파일만 저장하려면 `--no-reload`를 쓴다. reload 실패 시 키는 저장된 상태로 남으며 스크립트가 실패를 알린다. 이 스크립트는 수동 실행용이며 bootstrap 설치·자동 갱신 과정에서 키를 요구하지 않는다. 키와 개인 API 프로필은 각 기기에만 저장하며 공유 프로필 manifest에는 넣지 않는다. ZeroSub 구독 계정 전환과는 별개로, API 키 사이의 자동 전환은 하지 않는다.
+기본 home은 `PASEO_HOME`, 없으면 `~/.paseo`다. 다른 로컬 home은 `--home <경로>`, 파일만 저장하려면 `--no-reload`를 쓴다. reload 실패 시 키는 저장된 상태로 남으며 스크립트가 실패를 알린다. 이 스크립트는 수동 실행용이며 bootstrap 설치·자동 갱신 과정에서 키를 요구하지 않는다. 키와 개인 API 프로필은 각 기기에만 저장하며 공유 프로필 manifest에는 넣지 않는다. ZeroSub 구독 계정 전환과는 별개로, API 키 사이의 자동 전환은 [Paseo 음성](#infisical에서-직접-api-프로필-가져오기)에서만 한다.
 
 검증: `python3 scripts/paseo-api-key.test.py` (가짜 키·임시 home·reload 대역만 사용).
 
