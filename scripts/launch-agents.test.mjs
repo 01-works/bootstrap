@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { AGENT_CHROME_URL, LABELS, PASEO_UPGRADE_INTERVAL, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist } from './launch-agents.mjs';
+import { AGENT_CHROME_URL, LABELS, PASEO_CHECK_INTERVAL, PASEO_UPGRADE_INTERVAL, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist } from './launch-agents.mjs';
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), 'bootstrap-launch-test-'));
@@ -46,11 +46,18 @@ test('기기 종류별 정의: 데스크톱은 로그인 시 시작, 노트북�
   for (const flag of ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']) {
     assert.ok(desktop['agent-chrome'].args.includes(flag), `가려진 창·백그라운드 페이지를 멈추지 않는 플래그: ${flag}`);
   }
-  assert.match(plist(desktop.paseo), /<string>\/Applications\/Paseo\.app\/Contents\/Resources\/bin\/paseo<\/string>\s*<string>daemon<\/string>\s*<string>start<\/string>/);
-  const agentPath = [
-    '/h/.local/share/fnm/aliases/default/bin', '/h/.local/bin', '/h/.opencode/bin', '/h/Library/pnpm/bin',
-  ].join(':');
-  assert.ok(plist(desktop.paseo).includes(`<key>PATH</key><string>${agentPath}:`));
+  const paseo = plist(desktop.paseo);
+  assert.equal(desktop.paseo.args[0], '/bin/bash');
+  assert.ok(desktop.paseo.args[1].endsWith('/scripts/paseo-daemon-ensure.sh'));
+  assert.match(paseo, /<key>RunAtLoad<\/key><true\/>/);
+  assert.ok(paseo.includes(`<key>StartInterval</key><integer>${PASEO_CHECK_INTERVAL}</integer>`));
+  assert.doesNotMatch(paseo, /KeepAlive/);
+  const custom = definitions({ home: '/h', laptop: false, env: { XDG_STATE_HOME: '/state', PASEO_HOME: '/paseo' } });
+  for (const name of ['paseo', 'paseo-upgrade']) {
+    assert.equal(custom[name].env.XDG_STATE_HOME, '/state');
+    assert.equal(custom[name].env.PASEO_HOME, '/paseo');
+    assert.equal(definitions({ home: '/h', laptop: false, env: { PASEO_HOME: '/h/.paseo' } })[name].env, undefined);
+  }
   const upgrade = plist(desktop['paseo-upgrade']);
   assert.match(upgrade, /<string>paseo-upgrade<\/string>\s*<string>--auto<\/string>/);
   assert.match(upgrade, /<key>RunAtLoad<\/key><false\/>/, '로그인할 때 데몬과 함께 뜨지 않음');
@@ -151,6 +158,19 @@ test('자동 갱신 중(noRestart)에는 실행 중인 등록을 내렸다 올�
   assert.equal(apply({ ...f.options, laptop: false, noRestart: true, chromeBinary: join(f.home, 'missing') }), 1, '실패가 대기보다 우선');
   const xdg = plist(definitions({ home: '/h', laptop: false, env: { XDG_STATE_HOME: '/s' } }).update);
   assert.match(xdg, /<key>XDG_STATE_HOME<\/key><string>\/s<\/string>/, '셸의 상태 위치를 launchd에도 줌');
+});
+
+test('Paseo 시작 작업이 아직 실행 중이면 수동 재등록도 보류한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo' }), 0);
+  writeFileSync(f.agentPath(LABELS.paseo), 'old');
+  f.running.add(LABELS.paseo);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo' }), 2);
+  assert.ok(f.calls.every(call => call === 'print'));
+  assert.equal(readFileSync(f.agentPath(LABELS.paseo), 'utf8'), 'old');
+  f.running.delete(LABELS.paseo);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo' }), 0);
 });
 
 test('verifier 역할: 세 정의는 null이고 자동 갱신은 그대로다', t => {
