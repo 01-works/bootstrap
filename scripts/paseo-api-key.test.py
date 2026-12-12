@@ -239,6 +239,36 @@ class ApiKeyTests(unittest.TestCase):
                 self.run_script(args=('--infisical', '--no-reload'), **broken)
             self.assertEqual(self.path.read_bytes(), before)
 
+    def test_voice_uses_infisical_key_and_keeps_user_choices(self):
+        args = ('--infisical', '--no-reload')
+        listing = DEFAULT_LISTING | {api_key.VOICE_SECRET: 'sk-fixture-voice'}
+        def sync(features=None, **kwargs):
+            if features is not None:
+                self.path.write_text(json.dumps(self.config | {'features': features}))
+            self.assertEqual(self.run_script(args=args, **kwargs)[0], 0)
+            return json.loads(self.path.read_text()).get('features')
+
+        off = {'dictation': {'enabled': False}, 'voiceMode': {'enabled': False}}
+        self.assertEqual(sync(off), off, '음성용 키가 없으면 그대로 둔다')
+        stt = {'provider': 'openai', 'language': 'ko', 'apiKey': 'sk-fixture-voice'}
+        features = sync(off, listing=listing)
+        self.assertEqual(features, {
+            'dictation': {'enabled': True, 'stt': stt},
+            'voiceMode': {'enabled': True, 'stt': stt, 'tts': {'provider': 'openai', 'apiKey': 'sk-fixture-voice'}}})
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        before = self.path.read_bytes()
+        sync(listing=listing)
+        self.assertEqual(self.path.read_bytes(), before)
+
+        # 사용자가 끈 기능, 로컬 음성, 다른 서버는 그대로 두고 OpenAI를 쓰는 곳의 키만 바꾼다.
+        features['dictation'] = {'enabled': False, 'stt': stt | {'model': 'gpt-4o-transcribe'}}
+        features['voiceMode']['stt'] = {'provider': 'local'}
+        features['voiceMode']['tts'] = {'provider': 'openai', 'baseUrl': 'https://tts.example/v1', 'apiKey': 'sk-fixture-own'}
+        rotated = sync(features, listing=listing | {api_key.VOICE_SECRET: 'sk-fixture-rotated'})
+        expected = copy.deepcopy(features)
+        expected['dictation']['stt']['apiKey'] = 'sk-fixture-rotated'
+        self.assertEqual(rotated, expected)
+
     def test_opencode_accounts_follow_infisical_and_keep_manual_ones(self):
         manual = {'id': 'cred_manual', 'integrationID': 'anthropic', 'label': 'Mine', 'active': True,
                   'value': {'type': 'key', 'key': 'sk-fixture-manual'}}

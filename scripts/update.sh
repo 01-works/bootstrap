@@ -10,7 +10,7 @@
 #   5. 실패해도 적용 기록은 앞으로 옮기고, 실패한 단계만 이어서 다시 시도한다 (같은 커밋은 한 시간 뒤).
 #   6. 저장소와 별개로 에이전트 CLI(Claude Code·Codex·OpenCode)를 단계보다 먼저 올린다. --auto는 하루에 한 번, 터미널에서는 매번 확인한다.
 #   7. 받은 뒤 매번 저장소 밖 개인 배치표로 Paseo Tailscale 연결과 host의 work 값을 맞춘다 (scripts/paseo-tailnet.mjs, scripts/paseo-host-work.mjs).
-#      Infisical /ai의 Claude·GPT 키 목록에 Paseo API 프로필과 OpenCode 계정도 맞춘다 (scripts/paseo-api-key.py --infisical).
+#      Infisical /ai의 Claude·GPT 키 목록에 Paseo API 프로필·음성 키와 OpenCode 계정도 맞춘다 (scripts/paseo-api-key.py --infisical).
 # pull로 이 파일이 바뀌어도 읽던 내용이 섞이지 않도록 전체를 함수로 정의한 뒤 맨 끝에서 부른다.
 
 BOOTSTRAP_ROOT="${BOOTSTRAP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"

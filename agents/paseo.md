@@ -78,6 +78,8 @@ Paseo 프로필은 실행 파일만 Paseo home에 복사하고 키 이름만 저
 
 OpenCode는 키를 이 기기에 저장한다(Infisical 로그인이 만료돼도 쓸 수 있다). 같은 주기에 저장된 계정을 Infisical 값에 맞춰 추가·교체·로그아웃한다. 쓰던 계정의 키를 교체하면 그 계정을 다시 고른다. 대상은 bootstrap이 넣은 계정(ID `cred_bootstrap_…`)뿐이고, `opencode auth login`으로 직접 넣은 계정은 건드리지 않는다. 계정 전환은 `opencode auth switch anthropic "Claude <이름>"`.
 
+**Paseo 음성**(받아쓰기·음성 모드)도 같은 주기에 `GPT_API_KEY_KDNHYK`로 맞춘다. 음성 제공자를 정한 적 없는 기기에서는 두 기능을 켜고 인식·말하기를 OpenAI, 인식 언어를 한국어로 설정한다. 그 뒤에는 OpenAI를 쓰는 곳의 키만 Infisical 값으로 맞추므로, **Settings → Voice**에서 끄거나 로컬 모델·다른 서버 주소로 바꾼 설정은 유지된다. Paseo는 음성 키를 Infisical에서 바로 읽지 못해 이 기기의 `config.json`(권한 600)에 저장한다. 다른 키로 바꾸려면 `scripts/paseo-api-key.py`의 `VOICE_SECRET`을 고친다. [Paseo 음성 설정](https://paseo.sh/docs/voice.md)
+
 등록과 API 호출은 별개다. Claude Console에 사용 가능한 잔액이 필요하다. ChatGPT에 연결된 월간 API 크레딧 혜택을 이용하는 조직은 일반 OpenAI Responses API가 성공해도 Codex의 API 키 요청이 거절될 수 있다. [OpenAI의 API 크레딧 혜택 안내](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
 
 ### Claude API 키를 ZeroSub에 한 번 가져오기
@@ -328,7 +330,7 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 
 ## 새 기기에서
 
-`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다. 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
+`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다(로컬 음성 모델을 받지 않는다. Infisical이 준비되면 [OpenAI 음성](#infisical에서-직접-api-프로필-가져오기)으로 켠다). 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
 
 늘 켜두는 기기(배터리 없음)는 LaunchAgent `local.bootstrap.paseo`가 로그인할 때 `paseo daemon start`를 실행한다. 이미 실행 중이면 아무것도 하지 않는다. 이 등록 내용(예: PATH)이 바뀌면 `paseo` 단계가 등록을 내렸다 올리고, 이때 데몬과 에이전트가 함께 끝난다. 그래서 자동 갱신, Paseo 에이전트 안, 실행 중인 에이전트가 있을 때는 올리지 않고 대기로 남긴다. 에이전트가 끝난 뒤(또는 `paseo daemon stop`으로 직접 끈 뒤) 터미널에서 `./bootstrap.sh update`를 실행한다. 노트북은 앱을 열 때 데몬이 함께 뜬다. 이 데몬은 기본값으로 앱을 종료하면 에이전트와 함께 끝나므로, 노트북은 앱 Settings에서 Keep daemon running after quit를 켠다. 앱 업데이트로 재시작할 때는 이 설정과 관계없이 데몬이 교체되므로 실행 중인 에이전트가 없을 때 한다 ([Paseo 배포 모델](https://github.com/getpaseo/paseo/blob/main/docs/architecture.md#deployment-models)). 데스크톱에서 끄려면 `launchctl bootout gui/$(id -u)/local.bootstrap.paseo` 후 `~/Library/LaunchAgents/local.bootstrap.paseo.plist`를 지운다. 설치한 스킬이 현재 세션에 보이지 않으면 새 에이전트를 연다.
 
