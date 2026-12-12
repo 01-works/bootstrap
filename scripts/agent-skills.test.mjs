@@ -27,6 +27,7 @@ test('archive 안전 대조: supervisor 내부·chief·운영 문서가 같은 �
   const sources = [
     ['../agents/skills/yw-supervisor/SKILL.md', ''],
     ['../agents/skills/yw-chief-supervisor/SKILL.md', '../yw-supervisor/SKILL.md'],
+    ['../agents/skills/yw-paseo-cleanup/SKILL.md', '../yw-supervisor/SKILL.md'],
     ['../agents/paseo.md', 'skills/yw-supervisor/SKILL.md'],
   ];
   const supervisor = readFileSync(supervisorPath, 'utf8');
@@ -51,7 +52,18 @@ test('archive 공통 절: 후손 재귀 조회·보류·강제 및 MCP 우회 �
   const archivePath = safety.split('- **에이전트 archive 경로:** ')[1]?.split('\n- ')[0] ?? '';
   assert.match(archivePath, /이미 archive된 응답은[^\n]*그 밖의 거절 시 보존하고 거절 사유와 실제 상태를 기록한다/);
   const cleanup = readFileSync(new URL('../agents/skills/yw-paseo-cleanup/SKILL.md', import.meta.url), 'utf8');
+  const chief = readFileSync(new URL('../agents/skills/yw-chief-supervisor/SKILL.md', import.meta.url), 'utf8');
   const workspaceCheck = safety.match(/^- \*\*workspace 추가 조건:\*\* .+/m)?.[0] ?? '';
+  const discovery = supervisor.split('\n## 소유 확인과 목록 대조\n')[1]?.split('\n## ')[0] ?? '';
+  const discoveryAnchor = '#소유-확인과-목록-대조';
+  assert.match(discovery, /로컬 CLI를 사용할 수 없거나 원격 CLI를 검증하지 못하는[^\n]*`serverId`[^\n]*`list_workspaces\(includeBackground: true, limit: 100\)`를 `cwd` 없이[^\n]*각 `cwd`[^\n]*`list_agents\(cwd, includeBackground: true, limit: 100\)`/);
+  assert.match(discovery, /100개 도달[^\n]*`hasMore`[^\n]*명시적 `false`[^\n]*`totalCount`[^\n]*반환 개수와 불일치[^\n]*보류한다/);
+  assert.ok(workspaceCheck.includes('`list_agents(cwd, includeBackground: true, limit: 100)`'));
+  assert.match(workspaceCheck, /`workspaceId` 기준 저장 레코드\(보관 포함\)와 대조/);
+  assert.ok(workspaceCheck.includes(`](${discoveryAnchor})`));
+  for (const doc of [chief, cleanup]) {
+    assert.ok(doc.includes(`](../yw-supervisor/SKILL.md${discoveryAnchor})`));
+  }
   const terminalQuery = '`paseo terminal ls --workspace <전체 workspace ID> --json`';
   assert.ok(workspaceCheck.includes(terminalQuery));
   assert.ok(cleanup.includes(terminalQuery));
