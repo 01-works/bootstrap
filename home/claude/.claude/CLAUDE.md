@@ -18,7 +18,7 @@
 
 `agents/` 경로는 이 지침 파일의 실제 링크 대상이 속한 bootstrap 저장소 기준이다. 찾지 못하면 추측하지 않는다.
 
-- 브라우저 작업 전 공식 `browser-use` 스킬과 `agents/browser.md`의 도입부·두 개의 Chrome·운영 규칙(하위 절 포함)을 읽고 따른다. Claude Code에서는 ‘Claude Code 명령 권한’도 먼저 읽는다. 로컬 문서가 우선하며 기본 도구는 Browser Use CLI다.
-- 인증·사용자 인계는 ‘개인 Chrome 사용’ 전체를 먼저 읽고 개인 Chrome에서, 그 외는 에이전트 Chrome에서 한다. 설치·갱신·이전 시 ‘설치와 확인’ 전체를 먼저 읽는다.
+- 브라우저 작업 전 공식 `browser-use` 스킬과 `agents/browser.md` 앞부분을 함께 읽고 따른다. Browser Use CLI가 기본이고 로컬 지침이 우선한다.
+- 일반 작업은 ‘운영 규칙’ 끝까지(Claude Code는 ‘Claude Code 명령 권한’까지) 읽고 에이전트 Chrome을 쓴다. 인증·사용자 인계는 처음부터 ‘별도 context’ 제목 직전까지 읽고 개인 Chrome을 쓴다. 설치·갱신·이전 전에는 ‘설치와 확인’부터 끝까지도 읽는다.
 - 네이티브 GUI 작업 전에는 `agents/computer-use.md`를 읽고 따른다.
 - Chrome Allow·macOS 권한·앱 접근 승인 등 도구 자신의 권한을 GUI로 대신 승인하지 않는다.

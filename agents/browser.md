@@ -7,38 +7,6 @@
 - 비인증 작업은 개인 탭과 분리된 Google Chrome Beta(기본 연결, `http://127.0.0.1:9333`). 로컬에서 승인 없이 제어하므로 전용 프로필 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome`에 로그인 정보를 저장하지 않고 서비스에도 로그인하지 않는다.
 - 인증·사용자 인계는 [개인 Chrome](#개인-chrome-사용)의 기존 로그인과 사용자 Allow 승인을 쓴다.
 
-## 설치와 확인
-
-```sh
-./bootstrap.sh --only homebrew,browser
-node scripts/browser-use-setup.mjs --check
-node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트북은 --laptop
-```
-
-- uv는 Apple Silicon에서는 Brewfile, Intel에서는 `homebrew` 단계의 공식 바이너리 설치기로 준비한다 (`~/.local/bin`, 기존 CLI·셸 설정 유지).
-- Browser Use가 없을 때만 `uv tool install --python 3.12 browser-use`로 설치한다. Intel Mac은 `--with 'cryptography<51'`을 붙인다. cryptography 51부터 x86_64 휠이 없어 OpenSSL 소스 빌드로 실패하기 때문이다. 이 고정은 uv에 기록되어 이후 `uv tool upgrade`에도 유지된다. 기존 CLI는 갱신하지 않는다. 다만 browser-harness가 0.1.16 미만이면(`browser-use --version`) [탭 owner](#탭-owner) 격리가 없으므로 설치·doctor가 실패로 알린다. ([공식 CLI](https://docs.browser-use.com/open-source/browser-use-cli))
-- 공식 스킬(`browser-use skill` 출력)을 Codex용 `~/.agents/skills/browser-use`와 Claude용 `~/.claude/skills/browser-use`에 둔다. 다른 내용의 같은 이름 스킬이 있으면 덮어쓰지 않고 중단한다. Codex 이전 경로 `~/.codex/skills/browser-use`가 있으면 중복으로 보이므로 중단한다. 내용을 확인하고 지우거나 `~/.agents/skills`로 옮긴다.
-- **에이전트 Chrome**: LaunchAgent `local.bootstrap.agent-chrome`으로 등록한다. 늘 켜두는 기기(배터리 없음)는 로그인할 때 시작하고 비정상 종료 시 다시 띄운다. 노트북은 필요할 때 시작한다. 시작 명령은 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome`. 자동 시작을 없애려면 `launchctl bootout gui/$(id -u)/local.bootstrap.agent-chrome` 후 `~/Library/LaunchAgents/local.bootstrap.agent-chrome.plist`를 지운다(doctor는 실패로 표시한다).
-- **실행 플래그**: `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling`을 붙인다. 에이전트마다 창을 따로 쓰면 창이 서로 겹치기 때문이다. 플래그 없이 측정했을 때, 다른 창 뒤에 가려진 창은 1~2초 뒤 hidden으로 바뀌어 `requestAnimationFrame`이 멈췄다. 백그라운드 탭의 10ms 타이머는 초당 2회로 줄었다. 플래그를 넣고 같은 창 3개를 겹쳐 띄우자 모두 visible로 60fps를 유지했고 백그라운드 탭 타이머도 정상이었다. 다만 백그라운드 탭의 `requestAnimationFrame`은 플래그가 있어도 돌지 않는다. 2026-12-01, Chrome Beta 159에서 측정했다.
-- **창 숨기기(선택, 수동)**: 에이전트 창이 작업 화면을 가리면 Chrome Beta를 다른 데스크탑(Space)에 둔다.
-  - Mission Control에서 주 디스플레이에 데스크탑을 하나 추가하고, 그 데스크탑에서 Dock의 Chrome Beta 아이콘 → 옵션 → 할당 대상 "이 데스크탑"을 고른다. 데스크탑이 하나뿐이면 할당 메뉴가 나오지 않는다. 보조 모니터의 데스크탑은 늘 보이므로 숨김 대상이 아니다.
-  - 에이전트가 창을 열 때 화면이 그 데스크탑으로 넘어가면 `defaults write com.apple.dock workspaces-auto-swoosh -bool false && killall Dock`으로 앱 전환 시 Space 이동을 끈다(모든 앱에 적용된다).
-  - 다른 데스크탑에 있는 창도 visible로 약 60fps를 유지했고 스크린샷도 정상이었다(2026-12-09 측정).
-- **기본 연결**: Browser Use의 `.env`(`~/.config/browser-harness/agent-workspace/.env`)에 `BU_CDP_URL=http://127.0.0.1:9333`을 넣는다. 그래서 별도 설정 없이 실행하면 에이전트 Chrome에 연결된다. 같은 파일의 다른 값은 보존하고, 다른 `BU_CDP_URL`이 있으면 덮어쓰지 않는다.
-- **개인 Chrome**: bootstrap은 건드리지 않는다. 개인 Chrome의 설정 파일을 밖에서 쓰면 macOS가 막거나 Chrome 업데이트로 형식이 바뀔 수 있어서다. 처음 사용할 때 한 번 직접 켠다 ([개인 Chrome 사용](#개인-chrome-사용)).
-- **포커스 보존 패치**: 설치 단계가 browser-harness daemon에 한 줄을 넣는다. 그래서 raw `cdp("Target.createTarget")` 탭·창은 늘 `background=True`로 만들어진다. 측정해 보니 `background` 없이 만든 탭·창은 사용자 앱의 포커스를 Chrome으로 가져갔다. `background=True`로 만들면 가져가지 않았다(2026-12-09, Chrome Beta 160, 경우마다 2회). `activate_tab`과 `switch_tab(activate=True)`는 그대로 앞으로 띄운다. upstream 갱신으로 패치가 빠지면 doctor가 실패로 알린다. 패치는 daemon이 새로 뜰 때 적용된다.
-- 설치·doctor 검사는 사이트 로그인을 확인하지 않는다.
-
-갱신: `uv tool upgrade browser-use` 뒤에는 `./bootstrap.sh --only browser`로 [포커스 보존 패치](#설치와-확인)를 다시 넣는다. daemon 구조가 바뀌어 패치가 실패하면 위 측정을 새 버전에서 다시 한다. `browser-use skill` 내용이 바뀌면 `node scripts/browser-use-setup.mjs --check`가 불일치한 스킬 폴더를 알린다. 그 폴더만 지우고(직접 고친 내용이 있으면 다른 곳으로 옮겨 보존한다) `./bootstrap.sh --only browser`로 다시 배치한다. Intel Mac에서 고정 없이(또는 `browser-use==버전`으로) 설치돼 upgrade가 실패하거나 멈춰 있으면 `uv tool install --force --python 3.12 browser-use --with 'cryptography<51'`로 다시 설치한다.
-
-### 이전 구성을 쓰던 기기
-
-- 에이전트 Chrome 프로필에 남은 로그인은 그 프로필을 쓰는 작업이 없을 때 사용자가 수동으로 로그아웃한다.
-- 예전 bootstrap은 agent-browser와 그 스킬을 설치하고 Paseo Browser(`daemon.browserTools.enabled`)를 켰다. `brew uninstall agent-browser`, 스킬 폴더 `~/.agents/skills/agent-browser`와 `~/.claude/skills/agent-browser`를 지우고, Paseo Browser가 필요 없으면 Paseo 설정에서 끈다.
-- 개인 Chrome에 붙어 있던 기본 daemon은 설정을 바꿔도 그대로 재사용된다. 그 daemon을 쓰던 작업이 끝난 뒤 `browser-use --reload`로 내리면 다음 실행부터 에이전트 Chrome에 연결된다.
-- 에이전트마다 이름 있는 daemon(`BU_NAME="$PASEO_AGENT_ID"`)을 띄우던 방식에서 넘어올 때: 브라우저를 쓰는 에이전트가 없을 때 위의 갱신 절차로 browser-use를 올린다. 이전 버전의 default daemon이 남아 있으면 첫 호출이 `daemon-outdated`로 거부되므로, 그때 한 번만 `browser-use --reload`한다. 그 뒤 작업부터 [탭 owner](#탭-owner)를 쓴다. 남은 이름 있는 daemon은 `yw-paseo-cleanup`이 정리한다.
-- 실행 플래그가 추가되면 plist가 바뀐다. 자동 갱신은 실행 중인 에이전트 Chrome을 다시 시작하지 않고 수동 작업 대기로 알린다. 브라우저를 쓰는 에이전트가 없을 때 터미널에서 `./bootstrap.sh --only browser`를 실행하면 에이전트 Chrome이 다시 시작된다. 이때 열린 탭은 닫힌다. 노트북은 자동으로 다시 뜨지 않으므로 위의 `launchctl kickstart`로 시작한다.
-
 ## 운영 규칙
 
 ### 탭 owner
@@ -74,22 +42,6 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 - 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓴다. 격리 전 [별도 context](#별도-context)를 확인한다.
 - 복구 시도 전에 [실패와 복구](#실패와-복구)를 읽는다. timeout은 취소를 보장하지 않는다. 결과 불명 명령 재실행, 실행 중인 Chrome 강제 종료·재시작, 임의 연결 전환은 금지한다.
 - `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다. 승인을 피하려고 `BH_OWNER`를 빼지 않는다.
-
-## 별도 context
-
-```python
-# disposeOnDetach: daemon이 내려가면 context와 그 창도 함께 사라진다. daemon은 같이 쓰므로 끝나면 직접 정리한다.
-ctx = cdp("Target.createBrowserContext", disposeOnDetach=True)["browserContextId"]
-tid = cdp("Target.createTarget", url="about:blank", browserContextId=ctx, newWindow=True, background=True)["targetId"]
-switch_tab(tid)
-# ... 끝나면 cdp("Target.disposeBrowserContext", browserContextId=ctx)
-```
-
-## 실패와 복구
-
-- `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다.
-- `daemon-outdated`는 [이전 구성](#이전-구성을-쓰던-기기)의 갱신 조건을 확인한다. `tab-closed`면 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
-- daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
 
 ## Claude Code 명령 권한
 
@@ -127,3 +79,51 @@ switch_tab(tid)
 2. 새 own 탭에서 `chrome://version/`의 프로필 경로를 읽어 선택한 `user_data_dir/profile_directory`와 대조한 뒤, **같은 탭**에서 작업 URL로 이동한다. 다른 탭에서 읽은 값으로 기존 탭의 프로필을 추정하지 않는다.
 3. 일치하지 않거나 확인할 수 없으면 그 프로필에 의존하는 작업을 멈추고 보고한다. 사용자와 실제 전환을 조율한 뒤 다시 대조한다. 창 선택이나 프로필 이름 지정만으로 연결 대상이 바뀌었다고 보지 않는다.
 4. 프로필을 확인한 뒤 사이트의 로그인 상태를 확인한다. 개인 프로필의 로그인·로그아웃을 바꾸기 전에 사용자와 조율하고, 비밀번호·MFA·동의가 필요하면 화면을 넘긴다.
+
+## 별도 context
+
+```python
+# disposeOnDetach: daemon이 내려가면 context와 그 창도 함께 사라진다. daemon은 같이 쓰므로 끝나면 직접 정리한다.
+ctx = cdp("Target.createBrowserContext", disposeOnDetach=True)["browserContextId"]
+tid = cdp("Target.createTarget", url="about:blank", browserContextId=ctx, newWindow=True, background=True)["targetId"]
+switch_tab(tid)
+# ... 끝나면 cdp("Target.disposeBrowserContext", browserContextId=ctx)
+```
+
+## 실패와 복구
+
+- `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다.
+- `daemon-outdated`는 [이전 구성](#이전-구성을-쓰던-기기)의 갱신 조건을 확인한다. `tab-closed`면 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
+- daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
+
+## 설치와 확인
+
+```sh
+./bootstrap.sh --only homebrew,browser
+node scripts/browser-use-setup.mjs --check
+node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트북은 --laptop
+```
+
+- uv는 Apple Silicon에서는 Brewfile, Intel에서는 `homebrew` 단계의 공식 바이너리 설치기로 준비한다 (`~/.local/bin`, 기존 CLI·셸 설정 유지).
+- Browser Use가 없을 때만 `uv tool install --python 3.12 browser-use`로 설치한다. Intel Mac은 `--with 'cryptography<51'`을 붙인다. cryptography 51부터 x86_64 휠이 없어 OpenSSL 소스 빌드로 실패하기 때문이다. 이 고정은 uv에 기록되어 이후 `uv tool upgrade`에도 유지된다. 기존 CLI는 갱신하지 않는다. 다만 browser-harness가 0.1.16 미만이면(`browser-use --version`) [탭 owner](#탭-owner) 격리가 없으므로 설치·doctor가 실패로 알린다. ([공식 CLI](https://docs.browser-use.com/open-source/browser-use-cli))
+- 공식 스킬(`browser-use skill` 출력)을 Codex용 `~/.agents/skills/browser-use`와 Claude용 `~/.claude/skills/browser-use`에 둔다. 다른 내용의 같은 이름 스킬이 있으면 덮어쓰지 않고 중단한다. Codex 이전 경로 `~/.codex/skills/browser-use`가 있으면 중복으로 보이므로 중단한다. 내용을 확인하고 지우거나 `~/.agents/skills`로 옮긴다.
+- **에이전트 Chrome**: LaunchAgent `local.bootstrap.agent-chrome`으로 등록한다. 늘 켜두는 기기(배터리 없음)는 로그인할 때 시작하고 비정상 종료 시 다시 띄운다. 노트북은 필요할 때 시작한다. 시작 명령은 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome`. 자동 시작을 없애려면 `launchctl bootout gui/$(id -u)/local.bootstrap.agent-chrome` 후 `~/Library/LaunchAgents/local.bootstrap.agent-chrome.plist`를 지운다(doctor는 실패로 표시한다).
+- **실행 플래그**: `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling`을 붙인다. 에이전트마다 창을 따로 쓰면 창이 서로 겹치기 때문이다. 플래그 없이 측정했을 때, 다른 창 뒤에 가려진 창은 1~2초 뒤 hidden으로 바뀌어 `requestAnimationFrame`이 멈췄다. 백그라운드 탭의 10ms 타이머는 초당 2회로 줄었다. 플래그를 넣고 같은 창 3개를 겹쳐 띄우자 모두 visible로 60fps를 유지했고 백그라운드 탭 타이머도 정상이었다. 다만 백그라운드 탭의 `requestAnimationFrame`은 플래그가 있어도 돌지 않는다. 2026-12-01, Chrome Beta 159에서 측정했다.
+- **창 숨기기(선택, 수동)**: 에이전트 창이 작업 화면을 가리면 Chrome Beta를 다른 데스크탑(Space)에 둔다.
+  - Mission Control에서 주 디스플레이에 데스크탑을 하나 추가하고, 그 데스크탑에서 Dock의 Chrome Beta 아이콘 → 옵션 → 할당 대상 "이 데스크탑"을 고른다. 데스크탑이 하나뿐이면 할당 메뉴가 나오지 않는다. 보조 모니터의 데스크탑은 늘 보이므로 숨김 대상이 아니다.
+  - 에이전트가 창을 열 때 화면이 그 데스크탑으로 넘어가면 `defaults write com.apple.dock workspaces-auto-swoosh -bool false && killall Dock`으로 앱 전환 시 Space 이동을 끈다(모든 앱에 적용된다).
+  - 다른 데스크탑에 있는 창도 visible로 약 60fps를 유지했고 스크린샷도 정상이었다(2026-12-09 측정).
+- **기본 연결**: Browser Use의 `.env`(`~/.config/browser-harness/agent-workspace/.env`)에 `BU_CDP_URL=http://127.0.0.1:9333`을 넣는다. 그래서 별도 설정 없이 실행하면 에이전트 Chrome에 연결된다. 같은 파일의 다른 값은 보존하고, 다른 `BU_CDP_URL`이 있으면 덮어쓰지 않는다.
+- **개인 Chrome**: bootstrap은 건드리지 않는다. 개인 Chrome의 설정 파일을 밖에서 쓰면 macOS가 막거나 Chrome 업데이트로 형식이 바뀔 수 있어서다. 처음 사용할 때 한 번 직접 켠다 ([개인 Chrome 사용](#개인-chrome-사용)).
+- **포커스 보존 패치**: 설치 단계가 browser-harness daemon에 한 줄을 넣는다. 그래서 raw `cdp("Target.createTarget")` 탭·창은 늘 `background=True`로 만들어진다. 측정해 보니 `background` 없이 만든 탭·창은 사용자 앱의 포커스를 Chrome으로 가져갔다. `background=True`로 만들면 가져가지 않았다(2026-12-09, Chrome Beta 160, 경우마다 2회). `activate_tab`과 `switch_tab(activate=True)`는 그대로 앞으로 띄운다. upstream 갱신으로 패치가 빠지면 doctor가 실패로 알린다. 패치는 daemon이 새로 뜰 때 적용된다.
+- 설치·doctor 검사는 사이트 로그인을 확인하지 않는다.
+
+갱신: `uv tool upgrade browser-use` 뒤에는 `./bootstrap.sh --only browser`로 [포커스 보존 패치](#설치와-확인)를 다시 넣는다. daemon 구조가 바뀌어 패치가 실패하면 위 측정을 새 버전에서 다시 한다. `browser-use skill` 내용이 바뀌면 `node scripts/browser-use-setup.mjs --check`가 불일치한 스킬 폴더를 알린다. 그 폴더만 지우고(직접 고친 내용이 있으면 다른 곳으로 옮겨 보존한다) `./bootstrap.sh --only browser`로 다시 배치한다. Intel Mac에서 고정 없이(또는 `browser-use==버전`으로) 설치돼 upgrade가 실패하거나 멈춰 있으면 `uv tool install --force --python 3.12 browser-use --with 'cryptography<51'`로 다시 설치한다.
+
+### 이전 구성을 쓰던 기기
+
+- 에이전트 Chrome 프로필에 남은 로그인은 그 프로필을 쓰는 작업이 없을 때 사용자가 수동으로 로그아웃한다.
+- 예전 bootstrap은 agent-browser와 그 스킬을 설치하고 Paseo Browser(`daemon.browserTools.enabled`)를 켰다. `brew uninstall agent-browser`, 스킬 폴더 `~/.agents/skills/agent-browser`와 `~/.claude/skills/agent-browser`를 지우고, Paseo Browser가 필요 없으면 Paseo 설정에서 끈다.
+- 개인 Chrome에 붙어 있던 기본 daemon은 설정을 바꿔도 그대로 재사용된다. 그 daemon을 쓰던 작업이 끝난 뒤 `browser-use --reload`로 내리면 다음 실행부터 에이전트 Chrome에 연결된다.
+- 에이전트마다 이름 있는 daemon(`BU_NAME="$PASEO_AGENT_ID"`)을 띄우던 방식에서 넘어올 때: 브라우저를 쓰는 에이전트가 없을 때 위의 갱신 절차로 browser-use를 올린다. 이전 버전의 default daemon이 남아 있으면 첫 호출이 `daemon-outdated`로 거부되므로, 그때 한 번만 `browser-use --reload`한다. 그 뒤 작업부터 [탭 owner](#탭-owner)를 쓴다. 남은 이름 있는 daemon은 `yw-paseo-cleanup`이 정리한다.
+- 실행 플래그가 추가되면 plist가 바뀐다. 자동 갱신은 실행 중인 에이전트 Chrome을 다시 시작하지 않고 수동 작업 대기로 알린다. 브라우저를 쓰는 에이전트가 없을 때 터미널에서 `./bootstrap.sh --only browser`를 실행하면 에이전트 Chrome이 다시 시작된다. 이때 열린 탭은 닫힌다. 노트북은 자동으로 다시 뜨지 않으므로 위의 `launchctl kickstart`로 시작한다.
