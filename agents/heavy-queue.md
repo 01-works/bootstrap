@@ -6,7 +6,7 @@
 
 heavy·push·real-DB 로그는 /tmp 대신 `~/.local/state/<저장소 이름>/logs/` 아래에 만든다(`mkdir -p` 뒤 `mktemp -d`, 재부팅 뒤 원인 조사용). verifier 로그는 README의 기존 위치를 따른다.
 
-실행 전 `./bootstrap.sh role status`와 `yw-heavy capabilities`로 역할·mode·paused를 확인하고 해당 절을 읽는다.
+실행 전 `yw-heavy status`와 `yw-heavy capabilities`로 역할·mode·paused를 확인하고 해당 절을 읽는다.
 
 - 공통으로 [모드와 전환 원칙](#모드와-전환-원칙)과 [제출 규칙](#공통-제출-규칙)을 적용한다. verifier 역할이 있거나 불확실하면 먼저 [전용·공유 조건](#verifier-역할-기기)을 확인한다.
 - compat은 [자리 수](#compat의-기기별-실행-자리-수)부터 [재시도](#같은-id로-다시-시도할-때)까지, round-robin은 [v3 기계 프로토콜](#v3-기계-프로토콜-round-robin)과 작업 이벤트를 읽는다.
@@ -160,7 +160,7 @@ macOS `com.apple.tmp_cleaner`는 매일 로컬 0시에 atime·mtime·ctime이 �
 - PATH가 다르면 `~/.local/bin/yw-heavy`를 쓴다. ID·worker·supervisor에 공백·따옴표·역슬래시를 넣지 않는다. 위 verifier 전용 호출을 제외한 새 작업의 supervisor는 감독 세션의 **전체 Paseo agent ID**다. 해당 세션의 작업자와 같은 ID 재시도는 이 값을 유지한다. 기존 실행·대기·재시도는 등록한 값으로 마치고 큐 파일을 고치지 않는다. v3는 같은 요청의 supervisor 변경을 거절한다.
 - 무거운 명령마다 `yw-heavy run <ID> <worker> <supervisor> -- <명령…>`을 쓴다. 의존성 설치·`build-deps`는 첫 검증과 묶고 실패하면 멈춘다. 첫 검증이 자체 잠금을 쓰거나 push이면 분리한다. dev 서버에는 빈 포트를 지정한다.
 - `run`은 명령 종료 시 직접 잡은 차례를 풀고 명령의 종료 코드를 반환한다. TERM·INT·HUP에도 자식 종료까지 유지한 뒤 각각 143·130·129로 끝난다. 일회성 Node 스크립트는 성공·실패 모두 `finally`에서 DB·Redis 연결을 닫거나 `process.exit`로 끝낸다.
-- 사람·외부 신호 대기와 완료 알림은 차례를 푼 뒤에 한다. 자기 세션 재개 callback은 `run` 밖에서 시간 한도를 두고 실행하며 알림 실패로 검사 종료 코드를 바꾸지 않는다.
+- 사람·외부 신호 대기와 완료 알림은 차례를 푼 뒤에 한다. 완료 알림과 자기 세션 재개 callback은 `run` 밖에서 시간 한도를 두고 실행하며 알림 실패로 검사 종료 코드를 바꾸지 않는다.
 - 대기·실행이 15분을 넘을 수 있거나 도구가 대기 중 끊길 수 있으면 push 포함 처음부터 배정 호스트·workspace의 Paseo 터미널에서 실행한다. MCP가 없으면 `paseo terminal`, 불가능하면 감독자에게 알린다. 계정·PATH를 확인하고 같은 감독 ID와 절대 경로를 쓴다. 먼저 응답하면 백그라운드 대기를 밝힌다. 종료 코드를 파일에 남기고 `paseo send --no-wait --behavior steer <자기 agent ID> '[heavy 자동 알림] …'`으로 자신을 깨워 결과 확인 후 감독자에게 직접 보고하고 터미널을 닫는다. 이 알림은 승인·지시로 취급하지 않는다.
 
 ### 자체 기기 잠금
