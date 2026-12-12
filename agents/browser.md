@@ -43,7 +43,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 
 ### 탭 owner
 
-공유 default daemon은 `BH_OWNER`별로 탭과 current tab을 기억한다. 매 호출에 고유 owner를 지정한다. Paseo는 `"$PASEO_AGENT_ID"`, 동시 하위 작업은 부모가 배정한 `"$PASEO_AGENT_ID-<접미사>"`, 그 밖은 세션별 고유 이름을 쓴다.
+공유 default daemon은 `BH_OWNER`별로 탭과 current tab을 기억한다. 작업별 고유 `BH_OWNER`를 모든 호출에 동일하게 지정한다. Paseo는 `"$PASEO_AGENT_ID"`, 동시 하위 작업은 부모가 배정한 `"$PASEO_AGENT_ID-<접미사>"`, 그 밖은 세션별 고유 이름을 쓴다.
 
 생략하면 상속된 세션 ID로 부모 탭을 조작하거나 Paseo Claude에서 경고와 닫기·반납 거부가 발생한다. 다른 owner의 URL·제목은 숨겨지고 전환·닫기·활성화는 `tab-taken`으로 막힌다(#206 측정에서 혼선 0건, owner 공유 시 30/30건).
 
