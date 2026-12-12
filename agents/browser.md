@@ -1,20 +1,11 @@
 # 브라우저 작업
 
-브라우저 작업은 **uv로 설치한 Browser Use CLI(`browser-use`)**를 사용한다. 먼저 설치된 공식 `browser-use` 스킬을 읽고, 이 문서의 운영 규칙을 함께 따른다. 이 문서가 스킬의 일반 지침보다 우선한다. 공개 정보의 단순 HTTP fetch에는 브라우저가 필요 없다. 다른 도구가 필요하면 이유를 알리고 사용자와 선택을 조율한다. ChatGPT Browser 플러그인과 이름이 같을 수 있으니 구분한다. 네이티브 앱의 GUI 조작은 [Computer Use](computer-use.md)를 따른다.
+공개 정보는 단순 HTTP fetch로도 확인할 수 있다. 브라우저 작업은 uv의 [Browser Use CLI](https://docs.browser-use.com/open-source/browser-use-cli)로 한다. 설치된 `browser-use` 스킬보다 이 운영 규칙이 우선한다. ChatGPT Browser 플러그인과 구분하고, 다른 도구가 필요하면 이유를 설명하고 사용자와 조율한다. 네이티브 GUI는 [Computer Use](computer-use.md)를 따른다.
 
 ## 두 개의 Chrome
 
-| | 에이전트 Chrome | 개인 Chrome |
-|---|---|---|
-| 앱 | Google Chrome Beta | Google Chrome |
-| 프로필 | 전용 폴더 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome` | 사용자가 평소 로그인하는 프로필 |
-| 연결 | `http://127.0.0.1:9333`. 승인 창 없음 | 연결할 때마다 Chrome의 Allow를 사용자가 승인 |
-| 로그인 | 서비스에 로그인하지 않음 | 기존 로그인 사용 |
-| 사용 | 로그인·계정·세션이 필요 없는 작업 | 로그인이 필요한 작업과 사용자에게 넘길 화면 |
-
-인증이 필요 없는 작업은 승인 없이 연결되는 전용 Chrome에서 처리해 개인 탭과 로그인에 접근하지 않는다. Chrome Beta로 앱을 분리하면 Dock이나 다른 앱에서 연 링크가 에이전트 창으로 넘어가는 일을 막을 수 있다.
-
-로컬 프로세스가 9333 포트로 승인 없이 에이전트 Chrome을 조작할 수 있으므로 이 프로필에는 로그인 정보를 두지 않는다.
+- 비인증 작업은 개인 탭과 분리된 Google Chrome Beta(기본 연결, `http://127.0.0.1:9333`). 로컬에서 승인 없이 제어하므로 전용 프로필 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome`에 로그인 정보를 두거나 로그인하지 않는다.
+- 인증·사용자 인계는 [개인 Chrome](#개인-chrome-사용)의 기존 로그인과 사용자 Allow 승인을 쓴다.
 
 ## 설치와 확인
 
@@ -52,34 +43,16 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 
 ### 탭 owner
 
-에이전트들은 default daemon 하나를 같이 쓴다. 탭은 daemon이 아니라 owner로 나뉜다. daemon이 owner마다 탭과 current tab을 따로 기억하기 때문이다.
+공유 default daemon은 `BH_OWNER`별로 탭과 current tab을 기억한다. 매 호출에 고유 owner를 지정한다. Paseo는 `"$PASEO_AGENT_ID"`, 동시 하위 작업은 부모가 배정한 `"$PASEO_AGENT_ID-<접미사>"`, 그 밖은 세션별 고유 이름을 쓴다.
 
-- owner는 `BH_OWNER` 값으로 정해진다. 다른 owner의 탭은 `list_tabs()`에서 url·title이 비어 보인다. `switch_tab`·`close_tab`·`activate_tab`을 시도하면 `tab-taken`으로 거부된다.
-- 2026-12-09 측정(#206): owner가 다르면 동시에 조작해도 남의 탭 조작은 0건이었고, 두 프로세스가 owner 하나를 같이 쓰면 30회 모두 상대 탭에서 실행됐다.
+생략하면 상속된 세션 ID로 부모 탭을 조작하거나 Paseo Claude에서 경고와 닫기·반납 거부가 발생한다. 다른 owner의 URL·제목은 숨겨지고 전환·닫기·활성화는 `tab-taken`으로 막힌다(#206 측정에서 혼선 0건, owner 공유 시 30/30건).
 
-규칙:
-
-- 모든 호출에 `BH_OWNER`를 붙인다.
-  - Paseo 에이전트: `BH_OWNER="$PASEO_AGENT_ID"`
-  - 같은 에이전트 안에서 동시에 브라우저를 쓰는 하위 작업(서브에이전트 등): `BH_OWNER="$PASEO_AGENT_ID-<접미사>"`. 접미사는 부모가 하위 작업마다 겹치지 않게 정해 준다.
-  - Paseo 밖 세션: 세션마다 겹치지 않는 이름을 정한다.
-- `BH_OWNER`를 빠뜨리면 두 가지 문제가 생긴다.
-  - Claude 세션 id·Codex thread id가 owner가 되므로, 같은 id를 물려받은 하위 작업이 부모 탭을 조작한다.
-  - Paseo가 띄운 Claude 에이전트는 하위 세션으로 취급된다. 그래서 매 호출 경고가 나오고 `close_tab`·`release_tabs`가 거부된다.
-
-  ```sh
-  BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
-  print(page_info())
-  PY
-  ```
-
-- 에이전트 Chrome 작업에는 `BU_NAME`을 붙이지 않는다. 이름 있는 daemon은 [개인 Chrome](#개인-chrome-사용) 연결에만 쓴다.
-- default daemon은 여러 에이전트가 같이 쓴다. `browser-use --reload`로 내리지 않는다.
-- `capture_screenshot()`을 경로 없이 부르면 모든 호출이 같은 파일(`shot.png`)에 쓴다. 그러면 다른 에이전트의 화면을 읽을 수 있다. 항상 자기 작업 경로를 넘긴다.
+- 에이전트 Chrome에서는 `BU_NAME`과 공유 daemon의 `--reload`를 쓰지 않는다.
+- `capture_screenshot()`에는 작업별 경로를 준다. 기본 `shot.png`는 다른 작업과 겹친다.
 
 ### 작업 창
 
-- 첫 작업 페이지는 자기 창에서 연다. 같은 창의 뒤쪽 탭(백그라운드 탭)은 플래그를 넣어도 hidden이라서 `requestAnimationFrame`이 돌지 않는다. 그러면 애니메이션, 지연 로딩, 렌더링을 기다리는 페이지가 멈출 수 있다. 측정에서 백그라운드 탭은 0fps, 자기 창은 60fps였고, 새 창을 열어도 사용자 앱의 포커스를 가져가지 않았다.
+- 첫 페이지는 포커스를 뺏지 않는 별도 창에서 연다. 뒤쪽 탭은 플래그와 무관하게 hidden이라 `requestAnimationFrame`이 멈춘다(0fps, 별도 창 60fps). 애니메이션·지연 로딩·렌더링이 멈출 수 있다.
 
   ```sh
   BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
@@ -90,9 +63,8 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   PY
   ```
 
-- 다음 호출부터는 daemon이 owner의 current tab을 기억하므로 창을 다시 만들지 않는다. 페이지가 더 필요하면 같은 방식으로 창을 하나 더 열고, 그 target ID를 기록해 둔다.
-- 자기가 연 target만 `switch_tab`·이동·닫기 한다. owner가 30분 동안 호출하지 않은 탭과 원래 owner가 없는 사용자 탭은 daemon이 막지 않는다. 에이전트 Chrome에서는 사용자가 보여 달라고 한 작업 탭만 `activate_tab`으로 앞으로 띄운다.
-- 끝나면 자기가 연 창을 닫고 `release_tabs()`로 나머지 탭을 반납한다. `release_tabs()`는 `new_tab()`으로 연 탭만 닫고, `Target.createTarget`으로 만든 창은 반납만 하므로 먼저 직접 닫는다.
+- 다음 호출은 current tab을 재사용한다. 추가 페이지도 위처럼 열고 각 target ID를 기록한다. owner가 없거나 30분 쉰 탭도 조작 가능하므로 직접 연 target만 전환·이동·닫는다. 에이전트 Chrome의 `activate_tab`은 사용자가 요청한 작업 탭에만 쓴다.
+- 종료 시 직접 만든 창을 닫은 뒤 `release_tabs()`한다. 이 함수는 `new_tab()` 탭만 닫고 CDP 창은 반납만 한다.
 
   ```sh
   BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
@@ -103,17 +75,13 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   PY
   ```
 
-  사용자에게 넘길 화면은 [개인 Chrome](#개인-chrome-사용)에 남긴다. 정해진 후속 작업이 있는 창은 남겨 두고 owner 이름과 창을 보고한다. owner가 30분 동안 호출하지 않으면 current tab까지 다른 owner가 가져갈 수 있고, current tab을 뺀 탭은 반납된다. current tab은 24시간 뒤 반납된다(`BH_OWNER_IDLE`·`BH_OWNER_FORGET`). 반납된 창은 닫히지 않고 남는다.
+사용자 인계 화면은 [개인 Chrome](#개인-chrome-사용)에 남긴다. 예정된 후속 작업 창은 유지하고 owner와 창을 보고한다. 미호출 30분(`BH_OWNER_IDLE`) 뒤 모든 탭을 다른 owner가 가져갈 수 있고 current tab 외에는 반납된다. current tab은 24시간(`BH_OWNER_FORGET`) 뒤 반납된다. 반납은 창을 닫지 않는다.
 
 ### 공유 상태
 
-탭은 owner별로 나뉘지만 같은 Chrome 프로필의 상태는 공유된다.
-
-- 같은 origin의 쿠키·저장소 삭제나 기본 context 전체에 걸리는 설정 변경은 공유 상태를 바꾸므로 먼저 조율한다.
-- 페이지·쿠키·저장소·네트워크 응답에서 본 토큰·키·세션 값은 로컬 출력을 포함한 모든 기록에서 빼고, 필요하면 있는지만 적는다. 이미 노출됐으면 노출 사실만 기록하고 사용자에게 키 재발급이나 세션 무효화·재로그인을 권한다.
-- 전역 쿠키·저장소 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 다른 작업에도 영향을 주므로 하지 않는다. 자기 작업 것만 `Network.deleteCookies`(URL·도메인 지정)나 `Storage.clearDataForOrigin`으로 지운다.
-- 브라우저 전체에 걸리는 명령(`Browser.setDownloadBehavior`, 대상을 지정하지 않은 `Browser.grantPermissions`·`Browser.resetPermissions` 등)도 다른 에이전트에 영향을 준다. 필요하면 분리된 browser context에서 한다.
-- 쿠키·저장소를 분리해야 하는 작업은 별도 browser context를 연다. 시크릿 창처럼 쿠키·저장소가 분리된 공간이다. 측정에서 기본 context의 쿠키가 보이지 않았다.
+- 페이지·쿠키·저장소·응답의 토큰·키·세션 값은 로컬 출력 포함 어디에도 남기지 않는다. 존재·노출 여부만 기록하고 노출 시 재발급 또는 세션 무효화·재로그인을 권한다.
+- 프로필 상태는 공유된다. 같은 origin 삭제·기본 context 설정 변경은 먼저 조율한다. 전역 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 금지한다. 자기 작업만 URL·도메인을 지정한 `Network.deleteCookies`나 `Storage.clearDataForOrigin`으로 지운다.
+- 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓴다.
 
   ```python
   # disposeOnDetach: daemon이 내려가면 context와 그 창도 함께 사라진다. daemon은 같이 쓰므로 끝나면 직접 정리한다.
@@ -125,18 +93,14 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 
 ### 실패와 복구
 
-- 에이전트 Chrome이 응답하지 않으면(`curl -fsS http://127.0.0.1:9333/json/version` 실패) `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome`를 한 번 실행하고 다시 확인한다. 실행 중인 Chrome을 강제로 종료하거나 재시작하지 않는다. 다른 에이전트의 작업이 함께 끝나기 때문이다.
-- `tab-closed`는 daemon이 끊긴 게 아니라 자기 current tab이 닫힌 것이다. daemon을 내리지 말고 위 예시로 새 창을 연다.
-- CDP 연결이 끊기면 daemon은 스스로 종료되고, 다음 호출에서 새 daemon이 뜬다. owner와 탭 정보는 재시작 뒤에도 유지된다. 자기 창이 사라졌으면 새 창을 연다. daemon이 응답하지 않는다는 이유로 default daemon을 `--reload`하지 않는다. 다른 에이전트의 호출이 함께 끊기기 때문이다. 보고한다.
-- timeout은 취소의 증거가 아니다. 결과를 모르는 명령은 다시 실행하지 않는다. 자동 재연결을 반복하지 않는다.
-- 복구가 한 번에 안 되면 반복하지 말고, 이유와 확인하지 못한 항목을 보고한다. 다른 이름의 daemon, 개인 Chrome, cloud 브라우저로 임의로 대체하지 않는다.
-- 공식 스킬의 `mac-approve` 자동 클릭, 접근성 권한 추가, 보안 완화는 쓰지 않는다.
+- `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다. 실행 중인 Chrome 강제 종료·재시작은 금지한다.
+- `tab-closed`면 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
+- timeout으로 취소를 단정하거나 결과 불명 명령을 재실행하지 않는다. daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
+- `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다.
 
 ### Claude Code 명령 권한
 
-- 공통 설정의 `Bash(browser-use:*)`는 명령 인자뿐 아니라 stdin으로 넘기는 Python 코드도 허용한다. 이 코드는 파일·셸·네트워크에 접근할 수 있다. 즉 이 규칙은 브라우저 조작이나 9333 접속만 허용하는 제한이 아니다.
-- `Bash(browser-use mac-approve:*)`는 deny 규칙으로 차단한다. 해당 명령만 막는 규칙이고, Python 전체를 격리하는 샌드박스는 아니다. 위의 자동 승인·보안 완화 금지는 다른 호출 방식에도 적용된다.
-- allow 규칙은 미리 정해진 안전한 변수가 아닌 환경변수 대입이 앞에 붙은 명령과는 일치하지 않는다([Claude 권한 문서](https://code.claude.com/docs/en/permissions)). 그래서 확인 모드의 세션에서는 `BH_OWNER=… browser-use` 호출마다 승인을 요청할 수 있다. Paseo 작업자 프로필(`full-access`, `bypassPermissions`)은 이 영향을 받지 않는다. 승인을 피하려고 접두어를 빼지 않는다. 빼면 다른 작업과 owner를 공유할 수 있다.
+`Bash(browser-use:*)`는 파일·셸·네트워크에 접근하는 stdin Python까지 허용한다. `Bash(browser-use mac-approve:*)` deny는 해당 명령만 막는다. [Claude 권한](https://code.claude.com/docs/en/permissions)상 안전 목록 밖 환경변수 접두어는 allow와 일치하지 않아 매번 확인할 수 있다(Paseo `full-access`·`bypassPermissions` 제외). 승인을 피하려고 `BH_OWNER`를 빼지 않는다.
 
 ## 개인 Chrome 사용
 
