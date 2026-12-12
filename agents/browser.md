@@ -72,7 +72,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 - 페이지·쿠키·저장소·응답의 토큰·키·세션 값은 로컬 출력 포함 어디에도 남기지 않는다. 존재·노출 여부만 기록하고 노출 시 재발급 또는 세션 무효화·재로그인을 권한다.
 - 프로필 상태는 공유된다. 같은 origin 삭제·기본 context 설정 변경은 먼저 조율한다. 전역 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 금지한다. 자기 작업만 URL·도메인을 지정한 `Network.deleteCookies`나 `Storage.clearDataForOrigin`으로 지운다.
 - 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓴다. 격리 전 [별도 context](#별도-context)를 확인한다.
-- 복구 시도 전에 [실패와 복구](#실패와-복구)를 읽는다. timeout은 취소를 보장하지 않는다. 결과 불명 명령 재실행·Chrome 강제 종료나 재시작·임의 연결 전환은 금지한다.
+- 복구 시도 전에 [실패와 복구](#실패와-복구)를 읽는다. timeout은 취소를 보장하지 않는다. 결과 불명 명령 재실행, 실행 중인 Chrome 강제 종료·재시작, 임의 연결 전환은 금지한다.
 - `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다. 승인을 피하려고 `BH_OWNER`를 빼지 않는다.
 
 ## 별도 context
