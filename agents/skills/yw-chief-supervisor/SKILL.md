@@ -75,7 +75,7 @@ lane 밖 기기 전체 정리는 [yw-paseo-cleanup](../yw-paseo-cleanup/SKILL.md
 
 ### 모델 구성
 
-- `list_profiles`의 모든 notes를 확인하고 사용자 지정을 우선한다. 새 정책 설계 외 합의는 총괄 포함 2모델로, 총괄이 GPT(Astra)면 Deep Reviewer (Opus), Claude(Opus)면 Reviewer (Sol)를 읽기 전용 독립 검토자로 둔다. 새 운영 정책 설계는 총괄과 두 Policy Reviewer (Fable)·(Astra)의 합의다. 합의에는 이 좌석 배정이 notes보다 우선한다.
+- `list_profiles`의 모든 notes를 확인하고 사용자 지정을 우선한다. 새 정책 설계 외 합의는 총괄 포함 2모델로, 총괄이 GPT(Astra)면 Deep Reviewer (Opus), Claude(Opus)면 Reviewer (Astra)를 읽기 전용 독립 검토자로 둔다. 새 운영 정책 설계는 총괄과 두 Policy Reviewer (Fable)·(Astra)의 합의다. 합의에는 이 좌석 배정이 notes보다 우선한다.
 - 합의할 상대 모델이 없으면 미합의로 보존하거나 사용자 지정 대체 구성을 쓴다. 같은 계열의 새 세션은 교차 검토가 아니다.
 - 총괄 자신의 bootstrap PR 리뷰와 워크플로 정책 변경의 Policy Reviewer 검토는 [yw-supervisor의 "진행과 검증"](../yw-supervisor/SKILL.md#진행과-검증)을 따른다.
 
