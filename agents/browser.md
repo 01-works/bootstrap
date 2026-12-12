@@ -43,10 +43,6 @@
 - 복구 시도 전에 [실패와 복구](#실패와-복구)를 읽는다. timeout은 취소를 보장하지 않는다. 결과 불명 명령 재실행, 실행 중인 Chrome 강제 종료·재시작, 임의 연결 전환은 금지한다.
 - `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다. 승인을 피하려고 `BH_OWNER`를 빼지 않는다.
 
-## Claude Code 명령 권한
-
-`Bash(browser-use:*)`는 파일·셸·네트워크에 접근하는 stdin Python까지 허용한다. `Bash(browser-use mac-approve:*)` deny는 해당 명령만 막는다. [Claude 권한](https://code.claude.com/docs/en/permissions)상 안전 목록 밖 환경변수 접두어는 allow와 일치하지 않아 매번 확인할 수 있다(Paseo `full-access`·`bypassPermissions` 제외).
-
 ## 개인 Chrome 사용
 
 로그인이 필요한 작업은 개인 Chrome의 [선택한 프로필](#chrome-프로필-선택과-확인)에서 한다. 사용자에게 넘길 결제·로그인·인증 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
@@ -79,6 +75,10 @@
 2. 새 own 탭에서 `chrome://version/`의 프로필 경로를 읽어 선택한 `user_data_dir/profile_directory`와 대조한 뒤, **같은 탭**에서 작업 URL로 이동한다. 다른 탭에서 읽은 값으로 기존 탭의 프로필을 추정하지 않는다.
 3. 일치하지 않거나 확인할 수 없으면 그 프로필에 의존하는 작업을 멈추고 보고한다. 사용자와 실제 전환을 조율한 뒤 다시 대조한다. 창 선택이나 프로필 이름 지정만으로 연결 대상이 바뀌었다고 보지 않는다.
 4. 프로필을 확인한 뒤 사이트의 로그인 상태를 확인한다. 개인 프로필의 로그인·로그아웃을 바꾸기 전에 사용자와 조율하고, 비밀번호·MFA·동의가 필요하면 화면을 넘긴다.
+
+## Claude Code 명령 권한
+
+`Bash(browser-use:*)`는 파일·셸·네트워크에 접근하는 stdin Python까지 허용한다. `Bash(browser-use mac-approve:*)` deny는 해당 명령만 막는다. [Claude 권한](https://code.claude.com/docs/en/permissions)상 안전 목록 밖 환경변수 접두어는 allow와 일치하지 않아 매번 확인할 수 있다(Paseo `full-access`·`bypassPermissions` 제외).
 
 ## 별도 context
 
