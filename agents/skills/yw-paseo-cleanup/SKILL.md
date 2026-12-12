@@ -40,10 +40,10 @@ description: 이 기기(또는 사용자가 지정한 Paseo 호스트)의 끝난
 이 폴더의 `scan.mjs`는 저장 레코드·git·gh·감독 기록·provider 이력과 전달받은 관측 파일을 읽어 분류 초안을 만든다. 데몬은 모델이 조회한다.
 
 1. **호스트 대조:** `list_hosts`와 `paseo daemon status --json`의 `serverId`, 데몬 home과 읽을 저장소를 대조한다. 저장소 소속·완전성이 미확인이면 관계·예약도 미확인으로 둔다.
-2. **MCP 조회:** `list_workspaces(includeBackground: true)`, `list_pending_permissions`, `list_terminals(all: true)`를 부른다. 전역 터미널 목록은 모든 cwd를 관측한 것으로 넘긴다.
+2. **MCP 조회:** `list_pending_permissions`는 별도 입력, `list_terminals(all: true)`는 모든 cwd를 관측한 입력으로 넘긴다.
 3. **live 수집**
-   - 같은 호스트임을 확인한 `paseo ls -g --background --json`의 비보관 목록에서 ID별 `status`·`workspaceId`·`cwd`·`labels`를 넘긴다. CLI가 출력한 `cwd`의 선행 `~`는 CLI 프로세스의 `HOME`으로 문자 치환한다(`~`, `~/…`, `~suffix/…` 모두 해당). 셸 확장은 쓰지 않는다. 저장 레코드와 누락·불일치가 있으면 해당 에이전트와 영향받는 관계·workspace·경로를 보류한다.
-   - 전역 pending은 별도 입력에 둔다. `backgroundWork`는 MCP `list_agents`와 후보별 `get_agent_status`에서 같은 ID·상태를 대조해 보강한다. MCP 목록은 최대 200개다. CLI만 관측됐거나 필드가 빠지면 해당 항목을 미확인으로 둔다. 양수 count나 pending이 관측되면 보호한다.
+   - [공통 목록 대조](../yw-supervisor/SKILL.md#소유-확인과-목록-대조)로 수집한 두 CLI 목록을 저장 레코드와 대조한다. 비보관 에이전트의 ID별 `status`·`workspaceId`·`cwd`·`labels`를 넘긴다. 누락·불일치가 있으면 해당 항목과 영향받는 관계·workspace·경로를 보류한다.
+   - `backgroundWork`는 후보 cwd의 공통 MCP `list_agents`와 후보별 `get_agent_status`에서 CLI의 ID·상태·소속을 대조해 보강한다. CLI만 관측됐거나 필드가 빠지면 미확인이다. 양수 count나 pending은 보호한다.
    - `closed` 후보는 같은 상태의 상세 `snapshot.pendingPermissions`와 `snapshot.backgroundWork`를 기록한다. 상세는 저장값을 돌려줄 수 있다. 양수 관측을 유지하고, 상세의 명시적 `backgroundWork: null`은 0으로 바꾸지 않는다. 전역 pending과 대기·예약·감시·구독·소유 대조까지 통과해야 완료를 검토한다.
    - 매 실행에서 새로 조회하고 `node scan.mjs --help` 형식으로 실행 디렉터리에 저장한다. 입력마다 `serverId`·관측 시각·범위를, live 입력에는 `daemonVersion`도 적는다. 다른 호스트, 시각 누락, 기본 30분 초과 입력은 미확인이다.
 4. **수집기 실행:**
@@ -158,7 +158,7 @@ archive하면 그 에이전트의 heartbeat에 완료 처리가 시도되고 PR�
 다음을 모두 충족해야 한다.
 
 - [공통 안전 대조](../yw-supervisor/SKILL.md#archive-전-공통-안전-대조)의 workspace 추가 조건을 통과한다.
-- 수집에는 전역 CLI 목록과 저장 레코드의 `workspaceId`를 대조하고 보관된 구성원도 보호한다. archive 직전 공통 MCP 구성원 조회가 200개면 보류한다.
+- 수집에서 보관된 구성원도 보호한다.
 - 비보관 구성원이 모두 이번 계획에서 archive되고 readback까지 끝났다. 또는 비보관 구성원이 없다.
 - 허브, schedule cwd, 감독 관리 범위가 아니다.
 - 터미널과 실행 중인 workspace script가 없다. workspace archive는 cwd가 아니라 **workspaceId에 속한 터미널을 모두 종료**하며, 에이전트가 만든 터미널은 cwd와 상관없이 그 에이전트의 workspace에 속한다. 그래서 전역 `list_terminals`의 cwd 목록은 터미널이 없다는 근거가 되지 않는다. archive 직전에 workspace ID 기준(`paseo terminal ls --workspace <전체 workspace ID> --json`)으로 확인한다. 이 조회를 쓸 수 없으면 그 workspace는 보류한다.
@@ -278,7 +278,7 @@ B의 결정은 보존할지, 추가 작업을 어디까지 할지를 정하는 �
    - 다른 소유자의 세션을 분리해서 정리를 가능하게 만들지 않는다.
    - "이미 보관됨" 응답은 공통 절에 따라 readback한 뒤 적용 확인으로 처리한다.
    - 그 밖의 거절이나 안전에 영향을 주는 상태 변화가 있으면 보존하고, 사유와 실제 상태를 `result.md`에 기록한다.
-3. **workspace:** 구성원 단계가 모두 적용 확인된 workspace만 MCP `archive_workspace`로 처리한다. 호출 **직전에** git 상태(ignored 포함), 구성원, workspace ID 기준 터미널, teardown을 다시 읽는다. 1단계 재확인 뒤 에이전트를 처리하는 동안 바뀌었을 수 있기 때문이다. workspace archive는 구성원 archive가 하나 실패해도 계속 진행하고 디렉터리를 지울 수 있다. 그래서 구성원 확인을 먼저 끝낸다.
+3. **workspace:** 구성원 단계가 모두 적용 확인된 workspace만 MCP `archive_workspace`로 처리한다. 호출 **직전에** git 상태(ignored 포함), 구성원, workspace ID 기준 터미널, teardown을 다시 읽는다. 구성원 조회는 [공통 안전 대조](../yw-supervisor/SKILL.md#archive-전-공통-안전-대조)의 workspace 추가 조건을 따른다. 1단계 재확인 뒤 에이전트를 처리하는 동안 바뀌었을 수 있기 때문이다. workspace archive는 구성원 archive가 하나 실패해도 계속 진행하고 디렉터리를 지울 수 있다. 그래서 구성원 확인을 먼저 끝낸다.
 4. **연결이 끊긴 worktree:** 호출 직전에 git 상태(ignored 포함)와 경로 사용을 다시 읽는다. `--force` 없는 `git worktree remove`도 ignored 파일은 막지 않고 함께 지우기 때문이다. 그런 다음 `git -C <소유 저장소> worktree remove <경로>`를 `--force` 없이 실행한다. 거절되면 거기서 멈춘다. 다음 방법으로 우회하지 않는다: ignored 파일 선삭제, `--force`, `rm`, `worktree prune`.
 5. **Browser Use daemon:** 호출 직전에 다음을 다시 확인한다.
    - 이름의 소유 에이전트 상태
@@ -290,7 +290,7 @@ B의 결정은 보존할지, 추가 작업을 어디까지 할지를 정하는 �
 ## 결과 확인과 부분 실패
 
 - **에이전트:** 공통 절의 readback(`Archived`·`ArchivedAt`·`ParentAgentId`)을 대상과 영향받는 후손에서 확인한다. 걸려 있던 heartbeat의 실제 상태도 확인한다.
-- **workspace:** 다음을 확인한다: `list_workspaces`, 구성원 각각의 보관 상태, 터미널, 디렉터리 존재 여부.
+- **workspace:** 공통 목록 대조의 대상 cwd `list_workspaces`와 `workspaceId`, 구성원 각각의 보관 상태, 터미널, 디렉터리 존재 여부를 대조한다.
 - **worktree:** 다음을 확인한다: 경로가 없어졌는지, `git worktree list`에서 등록이 사라졌는지, 보존하기로 한 브랜치·태그가 남았는지.
 - **Browser Use daemon:** 해당 PID가 종료됐는지, `bu-<이름>.pid`·`.sock`이 사라졌는지 확인한다.
 
