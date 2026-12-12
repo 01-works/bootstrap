@@ -35,7 +35,7 @@ if ! has paseo; then
 fi
 
 # 첫 설정: 앱의 첫 실행 화면 대신 공식 CLI로 설정을 만들고 데몬을 띄운다.
-# 고정값: relay 끔(기기 연결은 Tailscale로, 아래 paseo-tailnet.mjs), 음성 기능 끔. 이미 설정이 있으면 건드리지 않는다.
+# 고정값: relay 끔(기기 연결은 Tailscale로, 아래 paseo-tailnet.mjs), 음성 기능 끔(아래 paseo-api-key.py가 OpenAI 음성으로 켠다). 이미 설정이 있으면 건드리지 않는다.
 paseo_home="${PASEO_HOME:-$HOME/.paseo}"
 if [[ -f "$paseo_home/config.json" ]]; then
   ok "Paseo 설정 ($(pretty "$paseo_home"))"
