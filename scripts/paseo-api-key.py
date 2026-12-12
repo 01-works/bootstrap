@@ -16,6 +16,7 @@ import sys
 import tempfile
 import termios
 import time
+import urllib.request
 import warnings
 
 
@@ -31,6 +32,10 @@ CLAUDE_PROFILES = {f'claude-api-{name.lower()}': (f'{name.lower()} api', f'ANTHR
                    for name in ('OFFICE', 'K', 'Y', 'HI')}
 ZEROSUB_SELECTION = 'bootstrap-zerosub-claude.json'
 OPENROUTER_SECRET = 'OPENROUTER_API_KEY'
+# Paseo 음성(받아쓰기·음성 모드)에 쓰는 키(앞에서부터)와 첫 설정값. 모델·목소리는 Paseo 기본값을 쓴다.
+VOICE_SECRETS = ('GPT_API_KEY_KDNHYK', 'GPT_API_KEY_OFFICE', 'GPT_API_KEY_K')
+VOICE_FEATURES = {'dictation': {'stt': {'language': 'ko'}},
+                  'voiceMode': {'stt': {'language': 'ko'}, 'tts': {}}}
 ANSI = re.compile(rb'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.')
 
 
@@ -314,6 +319,62 @@ def enable_opencode_provider(config):
     provider['enabled'] = True
 
 
+def voice_credit_failed(home):
+    """지금 키를 적용한 뒤 Paseo 음성 요청이 크레딧 소진으로 실패했는지 데몬 로그에서 본다."""
+    failed = False
+    try:
+        with open(home / 'daemon.log', encoding='utf-8', errors='replace') as log:
+            for line in log:
+                if '"OpenAI speech provider initialized"' in line:
+                    failed = False  # 키를 새로 적용했다
+                elif '"Transcription error"' in line or '"Speech synthesis error"' in line:
+                    failed = failed or '"credit_balance_exhausted"' in line or '"insufficient_quota"' in line
+    except OSError:
+        return False
+    return failed
+
+
+def voice_key_works(key):
+    # 모델 목록은 크레딧이 없어도 읽히므로 한 글자를 실제로 합성해 본다.
+    request = urllib.request.Request(
+        'https://api.openai.com/v1/audio/speech', headers={'Authorization': f'Bearer {key}', 'Content-Type': 'application/json'},
+        data=json.dumps({'model': 'tts-1', 'voice': 'alloy', 'input': '네'}).encode())
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status == 200
+    except (OSError, ValueError):
+        return False
+
+
+def choose_voice_key(config, keys, home):
+    """쓰던 키를 유지하고, 크레딧 소진으로 실패했을 때만 앞에서부터 되는 키를 고른다."""
+    candidates = [keys[name] for name in VOICE_SECRETS if name in keys]
+    used = {feature.get(site, {}).get('apiKey') for name, sites in VOICE_FEATURES.items()
+            for feature in [config.get('features', {}).get(name, {})] for site in sites
+            if not feature.get(site, {}).get('baseUrl')}
+    current = next((key for key in candidates if key in used), None)
+    if current is None:
+        return candidates[0] if candidates else None
+    if voice_credit_failed(home):
+        return next((key for key in candidates if voice_key_works(key)), current)
+    return current
+
+
+def sync_voice(config, key):
+    """음성 제공자를 정한 적 없는 기능은 OpenAI로 켜고, 이미 OpenAI를 쓰는 곳은 키만 맞춘다."""
+    features = config.setdefault('features', {})
+    for name, sites in VOICE_FEATURES.items():
+        feature = features.setdefault(name, {})
+        if not any(site in feature for site in sites):
+            feature['enabled'] = True
+            feature.update({site: {'provider': 'openai', **fields} for site, fields in sites.items()})
+        for site in sites:
+            current = feature.get(site, {})
+            # 다른 서버(baseUrl)로는 이 키를 보내지 않는다.
+            if current.get('provider') == 'openai' and not current.get('baseUrl'):
+                current['apiKey'] = key
+
+
 def install_infisical_profiles(config_path, original, config, if_ready=False):
     """Infisical /ai의 Claude·GPT 키 목록에 Paseo 프로필과 OpenCode 계정을 맞춘다. 준비되지 않았으면(if_ready) None."""
     binaries = {}
@@ -384,6 +445,9 @@ def install_infisical_profiles(config_path, original, config, if_ready=False):
         if isinstance(secret, str) and API_SECRET.fullmatch(secret) and secret not in keys:
             del providers[provider_id]
             remove_covered_profiles(config, {provider_id})
+    voice_key = choose_voice_key(config, keys, config_path.parent)
+    if voice_key:
+        sync_voice(config, voice_key)
 
     changed = previous_runner != runner_source or runner.stat().st_mode & 0o777 != 0o700
     if changed:
@@ -503,7 +567,7 @@ def main():
         changed, count, keys, wanted = result
         code = 0
         if changed or not args.if_ready:
-            print(f'Infisical API 프로필 {count}개 {"맞춤" if changed else "변경 없음"}.')
+            print(f'Infisical API 프로필 {count}개·음성 키 {"맞춤" if changed else "변경 없음"}.')
         if changed and not args.no_reload:
             code = reload_paseo(cli, config_path.parent, args.if_ready)
             if code and args.if_ready:
