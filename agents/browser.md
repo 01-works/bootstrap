@@ -1,6 +1,6 @@
 # 브라우저 작업
 
-공개 정보는 단순 HTTP fetch로도 확인할 수 있다. 브라우저 작업은 uv의 [Browser Use CLI](https://docs.browser-use.com/open-source/browser-use-cli)로 한다. 설치된 `browser-use` 스킬보다 이 운영 규칙이 우선한다. ChatGPT Browser 플러그인과 구분하고, 다른 도구가 필요하면 이유를 설명하고 사용자와 조율한다. 네이티브 GUI는 [Computer Use](computer-use.md)를 따른다.
+공개 정보는 HTTP fetch도 가능하다. 브라우저는 uv의 [Browser Use CLI](https://docs.browser-use.com/open-source/browser-use-cli)를 쓴다(ChatGPT Browser와 구분). 이 문서가 공식 스킬보다 우선한다. 도구 변경은 이유를 설명하고 사용자와 조율한다. 네이티브 GUI는 [Computer Use](computer-use.md)를 따른다.
 
 ## 두 개의 Chrome
 
@@ -43,16 +43,16 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 
 ### 탭 owner
 
-공유 default daemon은 `BH_OWNER`별로 탭과 current tab을 기억한다. 작업별 고유 `BH_OWNER`를 모든 호출에 동일하게 지정한다. Paseo는 `"$PASEO_AGENT_ID"`, 동시 하위 작업은 부모가 배정한 `"$PASEO_AGENT_ID-<접미사>"`, 그 밖은 세션별 고유 이름을 쓴다.
+공유 daemon은 `BH_OWNER`별로 탭·current tab을 기억한다. 모든 호출에 작업별로 같은 고유 값을 쓴다. Paseo는 `"$PASEO_AGENT_ID"`, 동시 하위 작업은 부모가 지정한 `"$PASEO_AGENT_ID-<접미사>"`, 그 외는 세션별 고유 이름이다.
 
-생략하면 상속된 세션 ID로 부모 탭을 조작하거나 Paseo Claude에서 경고와 닫기·반납 거부가 발생한다. 다른 owner의 URL·제목은 숨겨지고 전환·닫기·활성화는 `tab-taken`으로 막힌다(#206 측정에서 혼선 0건, owner 공유 시 30/30건).
+생략 시 부모 탭 오조작, Paseo Claude 경고·닫기·반납 거부가 생긴다. 타 owner는 URL·제목이 숨겨지며 전환·닫기·활성화가 막힌다(`tab-taken`).
 
 - 에이전트 Chrome에서는 `BU_NAME`과 공유 daemon의 `--reload`를 쓰지 않는다.
 - `capture_screenshot()`에는 작업별 경로를 준다. 기본 `shot.png`는 다른 작업과 겹친다.
 
 ### 작업 창
 
-- 첫 페이지는 포커스를 뺏지 않는 별도 창에서 연다. 뒤쪽 탭은 플래그와 무관하게 hidden이라 `requestAnimationFrame`이 멈춘다(0fps, 별도 창 60fps). 애니메이션·지연 로딩·렌더링이 멈출 수 있다.
+- 첫 페이지와 추가 페이지는 포커스를 뺏지 않는 별도 창으로 열고 target ID를 기록한다. 뒤쪽 탭은 hidden이라 플래그와 무관하게 `requestAnimationFrame`·지연 렌더링이 멈출 수 있다.
 
   ```sh
   BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
@@ -63,44 +63,37 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
   PY
   ```
 
-- 다음 호출은 current tab을 재사용한다. 추가 페이지도 위처럼 열고 각 target ID를 기록한다. owner가 없거나 30분 쉰 탭도 조작 가능하므로 직접 연 target만 전환·이동·닫는다. 에이전트 Chrome의 `activate_tab`은 사용자가 요청한 작업 탭에만 쓴다.
-- 종료 시 직접 만든 창을 닫은 뒤 `release_tabs()`한다. 이 함수는 `new_tab()` 탭만 닫고 CDP 창은 반납만 한다.
-
-  ```sh
-  BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
-  for tid in ["<기록한 target ID>", ...]:
-      try: close_tab(tid)
-      except Exception as e: print(tid, e)  # 이미 닫혔거나 반납된 창
-  release_tabs()
-  PY
-  ```
-
-사용자 인계 화면은 [개인 Chrome](#개인-chrome-사용)에 남긴다. 예정된 후속 작업 창은 유지하고 owner와 창을 보고한다. 미호출 30분(`BH_OWNER_IDLE`) 뒤 모든 탭을 다른 owner가 가져갈 수 있고 current tab 외에는 반납된다. current tab은 24시간(`BH_OWNER_FORGET`) 뒤 반납된다. 반납은 창을 닫지 않는다.
+- 다음 호출은 current tab을 재사용한다. owner가 없는 탭도 조작 가능하므로 직접 연 target만 전환·이동·닫는다. 에이전트 Chrome의 `activate_tab`은 사용자가 요청한 작업 탭에만 쓴다.
+- 종료 시 직접 연 창마다 `close_tab(tid)`를 시도하고, 이미 닫힌 창이 있어도 마지막에 `release_tabs()`한다. 반납은 `new_tab()` 탭만 닫고 CDP 창은 남긴다. 사용자 인계 화면은 [개인 Chrome](#개인-chrome-사용)에 둔다. 예정된 후속 작업 창은 유지하고 owner와 창을 보고한다.
+- 미호출 30분(`BH_OWNER_IDLE`) 후 다른 owner가 모든 탭을 가져갈 수 있다. 이때 current tab 외에는 반납되고 current tab은 24시간(`BH_OWNER_FORGET`) 뒤 반납된다.
 
 ### 공유 상태
 
 - 페이지·쿠키·저장소·응답의 토큰·키·세션 값은 로컬 출력 포함 어디에도 남기지 않는다. 존재·노출 여부만 기록하고 노출 시 재발급 또는 세션 무효화·재로그인을 권한다.
 - 프로필 상태는 공유된다. 같은 origin 삭제·기본 context 설정 변경은 먼저 조율한다. 전역 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 금지한다. 자기 작업만 URL·도메인을 지정한 `Network.deleteCookies`나 `Storage.clearDataForOrigin`으로 지운다.
-- 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓴다.
+- 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓴다. 격리 전 [별도 context](#별도-context)를 확인한다.
+- 복구 시도 전에 [실패와 복구](#실패와-복구)를 읽는다. timeout은 취소를 보장하지 않는다. 결과 불명 명령 재실행·Chrome 강제 종료나 재시작·임의 연결 전환은 금지한다.
+- `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다. 승인을 피하려고 `BH_OWNER`를 빼지 않는다.
 
-  ```python
-  # disposeOnDetach: daemon이 내려가면 context와 그 창도 함께 사라진다. daemon은 같이 쓰므로 끝나면 직접 정리한다.
-  ctx = cdp("Target.createBrowserContext", disposeOnDetach=True)["browserContextId"]
-  tid = cdp("Target.createTarget", url="about:blank", browserContextId=ctx, newWindow=True, background=True)["targetId"]
-  switch_tab(tid)
-  # ... 끝나면 cdp("Target.disposeBrowserContext", browserContextId=ctx)
-  ```
+## 별도 context
 
-### 실패와 복구
+```python
+# disposeOnDetach: daemon이 내려가면 context와 그 창도 함께 사라진다. daemon은 같이 쓰므로 끝나면 직접 정리한다.
+ctx = cdp("Target.createBrowserContext", disposeOnDetach=True)["browserContextId"]
+tid = cdp("Target.createTarget", url="about:blank", browserContextId=ctx, newWindow=True, background=True)["targetId"]
+switch_tab(tid)
+# ... 끝나면 cdp("Target.disposeBrowserContext", browserContextId=ctx)
+```
 
-- `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다. 실행 중인 Chrome 강제 종료·재시작은 금지한다.
+## 실패와 복구
+
+- `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다.
 - `daemon-outdated`는 [이전 구성](#이전-구성을-쓰던-기기)의 갱신 조건을 확인한다. `tab-closed`면 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
-- timeout으로 취소를 단정하거나 결과 불명 명령을 재실행하지 않는다. daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
-- `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다.
+- daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
 
-### Claude Code 명령 권한
+## Claude Code 명령 권한
 
-`Bash(browser-use:*)`는 파일·셸·네트워크에 접근하는 stdin Python까지 허용한다. `Bash(browser-use mac-approve:*)` deny는 해당 명령만 막는다. [Claude 권한](https://code.claude.com/docs/en/permissions)상 안전 목록 밖 환경변수 접두어는 allow와 일치하지 않아 매번 확인할 수 있다(Paseo `full-access`·`bypassPermissions` 제외). 승인을 피하려고 `BH_OWNER`를 빼지 않는다.
+`Bash(browser-use:*)`는 파일·셸·네트워크에 접근하는 stdin Python까지 허용한다. `Bash(browser-use mac-approve:*)` deny는 해당 명령만 막는다. [Claude 권한](https://code.claude.com/docs/en/permissions)상 안전 목록 밖 환경변수 접두어는 allow와 일치하지 않아 매번 확인할 수 있다(Paseo `full-access`·`bypassPermissions` 제외).
 
 ## 개인 Chrome 사용
 
