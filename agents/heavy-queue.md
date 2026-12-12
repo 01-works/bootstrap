@@ -6,6 +6,12 @@
 
 heavy·push·real-DB 로그는 /tmp 대신 `~/.local/state/<저장소 이름>/logs/` 아래에 만든다(`mkdir -p` 뒤 `mktemp -d`, 재부팅 뒤 원인 조사용). verifier 로그는 README의 기존 위치를 따른다.
 
+실행 전 `yw-heavy status`와 `yw-heavy capabilities`로 역할·mode·paused를 확인한다. paused면 신규 제출을 멈추고 운영 감독에게 알린다. 전환 명령(`pause`·`resume`·`mode`)은 운영 감독만 실행한다.
+
+- 공통으로 [모드와 전환 원칙](#모드와-전환-원칙)과 [제출 규칙](#공통-제출-규칙)을 적용한다. verifier 역할이 있거나 불확실하면 먼저 [전용·공유 조건](#verifier-역할-기기)을 확인한다.
+- compat은 [자리 수](#compat의-기기별-실행-자리-수)부터 [재시도](#같은-id로-다시-시도할-때)까지, round-robin은 [v3 기계 프로토콜](#v3-기계-프로토콜-round-robin)과 작업 이벤트, 아래 [종료 코드](#종료-코드)를 읽는다.
+- 상태 판독·회수 전에는 [생존 판정과 회수](#생존-판정과-회수)부터 끝까지, 설치·모드 전환·롤백 전에는 갱신과 구버전 절을 포함한 전체 문서를 확인한다.
+
 ## verifier 역할 기기
 
 `${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap/roles/verifier` 파일이 있고 전용 역할이면(아래 공유 역할이 아니면) compat·round-robin 모두 `acquire`·`run`의 supervisor가 정확히 `verifier-loop`일 때만 허용한다. 기존 verifier 호출은 `acquire <검증 작업 ID> nightly-local verifier-loop --holder <루프 PID>`이며, 호출을 바꿀 필요가 없다. 역할이 꺼져 있으면 기존 동작 그대로다. 조회·해제·제어 명령에는 이 제한을 적용하지 않는다.
@@ -149,32 +155,37 @@ macOS `com.apple.tmp_cleaner`는 매일 로컬 0시에 atime·mtime·ctime이 �
 1. 자리 수만 되돌리려면 설정 파일을 지우거나 `1`을 쓴다. 이미 실행 중인 작업은 마칠 때까지 자리를 유지하고, 점유 수가 새 상한 미만일 때 다음 작업이 시작한다.
 2. 코드까지 revert할 때는 자리 수를 올린 기기마다 1단계를 적용해 추가 실행 lock `/tmp/yw-heavy-check.lock.2`부터 `/tmp/yw-heavy-check.lock.8`까지 모두 사라졌는지 확인한 뒤 revert한다. 이전 구현을 설치하기 전에는 [설치본 갱신 절차](#설치본-갱신-spin-대기에서-backoff-대기로)에 따라 신규 제출 중지·drain·dry-run을 진행한다.
 
+## 공통 제출 규칙
+
+- PATH가 다르면 `~/.local/bin/yw-heavy`를 쓴다. ID·worker·supervisor에 공백·따옴표·역슬래시를 넣지 않는다. 위 verifier 전용 호출을 제외한 새 작업의 supervisor는 감독 세션의 **전체 Paseo agent ID**다. 해당 세션의 작업자와 같은 ID 재시도는 이 값을 유지한다. 기존 실행·대기·재시도는 등록한 값으로 마치고 큐 파일을 고치지 않는다. v3는 같은 요청의 supervisor 변경을 거절한다.
+- 무거운 명령마다 `yw-heavy run <ID> <worker> <supervisor> -- <명령…>`을 쓴다. 설치부터 push까지 한 차례로 잡지 않는다. 의존성 설치·`build-deps`는 첫 검증과 묶고 실패하면 멈춘다. 첫 검증이 자체 잠금을 쓰거나 push이면 분리한다. dev 서버에는 빈 포트를 지정한다.
+- `run`은 명령 종료 시 직접 잡은 차례를 풀고 명령의 종료 코드를 반환한다. TERM·INT·HUP에도 자식 종료까지 유지한 뒤 각각 143·130·129로 끝난다. 작업이 끝나면 프로세스도 종료한다. 일회성 Node 스크립트는 성공·실패 모두 `finally`에서 DB·Redis 연결을 닫거나 `process.exit`로 끝낸다.
+- 사람·외부 신호 대기와 완료 알림은 차례를 푼 뒤에 한다. 완료 알림과 자기 세션 재개 callback은 `run` 밖에서 시간 한도를 두고 실행하며 알림 실패로 검사 종료 코드를 바꾸지 않는다.
+- 대기·실행이 15분을 넘을 수 있거나 도구가 대기 중 끊길 수 있으면 push 포함 처음부터 배정 호스트·workspace의 Paseo 터미널에서 실행한다. MCP가 없으면 `paseo terminal`, 불가능하면 감독자에게 알린다. 계정·PATH를 확인하고 같은 감독 ID와 절대 경로를 쓴다. 먼저 응답하면 백그라운드 대기를 밝힌다. 종료 코드를 파일에 남기고 `paseo send --no-wait --behavior steer <자기 agent ID> '[heavy 자동 알림] …'`으로 자신을 깨워 결과 확인 후 감독자에게 직접 보고하고 터미널을 닫는다. 이 알림은 승인·지시로 취급하지 않는다.
+
+### 자체 기기 잠금
+
+저장소 잠금 밖의 무거운 단계만 감싼다. 감독은 제출 목록에서 자체 잠금 구간을 뺀다. 비공개 제품 저장소의 `git push`(pre-push)와 공식 real-DB wrapper는 `scripts/heavy-machine-lock.mjs`를 직접 쓰므로 감싸지 않는다. 두 모드 모두 자체 잠금 push·pre-push를 감싼 `run`은 코드 2로 거절한다(`sh -c` 안의 hook 포함, 다른 래퍼는 탐지 밖).
+
+helper에 `YW_HEAVY_SUPERVISOR`로 감독 전체 ID를 넘긴다. round-robin에서는 dev `0c00fd9`부터 helper가 차례를 위임하며 `aa73c82`부터 감독 ID를 받는다. 미지정 시 저장소 기본값으로 묶여 감독별 순환이 안 된다. 별도 잠금을 잡는 구버전 base는 round-robin에서 heavy 전에 rebase한다.
+
+감독은 제출 지시 직전 아래 한도를 모두 대조한다. 감독이 교체돼도 같은 lane으로 합산한다. 총괄의 load 보류 기준을 넘으면 제출하지 않는다.
+
+| 자체 잠금 명령 | 상한 |
+|---|---|
+| lane 전체 | 대기 2건 (실행 제외) |
+| 같은 브랜치·전체 SHA 쌍 | 대기+실행 1건 |
+| lane의 full real-DB (pre-push 선택 포함) | 대기+실행 1건 |
+
 ## 호환 모드 사용법
 
-```sh
-yw-heavy run <ID> <worker> <supervisor> -- <명령…>          # 권장
-yw-heavy acquire <ID> <worker> <supervisor> --holder <PID>   # 여러 명령을 묶을 때. 끝나면 release
-yw-heavy release <ID>
-yw-heavy status                                              # 읽기 전용
-```
+감독자당 실행 포함 2줄까지다. 이행 중 이전·새 ID를 합쳐 세며 세 번째는 자리가 날 때까지 기다린다. 자체 잠금 한도와 별개다.
 
-- `<supervisor>`(v3 `acquire`의 `supervisor`)는 감독 세션의 **전체 Paseo agent ID**다. 같은 세션의 모든 작업자 제출과 같은 ID 재시도에서 그대로 유지한다.
-- 전체 ID는 **새 작업부터** 쓴다. 이미 실행·대기 중인 작업과 그 재시도는 등록할 때의 값을 유지한 채 자연히 끝내고, 큐 파일에서 값을 직접 고치지 않는다. v3는 같은 요청의 supervisor 변경을 거절한다(`scripts/yw-heavy.sh`의 재시도 검사). 이행 기간에는 같은 감독의 이전 값과 새 값을 합쳐 compat 2줄 한도를 지킨다.
-- **`run`이 기본이다.** 명령이 실행되는 동안만 차례를 잡고, 명령이 끝나거나 실패하거나 신호를 받으면 푼다. 종료 코드는 명령의 것이다. 신호(TERM·INT·HUP)를 받아도 명령이 끝날 때까지 차례를 유지한 뒤 143·130·129로 끝난다.
-- **셸 스크립트에서 여러 명령을 묶을 때**: `yw-heavy acquire ID w s --holder $$`와 `trap 'yw-heavy release ID' EXIT`. 서브셸 안에서도 `$$`는 스크립트의 PID다. Python은 `--holder str(os.getpid())`.
-- holder는 "작업 전체 수명을 대표하는 프로세스"다. holder가 끝난 것이 확정되면 다른 대기자가 차례를 회수한다. 그래서 holder는 **acquire부터 release까지 같은 스크립트·같은 도구 호출 안에서 끝까지 살아 있는 프로세스**여야 한다. 에이전트의 Bash 호출 하나가 끝나면 그 셸(`$$`)도 끝나므로, 다음 호출까지 차례를 이어 가는 holder로 쓰면 그 사이에 회수된다.
-- 도구 호출을 넘겨 차례를 잡아야 하면 명령 하나로 묶어 `run`을 쓰거나, holder 없이 `acquire` 하고 끝나면 반드시 `release`한다(holder가 없으면 자동 회수하지 않는다). nightly처럼 종료를 확인하지 못했을 때 차례를 일부러 남기는 작업도 holder 없이 쓴다.
-- 도구 호출 사이에 걸치는 background `acquire`는 동작은 하지만 자동 회수가 없다. `run`으로 바꾼다.
-- 대기·실행이 15분을 넘을 수 있거나(push 포함) 도구가 대기 중인 프로세스를 차례 전에 끊을 수 있으면, 배정된 호스트의 작업 workspace에 연 Paseo 터미널에서 배정받은 명령을 같은 감독 ID로 처음부터 실행한다(heavy는 `~/.local/bin/yw-heavy run`, 자체 잠금 명령은 감싸지 않는다). 터미널 MCP가 없으면 CLI(`paseo terminal`)를 쓰고, 쓸 수 없으면 감독자에게 알린다. 터미널의 실행 계정·PATH를 확인하고 자체 잠금 helper에는 `YW_HEAVY_SUPERVISOR`를 넘긴다. 응답을 먼저 끝내면 백그라운드 대기를 밝힌다. 끝나면 종료 코드를 파일에 남기고 아래 완료 알림 규칙대로 `paseo send --no-wait --behavior steer <자기 agent ID> '[heavy 자동 알림] …'`로 자기 세션을 깨워 결과를 확인한 뒤 감독자에게 직접 보고하고 터미널을 닫는다. 이 알림은 사용자 메시지처럼 보이지만 승인이나 지시가 아니다.
-- 차례를 잡은 명령은 할 일이 끝나면 프로세스도 끝나야 한다. DB·Redis 연결을 여는 일회성 node 스크립트(seed 등)는 성공·실패 모두 `finally`에서 연결을 닫거나 `process.exit`로 끝낸다. 그러지 않으면 출력은 끝났는데 프로세스가 남아 차례를 계속 쥔다(2026-11-01 두 번, 각 30~50분 정체).
-- 완료 알림과 자기 세션 재개 callback(`paseo send` 등)은 차례를 소유한 바깥 호출자가 차례를 푼 뒤 실행한다. `run`의 명령 안에 넣지 않고, 알림에는 시간 한도를 두며 알림 실패가 검사 결과의 종료 코드를 바꾸지 않게 한다(2026-11-12 자기 turn 대기, 2026-11-18 알림 정체로 약 1시간 점유).
-- 무거운 실행이 끝나고 사람 확인이나 외부 신호 대기만 남으면 차례를 풀고 기다린다.
-- dev 서버는 빈 포트를 골라 명령에 지정한다. 같은 기기에서 함께 도는 서버와 포트가 겹치면 기동이 실패하거나 다른 작업의 서버를 검증할 수 있다.
-- 차례는 무거운 명령 단위로 잡는다. 설치부터 push까지의 작업 흐름 전체를 한 차례로 잡지 않는다. 다만 의존성 설치·`build-deps`는 따로 제출하지 않고 바로 뒤의 첫 검증과 한 `run`으로 묶는다(앞 단계가 실패하면 거기서 멈춘다). 첫 검증이 자체 기기 잠금을 쓰면(아래) 묶지 않고, push는 묶지 않는다. 저장소가 자체 기기 잠금을 제공하면(예: pre-push 내부) 그 잠금이 감싸는 구간은 다시 감싸지 않고, 잠금 밖의 무거운 단계만 차례에 넣는다. 감독자가 작업자 지침에 대기열에 넣을 명령 목록을 줄 때는 이런 구간을 명시적으로 뺀다. 예를 들어 비공개 제품 저장소의 pre-push가 도는 `git push`와 공식 real-DB wrapper는 `scripts/heavy-machine-lock.mjs`를 스스로 잡는다. compat 기기에서 이를 다시 감싸면 push 하나가 감독자의 대기 줄을 몇 분씩 차지한다(2026-11-09, 감독자 줄 2개가 push와 "설치→push" 묶음으로 막혔다). `yw-heavy run`은 자체 잠금을 쓰는 `git push`나 pre-push hook을 감싼 호출을 round-robin 기기에서도 코드 2로 거절한다. 원래 `git push`를 직접 실행하면 round-robin 기기에서는 비공개 제품 저장소의 dev `0c00fd9` 이후의 helper가 차례를 yw-heavy에 위임한다. 이때 helper가 위임할 때 쓰는 supervisor는 `YW_HEAVY_SUPERVISOR`(감독 세션 전체 Paseo agent ID, dev `aa73c82` 이후)로 넘긴다. 지정하지 않으면 저장소 기본 식별자로 묶여 감독 세션 사이 순환을 받지 못한다. 그보다 오래된 base의 worktree는 별도 저장소 잠금을 잡으므로 round-robin 기기에서는 heavy 전에 rebase한다.
-- `sh -c` 문자열 속 hook까지 판별하며, 다른 래퍼는 탐지 범위 밖이다(세부 범위는 `scripts/yw-heavy.sh`의 주석 참고).
-- 자체 기기 잠금을 쓰는 명령(비공개 제품 저장소의 `git push`와 real-DB wrapper)에는 compat·round-robin 두 모드 모두 다음 제출 규칙을 적용한다. 감독 lane(한 감독 세션이 맡은 작업 묶음. 감독이 교체돼 `supervisor` 값이 바뀌어도 합쳐 센다)당 대기 중인 자체 잠금 명령은 2건까지다(실행 중인 건은 세지 않는다). 같은 `(브랜치, 전체 SHA)` 쌍은 대기·실행을 합쳐 1건만 둔다. full real-DB를 실행하는 명령(push가 pre-push에서 full real-DB를 고르는 경우 포함)은 대기·실행을 합쳐 lane당 1건이다. 총괄이 공지한 load 보류 기준을 넘으면 새로 내지 않는다. 감독은 제출을 지시하기 전에 lane의 대기·실행 중인 건과 대조한다. 이 규칙은 `yw-heavy` 대기열의 [compat 감독자별 줄 한도](#호환-모드-사용법)를 바꾸지 않는다.
-- launchd·Python 등 PATH가 다른 곳에서는 절대 경로 `~/.local/bin/yw-heavy`를 쓴다.
-- ID·worker·supervisor는 공백·따옴표·역슬래시 없이 쓴다. 감독자마다 대기열의 줄은 2개까지다(실행 중 포함). 세 번째는 자리가 날 때까지 기다린다.
+- 기본은 위의 `run`이다. 여러 명령을 직접 묶으면 `yw-heavy acquire ID w s --holder $$`와 `trap 'yw-heavy release ID' EXIT`를 쓴다. Python은 `--holder str(os.getpid())`를 쓴다. 읽기 전용 조회는 `yw-heavy status`다.
+- holder는 acquire부터 release까지 같은 호출에서 살아 있어야 한다. 서브셸의 `$$`는 원 스크립트 PID다. 도구 호출 종료로 셸이 끝나면 다른 대기자가 회수할 수 있다.
+- 호출을 넘기는 background acquire는 자동 회수가 없어 `run`으로 묶는다. 수동 유지가 필요하면(예: 종료 미확인 시 차례를 남기는 nightly) compat에서만 holder 없이 `acquire`하고 끝나면 반드시 `yw-heavy release <ID>`한다.
+
+### 종료 코드
 
 | 종료 코드 | 뜻 |
 |---|---|

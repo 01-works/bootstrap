@@ -316,7 +316,7 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 
 - 하루에 한 번 Homebrew cask의 최신 버전과 그 GitHub 릴리스 공개 시각을 확인한다. 공개 시각은 `gh`에 로그인된 토큰으로 받고, 안 되면 로그인 없이 받는다(IP마다 시간당 60회라 같은 IP의 다른 도구와 나눠 쓰다 막힌다). 못 받으면 한 시간 뒤 다시 확인한다. 공개 뒤 36시간(공식 단계 배포 기간)이 지난 버전만 올린다. 이틀 사이에 핫픽스가 이어지는 경우가 있어서다.
 - 실행 중(running)인 에이전트가 있으면 올리지 않고 한 시간 뒤 다시 본다. 하루 넘게 못 올리면 한 번 알리고(`doctor`에도 대기로 표시), 한가할 때 터미널에서 `./bootstrap.sh paseo-upgrade --force`로 올린다. `--force`는 36시간 대기와 실행 중 에이전트 확인을 건너뛰고, 진행 중인 작업은 끊긴다.
-- `brew upgrade --cask paseo`는 cask 제거 단계에서 데몬을 멈춘다(`paseo daemon stop --force`). 끝나면 `local.bootstrap.paseo`로 데몬을 다시 띄우고 새 버전으로 응답하는지 확인한다. 실패하면 옛 버전으로라도 다시 띄우고 실패로 알린다.
+- `brew upgrade --cask paseo`는 cask 제거 단계에서 데몬을 멈춘다(`paseo daemon stop --force`). 자동 복구는 bootstrap 잠금을 얻을 때까지 쉬고, 업그레이드가 잠금을 가진 채 CLI로 데몬을 띄워 새 버전 응답을 확인한다. 실패하면 옛 버전으로라도 다시 띄우고 실패로 알린다.
 - 앱이 스스로 새 버전이 됐는데 데몬이 옛 버전이면 데몬만 멈췄다가 시작한다. `paseo daemon restart`는 supervisor를 바꾸지 않아 버전이 바뀌지 않는다 ([CLI 문서](https://paseo.sh/docs/cli.md)).
 - 앱 화면이 켜져 있거나 앱을 Homebrew 밖에서 설치했으면 앱은 앱의 자동 업데이트에 맡기고 데몬 버전만 맞춘다.
 - Paseo 에이전트 안에서는 실행하지 않는다. 데몬을 멈추면 그 에이전트도 끝나기 때문이다. 미리 보기는 `--dry-run`. 기록은 `~/.local/state/bootstrap/paseo-upgrade/` (`upgrade.log`, `status`).
@@ -332,6 +332,10 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 
 `paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다(로컬 음성 모델을 받지 않는다. Infisical이 준비되면 [OpenAI 음성](#infisical에서-직접-api-프로필-가져오기)으로 켠다). 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
 
-늘 켜두는 기기(배터리 없음)는 LaunchAgent `local.bootstrap.paseo`가 로그인할 때 `paseo daemon start`를 실행한다. 이미 실행 중이면 아무것도 하지 않는다. 이 등록 내용(예: PATH)이 바뀌면 `paseo` 단계가 등록을 내렸다 올리고, 이때 데몬과 에이전트가 함께 끝난다. 그래서 자동 갱신, Paseo 에이전트 안, 실행 중인 에이전트가 있을 때는 올리지 않고 대기로 남긴다. 에이전트가 끝난 뒤(또는 `paseo daemon stop`으로 직접 끈 뒤) 터미널에서 `./bootstrap.sh update`를 실행한다. 노트북은 앱을 열 때 데몬이 함께 뜬다. 이 데몬은 기본값으로 앱을 종료하면 에이전트와 함께 끝나므로, 노트북은 앱 Settings에서 Keep daemon running after quit를 켠다. 앱 업데이트로 재시작할 때는 이 설정과 관계없이 데몬이 교체되므로 실행 중인 에이전트가 없을 때 한다 ([Paseo 배포 모델](https://github.com/getpaseo/paseo/blob/main/docs/architecture.md#deployment-models)). 데스크톱에서 끄려면 `launchctl bootout gui/$(id -u)/local.bootstrap.paseo` 후 `~/Library/LaunchAgents/local.bootstrap.paseo.plist`를 지운다. 설치한 스킬이 현재 세션에 보이지 않으면 새 에이전트를 연다.
+macOS에서 `paseo` 단계는 `~/Library/Application Support/Paseo/desktop-settings.json`의 `settings.daemon.keepRunningAfterQuit`와 `migrations.daemonStopOnQuitDefaultApplied`를 `true`로 저장한다. Desktop이 관리하는 데몬도 앱을 닫을 때 계속 실행된다. 실행 중인 앱은 설정을 캐시하므로 파일 변경은 다음 앱 시작부터 적용된다. 현재 앱에서 적용하려면 Settings의 **Keep daemon running after quit**를 켠다. 파일은 `./bootstrap.sh doctor`에서 확인하고 `./bootstrap.sh --only paseo --dry-run`으로 보정 내용을 미리 볼 수 있다. Desktop 앱 업데이트 중에는 Desktop이 관리하는 데몬이 교체될 수 있으므로 에이전트가 한가할 때 한다. [Paseo 배포 모델](https://github.com/getpaseo/paseo/blob/main/docs/architecture.md#deployment-models)
+
+늘 켜두는 기기(배터리 없음)에서 `local.bootstrap.paseo`는 로그인할 때와 60초마다 로컬 데몬 상태를 확인한다. bootstrap 잠금을 얻고 데몬이 멈췄다고 확인된 경우에만 `paseo daemon start`로 독립 데몬을 띄운다. 설치·갱신 중 잠금이 잡혀 있거나 시작에 실패하면 다음 주기에 확인한다. 자동 갱신이나 Paseo 에이전트 안에서 기존 등록 내용이 바뀌면 재등록을 보류한다. 데몬이 멈춘 상태에서 터미널로 `./bootstrap.sh --only paseo`를 실행하면 새 등록을 적용할 수 있다.
+
+데스크톱에서 데몬을 계획적으로 멈출 때는 자동 복구부터 끈다. `launchctl bootout gui/$(id -u)/local.bootstrap.paseo` 후 `~/Library/LaunchAgents/local.bootstrap.paseo.plist`를 지우면 다음 로그인에도 시작하지 않는다. 노트북에는 이 등록을 만들지 않는다. 설치한 스킬이 현재 세션에 보이지 않으면 새 에이전트를 연다.
 
 작업자의 브라우저 작업은 [브라우저 작업](browser.md)의 운영 규칙(Chrome 선택과 인계, 작업자별 owner·창, 탭 반납)을, 네이티브 GUI 작업은 [기기 GUI 작업](computer-use.md)을 따른다. Paseo 작업자의 Computer Use 지원은 확인되지 않았으므로 GUI 작업을 기본으로 배정하지 않는다.

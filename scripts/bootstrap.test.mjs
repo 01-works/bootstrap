@@ -217,39 +217,41 @@ test('browser 단계: 자동 갱신 중 에이전트 Chrome 등록이 바뀌었�
   assert.equal(failed.status, 1);
 });
 
-test('paseo 단계: Paseo 에이전트 안에서 직접 실행하면 데몬 등록을 내렸다 올리지 않고 대기로 남긴다', t => {
-  // --no-restart 없이 데몬 등록을 다시 올리려 하면 9(데몬과 함께 끝남)로 본다.
-  const mocks = `has() { return 0; }\nis_laptop() { return 1; }\nrun() { :; }\npaseo() { echo '{"localDaemon": "stopped"}'; }
-node() { [[ "$1" == *launch-agents.mjs && " $* " == *" --only paseo "* ]] || return 0; [[ " $* " == *" --no-restart "* ]] && return 2; return 9; }\n`;
-  const run = agent => mockStep(t, '65-paseo.sh', mocks,
-    { BOOTSTRAP_UNATTENDED: '0', PASEO_AGENT_ID: agent, PASEO_HOME: '/nonexistent/paseo-home' }).result;
-  const inAgent = run('agent-1');
-  assert.equal(inAgent.status, 2, inAgent.stdout + inAgent.stderr);
-  assert.match(inAgent.stderr, /Paseo 에이전트 안이라 데몬 등록을 다시 올리지 않았습니다/);
-  const terminal = run('');
-  assert.equal(terminal.status, 1, '터미널에서는 그대로 다시 올린다');
-});
-
-test('paseo 단계: 터미널에서도 실행 중인 에이전트가 있으면 데몬 등록을 내렸다 올리지 않는다', t => {
-  // --no-restart 없이 데몬 등록을 다시 올리려 하면 9(에이전트와 함께 끝남)로 본다.
-  const run = (status, list) => mockStep(t, '65-paseo.sh', [
-    'has() { [[ "$1" != infisical ]]; }', 'is_laptop() { return 1; }', 'run() { :; }',
-    'paseo() { case "$1 $2" in "daemon status") [[ -n "$STATUS" ]] && echo "$STATUS" ;; "ls -g") [[ -n "$LIST" ]] && echo "$LIST" ;; esac; }',
-    'node() { [[ "$1" == -e ]] && { command node "$@"; return; }; [[ "$1" == *launch-agents.mjs && " $* " == *" --only paseo "* ]] || return 0; [[ " $* " == *" --no-restart "* ]] && return 2; return 9; }',
-  ].join('\n'), { BOOTSTRAP_UNATTENDED: '0', PASEO_AGENT_ID: '', PASEO_HOME: '/nonexistent/paseo-home', STATUS: status, LIST: list }).result;
-  const running = '{"localDaemon": "running"}';
-  const busy = run(running, '[{"status": "running"}, {"status": "idle"}]');
-  assert.equal(busy.status, 2, busy.stdout + busy.stderr);
-  assert.match(busy.stderr, /실행 중인 에이전트\(1개\)가 있어 데몬 등록을 다시 올리지 않았습니다.*터미널에서 \.\/bootstrap\.sh update/);
-  for (const [status, list, why] of [[running, '', '목록 조회 실패'], [running, '{"agents": []}', '예상 밖 목록'], ['', '', '상태 조회 실패']]) {
-    const unknown = run(status, list);
-    assert.equal(unknown.status, 2, `${why}면 바쁜 것으로 본다`);
-    assert.match(unknown.stderr, /Paseo 에이전트 목록을 확인할 수 없어/);
+test('Paseo 단계는 Desktop 설정을 적용하고 로컬 데몬을 보존한다', t => {
+  for (const [daemonState, unattended, agent, pending] of [
+    ['running', '0', '', true],
+    ['not_ready', '0', '', true],
+    ['', '0', '', true],
+    ['stopped', '1', '', true],
+    ['stopped', '0', 'test-agent', true],
+    ['stopped', '0', '', false],
+  ]) {
+    const { root, result } = mockStep(t, '65-paseo.sh', `
+has() { [[ "$1" == node || "$1" == paseo ]]; }
+is_laptop() { return 1; }
+uname() { echo Darwin; }
+export PASEO_HOME="$BOOTSTRAP_ROOT/paseo"
+mkdir -p "$PASEO_HOME"
+touch "$PASEO_HOME/config.json"
+node() {
+  local script="$1"
+  shift
+  printf '%s %s\\n' "$(basename "$script")" "$*" >> "$BOOTSTRAP_ROOT/calls"
+  if [[ "$script" == */launch-agents.mjs && "$2" == paseo && " $* " == *" --no-restart "* ]]; then
+    return 2
+  fi
+}
+paseo() {
+  [[ "$1 $2" == 'daemon status' && -n "$MOCK_DAEMON_STATE" ]] || return 1
+  printf '{"localDaemon":"%s"}\\n' "$MOCK_DAEMON_STATE"
+}
+`, { MOCK_DAEMON_STATE: daemonState, BOOTSTRAP_UNATTENDED: unattended, PASEO_AGENT_ID: agent });
+    assert.equal(result.status, pending ? 2 : 0, result.stderr);
+    if (pending) assert.match(result.stderr, /Paseo 데몬 자동 복구 등록 대기/);
+    const calls = readFileSync(join(root, 'calls'), 'utf8').split('\n');
+    assert.ok(calls.includes('paseo-desktop-settings.mjs '));
+    assert.ok(calls.includes(`launch-agents.mjs --only paseo --desktop${pending ? ' --no-restart' : ''}`));
   }
-  const idle = run(running, '[{"status": "idle"}]');
-  assert.equal(idle.status, 1, '한가하면 그대로 다시 올린다');
-  const stopped = run('{"localDaemon": "stopped"}', '');
-  assert.equal(stopped.status, 1, '데몬이 꺼졌다고 확인되면 목록 없이 다시 올린다');
 });
 
 test('paseo 단계: Infisical CLI가 있을 때만 선택적 API 프로필 등록을 시도한다', t => {

@@ -10,12 +10,12 @@ import { spawnSync } from 'node:child_process';
 export const AGENT_CHROME_PORT = 9333;
 export const AGENT_CHROME_URL = `http://127.0.0.1:${AGENT_CHROME_PORT}`;
 export const CHROME_BETA = '/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta';
-// cask는 /opt/homebrew/bin에, 앱 직접 설치는 다른 곳에 링크하므로 앱 안의 CLI를 직접 쓴다.
-export const PASEO_CLI = '/Applications/Paseo.app/Contents/Resources/bin/paseo';
 export const LABELS = { 'agent-chrome': 'local.bootstrap.agent-chrome', paseo: 'local.bootstrap.paseo',
   'paseo-upgrade': 'local.bootstrap.paseo-upgrade', update: 'local.bootstrap.update' };
 // 자동 갱신 주기(초). 잠들어 있던 기기는 깨어나면 놓친 주기를 한 번 실행한다.
 export const UPDATE_INTERVAL = 600;
+// 데몬 시작에 실패해도 다음 확인 주기까지 기다린다.
+export const PASEO_CHECK_INTERVAL = 60;
 // Paseo 업그레이드 확인 주기(초). 최신 버전은 하루에 한 번 확인하고, 올릴 버전이 있으면 에이전트가 쉴 때까지 이 주기로 다시 본다.
 export const PASEO_UPGRADE_INTERVAL = 3600;
 // 역할별로 끄는 자동 시작. verifier 기기는 검증만 하므로 에이전트 Chrome과 Paseo 데몬을 띄우지 않는다.
@@ -70,6 +70,8 @@ export function definitions({ home, laptop, env = {}, root = REPO_ROOT, roles = 
   const updateState = join(stateHome, 'update');
   const upgradeState = join(stateHome, 'paseo-upgrade');
   const stateEnv = env.XDG_STATE_HOME ? { XDG_STATE_HOME: env.XDG_STATE_HOME } : undefined;
+  const paseoEnv = env.PASEO_HOME && env.PASEO_HOME !== join(home, '.paseo')
+    ? { ...stateEnv, PASEO_HOME: env.PASEO_HOME } : stateEnv;
   const defs = {
     // 여러 에이전트가 각자 창을 쓰므로, 가려진 창의 렌더링과 백그라운드 타이머를 멈추지 않게 한다 (측정: agents/browser.md).
     'agent-chrome': {
@@ -80,19 +82,18 @@ export function definitions({ home, laptop, env = {}, root = REPO_ROOT, roles = 
       runAtLoad: !laptop, keepAlive: !laptop, processType: 'Interactive', dirs: [profile],
     },
     // 노트북의 Paseo 자동 시작은 선택 사항이라 만들지 않는다 (시스템 설정 > 일반 > 로그인 항목).
-    // 데몬만 띄운다(앱 불필요). 이미 실행 중이면 그대로 둔다. 데몬이 claude·codex·opencode를 찾을 수 있게 PATH를 준다.
+    // 로그인할 때와 주기마다 멈춘 데몬만 띄운다. lib.sh가 에이전트 CLI용 PATH를 추가한다.
     paseo: laptop ? null : {
-      label: LABELS.paseo, args: [PASEO_CLI, 'daemon', 'start'], runAtLoad: true, keepAlive: false,
-      // lib.sh와 같은 순서로 두어 fnm의 Corepack shim이 전역 pnpm보다 먼저 선택되게 한다.
-      env: { PATH: [join(home, '.local/share/fnm/aliases/default/bin'), join(home, '.local/bin'), join(home, '.opencode/bin'), join(home, 'Library/pnpm/bin'),
-        '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':') },
+      label: LABELS.paseo, args: ['/bin/bash', join(root, 'scripts/paseo-daemon-ensure.sh')],
+      runAtLoad: true, keepAlive: false, startInterval: PASEO_CHECK_INTERVAL,
+      env: paseoEnv,
     },
     // 앱 없이 데몬만 도는 기기는 앱의 자동 업데이트가 돌지 않아 따로 올린다 (scripts/paseo-upgrade.sh). 노트북은 앱이 올린다.
     // 데몬과 동시에 뜨지 않도록 로그인할 때는 실행하지 않는다.
     'paseo-upgrade': laptop ? null : {
       label: LABELS['paseo-upgrade'], args: ['/bin/bash', join(root, 'bootstrap.sh'), 'paseo-upgrade', '--auto'],
       runAtLoad: false, keepAlive: false, processType: 'Background', startInterval: PASEO_UPGRADE_INTERVAL,
-      log: join(upgradeState, 'upgrade.log'), dirs: [upgradeState], env: stateEnv,
+      log: join(upgradeState, 'upgrade.log'), dirs: [upgradeState], env: paseoEnv,
     },
     // 모든 기기가 같다. 로그인할 때와 주기마다 저장소를 확인해 바뀐 부분만 적용한다 (scripts/update.sh).
     // 다른 일을 방해하지 않게 낮은 우선순위로 돈다. 출력은 update.log에 이어 쓴다.
@@ -140,15 +141,23 @@ function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
   const want = plist(def);
   const current = existsSync(path) ? readFileSync(path, 'utf8') : null;
   const domain = `gui/${uid}`;
-  const loaded = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' }).status === 0;
+  const inspect = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' });
+  const loaded = () => inspect().status === 0;
   if (current === want && loaded()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
   if (check) {
     console.error(`자동 시작 ${current === null ? '없음' : current === want ? '미등록' : '내용 다름'}: ${def.label}`);
     return 1;
   }
-  if (noRestart && current !== null && current !== want && loaded()) {
-    console.error(`자동 시작 내용이 바뀜: ${def.label}. 실행 중이라 자동 갱신에서는 다시 올리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
-    return 2;
+  let replaceLoaded = false;
+  if (current !== null && current !== want) {
+    const job = inspect();
+    replaceLoaded = job.status === 0;
+    // 이전 일회성 작업의 CLI가 데몬을 띄우는 중일 수 있다.
+    const paseoStarting = def.label === LABELS.paseo && /^\s*pid = \d+/m.test(job.stdout || '');
+    if (replaceLoaded && (noRestart || paseoStarting)) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+      return 2;
+    }
   }
   console.log(`${dryRun ? '[dry-run] ' : ''}자동 시작 등록: ${path}`);
   if (dryRun) return 0;
@@ -156,7 +165,7 @@ function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
   mkdirSync(dirname(path), { recursive: true });
   // 내용이 바뀐 경우에만 내렸다 올린다. 에이전트 Chrome이 실행 중이면 이때 다시 시작된다.
   // 내리지 못했으면 plist를 쓰기 전에 실패로 끝낸다. 새 파일만 남으면 다음 실행이 옛 등록을 "등록됨"으로 본다.
-  if (current !== null && current !== want && loaded()) {
+  if (replaceLoaded) {
     const result = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
     if (result.error || result.status !== 0 || loaded()) {
       throw new Error(`launchctl bootout 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);

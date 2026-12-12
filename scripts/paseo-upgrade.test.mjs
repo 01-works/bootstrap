@@ -13,7 +13,7 @@ const infoPlist = version => `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>
 `;
 
-// 실제 bootstrap.sh·lib.sh·paseo-upgrade.sh에 대역 명령(brew, 앱 안의 paseo, launchctl 등)을 붙인다.
+// 실제 bootstrap.sh·lib.sh·Paseo 업그레이드와 복구 스크립트에 대역 명령을 붙인다.
 // 대역은 $MOCK의 파일로 상태를 흉내 내고 호출을 $MOCK/calls에 남긴다.
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'bootstrap-paseo-upgrade-test-'));
@@ -23,8 +23,10 @@ function fixture(t) {
   for (const dir of [mock, bin, brewBin, join(app, 'Contents/Resources/bin')]) mkdirSync(dir, { recursive: true });
   const env = { ...process.env, HOME: join(root, 'home'), XDG_STATE_HOME: join(root, 'state'), XDG_CONFIG_HOME: join(root, 'config'),
     PATH: `${bin}:${brewBin}:${process.env.PATH}`, MOCK: mock, APP: app, BOOTSTRAP_PASEO_APP: app, BOOTSTRAP_BREW_PREFIX: join(root, 'brew'),
-    BOOTSTRAP_PASEO_DAEMON_WAIT: '2', DRY_RUN: '0' };
-  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'PASEO_AGENT_ID']) delete env[key];
+    BOOTSTRAP_PASEO_DAEMON_WAIT: '2', DRY_RUN: '0', ASSUME_YES: '1',
+    ENSURE: join(repo, 'scripts/paseo-daemon-ensure.sh') };
+  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'PASEO_AGENT_ID',
+    'PASEO_HOST', 'PASEO_HOME', 'PASEO_DESKTOP_MANAGED']) delete env[key];
   const script = (path, body) => writeFileSync(path, `#!/bin/bash\n${body}`, { mode: 0o755 });
   const log = 'printf "%s\\n" "$*" >> "$MOCK/calls"';
   // 데몬 대역: $MOCK/daemon에 실행 중인 버전. 시작하면 앱의 버전으로 뜬다.
@@ -32,6 +34,13 @@ function fixture(t) {
   script(join(app, 'Contents/Resources/bin/paseo'), `printf 'paseo %s\\n' "$*" >> "$MOCK/calls"
 case "$1 $2" in
   'daemon status')
+    [[ -z "$PASEO_HOST" ]] || exit 1
+    [[ ! -f "$MOCK/status-fail" ]] || { echo '{"localDaemon":"stopped"}'; exit 1; }
+    [[ ! -f "$MOCK/status-invalid" ]] || { echo '{"localDaemon":"stopped"'; exit 0; }
+    [[ ! -f "$MOCK/not-ready" ]] || { echo '{"localDaemon":"not_ready"}'; exit 0; }
+    if [[ -f "$MOCK/start-during-check" && -d "$XDG_STATE_HOME/bootstrap/lock" ]]; then
+      ${startDaemon}
+    fi
     if [[ -f "$MOCK/daemon" ]]; then
       printf '{\\n  "localDaemon": "running",\\n  "desktopManaged": %s,\\n  "daemonVersion": "%s"\\n}\\n' \\
         "$(cat "$MOCK/desktop-managed" 2>/dev/null || echo false)" "$(cat "$MOCK/daemon")"
@@ -39,7 +48,12 @@ case "$1 $2" in
       printf '{\\n  "localDaemon": "stopped"\\n}\\n'
     fi ;;
   'daemon stop') rm -f "$MOCK/daemon" ;;
-  'daemon start') ${startDaemon} ;;
+  'daemon start')
+    [[ -z "$PASEO_DESKTOP_MANAGED$BOOTSTRAP_LOCKED$BOOTSTRAP_UNATTENDED$BOOTSTRAP_RESULTS" ]] || exit 1
+    [[ -z "$BOOTSTRAP_ROOT$DRY_RUN$ASSUME_YES" ]] || exit 1
+    [[ -d "$XDG_STATE_HOME/bootstrap/lock" ]] || exit 1
+    [[ ":$PATH:" == *:/usr/local/bin:* && ":$PATH:" == *:/opt/homebrew/bin:* ]] || exit 1
+    ${startDaemon} ;;
   'ls -g') [[ -f "$MOCK/ls-fail" ]] && exit 1; cat "$MOCK/agents" 2>/dev/null || echo '[]' ;;
 esac
 `);
@@ -51,6 +65,9 @@ case "$1" in
   info) printf '{"casks":[{"version":"%s"}]}\\n' "$(cat "$MOCK/cask-version")" ;;
   upgrade)
     "$APP/Contents/Resources/bin/paseo" daemon stop --force
+    # 이때 주기적 복구가 실행되어도 cask 밖에서 새 데몬을 띄우면 안 된다.
+    env -u BOOTSTRAP_LOCKED /bin/bash "$ENSURE"
+    [[ ! -f "$MOCK/daemon" ]] || exit 99
     code="$(cat "$MOCK/exit-upgrade" 2>/dev/null || echo 0)"
     [[ "$code" == 0 ]] && sed "s/<string>[^<]*<\\/string><\\/dict>/<string>$(cat "$MOCK/cask-version")<\\/string><\\/dict>/" "$APP/Contents/Info.plist" > "$MOCK/plist" && cat "$MOCK/plist" > "$APP/Contents/Info.plist"
     exit "$code" ;;
@@ -71,12 +88,7 @@ else
 fi
 [[ "$*" == *api.github.com* ]] && printf '{"published_at":"%s"}\\n' "$(cat "$MOCK/published")"
 `);
-  script(join(bin, 'launchctl'), `${log}
-case "$1" in
-  print) [[ -f "$MOCK/registered" ]] ;;
-  kickstart) ${startDaemon} ;;
-esac
-`);
+  script(join(bin, 'launchctl'), `${log}\nexit 99\n`);
   script(join(bin, 'pmset'), '[[ -f "$MOCK/laptop" ]] && echo "-InternalBattery-0 100%" || echo "Now drawing from \'AC Power\'"\n');
   script(join(bin, 'pgrep'), '[[ -f "$MOCK/app-open" ]]\n');
   script(join(bin, 'osascript'), 'shift 6; printf "%s | %s\\n" "$1" "$2" >> "$MOCK/notify"\n');
@@ -98,6 +110,8 @@ esac
     flag: (name, on = true) => on ? writeFileSync(join(mock, name), '1') : rmSync(join(mock, name), { force: true }),
     run: (args = [], extraEnv = {}) => spawnSync('/bin/bash', [join(repo, 'bootstrap.sh'), 'paseo-upgrade', ...args],
       { env: { ...env, ...extraEnv }, encoding: 'utf8' }),
+    ensure: (extraEnv = {}) => spawnSync('/bin/bash', [env.ENSURE],
+      { env: { ...env, ...extraEnv }, encoding: 'utf8' }),
     calls() { const result = lines(join(mock, 'calls')); rmSync(join(mock, 'calls'), { force: true }); return result; },
     appVersion: () => /<string>([^<]*)<\/string><\/dict>/.exec(read(join(app, 'Contents/Info.plist')))[1],
     daemon: () => read(join(mock, 'daemon')).trim(),
@@ -106,7 +120,6 @@ esac
     // 상태 파일의 시각을 hours 시간 전으로 돌린다.
     age(name, hours) { const at = (Date.now() - hours * HOUR) / 1000; utimesSync(join(state, name), at, at); },
   };
-  f.flag('registered');
   // 진짜 brew·paseo가 불리면 이 기기의 앱이 바뀐다. lib.sh를 거친 뒤에도 대역을 찾는지 먼저 확인한다.
   const found = spawnSync('/bin/bash', ['-c', `source "${join(repo, 'scripts/lib.sh')}"; command -v brew`], { env, encoding: 'utf8' });
   assert.equal(found.stdout.trim(), join(brewBin, 'brew'), `brew 대역을 찾지 못함: ${found.stdout}${found.stderr}`);
@@ -123,7 +136,8 @@ test('공개 뒤 36시간이 지난 새 버전은 한가할 때 brew로 올리�
   assert.ok(calls.includes('brew update --quiet'));
   const upgrade = calls.indexOf('brew upgrade --cask paseo');
   assert.ok(upgrade > 0, calls.join('\n'));
-  assert.ok(calls.indexOf('kickstart gui/' + process.getuid() + '/local.bootstrap.paseo') > upgrade, '업그레이드 뒤 자동 시작 등록으로 데몬을 띄움');
+  assert.deepEqual(calls.filter(call => /^(launchctl|paseo daemon start)/.test(call)), ['paseo daemon start --timeout 2']);
+  assert.ok(calls.indexOf('paseo daemon start --timeout 2') > upgrade, '업그레이드가 잠금 안에서 직접 시작');
   assert.equal(f.appVersion(), '0.13.2');
   assert.equal(f.daemon(), '0.13.2');
   assert.equal(f.status().result, 'ok');
@@ -233,7 +247,7 @@ test('앱이 스스로 업데이트했으면 데몬만 멈췄다가 다시 띄�
   assert.equal(result.status, 0, output(result));
   const calls = f.calls();
   assert.ok(!calls.includes('brew upgrade --cask paseo'));
-  assert.ok(calls.indexOf('paseo daemon stop') < calls.findIndex(call => call.startsWith('kickstart')));
+  assert.ok(calls.indexOf('paseo daemon stop') < calls.indexOf('paseo daemon start --timeout 2'));
   assert.equal(f.daemon(), '0.13.2');
   assert.deepEqual(f.notifications(), ['Paseo 업그레이드됨 | Paseo 데몬 0.12.0 → 0.13.2']);
 
@@ -245,20 +259,42 @@ test('앱이 스스로 업데이트했으면 데몬만 멈췄다가 다시 띄�
   assert.ok(!f.calls().includes('paseo daemon stop'));
 });
 
-test('데몬이 멈춰 있으면 앱만 올리고, 자동 시작 등록이 없으면 CLI로 띄운다', t => {
+test('데몬이 멈춰 있던 경우 업그레이드는 앱만 올리고 주기적 복구가 따로 동작한다', t => {
   const f = fixture(t);
   f.set({ app: '0.12.0', daemon: null, cask: '0.13.2' });
   assert.equal(f.run(['--auto']).status, 0);
-  let calls = f.calls();
+  const calls = f.calls();
   assert.ok(calls.includes('brew upgrade --cask paseo'));
-  assert.ok(!calls.some(call => call.startsWith('kickstart') || call === 'paseo daemon start'), '멈춰 있던 데몬은 띄우지 않음');
+  assert.ok(!calls.some(call => /^(launchctl|paseo daemon start)/.test(call)));
 
-  f.set({ app: '0.12.0', daemon: '0.12.0' });
-  f.flag('registered', false);
-  assert.equal(f.run(['--auto']).status, 0);
-  calls = f.calls();
-  assert.ok(calls.includes('paseo daemon start'));
+  const result = f.ensure({ PASEO_HOST: 'remote:6767', PASEO_DESKTOP_MANAGED: '1', BOOTSTRAP_UNATTENDED: '1' });
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo daemon status --json', 'paseo daemon status --json', 'paseo daemon start --timeout 30']);
   assert.equal(f.daemon(), '0.13.2');
+});
+
+test('주기적 복구는 살아 있거나 시작 중인 데몬에 간섭하지 않고 상태 오류에서도 기다린다', t => {
+  const f = fixture(t);
+  f.set({ app: '0.13.2', daemon: '0.12.0' });
+  for (const desktopManaged of [false, true]) {
+    writeFileSync(join(f.mock, 'desktop-managed'), String(desktopManaged));
+    assert.equal(f.ensure().status, 0);
+    assert.deepEqual(f.calls(), ['paseo daemon status --json']);
+    assert.equal(f.daemon(), '0.12.0');
+  }
+  f.set({ daemon: null });
+  for (const flag of ['not-ready', 'status-fail', 'status-invalid']) {
+    f.flag(flag);
+    assert.equal(f.ensure().status, 0);
+    assert.deepEqual(f.calls(), ['paseo daemon status --json']);
+    assert.equal(f.daemon(), '');
+    f.flag(flag, false);
+  }
+  f.flag('start-during-check');
+  assert.equal(f.ensure().status, 0);
+  assert.deepEqual(f.calls(), ['paseo daemon status --json', 'paseo daemon status --json']);
+  assert.equal(f.daemon(), '0.13.2');
+  assert.equal(existsSync(join(f.state, '../lock')), false);
 });
 
 test('앱 화면이 켜져 있거나 Homebrew 밖에서 설치했으면 앱 업데이트에 맡긴다', t => {
@@ -296,7 +332,7 @@ test('노트북, dry-run, Paseo 에이전트 안에서는 바꾸지 않는다', 
   let result = f.run(['--dry-run']);
   assert.equal(result.status, 0, output(result));
   assert.match(result.stdout, /\[dry-run\] Paseo 0\.12\.0 → 0\.13\.2: brew upgrade --cask paseo/);
-  assert.deepEqual(f.calls().filter(call => /^brew (update|upgrade)|^kickstart|daemon stop/.test(call)), []);
+  assert.deepEqual(f.calls().filter(call => /^brew (update|upgrade)|^launchctl|daemon (stop|start)/.test(call)), []);
   assert.ok(!existsSync(join(f.state, 'latest')));
 
   result = f.run([], { PASEO_AGENT_ID: 'a1' });

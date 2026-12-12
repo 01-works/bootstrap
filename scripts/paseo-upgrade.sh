@@ -6,7 +6,7 @@
 #   2. 공개 뒤 36시간(공식 단계 배포 기간)이 지난 버전이 설치된 앱보다 새것이면 brew upgrade --cask paseo로 올린다.
 #      앱이 이미 새 버전인데 데몬이 옛 버전이면(앱이 스스로 업데이트한 경우) 데몬만 다시 시작한다.
 #   3. 실행 중(running)인 에이전트가 있으면 하지 않고 다음 주기에 다시 본다. 하루 넘게 못 하면 한 번 알린다.
-#   4. cask 제거 단계가 데몬을 멈추므로, 끝나면 자동 시작 등록으로 데몬을 다시 띄우고 버전을 확인한다.
+#   4. cask 제거 단계가 데몬을 멈추므로, 끝나면 잠금을 잡은 채 CLI로 다시 띄우고 버전을 확인한다.
 #      paseo daemon restart는 supervisor를 바꾸지 않아서 데몬만 다시 시작할 때도 멈춘 뒤 시작한다.
 # --force는 공개 뒤 대기와 실행 중 에이전트 확인을 건너뛴다. 진행 중인 에이전트 작업은 끊긴다.
 
@@ -17,7 +17,6 @@ export BOOTSTRAP_ROOT
 ROLLOUT_HOURS=36
 CHECK_HOURS=24
 BLOCKED_HOURS=24
-DAEMON_LABEL=local.bootstrap.paseo
 
 usage() {
   cat <<'EOF'
@@ -95,16 +94,6 @@ check_latest() {
   touch "$STATE/checked"
 }
 
-# 자동 시작 등록(launch-agents.mjs의 paseo)으로 데몬을 띄운다. 등록이 없으면 CLI로 띄운다.
-start_daemon() {
-  if launchctl print "gui/$(id -u)/$DAEMON_LABEL" >/dev/null 2>&1; then
-    launchctl kickstart "gui/$(id -u)/$DAEMON_LABEL"
-  else
-    # 데몬이 이 실행의 환경을 물려받지 않게 한다 (65-paseo.sh와 같은 이유).
-    env -u BOOTSTRAP_UNATTENDED -u BOOTSTRAP_LOCKED -u BOOTSTRAP_RESULTS "$PASEO_CLI" daemon start </dev/null
-  fi
-}
-
 # 데몬이 원하는 버전으로 응답할 때까지 기다린다: wait_daemon <버전>
 wait_daemon() {
   local i json
@@ -120,6 +109,7 @@ main() {
   set -uo pipefail
   # shellcheck source=scripts/lib.sh
   source "$BOOTSTRAP_ROOT/scripts/lib.sh"
+  source "$BOOTSTRAP_ROOT/scripts/paseo-daemon-ensure.sh" || return 1
   AUTO=0
   FORCE=0
   HEADER_DONE=0
@@ -134,6 +124,7 @@ main() {
     esac
   done
   export DRY_RUN
+  unset PASEO_HOST
   STATE="$BOOTSTRAP_STATE/paseo-upgrade"
   PASEO_APP="${BOOTSTRAP_PASEO_APP:-/Applications/Paseo.app}"
   PASEO_CLI="$PASEO_APP/Contents/Resources/bin/paseo"
@@ -253,7 +244,8 @@ main() {
   if [[ "$daemon_running" == 1 ]]; then
     # 실패해도 데몬은 다시 띄운다. 이미 떠 있으면 아무것도 하지 않는다.
     if ! "$PASEO_CLI" daemon status --json 2>/dev/null | grep -q '"localDaemon": *"running"'; then
-      start_daemon || warn 'Paseo 데몬 시작 실패'
+      # 자동 복구는 우리가 잡은 잠금 때문에 쉰다. 데몬에 갱신 환경을 물려주지 않는다.
+      paseo_daemon_start "$PASEO_CLI" --timeout "$DAEMON_WAIT" || warn 'Paseo 데몬 시작 실패'
     fi
     if ! wait_daemon "$installed"; then
       warn "Paseo 데몬이 ${installed}로 응답하지 않습니다 (paseo daemon status)"
