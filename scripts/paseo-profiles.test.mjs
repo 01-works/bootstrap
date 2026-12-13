@@ -40,35 +40,36 @@ test('역할마다 프로필 하나: 일반 감독·설계·일상 리뷰는 Ast
 
 test('Opus (agy)는 역할 없이 사용자가 직접 고르는 선택용 프로필이다', () => {
   const profile = manifest.profiles.find(p => p.name === 'Opus (agy)');
-  assert.deepEqual([profile.provider, profile.model, profile.modeId],
-    ['antigravity', 'claude-opus-5-5-high', 'full-access']);
+  assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
+    ['antigravity', 'claude-opus-5-5', 'full-access', 'high']);
   assert.match(profile.notes, /사용자가 직접 고를 때만 쓰고 Supervisor는 자동으로 고르지 않는다/);
   assert.match(profile.notes, /감독 작업과 브라우저 작업에는 쓰지 않/);
 });
 
 test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권한 자동 승인을 켜지 않는다', () => {
-  for (const [name, provider, model, modeId] of [
-    ['Scan Reviewer', 'antigravity', 'gemini-4-neon-high', 'full-access'],
-    ['Gemini Cross-check', 'antigravity', 'gemini-4-neon-high', 'full-access'],
-    ['Helper', 'opencode', 'openrouter/deepseek/deepseek-v4.1-flash-1017', 'plan'],
+  for (const [name, provider, model, modeId, thinkingOptionId] of [
+    ['Scan Reviewer', 'antigravity', 'gemini-4-neon', 'full-access', 'high'],
+    ['Gemini Cross-check', 'antigravity', 'gemini-4-neon', 'full-access', 'high'],
   ]) {
     const profile = manifest.profiles.find(p => p.name === name);
-    assert.deepEqual([profile.provider, profile.model, profile.modeId], [provider, model, modeId], name);
+    assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
+      [provider, model, modeId, thinkingOptionId], name);
     assert.equal(profile.featureValues?.auto_accept, undefined, name);
     assert.match(profile.notes, /바꾸지 말라고 명시/, name);
   }
-  for (const name of ['Scan Reviewer', 'Helper']) {
-    assert.match(manifest.profiles.find(p => p.name === name).notes, /비밀값이 있는 저장소에는 쓰지 않/, name);
-  }
+  assert.match(manifest.profiles.find(p => p.name === 'Scan Reviewer').notes, /비밀값이 있는 저장소에는 쓰지 않/);
   // 없앤 프로필은 기기에서 지우도록 removed에만 남긴다.
   for (const { id, name } of manifest.removed ?? []) {
     assert.ok(!manifest.profiles.some(p => p.id === id || p.name === name), name);
   }
-  // 이전에 설치된 Bug Hunter는 명시적 갱신에서 지워진다.
-  const old = [{ id: 'bootstrap-bug-hunter', name: 'Bug Hunter', provider: 'opencode', model: 'openrouter/moonshotai/kimi-k3.1-pro' }];
+  // 이전에 설치된 Bug Hunter·Helper는 명시적 갱신에서 지워진다.
+  const old = [{ id: 'bootstrap-bug-hunter', name: 'Bug Hunter', provider: 'opencode', model: 'openrouter/moonshotai/kimi-k3.1-pro' },
+    { id: 'bootstrap-helper', name: 'Helper', provider: 'opencode', model: 'openrouter/deepseek/deepseek-v4.1-flash-1017' }];
   const updated = mergeProfiles(old, manifest, true);
-  assert.ok(updated.changes.includes('제거: Bug Hunter'));
-  assert.equal(updated.profiles.some(p => p.id === 'bootstrap-bug-hunter'), false);
+  for (const { id, name } of old) {
+    assert.ok(updated.changes.includes(`제거: ${name}`), name);
+    assert.equal(updated.profiles.some(p => p.id === id), false, name);
+  }
 });
 
 test('기존 개인 설정 유지, 누락 추가, 반복 실행 시 중복 없음', () => {

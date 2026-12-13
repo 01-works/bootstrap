@@ -31,7 +31,7 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
 
 ## OpenRouter 모델 (OpenCode)
 
-Helper는 Paseo 내장 OpenCode provider로 OpenRouter 모델을 쓴다. `agents` 단계가 OpenCode v2 공식 설치 스크립트로 `~/.opencode/bin`에 설치하고, 자동 갱신이 하루에 한 번 `opencode upgrade`를 실행한다. 아래는 기기마다 한 번 한다.
+공유 프로필은 OpenRouter 모델을 쓰지 않는다. 직접 골라 쓸 기기만 Paseo 내장 OpenCode provider로 연결한다. `agents` 단계가 OpenCode v2 공식 설치 스크립트로 `~/.opencode/bin`에 설치하고, 자동 갱신이 하루에 한 번 `opencode upgrade`를 실행한다. 아래는 기기마다 한 번 한다.
 
 **OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 OpenCode에 등록하고 Paseo의 OpenCode provider(기본값 꺼짐)를 켜는 작업이다.
 
@@ -44,9 +44,9 @@ Helper는 Paseo 내장 OpenCode provider로 OpenRouter 모델을 쓴다. `agents
    ```
 
    OpenCode는 키를 터미널 입력으로만 받아서, 스크립트가 가상 터미널로 `opencode auth login openrouter`에 키를 넣는다. 키는 명령 인자·환경변수·출력에 남지 않고 OpenCode 데이터(`~/.local/share/opencode`)에만 저장된다. 다시 로그인하면 OpenCode가 계정을 하나 더 만들어서, OpenRouter가 이미 등록돼 있으면 등록은 건너뛰고 provider만 켠다. 키를 바꿀 때는 `opencode auth logout openrouter` 후 다시 실행한다. Infisical 없이 하려면 `opencode auth login`에서 OpenRouter를 고르고 키를 넣은 뒤 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 켠다.
-2. 확인: `paseo provider diagnostic opencode`(Ready), `paseo provider models opencode`에 프로필의 모델 ID가 있는지.
+2. 확인: `paseo provider diagnostic opencode`(Ready), `paseo provider models opencode`에 쓸 모델 ID가 있는지.
 
-새 모델이 목록에 없으면 `opencode models --refresh` 후 `paseo reload`한다. 로그인이나 CLI가 없는 기기에서도 OpenCode·Antigravity 프로필은 공유 프로필로 추가되지만 실행이 실패한다(Antigravity 프로필은 agy 로그인 필요). OpenCode 계정은 OpenCode에서 관리한다.
+새 모델이 목록에 없으면 `opencode models --refresh` 후 `paseo reload`한다. Antigravity 프로필은 로그인이나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인 필요). OpenCode 계정은 OpenCode에서 관리한다.
 
 ## Claude API 키와 프로필
 
@@ -126,7 +126,7 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 
 작업에 필요한 역할만 배정한다. 일반 감독·총괄과 주요 설계 결정, 일상 리뷰는 Astra에 맡긴다. 일반 구현은 Sol이 맡고, 큰 변경의 리뷰와 복잡한 분석은 Opus가 맡는다. 넓은 결함 후보 탐색은 Neon에 맡기고 결함은 코드와 실행 근거로 확인한다. [모델 선택 근거와 다시 볼 조건](model-selection.md)을 참고한다.
 
-역할마다 프로필이 하나이고 모델 대체 프로필은 두지 않는다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.3 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 비공개 제품 저장소의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 큰 새 정책 설계나 논쟁적인 지적에만 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
+역할마다 프로필이 하나이고 모델 대체 프로필은 두지 않는다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.3 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 비공개 제품 저장소의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 총괄 스킬의 새 운영 정책 설계와 논쟁적인 지적에는 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
 
 | 프로필 | 기본 모델 | 추론 | 모드 | 맡길 일 |
 |---|---|---|---|---|
@@ -138,10 +138,9 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 | Deep Reviewer | Claude Opus 5.5 | high | bypassPermissions | 규모가 크거나 판단이 필요한 Sol 변경의 1차 리뷰, 복잡한 원인 분석·설계 대안 검토, 심층 리뷰와 돈·권한 경계, 중대 지적·근거 충돌 검토 |
 | Policy Reviewer (Fable) | Claude Fable 5.2 | high | bypassPermissions | GPT가 작성한 운영 정책 검토 |
 | Policy Reviewer (Astra) | GPT-6.3 Astra | xhigh | auto-review | Claude가 작성한 운영 정책 검토 |
-| Scan Reviewer | Gemini 4 Neon High (Antigravity) | 모델에 포함 | full-access | 넓은 코드 범위를 나눠 결함 후보 탐색 |
-| Helper | DeepSeek V4.1 Flash 1017 (OpenRouter) | 모델 기본값 | OpenCode plan | 민감정보 없는 로그 분류·중복 정리 |
-| Gemini Cross-check | Gemini 4 Neon High (Antigravity) | 모델에 포함 | full-access | 다른 계열에서 반례·누락 탐색 |
-| Opus (agy) | Claude Opus 5.5 High (Antigravity) | 모델에 포함 | full-access | 사용자가 직접 선택할 때만 사용 |
+| Scan Reviewer | Gemini 4 Neon (Antigravity) | high | full-access | 넓은 코드 범위를 나눠 결함 후보 탐색 |
+| Gemini Cross-check | Gemini 4 Neon (Antigravity) | high | full-access | 다른 계열에서 반례·누락 탐색 |
+| Opus (agy) | Claude Opus 5.5 (Antigravity) | high | full-access | 사용자가 직접 선택할 때만 사용 |
 
 - Supervisor는 일반 lane 감독과 총괄이 함께 쓴다. 화면·문구·동선을 판단하는 UX 감독은 새 세션을 만들 때 Claude Opus 5.5(high, `bypassPermissions`)를 직접 선택한다. UX 감독은 수정 작업을 Frontend Builder에 맡긴다. Supervisor는 여러 작업·프로젝트의 우선순위·의존성·할당·진행·검증·완료를 관리한다. 직접 구현하지 않고 수정·테스트·통합과 큰 탐색은 Paseo 작업자에게 맡긴다. 내장 서브에이전트는 짧은 읽기 전용 확인에만 쓴다.
 - 기본 흐름: Builder 구현 → 새 세션에서 독립 리뷰 → Supervisor가 결과 확인. Sol 구현물 중 규모가 크거나 동작·설계 판단이 필요한 변경의 1차 리뷰와 복잡한 원인 분석·설계 대안 검토는 Deep Reviewer가 맡는다. 리뷰 좌석 수와 추가 리뷰는 [yw-supervisor의 진행과 검증](skills/yw-supervisor/SKILL.md#진행과-검증)을 따른다.
@@ -150,8 +149,7 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 - Claude 프로필은 모두 권한 확인 없이 실행한다(`bypassPermissions`). Claude plan 모드는 ZeroSub 계정 폴더의 공유 plans 링크 때문에 plan 파일을 쓸 때마다 권한을 묻기 때문이다. Claude 리뷰 프로필의 읽기 전용은 지시문으로만 지켜진다. Codex 감독·구현은 `full-access`, Codex 리뷰·설계는 auto-review + plan을 쓴다. Policy Reviewer (Astra)는 plan을 끈다. 수정 금지 지시를 받은 검토가 plan을 마칠 때 뜨는 구현 승인이 통과된 뒤 파일을 고친 적이 있어서다. 그래서 Astra의 읽기 전용도 Claude 리뷰 프로필처럼 지시문으로만 지켜진다.
 - 프로필 변경은 이후 선택에 적용된다. 이미 실행 중인 에이전트의 모델은 바뀌지 않는다.
 - Scan Reviewer·Gemini Cross-check는 결함 후보를 넓게 찾는 보조 리뷰다. 결함 확정은 Reviewer·Deep Reviewer가 근거를 확인해 한다. Scan Reviewer는 큰 코드를 범위별로 나눠 여러 세션을 동시에 띄우는 용도이고, 같은 모델의 Gemini Cross-check와 Gemini 쿼터를 나눠 쓴다. 모델별 선택 근거와 바꿀 때 다시 볼 조건은 [모델 선택 근거](model-selection.md).
-- Helper는 CI·검증 실패 로그 분석, 리뷰 지적 중복 정리, 수정 전 코드 지도처럼 맡긴 쪽이 결과를 확인하는 읽기 전용 잡무를 싸게 맡는다. 결함 찾기·리뷰·확정에는 쓰지 않는다.
-- 세 프로필 모두 읽기 전용이 강제되지 않는다. OpenCode plan은 편집 도구만 막고 셸 명령을 허용하며, Antigravity는 권한 확인 없이만 실행된다. 지시문에 파일·git 상태를 바꾸지 말라고 명시하고 끝난 뒤 `git status`로 확인한다. Scan Reviewer와 Helper는 비밀값이 있는 저장소에 쓰지 않고, Helper에는 토큰·개인정보가 남아 있을 수 있는 로그·자료도 넘기지 않는다. `auto_accept`를 켜지 않아 OpenCode의 `.env` 읽기 확인은 남는다.
+- Scan Reviewer·Gemini Cross-check는 읽기 전용이 강제되지 않는다. Antigravity는 권한 확인 없이만 실행된다. 지시문에 파일·git 상태를 바꾸지 말라고 명시하고 끝난 뒤 `git status`로 확인한다. Scan Reviewer는 비밀값이 있는 저장소에 쓰지 않는다.
 
 ### 사용량과 한도 대응
 
@@ -164,7 +162,7 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 | Builder(Sol)·Reviewer(Astra) | Claude Opus 5.5를 직접 선택하고 1차 리뷰는 독립된 새 세션에 맡긴다. 다른 계열 리뷰가 필요한 자리라면 Gemini Cross-check를 쓰고 리뷰 인정 여부는 대상 저장소 기준을 따른다. |
 | 일반 감독·총괄·UX 감독, 설계·UI 구현·심층 리뷰 | 진행 상태를 보존하고 원래 배정으로 재개한다. 다른 모델로 인계하려면 [예산·대체 결정](skills/yw-supervisor/SKILL.md#에스컬레이션-계약)을 따른다. |
 | 정책 검토·총괄 합의 | 필요한 상대 계열을 유지한다. 지정된 검토자가 없으면 [미합의로 남기거나 사용자 지정 구성을 쓴다](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치). |
-| Scan Reviewer·Gemini Cross-check·Helper | 선택 작업이면 독립적으로 진행 가능한 본 작업을 계속한다. 두 Gemini 프로필은 같은 쿼터를 쓰며 필수 검토가 남으면 완료 처리하지 않는다. |
+| Scan Reviewer·Gemini Cross-check | 선택 작업이면 독립적으로 진행 가능한 본 작업을 계속한다. 두 Gemini 프로필은 같은 쿼터를 쓰며 필수 검토가 남으면 완료 처리하지 않는다. |
 
 표에 없는 모델 대체나 유료 API 전환은 사용자 결정에 따른다. 계정·한도 전환 후 총괄이 여러 lane을 재개할 때는 같은 호스트·프로필에서 한 건이 성공한 뒤 나머지를 재개한다.
 
