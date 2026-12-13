@@ -1,0 +1,92 @@
+// 검토함(ui-review)의 새 답을 물어본 Paseo 에이전트에게 알린다 (agents/paseo.md "작업 배치").
+// 검토함 서버가 답마다 실행하고 stdin으로 JSON {"decisionId","answerSeq","asker":{"agentId","serverId"}}을 준다.
+// 알림일 뿐 승인이 아니다. 질문과 답 원문은 받지도 보내지도 않고, 받는 에이전트가 장부에서 현재 답을 확인한다.
+// 종료 코드: 0 상대 Paseo가 접수함, 3 보낼 수 없음(보관되었거나 없는 에이전트·잘못된 입력, 다시 보내지 않는다), 1 그 밖의 실패(나중에 다시).
+// 보관된 에이전트는 메시지를 받으면 다시 깨어나므로 보내기 직전에 확인한다.
+// 다른 기기의 데몬 비밀번호는 Infisical에서 읽어 그 명령의 환경변수로만 넘긴다. 주소·serverId·비밀번호는 출력하지 않는다.
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readSecret, runGroup } from './paseo-host-work.mjs';
+
+const TIMEOUT_MS = 50_000;
+const AGENT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const SERVER_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const DECISION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+const TARGET = /^tcp:\/\/\d+\.\d+\.\d+\.\d+:\d+$/;
+
+class Failure extends Error {
+  constructor(message, code = 1) { super(message); this.code = code; }
+}
+
+export function parseInput(text) {
+  let input;
+  try { input = JSON.parse(text); } catch { throw new Failure('입력이 JSON이 아님', 3); }
+  const { decisionId, answerSeq, asker } = input ?? {};
+  if (!DECISION_ID.test(decisionId ?? '') || !Number.isSafeInteger(answerSeq) || answerSeq < 1
+      || !AGENT_ID.test(asker?.agentId ?? '') || !SERVER_ID.test(asker?.serverId ?? '')) throw new Failure('입력 형식 오류', 3);
+  return { decisionId, answerSeq, agentId: asker.agentId, serverId: asker.serverId };
+}
+
+export const message = ({ decisionId, answerSeq }) =>
+  `[검토함 자동 알림 · 승인 아님] 결정 ${decisionId}에 새 답이 있습니다. ui-review item ${decisionId} 로 현재 답을 확인하고, 맡은 일이면 ui-review ack ${decisionId} --answer ${answerSeq} 가 성공한 뒤에만 진행하세요. 이미 처리했거나 다른 세션에 넘긴 일이면 넘어가세요.`;
+
+// 등록 host 중 같은 serverId로 연결된 것 하나의 주소. 꺼짐·끊김·중복이면 실패로 둔다.
+export function pickTarget(hosts, serverId) {
+  const found = hosts.filter(host => host?.serverId === serverId && host.enabled !== false && host.status === 'online');
+  if (found.length !== 1) throw new Failure(found.length ? '받는 기기 등록이 여러 개' : '받는 기기가 연결되어 있지 않음');
+  if (!TARGET.test(found[0].targetDescription ?? '')) throw new Failure('받는 기기가 Tailscale 연결이 아님');
+  return found[0].targetDescription;
+}
+
+const errorCode = result => {
+  try { return JSON.parse(result.stderr || result.stdout).error.code; } catch { return null; }
+};
+
+async function deliver(text) {
+  const input = parseInput(text);
+  const deadline = Date.now() + TIMEOUT_MS;
+  const run = (command, args, options = {}) => runGroup(command, args, options, deadline);
+  const env = { ...process.env };
+  delete env.PASEO_AGENT_ID;  // 다른 에이전트가 보낸 것처럼 보이지 않게 한다
+  delete env.PASEO_PASSWORD;
+  const paseo = async (args, what) => {
+    const result = await run('paseo', args, { cwd: '/', env });
+    if (!result.error && result.status === 0) return result;
+    const code = errorCode(result);
+    throw new Failure(`${what} 실패 (${code ?? result.error?.code ?? `종료 ${result.status ?? result.signal}`})`, code === 'AGENT_NOT_FOUND' ? 3 : 1);
+  };
+
+  let self;
+  try { self = readFileSync(join(process.env.PASEO_HOME || join(homedir(), '.paseo'), 'server-id'), 'utf8').trim(); } catch {}
+  if (!self) throw new Failure('이 기기의 server-id를 읽지 못함');
+  const at = [];
+  if (input.serverId !== self) {
+    let hosts;
+    try { hosts = JSON.parse((await paseo(['host', 'ls', '--json'], '기기 목록')).stdout); } catch (error) {
+      throw error instanceof Failure ? error : new Failure('기기 목록 형식 오류');
+    }
+    at.push('--host', pickTarget(Array.isArray(hosts) ? hosts : [], input.serverId));
+    const password = await readSecret(run, 'PASEO_DAEMON_PASSWORD');
+    if (password.code) throw new Failure(`데몬 비밀번호 조회 안 됨 (${password.code})`);
+    env.PASEO_PASSWORD = password.text.trim();
+  }
+
+  let agent;
+  try { agent = JSON.parse((await paseo(['agent', 'inspect', input.agentId, ...at, '--json'], '에이전트 확인')).stdout); } catch (error) {
+    throw error instanceof Failure ? error : new Failure('에이전트 확인 형식 오류');
+  }
+  if (agent?.Id !== input.agentId || typeof agent.Archived !== 'boolean') throw new Failure('에이전트 확인 형식 오류');
+  if (agent.Archived) throw new Failure('보관된 에이전트', 3);
+  await paseo(['send', input.agentId, message(input), ...at, '--behavior', 'queue', '--no-wait', '--json'], '전송');
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    await deliver(readFileSync(0, 'utf8'));
+  } catch (error) {
+    console.error(`검토함 알림: ${error instanceof Failure ? error.message : '알 수 없는 오류'}`);
+    process.exitCode = error instanceof Failure ? error.code : 1;
+  }
+}
