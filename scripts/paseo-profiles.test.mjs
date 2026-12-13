@@ -25,7 +25,7 @@ test('역할마다 프로필 하나: 일반 감독은 Opus, 설계·일상 리�
   }
   const supervisor = manifest.profiles.find(p => p.name === 'Supervisor');
   assert.equal(supervisor.provider, 'claude');
-  assert.match(supervisor.notes, /총괄과 돈.*운영 승격을 다루는 lane 감독은 이 프로필 대신 codex\/gpt-6\.3-astra\(high, full-access\)를 직접 선택한다/);
+  assert.match(supervisor.notes, /총괄과 돈\(결제·정산\)·권한\(보안 포함\)·운영 승격을 다루는 lane 감독은 이 프로필 대신 codex\/gpt-6\.3-astra\(high, full-access\)를 직접 선택한다/);
   // 비용 때문에 Fable은 정책 검토·설계 프로필에만, Astra는 일상 리뷰, 설계와 정책 검토·설계에만 둔다. 모델 대체 프로필은 두지 않는다.
   assert.deepEqual(manifest.profiles.filter(p => /fable|astra/i.test(p.model ?? '')).map(p => p.name),
     ['Reviewer', 'Architect', 'Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']);
@@ -101,6 +101,17 @@ test('명시적 갱신은 ID·외형을 보존하고 제공자 기능을 교체�
   assert.equal(result.profiles[1].id, 'b');
   assert.equal(result.profiles[1].color, 'orange');
   assert.deepEqual(mergeProfiles(result.profiles, manifest, true).changes, []);
+});
+
+test('명시적 갱신은 제공자가 바뀔 때만 이전 제공자 전용 options를 지운다', () => {
+  const existing = [
+    { id: 'bootstrap-supervisor', name: 'Supervisor', provider: 'codex', options: { service_tier: 'fast' } },
+    { id: 'bootstrap-builder', name: 'Builder', provider: 'codex', options: { service_tier: 'fast' } },
+  ];
+  const { profiles } = mergeProfiles(existing, manifest, true);
+  assert.equal(profiles[0].provider, 'claude');
+  assert.equal(Object.hasOwn(profiles[0], 'options'), false);
+  assert.deepEqual(profiles[1].options, { service_tier: 'fast' });
 });
 
 test('저장소에서 없앤 프로필은 저장소 ID일 때만 명시적 갱신에서 지우고, 이전 이름은 새 이름으로 이어진다', () => {

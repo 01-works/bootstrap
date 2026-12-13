@@ -48,6 +48,8 @@ export function mergeProfiles(existing, manifest, update = false) {
         continue;
       }
       // 기존 ID·아이콘·색상 등은 유지하고 실행 설정은 제공자에 맞게 교체한다.
+      // 제공자가 바뀌면 이전 제공자 전용 options가 새 세션의 설정 검증을 막으므로 지운다.
+      if (current.provider !== wanted.provider) delete current.options;
       for (const key of fields) {
         delete current[key];
         if (Object.hasOwn(wanted, key)) current[key] = structuredClone(wanted[key]);
