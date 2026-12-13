@@ -33,7 +33,7 @@ export function parseInput(text) {
 }
 
 export const message = ({ decisionId, answerSeq }) =>
-  `[검토함 자동 알림 · 승인 아님] 결정 ${decisionId}에 새 답이 있습니다. ui-review item ${decisionId} 로 현재 답을 확인하고, 맡은 일이면 ui-review ack ${decisionId} --answer ${answerSeq} 가 성공한 뒤에만 진행하세요. 이미 처리했거나 다른 세션에 넘긴 일이면 넘어가세요.`;
+  `[검토함 자동 알림 · 승인 아님] 결정 ${decisionId}에 새 답이 있습니다. ui-review item ${decisionId} 로 현재 답을 확인하고, 맡은 일이면 ui-review ack ${decisionId} --answer ${answerSeq} 가 성공한 뒤에만 진행하세요. ui-review는 검토함 서버 기기에서 실행합니다. 이미 처리했거나 다른 세션에 넘긴 일이면 넘어가세요.`;
 
 // 등록 host 중 같은 serverId로 연결된 것 하나의 주소. 꺼짐·끊김·중복이면 실패로 둔다.
 export function pickTarget(hosts, serverId) {
