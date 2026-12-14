@@ -40,7 +40,7 @@
       "modeId": "auto-review",
       "thinkingOptionId": "medium",
       "featureValues": { "plan_mode": true },
-      "notes": "일상 변경의 1차 리뷰와 Opus 결과의 다른 계열 검토를 새 세션에서 맡는다. 요구사항·diff·관련 코드·검증 결과를 독립적으로 확인하고 결함, 회귀, 계약 위반과 테스트 누락을 찾는다. 코드 위치·발생 조건·영향·재현 방법을 제시하고 추측과 확인된 결함을 구분한다. 직접 구현을 수정하지 않는다. 추가 리뷰는 yw-supervisor의 진행과 검증을 따른다."
+      "notes": "Builder·Frontend Builder 결과의 1차 리뷰와 그 밖의 Opus 결과의 다른 계열 검토를 새 세션에서 맡는다. 요구사항·diff·관련 코드·검증 결과를 독립적으로 확인하고 결함, 회귀, 계약 위반과 테스트 누락을 찾는다. 코드 위치·발생 조건·영향·재현 방법을 제시하고 추측과 확인된 결함을 구분한다. 직접 구현을 수정하지 않는다. 추가 리뷰는 yw-supervisor의 진행과 검증을 따른다."
     },
     {
       "id": "bootstrap-architect",

@@ -26,7 +26,7 @@ test('역할마다 프로필 하나: 일반 감독과 구현은 Opus, 설계·1�
   const supervisor = manifest.profiles.find(p => p.name === 'Supervisor');
   assert.equal(supervisor.provider, 'claude');
   assert.match(supervisor.notes, /총괄과 돈\(결제·정산\)·권한\(보안 포함\)·운영 승격을 다루는 lane 감독은 이 프로필 대신 codex\/gpt-6\.3-astra\(high, full-access\)를 직접 선택한다/);
-  // 비용 때문에 Fable은 정책 검토·설계 프로필에만, Astra는 일상 리뷰, 설계와 정책 검토·설계에만 둔다. 모델 대체 프로필은 두지 않는다.
+  // 비용 때문에 Fable은 정책 검토·설계 프로필에만, Astra는 구현 결과의 1차 리뷰, 설계와 정책 검토·설계에만 둔다. 모델 대체 프로필은 두지 않는다.
   assert.deepEqual(manifest.profiles.filter(p => /fable|astra/i.test(p.model ?? '')).map(p => p.name),
     ['Reviewer', 'Architect', 'Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']);
   for (const name of ['Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']) {
