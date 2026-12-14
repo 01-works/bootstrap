@@ -46,7 +46,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 3. 다른 사람·기기의 소유물: 정체 claim 인수, 풀리지 않은 소유 충돌, 소유 세션 동의를 얻지 못한 종료·정리·detach, 다른 lane detach의 총괄 직접 실행, 사용자 대화 중인 감독의 누적 목표 완료 전의 교체·중단·archive. 완료 합의 뒤 정리는 완료 판정 절차를 따른다.
 4. 고정 핵심 안전 규칙·스킬 정책의 삭제·완화(저장소 소유자 결정), 작업자 권한 모드 상향·분류기 거부 우회. 상위 지시로 금지된 우회는 사용자 결정으로도 실행하지 않는다.
 5. 교차 모델 미합의: 선호·권한·정책 쟁점, 원자료 확인·재검토 한 차례 뒤에도 남은 증거 부족. 미합의·판단 불가로 보존하고 영향 조치만 보류한다.
-6. 예산: 승인된 동시성·모델 등급·운영 상한 상향, [배정](#배정)에 정하지 않은 모델 대체.
+6. 예산: 모델 등급 상향, 비용이 드는 외부 자원, [배정](#배정)에 정하지 않은 모델 대체.
 7. 감독이 소유하지 않은 독립 대화의 재개·감사 편입.
 
 **결정 위임:** 사용자가 총괄이나 감독에게 결정을 맡기면 원문·대상 lane을 `tasks.md`에 남긴다. 맡은 세션(인계 후임 포함)은 대상 안에서 1번의 범위 축소·연기·우선순위, 소유 이슈 종료, 저장소가 그 사용자에게 맡긴 판단을 [판단 범위 표](../yw-chief-supervisor/SKILL.md#판단-범위)의 절차로 합의해 묻지 않고 정하고, 아래 `결정함` 형식에 재개 조건을 더해 공유 기록에 남기고 묶어 보고한다. 대상 lane의 감독은 기기와 관계없이 이 결정을 맡은 세션에 올리고 돌아온 결정을 근거로 진행한다. 중요 미해결은 열어 둔 채 보류·재설계할 수 있지만, 남긴 채 닫기·완료 처리·병합하려면 사용자가 수용해야 한다. 새 목표·목표 밖 확장, 사용자만 아는 사실·법적 판단은 사용자가 정하고, 2~7번은 각 항목의 승인 조건을 따르며, 위임으로 권한·보호·검사를 완화할 수 없다.
@@ -76,10 +76,10 @@ description: Manage multiple tasks through Paseo agents without implementing the
 
 - **프로필:** `list_profiles`로 모든 notes를 읽고 따른다. 역할 용도는 `agents/paseo.md`의 "프로필"·"총괄 운영 스킬". 한도는 미리 판단하지 않고 배정된 프로필로 실행한다. Builder가 한도·용량 오류로 막히면 그 작업만 Sol로, Reviewer가 막히면 Opus로 대체하고(이어받은 작업자 확인 뒤) 이유를 기록한다. 다만 다른 계열 리뷰 자리도 Gemini Cross-check는 결함 후보 탐색에만 보태고 확정은 그 Opus 세션이 하며, 대상 저장소가 다른 계열 리뷰를 필수로 요구하면 충족 전까지 완료 처리하지 않는다. 사용자의 명시적 배정이 우선한다. 작업마다 모든 역할을 만들지 않는다.
 - 프로필은 `create_agent`에 `provider/model`, `settings.modeId`, `settings.thinkingOptionId`, `settings.features`(`featureValues` → `features`)로 펼친다. 없는 필드는 생략하고 `profile` 인자를 만들지 않는다.
-- **실행 기기:** heavy(설치·전체 테스트·빌드·push)는 기기 역할(`./bootstrap.sh role status`)·저장소 runbook상 허용되고 신규 제출을 받는 호스트 중 그 명령이 쓰는 대기열이 짧은 기기의 `serverId`로 배정한다. 작업 종류별 기기는 `agents/paseo.md`의 "작업 배치"(host metadata `work`)를 따른다. 없으면 보류하고 계약에 따라 범위·예산 결정을 올린다.
+- **실행 기기:** heavy(설치·전체 테스트·빌드·push)는 기기 역할(`./bootstrap.sh role status`)·저장소 runbook상 허용되고 신규 제출을 받는 호스트 중 그 명령이 쓰는 대기열이 짧은 기기의 `serverId`로 배정한다. 넣은 뒤에도 대기가 길어지고 다른 허용 기기에 자리가 나면, 그 기기에 같은 커밋을 준비해 tree를 대조하고 시작 전 대기를 취소·부재 확인한 뒤 옮겨 한 번만 실행한다(이미 시작했으면 두고, 미커밋 변경은 옮기지 않는다). 작업 종류별 기기는 `agents/paseo.md`의 "작업 배치"(host metadata `work`)를 따른다. 없으면 보류하고 계약에 따라 범위·예산 결정을 올린다.
 - **소유 확인:** 할당 전 공유 기록(열린·최근 머지 PR, 이슈 claim)과 [목록 대조](#소유-확인과-목록-대조)로 같은 파일·기능을 변경·은퇴·대체하는 lane을 확인한다. claim은 저장소 규칙을 따른다.
 - **정체된 claim 인수:** 공유 기록의 다음 단계 대비 정체 근거를 남겨 계약 3번을 적용한다. 원 lane이 돌아오면 소유 lane을 하나로 정하는 조정 기록을 남긴다.
-- 독립 구현은 별도 worktree에서 병렬로, 의존 작업은 통합 뒤 순차로 배정한다. 같은 checkout에 수정 작업자 둘을 두지 않고, 대기 작업은 미리 만들지 않는다. 병렬도는 독립 작업 수와 승인된 예산에 맞춘다.
+- 독립 구현은 별도 worktree에서 병렬로, 의존 작업은 통합 뒤 순차로 배정한다. 같은 checkout에 수정 작업자 둘을 두지 않고, 대기 작업은 미리 만들지 않는다. 병렬도는 독립 작업 수와 배정·비용 한도에 맞추고, 기기에 여유가 있으면 독립 작업을 미루지 않는다.
 - **새 workspace:** 프로젝트 중복 등록을 막으려면 `list_workspaces`나 `paseo project ls`로 확인한 소유 `projectId`를 `create_workspace`에 넘긴다(저장소 밖 스냅샷·임시·상태 폴더의 `isolation: "local"` 포함). `workspaceId` 없이 `cwd`만으로 에이전트를 띄우거나 직접 만든 worktree를 등록하지 않는다. 브랜치 작업은 `isolation: "worktree"`, PR 리뷰는 `mode: "checkout-pr"`, 특정 커밋 검증은 `branch-off`의 `baseBranch`에 전체 SHA를 준다. 작업자·리뷰어는 코드 worktree의 `workspaceId`를 명시한다. 읽기 전용 리뷰어는 PR당 리뷰 workspace 하나를 재사용한다. 재리뷰는 활성 리뷰어가 없을 때 감독이 HEAD를 갱신한다. workspace의 모든 구성원이 끝났고(PR 병합·닫힘 또는 리뷰·조사 결과 기록), 후속 요청과 기록된 대기가 없으면 누적 목표 완료를 기다리지 않고 그 턴에 [archive 전 공통 안전 대조](#archive-전-공통-안전-대조)를 시작한다. 다른 호스트에서는 에이전트 대조를 통과한 구성원 에이전트만 archive하고 workspace는 그 기기의 [yw-paseo-cleanup](../yw-paseo-cleanup/SKILL.md)에 남긴다. 대조를 통과하지 못하면 사유를 기록하고 다음 대조 때 다시 확인한다.
 - 다른 에이전트·세션의 항목 정리: 소유 세션이 끝난 것이 확인된 대기 줄·잠금은 정리한 뒤 소유 감독 세션에 알린다. 프로세스·worktree와 살아 있거나 판단할 수 없는 항목은 소유 세션 동의를 먼저 확인하고, 없으면 계약 2·3번에 따라 보류한다(worktree에는 미커밋 작업이 남을 수 있다). 넓은 패턴의 프로세스 종료는 금지한다.
 - **heavy:** 전체 검사·설치·빌드·dev 서버·앱 설정 전체 로딩은 기기별 `yw-heavy` 차례로 직렬화한다. `yw-heavy capabilities`의 **mode**를 확인하고 [`agents/heavy-queue.md`](https://github.com/01-works/bootstrap/blob/main/agents/heavy-queue.md)의 제출·자체 잠금 제외·재진입·해제·재시도 규칙을 따른다. 제출 지시 직전 감독별 대기 한도를 대조한다. token·빌린 lease는 자체 잠금의 위임 지원 확인 후 직렬 중첩에만 쓴다. 프로토콜 지원만으로 자체 잠금 제외를 풀지 않는다. 메모리 확인 없이 병렬을 늘리거나 새 잠금·대기열을 만들지 않는다. 자동 갱신은 설치까지다. 전환은 운영 감독이 문서 절차에 따라 모든 소유 세션과 조율하며 작업자에게 맡기지 않는다.
@@ -96,7 +96,7 @@ description: Manage multiple tasks through Paseo agents without implementing the
 프로젝트·호스트·workspace·브랜치 / 기준 변경:
 요구사항·파일·선행 결과:
 수정 범위·작업자 간 경계(프로세스는 넓은 패턴이 아니라 직접 시작해 소유를 확인한 PID만 종료):
-검증 동작·방법과 기기에서 허용된 실행 범위(15분 넘는 heavy·push는 Paseo 터미널에서: heavy는 `~/.local/bin/yw-heavy run`, 자체 잠금 명령은 감싸지 않고 `YW_HEAVY_SUPERVISOR` 지정):
+검증 동작·방법과 기기에서 허용된 실행 범위(대기 포함 15분을 넘을 수 있는 heavy·push는 Paseo 터미널에서: heavy는 `~/.local/bin/yw-heavy run`, 자체 잠금 명령은 감싸지 않고 `YW_HEAVY_SUPERVISOR` 지정):
 브라우저·GUI면 대상·Chrome/Computer Use 도구:
 반환: 변경 요약·diff/commit·검증 결과(실행한 테스트 수·도구 버전 등 실행 흔적)·지시/스킬 불일치·미해결·필요 결정.
 결과는 최종 응답에 남긴다(완료 알림으로 전달된다). 응답 뒤에도 백그라운드 작업이 남으면 대기 대상과 최종 결과 확인 위치를 응답에 적는다. 그 작업이 끝나면, 자기 `list_hosts`에 감독자 {serverId: <감독자 serverId>, agentId: <감독자 agent ID>}의 serverId가 있을 때만 그 결과를 send_agent_prompt로 직접 보고하고, 없거나 Unknown host이면 작업자 세션 응답에 남긴다. 도구 없는 Codex는 같은 호스트에서만 `paseo send <감독자 agent ID>`를 쓴다.
