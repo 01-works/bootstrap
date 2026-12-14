@@ -94,7 +94,7 @@ cat ../pr-fixture.json
     writeFileSync(join(tree, 'build/output'), 'generated');
     writeFileSync(join(tree, 'build/.env'), 'fixture');
     const withIgnored = inspect();
-    assert.deepEqual(withIgnored.ignoredPaths.sort(), ['build/.env', 'build/output']);
+    assert.deepEqual(withIgnored.ignoredPaths, ['build/']);
     assert.ok(judge(withIgnored).reasons.includes('ignored_present'));
   } finally {
     process.env.PATH = oldPath;
@@ -170,6 +170,25 @@ test('real Git checks distinguish nested directories, broken gitdir, ignored dat
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('large ignored trees stay bounded in scan output while counts and the ignored hold stay exact', async () => {
+  const { classify } = await import('./classify.mjs');
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/base.json', import.meta.url)));
+  const dir = mkdtempSync(join(tmpdir(), 'cleanup-ignored-scale-'));
+  const git = (...args) => { const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  try {
+    git('init', '-b', 'main'); git('config', 'user.email', 'fixture@example.invalid'); git('config', 'user.name', 'Fixture');
+    writeFileSync(join(dir, '.gitignore'), 'node_modules/\n'); writeFileSync(join(dir, 'tracked'), 'fixture'); git('add', '.'); git('commit', '-m', 'fixture');
+    for (let p = 0; p < 200; p++) { const pkg = join(dir, 'node_modules', `package-${p}`); mkdirSync(pkg, { recursive: true }); for (let f = 0; f < 100; f++) writeFileSync(join(pkg, `file-${f}.js`), ''); }
+    mkdirSync(join(dir, 'new-dir')); for (const name of ['a', 'b', 'c']) writeFileSync(join(dir, 'new-dir', name), 'fixture');
+    writeFileSync(join(dir, 'tracked'), 'changed');
+    const result = inspectGit(dir, {}, [], new Map());
+    assert.ok(!result.errors.some(e => e.command === 'status'), JSON.stringify(result.errors));
+    assert.deepEqual([result.dirtyCount, result.untrackedCount, result.ignoredCount, result.ignoredPaths], [1, 3, 1, ['node_modules/']]);
+    assert.ok(JSON.stringify(serializeSnapshot({ orphans: [{ path: dir, git: result }] })).length < 10000);
+    const judged = classify({ ...fixture, orphans: [{ path: dir, git: result, modifiedAt: '2026-01-01', checks: fixture.fixtureChecks }] }).orphans[0];
+    assert.ok(judged.reasons.includes('ignored_present'), JSON.stringify(judged.reasons));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 test('P1 label allowlist drops opaque credentials and unknown keys without emitting their names', () => {
   const labels = { api_key: 'opaque_fixture_credential_0123456789', AUTH_HEADER: 'opaque-fixture', 'custom-token': 'opaque-fixture', arbitrary: 'unapproved', role: 'builder', 'paseo.parent-agent-id': 'fake-parent', issue: '123' };
   const a = sanitizeAgent({ id: 'fake', labels });
