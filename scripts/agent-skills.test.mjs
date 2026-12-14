@@ -168,6 +168,15 @@ test('감독 계약: 닫힌 사용자 결정 목록의 안전 대상을 보존�
   }
 });
 
+test('heavy 위임: 자리 수 결정자와 재제출·이동 기준을 좁게 유지한다', () => {
+  const queue = readFileSync(new URL('../agents/heavy-queue.md', import.meta.url), 'utf8');
+  assert.match(queue, /총괄 기록\(`-chief\/tasks\.md`\)에서 확인되는 감독만 정한다/);
+  assert.match(queue, /다른 감독·작업자는 설정을 바꾸지 않으며/);
+  assert.match(queue, /원 제출의 미획득과 종료를 실행 기록.+으로 확인한 경우에만 같은 SHA로/);
+  assert.match(queue, /확인할 수 없거나 미커밋 변경에 의존하는 검증은 옮기지 않는다/);
+  assert.match(queue, /시간 한도를 새로 받으려는 취소·재제출과 실행 중 한도로 멈춘 명령의 재시작은 하지 않는다/);
+});
+
 test('결정 위임·UX 선진행: 사용자에게 남는 결정과 운영 경계를 보존한다', () => {
   const skill = readFileSync(new URL('../agents/skills/yw-supervisor/SKILL.md', import.meta.url), 'utf8');
   const delegation = skill.match(/^\*\*결정 위임:\*\* .+/m)?.[0] ?? '';
