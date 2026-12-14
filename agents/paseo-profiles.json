@@ -112,7 +112,7 @@
       "provider": "pi",
       "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
       "thinkingOptionId": "high",
-      "notes": "Pi 코딩 에이전트로 OpenRouter의 DeepSeek V4.1 Flash 1214를 쓰는 선택용 프로필. 사용자가 ds라고 부르면 이 프로필이다. 사용자가 직접 고를 때만 쓰고 Supervisor는 자동으로 고르지 않는다. 역할이 정해져 있지 않으므로 지시문에 역할을 적는다. ~/.claude/CLAUDE.md의 공통 지시는 ~/.pi/agent/AGENTS.md로 적용되지만 Paseo 도구(MCP), 이 저장소의 스킬, 브라우저 도구가 없으므로 감독, 브라우저·UI 검증, 리뷰 결함 확정에는 쓰지 않고 필요한 규칙은 지시문에 적는다. 추론은 off·low·high·max 중 high다. 권한 모드가 없어 권한 확인 없이 실행되므로 읽기 전용이 필요하면 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 git status로 확인한다. 이 기기에 Pi나 OpenRouter 키(scripts/paseo-api-key.py --openrouter)가 없으면 실행이 실패한다. 모델이 목록에 없으면 pi update --models 후 paseo reload한다."
+      "notes": "Pi 코딩 에이전트로 OpenRouter의 DeepSeek V4.1 Flash 1214를 쓰는 선택용 프로필. 사용자가 ds라고 부르면 이 프로필이다. 사용자가 직접 고를 때만 쓰고 Supervisor는 자동으로 고르지 않는다. 역할이 정해져 있지 않으므로 지시문에 역할을 적는다. ~/.claude/CLAUDE.md의 공통 지시는 ~/.pi/agent/AGENTS.md로 적용된다. 감독, 브라우저·UI 검증, 리뷰 결함 확정에는 쓰지 않고 필요한 규칙은 지시문에 적는다. 추론은 off·low·high·max 중 high다. 권한 모드가 없어 권한 확인 없이 실행되므로 읽기 전용이 필요하면 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 git status로 확인한다. 이 기기에 Pi나 OpenRouter 키가 없으면 실행이 실패한다(agents/paseo.md의 OpenRouter 가져오기). 모델이 목록에 없으면 pi update --models 후 paseo reload한다."
     }
   ]
 }

@@ -230,16 +230,32 @@ def pi_store_openrouter(pi, pi_dir, original, auth, key):
     auth = auth | {'openrouter': {'type': 'api_key', 'key': key}}
     path, data = pi_dir / 'auth.json', (json.dumps(auth, indent=2) + '\n').encode()
     replace_file(path, original, data)
-    check = subprocess.run([pi, 'auth', 'check', '--provider', 'openrouter'], cwd='/', stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-    if check.returncode:
-        # 다음 실행이 이미 있다고 건너뛰지 않게 되돌린다. 그사이 Pi가 고쳤으면 그대로 둔다.
-        if path.read_bytes() == data:
-            if original is None:
-                path.unlink()
-            else:
-                replace_file(path, data, original)
-        raise ValueError('Pi에 OpenRouter 키를 넣었지만 pi auth check --provider openrouter가 ready가 아니라 되돌렸습니다.')
+    # 확인이 성공하지 않으면(실패·시간 초과·실행 불가·중단) 다음 실행이 이미 있다고 건너뛰지 않게 되돌린다.
+    ready = False
+    try:
+        ready = subprocess.run([pi, 'auth', 'check', '--provider', 'openrouter'], cwd='/', stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    finally:
+        restored = ready or restore_pi_auth(path, original, data)
+    if not ready:
+        raise ValueError('Pi에 넣은 OpenRouter 키를 pi auth check --provider openrouter로 확인하지 못해 되돌렸습니다.' if restored else
+                         'Pi에 넣은 OpenRouter 키를 확인하지 못했고, 그사이 auth.json이 바뀌어 되돌리지 않았습니다. pi auth check --provider openrouter로 확인하세요.')
+
+
+def restore_pi_auth(path, original, data):
+    """auth.json이 이 스크립트가 쓴 내용 그대로일 때만 원래대로 되돌린다. 되돌렸으면 True."""
+    try:
+        if path.read_bytes() != data:
+            return False
+        if original is None:
+            path.unlink()
+        else:
+            replace_file(path, data, original)
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def import_openrouter():

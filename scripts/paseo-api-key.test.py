@@ -64,6 +64,14 @@ class ApiKeyTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, lookup_code, stdout=json.dumps(
                     [{'secretKey': k, 'secretValue': v} for k, v in listing.items()]))
             if command[1:3] == ['auth', 'check']:
+                # 정수는 종료 코드, 'timeout'·'oserror'는 그 예외, 함수는 실행 중 할 일(그 뒤 실패로 끝남).
+                if pi_check == 'timeout':
+                    raise subprocess.TimeoutExpired(command, kwargs.get('timeout'))
+                if pi_check == 'oserror':
+                    raise FileNotFoundError(command[0])
+                if callable(pi_check):
+                    pi_check()
+                    return subprocess.CompletedProcess(command, 1)
                 return subprocess.CompletedProcess(command, pi_check)
             if command[1:3] == ['auth', 'list']:
                 listed = b'\x1b[1mOpenRouter\x1b[0m  OpenRouter  stored\n' if stored.pop(0) else b'No authenticated integrations\n'
@@ -369,14 +377,28 @@ class ApiKeyTests(unittest.TestCase):
         self.assertFalse(self.pi_dir.exists())
 
     def test_openrouter_pi_check_failure_restores_pi_auth(self):
+        # 확인이 ready가 아니거나 시간 초과·실행 실패로 끝나도 같은 복원 경로를 탄다. 기존 파일이 없으면 지운다.
         for existing in (None, b'{"anthropic": {"type": "api_key", "key": "other-fixture"}}'):
-            with self.subTest(existing=existing):
-                if existing:
+            for pi_check in (1, 'timeout', 'oserror'):
+                with self.subTest(existing=existing, pi_check=pi_check):
                     self.pi_dir.mkdir(exist_ok=True)
-                    self.pi_auth.write_bytes(existing)
-                with self.assertRaises(ValueError):
-                    self.run_script(args=('--openrouter', '--no-reload'), stored=(True,), secret='sk-or-fixture-key', pi_check=1)
-                self.assertEqual(self.pi_auth.read_bytes() if self.pi_auth.exists() else None, existing)
+                    if existing:
+                        self.pi_auth.write_bytes(existing)
+                    elif self.pi_auth.exists():
+                        self.pi_auth.unlink()
+                    with self.assertRaises(ValueError) as caught:
+                        self.run_script(args=('--openrouter', '--no-reload'), stored=(True,), secret='sk-or-fixture-key', pi_check=pi_check)
+                    self.assertIn('되돌렸습니다', str(caught.exception))
+                    self.assertEqual(self.pi_auth.read_bytes() if self.pi_auth.exists() else None, existing)
+
+    def test_openrouter_pi_check_failure_keeps_auth_changed_meanwhile(self):
+        changed = b'{"openrouter": {"type": "api_key", "key": "changed-fixture"}}'
+        with self.assertRaises(ValueError) as caught:
+            self.run_script(args=('--openrouter', '--no-reload'), stored=(True,), secret='sk-or-fixture-key',
+                            pi_check=lambda: self.pi_auth.write_bytes(changed))
+        self.assertIn('되돌리지 않았습니다', str(caught.exception))
+        self.assertNotIn('되돌렸습니다', str(caught.exception))
+        self.assertEqual(self.pi_auth.read_bytes(), changed)
 
     def test_openrouter_failure_keeps_config(self):
         original = self.path.read_bytes()

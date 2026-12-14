@@ -31,11 +31,17 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
 
 ## OpenRouter 모델 (OpenCode·Pi)
 
-공유 프로필 중 OpenRouter 모델은 선택용 `DeepSeek (Pi)` 하나이고 Paseo 내장 Pi provider로 실행한다. 그 밖의 OpenRouter 모델은 직접 골라 쓸 기기만 Paseo 내장 OpenCode provider로 연결한다. `agents` 단계가 OpenCode v2 공식 설치 스크립트로 `~/.opencode/bin`에, Pi(`@earendil-works/pi-coding-agent`)를 공식 문서의 npm 방식(`npm install -g --ignore-scripts`)으로 fnm 기본 Node에 설치하고, 자동 갱신이 하루에 한 번 `opencode upgrade`·`pi update`를 실행한다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
+공유 프로필 중 OpenRouter 모델은 선택용 `DeepSeek (Pi)` 하나이고 Paseo 내장 Pi provider로 실행한다. 그 밖의 OpenRouter 모델은 Paseo 내장 OpenCode provider로 쓴다. 둘 다 직접 골라 쓸 기기만 연결한다. `agents` 단계가 OpenCode v2 공식 설치 스크립트로 `~/.opencode/bin`에 설치하고, 자동 갱신이 하루에 한 번 `opencode upgrade`를 실행한다. Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
 
 **OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 OpenCode와 (설치돼 있으면) Pi에 등록하고 Paseo의 OpenCode provider(기본값 꺼짐)를 켜는 작업이다. Pi provider는 기본으로 켜져 있다.
 
 > 이 Mac에 OpenRouter 가져와 줘.
+
+0. `DeepSeek (Pi)`를 쓸 기기만: Pi를 pnpm 전역으로 설치한다. 공식 설치 스크립트는 대화형이고, 공식 문서의 npm 전역 설치는 Node 버전마다 따로 깔려서 [전역 npm 패키지](../development/node.md#전역-npm-패키지) 원칙대로 pnpm을 쓴다. 갱신은 `pi update`가 pnpm 설치를 알아보고 같은 방식(`pnpm install -g --ignore-scripts`)으로 한다.
+
+   ```sh
+   pnpm add -g --ignore-scripts @earendil-works/pi-coding-agent
+   ```
 
 1. Infisical에 로그인한 뒤 bootstrap 저장소 루트에서 실행한다.
 
@@ -52,7 +58,7 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
 
 bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI가 있고 로그인과 프로젝트 접근이 확인되면 Infisical `default` 프로젝트 `prod` 환경 `/ai`의 `ANTHROPIC_API_KEY_<이름>`·`GPT_API_KEY_<이름>`으로 아래 두 가지를 맞춘다. 준비되지 않은 기기는 건너뛴다. `<이름>`은 영문 대문자·숫자이고 `sk-`로 시작하지 않는 값은 건너뛴다. 처음 연결할 Mac에서는 `infisical login` 뒤 `./bootstrap.sh --only paseo`를 실행하고, 바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
 
-Paseo에는 API 키로 실행하는 provider·프로필을 두지 않는다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 준비와 관계없이 지운다. 대상은 Paseo home의 실행 파일과 Infisical 키 이름으로 실행하는 provider, 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`), 다른 provider가 쓰지 않게 된 그 실행 파일이다. 예전 수동 입력으로 키를 넣은 provider는 사용자가 만든 것과 구별할 수 없어 선택용 프로필만 지운다. 필요 없으면 Paseo 앱 Settings → 호스트 → Providers에서 지운다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
+Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필을 만들지 않는다. 내장 provider(OpenCode·Pi 등)의 인증은 해당 CLI에서 관리한다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 준비와 관계없이 지운다. 대상은 Paseo home의 실행 파일과 Infisical 키 이름으로 실행하는 provider, 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`), 다른 provider가 쓰지 않게 된 그 실행 파일이다. 예전 수동 입력으로 키를 넣은 provider는 사용자가 만든 것과 구별할 수 없어 선택용 프로필만 지운다. 필요 없으면 Paseo 앱 Settings → 호스트 → Providers에서 지운다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
 
 **OpenCode 계정**: OpenCode는 키를 이 기기에 저장한다(Infisical 로그인이 만료돼도 쓸 수 있다). 저장된 계정을 Infisical 값에 맞춰 추가·교체·로그아웃한다. 쓰던 계정의 키를 교체하면 그 계정을 다시 고른다. 대상은 bootstrap이 넣은 계정(ID `cred_bootstrap_…`, 이름 `Claude <이름>`·`GPT <이름>`)뿐이고, `opencode auth login`으로 직접 넣은 계정은 건드리지 않는다. 계정 전환은 `opencode auth switch anthropic "Claude <이름>"`.
 
