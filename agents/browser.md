@@ -56,9 +56,9 @@
   PY
   ```
 
-- 개인 Chrome에서는 daemon을 하나 연결할 때마다 사용자가 Allow를 승인해야 한다. 그래서 `personal` daemon 하나만 두고, 한 번에 한 에이전트만 쓴다. 다른 에이전트가 쓰고 있으면 끝날 때까지 기다리거나 사용자와 순서를 정한다.
+- 개인 Chrome에서는 daemon을 하나 연결할 때마다 사용자가 Allow를 승인해야 한다. 그래서 `personal` daemon은 하나만 두고, 여러 에이전트가 각자의 `BH_OWNER`로 동시에 쓴다. 이미 떠 있으면 새로 연결하지 않고 그대로 쓴다(`BH_REQUIRE_EXISTING_DAEMON=1`을 붙이면 새 연결·Allow 없이 기존 daemon만 쓴다).
 - Chrome이 Allow 창을 띄우면 사용자에게 승인을 요청하고 기다린다. 에이전트가 대신 누르거나 원래 명령을 다시 실행하지 않는다. 개인 Chrome을 강제 종료·재실행하지 않는다.
-- 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 확인용으로 만든 own 탭만 닫는다. 작업이 끝나면 사용자에게 연결을 유지할지 묻고, 필요 없으면 `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`로 내린다.
+- 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 확인용으로 만든 own 탭만 닫는다. 작업이 끝나면 own 탭만 정리한다. `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`는 모든 에이전트의 연결을 끊고 다음 연결에 Allow가 다시 필요하므로, 다른 에이전트가 쓰지 않고 사용자가 연결을 끊으라고 할 때만 한다.
 
 ### Chrome 프로필 선택과 확인
 
@@ -94,6 +94,7 @@ switch_tab(tid)
 
 - `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다.
 - `daemon-outdated`는 [이전 구성](#이전-구성을-쓰던-기기)의 갱신 조건을 확인한다. `tab-closed`면 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
+- 개인 Chrome의 원격 디버깅이 켜져 있는데도 꺼져 있다는 오류·`DevToolsActivePort not found`·`Operation not permitted`가 나거나 CLI가 자체 Chromium을 띄우면, 체크박스를 요청하기 전에 같은 셸에서 `bootstrap doctor`를 실행한다. '개인 Chrome 데이터 읽기 막힘'이면 macOS가 에이전트를 실행한 프로그램(Paseo는 `node`)의 Chrome 데이터 접근을 막은 것이고, browser-harness가 이를 꺼짐으로 오진한 것이다. 사용자에게 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더 → 그 프로그램 → Google Chrome 허용을 요청하고, 목록에 없거나 풀리지 않으면 전체 디스크 접근 권한에 그 실행 파일을 추가하게 한다. 전체 디스크 접근은 재시작 없이 풀렸다. 다른 앱의 권한으로 파일을 복사해 연결하는 우회는 하지 않는다(2026-12-14, macOS 27.2에서 확인).
 - daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
 
 ## 설치와 확인
