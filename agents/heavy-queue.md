@@ -6,7 +6,7 @@
 
 heavy·push·real-DB 로그는 /tmp 대신 `~/.local/state/<저장소 이름>/logs/` 아래에 만든다(`mkdir -p` 뒤 `mktemp -d`, 재부팅 뒤 원인 조사용). verifier 로그는 README의 기존 위치를 따른다.
 
-실행 전 `yw-heavy status`와 `yw-heavy capabilities`로 역할·mode·paused를 확인한다. compat에서 비공개 제품 저장소 helper는 자기 저장소 lock으로 차례를 받으므로, 그 대기는 `yw-heavy status`에 나오지 않는다. paused면 신규 제출을 멈추고 운영 감독에게 알린다. 전환 명령(`pause`·`resume`·`mode`)은 운영 감독만 실행한다.
+실행 전 `yw-heavy status`와 `yw-heavy capabilities`로 역할·mode·paused를 확인한다. compat에서 비공개 제품 저장소의 자체 lock 대기는 `yw-heavy status`에 나오지 않는다. `verifier-loop`는 이 lock에 앞서 공용 대기열에서도 차례를 받는다. paused면 신규 제출을 멈추고 운영 감독에게 알린다. 전환 명령(`pause`·`resume`·`mode`)은 운영 감독만 실행한다.
 
 - 공통으로 [모드와 전환 원칙](#모드와-전환-원칙)과 [제출 규칙](#공통-제출-규칙)을 적용한다. verifier 역할이 있거나 불확실하면 먼저 [전용·공유 조건](#verifier-역할-기기)을 확인한다.
 - compat은 [자리 수](#compat의-기기별-실행-자리-수)부터 [재시도](#같은-id로-다시-시도할-때)까지, round-robin은 [v3 기계 프로토콜](#v3-기계-프로토콜-round-robin)과 작업 이벤트, 아래 [종료 코드](#종료-코드)를 읽는다.
