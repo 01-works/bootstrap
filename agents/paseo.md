@@ -160,7 +160,7 @@ Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해�
 | 막힌 역할 | 대응 |
 |---|---|
 | Builder(Opus) | GPT-6.2 Sol(`codex/gpt-6.2-sol`, high, `full-access`)을 직접 선택하고 1차 리뷰는 독립된 새 Reviewer 세션에 맡긴다. |
-| Reviewer(Astra) | Claude Opus 5.5를 직접 선택해 독립된 새 세션에 맡긴다. 다른 계열 리뷰가 필요한 자리라면 Gemini Cross-check를 쓰고 리뷰 인정 여부는 대상 저장소 기준을 따른다. |
+| Reviewer(Astra) | Claude Opus 5.5를 직접 선택해 독립된 새 세션에 맡긴다. 다른 계열 리뷰 자리도 Gemini Cross-check는 결함 후보 탐색에만 보태고 확정은 그 Opus 세션이 하며, 대상 저장소가 다른 계열 리뷰를 필수로 요구하면 충족 전까지 완료 처리하지 않는다. |
 | lane 감독·총괄, 설계·UI 구현·심층 리뷰 | 진행 상태를 보존하고 원래 배정으로 재개한다. 다른 모델로 인계하려면 [예산·대체 결정](skills/yw-supervisor/SKILL.md#에스컬레이션-계약)을 따른다. |
 | 정책 검토·총괄 합의 | 필요한 상대 계열을 유지한다. 지정된 검토자가 없으면 [미합의로 남기거나 사용자 지정 구성을 쓴다](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치). |
 | Scan Reviewer·Gemini Cross-check | 선택 작업이면 독립적으로 진행 가능한 본 작업을 계속한다. 두 Gemini 프로필은 같은 쿼터를 쓰며 필수 검토가 남으면 완료 처리하지 않는다. |
