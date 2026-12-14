@@ -58,7 +58,7 @@
 
 - 개인 Chrome에서는 daemon을 하나 연결할 때마다 사용자가 Allow를 승인해야 한다. 그래서 `personal` daemon은 하나만 두고, 여러 에이전트가 각자의 `BH_OWNER`로 동시에 쓴다. 이미 떠 있으면 새로 연결하지 않고 그대로 쓴다(`BH_REQUIRE_EXISTING_DAEMON=1`을 붙이면 새 연결·Allow 없이 기존 daemon만 쓴다).
 - Chrome이 Allow 창을 띄우면 사용자에게 승인을 요청하고 기다린다. 에이전트가 대신 누르거나 원래 명령을 다시 실행하지 않는다. 개인 Chrome을 강제 종료·재실행하지 않는다.
-- 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 확인용으로 만든 own 탭만 닫는다. 작업이 끝나면 own 탭만 정리한다. `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`는 모든 에이전트의 연결을 끊고 다음 연결에 Allow가 다시 필요하므로, 다른 에이전트가 쓰지 않고 사용자가 연결을 끊으라고 할 때만 한다.
+- 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 작업이 끝나면 확인용으로 만든 own 탭만 닫는다. `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`는 모든 에이전트의 연결을 끊고 다음 연결에 Allow가 다시 필요하므로, 다른 에이전트가 쓰지 않고 사용자가 연결을 끊으라고 할 때만 한다.
 
 ### Chrome 프로필 선택과 확인
 

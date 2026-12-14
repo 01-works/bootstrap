@@ -11,7 +11,7 @@ const repo = fileURLToPath(new URL('..', import.meta.url));
 // doctor의 개인 Chrome 데이터 검사만 임시 HOME에서 실행한다. 종료 코드 0 통과, 2 수동 작업 대기.
 function personalChrome(t, { state, plist } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'bootstrap-doctor-test-'));
-  t.after(() => { chmodSync(home, 0o700); rmSync(home, { recursive: true, force: true }); });
+  t.after(() => rmSync(home, { recursive: true, force: true }));
   const chrome = join(home, 'Library/Application Support/Google/Chrome');
   if (state) {
     mkdirSync(chrome, { recursive: true });
