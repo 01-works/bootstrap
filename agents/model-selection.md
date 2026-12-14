@@ -47,12 +47,12 @@
 
 | 프로필 | 모델 | 근거 | 약점과 대응 |
 |---|---|---|---|
-| Supervisor(일반 lane 감독, UX 포함) | Claude Opus 5.5 | 사용자 결정(2026-12-13). [운영 비교](#총괄감독-운영-비교-2026-12-13)에서 진척이 Astra보다 뒤진다는 근거가 없었고, 감독이 Codex 한도로 한꺼번에 멈추는 일을 줄인다 | [이전 비교](#감독-운영-비교-2026-12-02)에서 승인·위임 범위를 넘은 병합이 반복됐다. 돈·권한·승격 lane에는 쓰지 않고 총괄(Astra)이 감사한다. Frontend Builder·Deep Reviewer와 Claude 구독 한도를 나눠 쓴다 |
-| 총괄, 돈·권한·승격 lane 감독(직접 선택) | GPT-6.3 Astra | 사용자 결정(2026-12-13). 승인 범위를 넘는 오류가 적었고, 총괄은 대부분의 감독(Opus)과 다른 계열이라 감사에 맞다 | 보고가 장황하고 대기 중 수동적이었다. 6.3 총괄의 품질은 아직 비교하지 못했다. Builder·Reviewer와 Codex 한도를 나눠 쓴다 |
-| Architect | GPT-6.3 Astra | 2026-11-29 당시 감독 체계의 Opus 사용 중 설계가 큰 몫이었다(세션 첫 지시 키워드로 역할 분류한 근사치). 주요 설계 결정은 Astra가 맡고 복잡한 원인 분석과 대안 검토는 Opus가 맡는다(2026-12-13) | 설계 품질은 자체 비교로 재지 않았다. Builder·Reviewer와 Codex 쿼터를 나눠 쓴다. 고위험 설계는 Deep Reviewer(Opus)가 다른 계열로 검토한다 |
-| Builder | GPT-6.2 Sol | 2026-11-22~25 원격 3대에서 Opus로 위임된 세션 95개 중 60개가 Builder였다(세션 수 기준, 제목으로 역할 분류). 위임이 가장 많은 역할을 Claude 사용량 밖으로 옮긴다. 자체 결함 찾기 비교 9/23으로 Opus(7/23)보다 많이 찾았고, 2026-11-22 이전 Builder 모델이었다. 사용자 결정(2026-11-26) | 구현 능력은 자체 비교로 재지 않았다. 규모가 크거나 동작·설계 판단이 필요한 변경은 Deep Reviewer가 1차 리뷰를 맡는다 |
+| Supervisor(일반 lane 감독, UX 포함) | Claude Opus 5.5 | 사용자 결정(2026-12-13). [운영 비교](#총괄감독-운영-비교-2026-12-13)에서 진척이 Astra보다 뒤진다는 근거가 없었고, 감독이 Codex 한도로 한꺼번에 멈추는 일을 줄인다 | [이전 비교](#감독-운영-비교-2026-12-02)에서 승인·위임 범위를 넘은 병합이 반복됐다. 돈·권한·승격 lane에는 쓰지 않고 총괄(Astra)이 감사한다. Builder·Frontend Builder·Deep Reviewer와 Claude 구독 한도를 나눠 쓴다 |
+| 총괄, 돈·권한·승격 lane 감독(직접 선택) | GPT-6.3 Astra | 사용자 결정(2026-12-13). 승인 범위를 넘는 오류가 적었고, 총괄은 대부분의 감독(Opus)과 다른 계열이라 감사에 맞다 | 보고가 장황하고 대기 중 수동적이었다. 6.3 총괄의 품질은 아직 비교하지 못했다. Architect·Reviewer와 Codex 한도를 나눠 쓴다 |
+| Architect | GPT-6.3 Astra | 2026-11-29 당시 감독 체계의 Opus 사용 중 설계가 큰 몫이었다(세션 첫 지시 키워드로 역할 분류한 근사치). 주요 설계 결정은 Astra가 맡고 복잡한 원인 분석과 대안 검토는 Opus가 맡는다(2026-12-13) | 설계 품질은 자체 비교로 재지 않았다. 총괄·Reviewer와 Codex 쿼터를 나눠 쓴다. 고위험 설계는 Deep Reviewer(Opus)가 다른 계열로 검토한다 |
+| Builder | Claude Opus 5.5 | 사용자 결정(2026-12-14). Claude 구독 한도는 남고 GPT 한도가 부족해, 위임이 가장 많은 역할(2026-11-22~25 원격 3대 위임 세션 95개 중 60개, 세션 수 기준)을 GPT 사용량 밖으로 옮긴다. 2026-11-26~12-14에는 같은 이유를 반대로 적용해 GPT-6.2 Sol이었다 | 구현 능력은 자체 비교로 재지 않았다. 1차 리뷰는 다른 계열인 Reviewer(Astra)가 맡는다. 일반 감독·Frontend Builder·Deep Reviewer와 Claude 구독 한도를 나눠 쓴다 |
 | Frontend Builder | Claude Opus 5.5 | WebDev Arena 디자인 부문 1위(2026-11-11 기준) | Arena는 사용자 투표라 실제 화면은 브라우저로 검증한다 |
-| Reviewer | GPT-6.3 Astra | Sol 배정 비중을 줄이기 위해 일상 리뷰에 medium을 쓴다(2026-12-13) | Sol과 리뷰 품질·작업당 비용은 직접 비교하지 않았다 |
+| Reviewer | GPT-6.3 Astra | 구현(Opus)과 다른 계열로 Builder·Frontend Builder 결과의 1차 리뷰를 맡는다. GPT 한도를 아끼려고 큰 변경도 medium을 쓴다(2026-12-14) | 리뷰 품질·작업당 비용은 다른 모델과 직접 비교하지 않았다 |
 | Deep Reviewer | Claude Opus 5.5 | 에이전트 코딩 최상위권이고, 자체 비교에서 지적이 적고 근거를 따져 후보를 걸러 냈다 | 확정 정밀도는 재지 않았다. Opus 결과에 다른 계열 검토가 필요하면 Reviewer(Astra)가 맡는다 |
 | Policy Reviewer (Fable / Astra) | Claude Fable 5.2 / GPT-6.3 Astra | Fable은 에이전트 코딩, Astra는 과학·전문 업무에서 앞선다 | 작업당 비용이 Fable이 약 6배라 Policy Reviewer 프로필은 정책 변경 검토와 새 운영 정책 설계에만 쓴다 |
 | Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | Gemini Cross-check와 같은 쿼터를 나눠 쓴다. 결과는 후보로만 쓴다 |
@@ -67,8 +67,8 @@
 
 ## 다시 볼 조건
 
-- Builder(Sol) 결과에서 리뷰 후 재작업이나 설계·원인 분석 이관이 Opus 때보다 눈에 띄게 늘면 Builder 모델을 다시 비교한다.
-- 일상 리뷰나 Opus 결과의 교차 검토에서 누락이 늘거나 Opus 1차 리뷰가 자주 지연되면 리뷰 배정과 추론 강도를 다시 비교한다.
+- GPT 한도에 여유가 생기거나 Claude 한도로 감독·Builder가 함께 멈추는 일이 생기면 Builder 모델을 다시 비교한다.
+- Reviewer(Astra medium)의 1차 리뷰, 특히 큰 변경에서 누락이 늘면 리뷰 배정과 추론 강도를 다시 비교한다.
 - Architect(Astra)로 Codex 한도 막힘이나 설계 재작업이 눈에 띄게 늘면 설계 모델을 다시 비교한다.
 - 총괄(Astra)이 막힌 lane을 먼저 찾지 못하거나 Codex 한도로 멈추면 총괄을 Opus로 바꾸는 안을 검토한다. 일반 감독(Opus)이 승인·위임 범위를 넘거나 Claude 한도로 자주 멈추면 감독 배분을 다시 비교한다.
 - Scan Reviewer와 Gemini Cross-check를 함께 쓰다가 Gemini 쿼터에 자주 막히면 스캔 모델을 다시 비교한다.
