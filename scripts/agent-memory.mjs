@@ -1,4 +1,4 @@
-// Claude Code·Codex 로컬 메모리를 끄고, Claude 자동 요약 창과 Codex 자동 요약 한도가 없으면 넣는다. 사용: node scripts/agent-memory.mjs [--check|--dry-run]
+// Claude Code·Codex 로컬 메모리를 끄고, 예전에 넣은 Claude 자동 요약 창을 지워 모델별 기본값(auto)을 쓰게 하며, Codex 자동 요약 한도가 없으면 넣는다. 사용: node scripts/agent-memory.mjs [--check|--dry-run]
 // ZeroSub 계정 홈은 ~/.claude/settings.json에서 생성되고 ~/.codex/config.toml을 링크하므로 기본 홈만 고친다.
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -14,10 +14,9 @@ let failed = false;
 const ok = text => console.log(`  ✓ ${text}`);
 const fail = text => { console.error(`  ! ${text}`); failed = true; };
 
-// 긴 세션이 1M 가까이 커지면 호출마다 다시 읽는 컨텍스트가 비용 대부분이 된다 (agents/claude-code.md#자동-요약).
-// 기기에서 다른 값을 정했으면 그 값을 두고, 이전 기본값만 새 값으로 바꾼다.
-const COMPACT_WINDOW = 250000;
-const PREVIOUS_COMPACT_WINDOW = 400000;
+// Claude는 모델별 기본값(auto)을 쓴다 (agents/claude-code.md#자동-요약). 이 스크립트가 예전에 넣은 값만 지우고,
+// 기기에서 따로 정한 값은 그대로 둔다.
+const MANAGED_COMPACT_WINDOWS = [250000, 400000];
 const CODEX_COMPACT_LIMIT = 200000;
 
 function claude() {
@@ -30,11 +29,9 @@ function claude() {
   const before = readFileSync(file, 'utf8');
   const settings = JSON.parse(before);
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('settings.json이 객체가 아닙니다');
-  const wanted = {
-    ...(settings.autoMemoryEnabled === false ? {} : { autoMemoryEnabled: false }),
-    ...('autoCompactWindow' in settings && settings.autoCompactWindow !== PREVIOUS_COMPACT_WINDOW ? {} : { autoCompactWindow: COMPACT_WINDOW }),
-  };
-  const changes = Object.entries(wanted).map(([key, value]) => `${key}=${value}`).join(', ');
+  const wanted = settings.autoMemoryEnabled === false ? {} : { autoMemoryEnabled: false };
+  const drop = MANAGED_COMPACT_WINDOWS.includes(settings.autoCompactWindow);
+  const changes = [...Object.entries(wanted).map(([key, value]) => `${key}=${value}`), ...(drop ? ['autoCompactWindow 지움(auto)'] : [])].join(', ');
   if (!changes) return ok(`${label} 맞음`);
   if (mode === '--check') return fail(`${label}: ${changes} 필요 → ./bootstrap.sh --only agents`);
   // 전환 전 링크는 저장소 파일을 가리킨다. 저장소 값이 받아지면 꺼지므로 작업 트리를 더럽히지 않는다.
@@ -42,7 +39,8 @@ function claude() {
   if (mode === '--dry-run') return console.log(`  [dry-run] ${label}: ${changes}`);
   const temp = `${file}.bootstrap.${process.pid}`;
   try {
-    writeFileSync(temp, `${JSON.stringify({ ...settings, ...wanted }, null, 2)}\n`,
+    const { autoCompactWindow, ...rest } = settings;
+    writeFileSync(temp, `${JSON.stringify({ ...(drop ? rest : settings), ...wanted }, null, 2)}\n`,
       { mode: statSync(file).mode & 0o777, flag: 'wx' });
     // Claude Code가 그사이 저장했으면 그 저장을 유지하고 다음 실행에서 다시 한다.
     if (lstatSync(file).isSymbolicLink() || readFileSync(file, 'utf8') !== before) throw new Error('고치는 중에 설정이 바뀌어 보류합니다');

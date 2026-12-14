@@ -10,7 +10,6 @@
   },
   "model": "opus[1m]",
   "autoMemoryEnabled": false,
-  "autoCompactWindow": 250000,
   "enabledPlugins": {},
   "extraKnownMarketplaces": {},
   "tui": "fullscreen",
