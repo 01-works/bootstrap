@@ -105,6 +105,14 @@
       "modeId": "full-access",
       "thinkingOptionId": "high",
       "notes": "Claude·GPT와 다른 계열(Gemini 4 Neon)로 넓게 탐색하는 독립 검토자. 새 세션에서 요구사항·diff·관련 코드·검증 결과를 보고 반례와 빠진 맥락을 찾는다. 심각도를 높게 잡고 이미 기록된 결정·이슈를 새 발견처럼 내는 경향이 있으므로, 지시문에 기존 결정·이슈를 함께 주고 코드 리뷰의 결함 후보는 Reviewer·Deep Reviewer가 반박 검증한다. Antigravity는 권한 확인 없이만 실행되므로 지시문에 파일·git 상태를 바꾸지 말라고 명시하고 끝난 뒤 git status로 확인한다. 결함 확정은 하지 않는다. 이 기기에 agy 로그인이 없으면 실행이 실패한다."
+    },
+    {
+      "id": "bootstrap-deepseek-pi",
+      "name": "DeepSeek (Pi)",
+      "provider": "pi",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+      "thinkingOptionId": "high",
+      "notes": "Pi 코딩 에이전트로 OpenRouter의 DeepSeek V4.1 Flash 1214를 쓰는 선택용 프로필. 사용자가 ds라고 부르면 이 프로필이다. 사용자가 직접 고를 때만 쓰고 Supervisor는 자동으로 고르지 않는다. 역할이 정해져 있지 않으므로 지시문에 역할을 적는다. ~/.claude/CLAUDE.md의 공통 지시는 ~/.pi/agent/AGENTS.md로 적용된다. 감독, 브라우저·UI 검증, 리뷰 결함 확정에는 쓰지 않고 필요한 규칙은 지시문에 적는다. 추론은 off·low·high·max 중 high다. 권한 모드가 없어 권한 확인 없이 실행되므로 읽기 전용이 필요하면 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 git status로 확인한다. 이 기기에 Pi나 OpenRouter 키가 없으면 실행이 실패한다(agents/paseo.md의 OpenRouter 가져오기). 모델이 목록에 없으면 pi update --models 후 paseo reload한다."
     }
   ]
 }

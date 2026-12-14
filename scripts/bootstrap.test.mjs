@@ -85,6 +85,7 @@ test('Claude/Codex 실행 실패를 설치 성공으로 처리하거나 덮어�
   const { result } = mockStep(t, '60-agents.sh', `
 claude() { return 1; }
 codex() { return 1; }
+opencode() { echo '2.0.20'; }  # 기기에 설치된 opencode에 따라 결과가 바뀌지 않게 고정
 paseo() { return 0; }
 curl() { echo 'unexpected installer download'; return 99; }
 `);

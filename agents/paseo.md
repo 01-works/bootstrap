@@ -29,13 +29,19 @@ Gemini CLI(`gemini --acp`)를 ACP provider로 붙이는 방법은 쓰지 않는�
 
 Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `agy -p /usage`를 실행해 모델 그룹별 사용량을 확인한다. 공식 ZeroSub v1.35.0의 Antigravity 계정 추가는 Linux용이다. macOS에서는 [ZeroSub macOS 패치](zerosub-macos.md)를 쓴다.
 
-## OpenRouter 모델 (OpenCode)
+## OpenRouter 모델 (OpenCode·Pi)
 
-공유 프로필은 OpenRouter 모델을 쓰지 않는다. 직접 골라 쓸 기기만 Paseo 내장 OpenCode provider로 연결한다. `agents` 단계가 OpenCode v2 공식 설치 스크립트로 `~/.opencode/bin`에 설치하고, 자동 갱신이 하루에 한 번 `opencode upgrade`를 실행한다. 아래는 기기마다 한 번 한다.
+공유 프로필 중 OpenRouter 모델은 선택용 `DeepSeek (Pi)` 하나이고 Paseo 내장 Pi provider로 실행한다. 그 밖의 OpenRouter 모델은 Paseo 내장 OpenCode provider로 쓴다. 둘 다 직접 골라 쓸 기기만 연결한다. `agents` 단계가 OpenCode v2 공식 설치 스크립트로 `~/.opencode/bin`에 설치하고, 자동 갱신이 하루에 한 번 `opencode upgrade`를 실행한다. Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
 
-**OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 OpenCode에 등록하고 Paseo의 OpenCode provider(기본값 꺼짐)를 켜는 작업이다.
+**OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 OpenCode와 (설치돼 있으면) Pi에 등록하고 Paseo의 OpenCode provider(기본값 꺼짐)를 켜는 작업이다. Pi provider는 기본으로 켜져 있다.
 
 > 이 Mac에 OpenRouter 가져와 줘.
+
+0. `DeepSeek (Pi)`를 쓸 기기만: Pi를 pnpm 전역으로 설치한다. 공식 설치 스크립트는 대화형이고, 공식 문서의 npm 전역 설치는 Node 버전마다 따로 깔려서 [전역 npm 패키지](../development/node.md#전역-npm-패키지) 원칙대로 pnpm을 쓴다. 갱신은 `pi update`가 pnpm 설치를 알아보고 같은 방식(`pnpm install -g --ignore-scripts`)으로 한다.
+
+   ```sh
+   pnpm add -g --ignore-scripts @earendil-works/pi-coding-agent
+   ```
 
 1. Infisical에 로그인한 뒤 bootstrap 저장소 루트에서 실행한다.
 
@@ -43,16 +49,16 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
    python3 scripts/paseo-api-key.py --openrouter
    ```
 
-   OpenCode는 키를 터미널 입력으로만 받아서, 스크립트가 가상 터미널로 `opencode auth login openrouter`에 키를 넣는다. 키는 명령 인자·환경변수·출력에 남지 않고 OpenCode 데이터(`~/.local/share/opencode`)에만 저장된다. 다시 로그인하면 OpenCode가 계정을 하나 더 만들어서, OpenRouter가 이미 등록돼 있으면 등록은 건너뛰고 provider만 켠다. 키를 바꿀 때는 `opencode auth logout openrouter` 후 다시 실행한다. Infisical 없이 하려면 `opencode auth login`에서 OpenRouter를 고르고 키를 넣은 뒤 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 켠다.
-2. 확인: `paseo provider diagnostic opencode`(Ready), `paseo provider models opencode`에 쓸 모델 ID가 있는지.
+   OpenCode는 키를 터미널 입력으로만 받아서, 스크립트가 가상 터미널로 `opencode auth login openrouter`에 키를 넣는다. 키는 명령 인자·환경변수·출력에 남지 않고 OpenCode 데이터(`~/.local/share/opencode`)에만 저장된다. 다시 로그인하면 OpenCode가 계정을 하나 더 만들어서, OpenRouter가 이미 등록돼 있으면 등록은 건너뛰고 provider만 켠다. 키를 바꿀 때는 `opencode auth logout openrouter` 후 다시 실행한다. Infisical 없이 하려면 `opencode auth login`에서 OpenRouter를 고르고 키를 넣은 뒤 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 켠다. Pi는 `pi auth login --api-key`가 대화형 터미널을 요구해서, 스크립트가 Pi `auth.json`(`~/.pi/agent`, 권한 600)에 다른 provider 값은 두고 `openrouter`만 더해 원자적으로 바꾼 뒤 `pi auth check --provider openrouter`로 확인한다. 이미 `openrouter`가 있으면 건너뛰고, 키를 바꿀 때는 `pi auth logout openrouter` 후 다시 실행한다.
+2. 확인: `paseo provider diagnostic opencode`·`paseo provider diagnostic pi`(Ready), `paseo provider models opencode`·`paseo provider models pi`에 쓸 모델 ID가 있는지.
 
-새 모델이 목록에 없으면 `opencode models --refresh` 후 `paseo reload`한다. Antigravity 프로필은 로그인이나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인 필요). OpenCode 계정은 OpenCode에서 관리한다.
+새 모델이 목록에 없으면 `opencode models --refresh`·`pi update --models` 후 `paseo reload`한다. Antigravity 프로필과 `DeepSeek (Pi)`는 로그인·키나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인, OpenRouter 가져오기 필요). OpenCode 계정은 OpenCode에서 관리한다.
 
 ## 음성 키와 OpenCode 계정
 
 bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI가 있고 로그인과 프로젝트 접근이 확인되면 Infisical `default` 프로젝트 `prod` 환경 `/ai`의 `ANTHROPIC_API_KEY_<이름>`·`GPT_API_KEY_<이름>`으로 아래 두 가지를 맞춘다. 준비되지 않은 기기는 건너뛴다. `<이름>`은 영문 대문자·숫자이고 `sk-`로 시작하지 않는 값은 건너뛴다. 처음 연결할 Mac에서는 `infisical login` 뒤 `./bootstrap.sh --only paseo`를 실행하고, 바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
 
-Paseo에는 API 키로 실행하는 provider·프로필을 두지 않는다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 준비와 관계없이 지운다. 대상은 Paseo home의 실행 파일과 Infisical 키 이름으로 실행하는 provider, 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`), 다른 provider가 쓰지 않게 된 그 실행 파일이다. 예전 수동 입력으로 키를 넣은 provider는 사용자가 만든 것과 구별할 수 없어 선택용 프로필만 지운다. 필요 없으면 Paseo 앱 Settings → 호스트 → Providers에서 지운다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
+Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필을 만들지 않는다. 내장 provider(OpenCode·Pi 등)의 인증은 해당 CLI에서 관리한다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 준비와 관계없이 지운다. 대상은 Paseo home의 실행 파일과 Infisical 키 이름으로 실행하는 provider, 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`), 다른 provider가 쓰지 않게 된 그 실행 파일이다. 예전 수동 입력으로 키를 넣은 provider는 사용자가 만든 것과 구별할 수 없어 선택용 프로필만 지운다. 필요 없으면 Paseo 앱 Settings → 호스트 → Providers에서 지운다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
 
 **OpenCode 계정**: OpenCode는 키를 이 기기에 저장한다(Infisical 로그인이 만료돼도 쓸 수 있다). 저장된 계정을 Infisical 값에 맞춰 추가·교체·로그아웃한다. 쓰던 계정의 키를 교체하면 그 계정을 다시 고른다. 대상은 bootstrap이 넣은 계정(ID `cred_bootstrap_…`, 이름 `Claude <이름>`·`GPT <이름>`)뿐이고, `opencode auth login`으로 직접 넣은 계정은 건드리지 않는다. 계정 전환은 `opencode auth switch anthropic "Claude <이름>"`.
 
@@ -64,7 +70,7 @@ Paseo에는 API 키로 실행하는 provider·프로필을 두지 않는다. 같
 
 작업에 필요한 역할만 배정한다. 일반 lane 감독과 일반 구현, 복잡한 분석은 Opus에 맡긴다. 총괄과 돈·권한·승격 lane 감독, 주요 설계 결정, 구현 결과의 1차 리뷰는 Astra가 맡는다. 넓은 결함 후보 탐색은 Neon에 맡기고 결함은 코드와 실행 근거로 확인한다. [모델 선택 근거와 다시 볼 조건](model-selection.md)을 참고한다.
 
-역할마다 프로필이 하나이고 모델 대체 프로필은 두지 않는다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.3 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 비공개 제품 저장소의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 총괄 스킬의 새 운영 정책 설계와 논쟁적인 지적에는 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
+역할마다 프로필이 하나이고 모델 대체 프로필은 두지 않는다. 예외로 `Opus (agy)`와 `DeepSeek (Pi)`(사용자가 ds라고 부른다)는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.3 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 비공개 제품 저장소의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 총괄 스킬의 새 운영 정책 설계와 논쟁적인 지적에는 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
 
 | 프로필 | 기본 모델 | 추론 | 모드 | 맡길 일 |
 |---|---|---|---|---|
@@ -79,6 +85,7 @@ Paseo에는 API 키로 실행하는 provider·프로필을 두지 않는다. 같
 | Scan Reviewer | Gemini 4 Neon (Antigravity) | high | full-access | 넓은 코드 범위를 나눠 결함 후보 탐색 |
 | Gemini Cross-check | Gemini 4 Neon (Antigravity) | high | full-access | 다른 계열에서 반례·누락 탐색 |
 | Opus (agy) | Claude Opus 5.5 (Antigravity) | high | full-access | 사용자가 직접 선택할 때만 사용 |
+| DeepSeek (Pi) | DeepSeek V4.1 Flash 1214 (OpenRouter, Pi) | high | 없음(권한 확인 없이 실행) | 사용자가 직접 선택할 때만 사용 |
 
 - Supervisor는 화면·문구·동선을 판단하는 UX 감독을 포함한 일반 lane 감독이 쓴다. 총괄과 돈(결제·정산)·권한(보안 포함)·운영 승격을 다루는 lane 감독은 새 세션을 만들 때 GPT-6.3 Astra(`codex/gpt-6.3-astra`, high, `full-access`)를 직접 선택한다. UX 감독은 수정 작업을 Frontend Builder에 맡긴다. Supervisor는 여러 작업·프로젝트의 우선순위·의존성·할당·진행·검증·완료를 관리한다. 직접 구현하지 않고 수정·테스트·통합과 큰 탐색은 Paseo 작업자에게 맡긴다. 내장 서브에이전트는 짧은 읽기 전용 확인에만 쓴다.
 - 기본 흐름: Builder 구현 → 새 세션에서 독립 리뷰 → Supervisor가 결과 확인. 1차 리뷰는 구현 모델(Opus)과 다른 계열인 Reviewer가 맡고, 복잡한 원인 분석·설계 대안 검토는 Deep Reviewer가 맡는다. 리뷰 좌석 수와 추가 리뷰는 [yw-supervisor의 진행과 검증](skills/yw-supervisor/SKILL.md#진행과-검증)을 따른다.

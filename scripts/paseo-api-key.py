@@ -211,28 +211,85 @@ def openrouter_stored(opencode):
     return b'OpenRouter' in ANSI.sub(b'', listed.stdout)
 
 
+def pi_auth(pi_dir):
+    """Pi auth.json의 (원래 바이트, 내용). 없으면 (None, {})."""
+    path = pi_dir / 'auth.json'
+    original = path.read_bytes() if path.exists() else None
+    try:
+        auth = json.loads(original) if original else {}
+    except json.JSONDecodeError:
+        auth = None
+    if not isinstance(auth, dict):
+        raise ValueError('Pi auth.json을 읽을 수 없습니다. 파일은 변경하지 않았습니다.')
+    return original, auth
+
+
+def pi_store_openrouter(pi, pi_dir, original, auth, key):
+    """pi auth login --api-key는 대화형 터미널을 요구한다. 다른 provider 값은 두고 openrouter만 더해 원자적으로 바꾼다."""
+    pi_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    auth = auth | {'openrouter': {'type': 'api_key', 'key': key}}
+    path, data = pi_dir / 'auth.json', (json.dumps(auth, indent=2) + '\n').encode()
+    replace_file(path, original, data)
+    # 확인이 성공하지 않으면(실패·시간 초과·실행 불가·중단) 다음 실행이 이미 있다고 건너뛰지 않게 되돌린다.
+    ready = False
+    try:
+        ready = subprocess.run([pi, 'auth', 'check', '--provider', 'openrouter'], cwd='/', stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    finally:
+        restored = ready or restore_pi_auth(path, original, data)
+    if not ready:
+        raise ValueError('Pi에 넣은 OpenRouter 키를 pi auth check --provider openrouter로 확인하지 못해 되돌렸습니다.' if restored else
+                         'Pi에 넣은 OpenRouter 키를 확인하지 못했고, 그사이 auth.json이 바뀌어 되돌리지 않았습니다. pi auth check --provider openrouter로 확인하세요.')
+
+
+def restore_pi_auth(path, original, data):
+    """auth.json이 이 스크립트가 쓴 내용 그대로일 때만 원래대로 되돌린다. 되돌렸으면 True."""
+    try:
+        if path.read_bytes() != data:
+            return False
+        if original is None:
+            path.unlink()
+        else:
+            replace_file(path, data, original)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def import_openrouter():
-    """새로 등록하면 True, 이미 있으면 False. 다시 로그인하면 OpenCode가 계정을 하나 더 만들므로 건너뛴다."""
+    """새로 등록한 도구 이름 목록. 이미 있는 도구는 건너뛴다(다시 로그인하면 OpenCode가 계정을 하나 더 만든다).
+    Pi는 설치된 기기에서만 auth.json(PI_CODING_AGENT_DIR, 기본 ~/.pi/agent)에 openrouter가 없을 때 넣는다."""
     infisical = shutil.which('infisical')
     opencode = shutil.which('opencode') or str(Path.home() / '.opencode/bin/opencode')
     if not infisical or not os.access(opencode, os.X_OK):
         raise ValueError('OpenRouter를 가져오려면 Infisical CLI와 OpenCode(agents 단계)가 필요합니다.')
+    pi = shutil.which('pi')
+    pi_dir = Path(os.environ.get('PI_CODING_AGENT_DIR') or '~/.pi/agent').expanduser()
     env = os.environ.copy()
     env.pop('INFISICAL_TOKEN', None)
     try:
-        if openrouter_stored(opencode):
-            return False
+        targets = [] if openrouter_stored(opencode) else ['OpenCode']
+        if pi:
+            pi_original, pi_saved = pi_auth(pi_dir)
+            if 'openrouter' not in pi_saved:
+                targets.append('Pi')
+        if not targets:
+            return targets
         profile = infisical_profile(infisical)
         if not profile:
             raise ValueError('Infisical 로그인 프로필이 없습니다. infisical login을 실행하세요.')
         key = infisical_secret(infisical, profile, OPENROUTER_SECRET, env)
         if not re.fullmatch(r'sk-or-[A-Za-z0-9_-]+', key):
             raise ValueError('OpenRouter 키를 가져오지 못했습니다. Infisical 로그인과 접근 권한을 확인하세요.')
-        if not opencode_login(opencode, key) or not openrouter_stored(opencode):
+        if 'OpenCode' in targets and (not opencode_login(opencode, key) or not openrouter_stored(opencode)):
             raise ValueError('OpenCode 로그인을 확인하지 못했습니다. 터미널에서 opencode auth login으로 OpenRouter를 직접 등록하세요.')
+        if 'Pi' in targets:
+            pi_store_openrouter(pi, pi_dir, pi_original, pi_saved, key)
     except subprocess.TimeoutExpired:
-        raise ValueError('Infisical 또는 OpenCode 요청 시간이 초과됐습니다. 다시 실행하세요.') from None
-    return True
+        raise ValueError('Infisical·OpenCode·Pi 요청 시간이 초과됐습니다. 다시 실행하세요.') from None
+    return targets
 
 
 def enable_opencode_provider(config):
@@ -382,7 +439,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--infisical', action='store_true',
                       help='예전 Paseo API provider·프로필 정리, Infisical 키로 음성 키·OpenCode 계정 맞춤')
-    mode.add_argument('--openrouter', action='store_true', help='Infisical의 OpenRouter 키를 이 기기의 OpenCode에 등록하고 Paseo OpenCode provider 켜기')
+    mode.add_argument('--openrouter', action='store_true', help='Infisical의 OpenRouter 키를 이 기기의 OpenCode와 (설치돼 있으면) Pi에 등록하고 Paseo OpenCode provider 켜기')
     parser.add_argument('--if-ready', action='store_true', help='Infisical 인증·프로젝트 접근이 준비된 경우에만 키를 읽는다(정리는 항상)')
     parser.add_argument('--home', type=Path, default=Path(os.environ.get('PASEO_HOME') or '~/.paseo').expanduser(), help='로컬 Paseo home')
     parser.add_argument('--no-reload', action='store_true', help='파일만 저장하고 데몬 반영은 생략')
@@ -414,8 +471,8 @@ def main():
         enable_opencode_provider(config)
         if config != json.loads(original):
             save_config(config_path, original, config)
-        print('OpenRouter 키를 OpenCode에 등록했습니다.' if added else
-              'OpenCode에 OpenRouter가 이미 있어 등록을 건너뜁니다. 키를 바꾸려면 opencode auth logout 후 다시 실행하세요.')
+        print(f'OpenRouter 키를 {"·".join(added)}에 등록했습니다.' if added else
+              'OpenRouter가 이미 있어 등록을 건너뜁니다. 키를 바꾸려면 opencode auth logout openrouter·pi auth logout openrouter 후 다시 실행하세요.')
         print('Paseo OpenCode provider 켜짐.')
         if args.no_reload:
             print('데몬에는 아직 반영하지 않았습니다 (--no-reload).')

@@ -58,6 +58,7 @@ flowchart LR
     CHATGPT["ChatGPT 앱<br/>= Codex 앱"]
     CODEX["Codex CLI<br/>터미널용"]
     OPENCODE["OpenCode<br/>OpenRouter 모델"]
+    PI["Pi<br/>OpenRouter DeepSeek"]
     AGY["Antigravity CLI (agy)<br/>Gemini 모델·Opus"]
     PASEO["Paseo<br/>앱 · CLI · 스킬"]
   end
@@ -65,6 +66,8 @@ flowchart LR
   CC --> PASEO
   CODEX --> PASEO
   OPENCODE --> PASEO
+  PNPM -->|전역 설치| PI
+  PI --> PASEO
   AGY --> PASEO
 
   subgraph sgBrowser["브라우저"]
@@ -90,7 +93,7 @@ flowchart LR
   classDef use fill:#ffffff,stroke:#d1d5db,color:#333
 
   class BREW,CC,CODEX,OPENCODE,PNPM script
-  class CLT,NODE,NPM,VM,VERCEL,BU bundled
+  class CLT,NODE,NPM,VM,VERCEL,PI,BU bundled
   class FNM,COLIMA,DOCKER,CLAUDEAPP,CHATGPT,PASEO,AGY,CF,GH,GL,TSAPP,CHROME,CHROMEBETA,UV brew
   class PP,NP,GIT,HOOK,LOCAL use
 ```
@@ -146,6 +149,7 @@ flowchart LR
 | Paseo | `cask "paseo"` | [paseo.sh/download](https://paseo.sh/download), [paseo.sh/docs](https://paseo.sh/docs) | cask가 앱 안의 `paseo` CLI도 연결한다 | 2026-10-07 |
 | Antigravity CLI (`agy`) | `cask "antigravity-cli"` (Apple Silicon·Intel) | [antigravity.google](https://antigravity.google/product/antigravity-cli), [Paseo](https://paseo.sh/docs/supported-providers/antigravity.md) | Paseo에서 Gemini 모델(Gemini Cross-check·Scan Reviewer)과 `Opus (agy)`를 쓰는 경로. Gemini CLI는 개인 Google 계정 로그인이 막혀(Antigravity로 이전 안내) 쓰지 않는다. Homebrew 설치는 `agy update`가 꺼져 있어 `brew upgrade --cask antigravity-cli`로 갱신한다. 로그인은 기기마다 `agy`를 한 번 실행해 사용자가 한다 | 2026-11-21 |
 | OpenCode | `agents` 단계 (v2 공식 설치 스크립트, `--no-modify-path`) | [opencode.ai](https://opencode.ai/docs/), [Paseo](https://paseo.sh/docs/supported-providers/opencode.md) | Paseo에서 OpenRouter 모델을 직접 골라 쓰는 경로(공유 프로필은 쓰지 않음). `~/.opencode/bin`에 설치되고 PATH는 `.zprofile`이 맡는다. 예전 `opencode.ai/install`과 npm `latest`는 v1에 머문다. Homebrew formula는 Apple Silicon·Tahoe 밖에서 소스 빌드라 쓰지 않는다. Paseo는 v2를 2.0.10 이상부터 받는다. 자동 갱신이 하루에 한 번 `opencode upgrade`(v2 안에서만)를 실행한다. OpenRouter 로그인은 기기마다 한 번 `paseo-api-key.py --openrouter`(Infisical)나 `opencode auth login`으로 한다 | 2026-11-21 |
+| Pi | 직접 설치 (`pnpm add -g --ignore-scripts @earendil-works/pi-coding-agent`, [agents/paseo.md](agents/paseo.md#openrouter-모델-opencodepi)) | [pi.dev](https://pi.dev), [Paseo](https://paseo.sh/docs/supported-providers/pi.md) | Paseo 선택용 프로필 `DeepSeek (Pi)`로 OpenRouter의 DeepSeek을 쓰는 경로. 쓸 기기에만 설치하며 bootstrap이 설치·갱신하지 않는다. 공식 설치 스크립트(`pi.dev/install.sh`)는 대화형이고, 공식 문서의 npm 전역 설치는 Node 버전별로 깔려서 Vercel CLI처럼 pnpm 전역(`~/Library/pnpm`)을 쓴다. Node 22.19 이상이 필요하다. 갱신은 `pi update`(pnpm 설치를 알아보고 `pnpm install -g --ignore-scripts`로 다시 설치). 공통 지시는 `~/.pi/agent/AGENTS.md` 링크로 읽는다. OpenRouter 키는 기기마다 한 번 `paseo-api-key.py --openrouter`(Infisical)로 `~/.pi/agent/auth.json`에 넣는다 | 2026-12-15 |
 
 ripgrep은 따로 설치하지 않는다. Claude Code는 `rg`가 없으면 내장 ripgrep으로 대신하고, Codex CLI는 ripgrep을 함께 설치한다.
 

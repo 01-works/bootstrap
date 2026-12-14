@@ -48,6 +48,17 @@ test('Opus (agy)는 역할 없이 사용자가 직접 고르는 선택용 프로
   assert.match(profile.notes, /감독 작업과 브라우저 작업에는 쓰지 않/);
 });
 
+test('DeepSeek (Pi)는 사용자가 ds로 부르는 선택용 프로필이고 Pi에 없는 모드를 지정하지 않는다', () => {
+  const profile = manifest.profiles.find(p => p.name === 'DeepSeek (Pi)');
+  assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
+    ['pi', 'openrouter/deepseek/deepseek-v4.1-flash-1214', undefined, 'high']);
+  assert.match(profile.notes, /사용자가 ds라고 부르면 이 프로필/);
+  assert.match(profile.notes, /사용자가 직접 고를 때만 쓰고 Supervisor는 자동으로 고르지 않는다/);
+  assert.match(profile.notes, /감독, 브라우저·UI 검증, 리뷰 결함 확정에는 쓰지 않/);
+  assert.match(profile.notes, /바꾸지 말라고 적고 끝난 뒤 git status로 확인/);
+  assert.match(profile.notes, /pi update --models 후 paseo reload/);
+});
+
 test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권한 자동 승인을 켜지 않는다', () => {
   for (const [name, provider, model, modeId, thinkingOptionId] of [
     ['Scan Reviewer', 'antigravity', 'gemini-4-neon', 'full-access', 'high'],
