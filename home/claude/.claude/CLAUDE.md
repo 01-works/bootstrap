@@ -16,7 +16,7 @@
 | ws | 회사 업무 앱 workspace(프로젝트·할 일·일정) | `yw-workspace` 스킬 |
 | sites | 01 Sites(사이트 기획·검수 편집기) | 그 저장소 README |
 | review | 검토함(사용자 결정·화면 검토) | `agents/paseo.md`의 검토함 항목, `ui-review` CLI |
-| media | 콘텐츠 제작 파이프라인(코드 이름은 magazine) | 그 저장소 README |
+| media | 콘텐츠 제작 파이프라인 | 그 저장소 README |
 | 01sw, sw | 01 SOFTWARE 제품 | 그 저장소 AGENTS.md |
 
 - 그냥 "workspace"는 Paseo workspace다. 메모·할 일·일정 이야기면 ws로 본다. 갈리면 묻는다.
