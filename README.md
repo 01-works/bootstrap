@@ -217,7 +217,7 @@ scripts/update.sh     변경 전파 (./bootstrap.sh update)
 scripts/paseo-upgrade.sh  데스크톱 Paseo 새 버전 올리기 (./bootstrap.sh paseo-upgrade)
 scripts/yw-heavy.sh   공용 heavy 대기열 도구 (heavy 단계가 ~/.local/bin/yw-heavy로 설치)
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
-scripts/ui-review-deliver.mjs  검토함의 새 답을 물어본 Paseo 에이전트에게 알림 (검토함 서버가 실행)
+scripts/ui-review-deliver.mjs  결정의 새 답을 물어본 Paseo 에이전트에게 알림 (Sites·검토함 서버가 실행)
 scripts/role.sh       기기 역할 (./bootstrap.sh role, roles 단계)
 scripts/verifier-logs.sh  verifier 기기의 읽기 전용 SSH 강제 명령
 scripts/doctor.sh     검증
