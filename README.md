@@ -53,7 +53,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 | runtimes | Node(fnm) 기본 버전, pnpm, Vercel CLI | [development/node.md](development/node.md) |
 | agents | Claude Code, Codex CLI, OpenCode 설치 (공식 스크립트) | [agents/](agents/README.md) |
 | browser | Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser.md](agents/browser.md) |
-| paseo | 사용자 스킬 연결, Paseo 데몬 첫 설정(앱 없이, relay 끔), 없는 프로필 추가, Paseo 도구 켜기, 기본 플러그인 설치·버전 맞춤, Paseo 기본 스킬 첫 설치, Infisical 로그인·프로젝트 접근이 있는 기기는 API 프로필 등록, 데스크톱은 로그인 시 데몬 시작과 Paseo 새 버전 올리기, Tailscale 연결(데몬 비밀번호·배치표 기기 host 자동 등록·이름 맞춤·ui 기기와 dock-autohide 기기 Dock 숨김) | [agents/paseo.md](agents/paseo.md) |
+| paseo | 사용자 스킬 연결, Paseo 데몬 첫 설정(앱 없이, relay 끔), 없는 프로필 추가, Paseo 도구 켜기, 기본 플러그인 설치·버전 맞춤, Paseo 기본 스킬 첫 설치, Infisical 로그인·프로젝트 접근이 있는 기기는 음성 키·OpenCode 계정 맞춤(예전 API 프로필은 지움), 데스크톱은 로그인 시 데몬 시작과 Paseo 새 버전 올리기, Tailscale 연결(데몬 비밀번호·배치표 기기 host 자동 등록·이름 맞춤·ui 기기와 dock-autohide 기기 Dock 숨김) | [agents/paseo.md](agents/paseo.md) |
 | heavy | 공용 heavy 대기열 도구 `yw-heavy`를 `~/.local/bin`에 설치 (모든 기기) | [agents/heavy-queue.md](agents/heavy-queue.md) |
 | auth | GitHub 로그인, 데스크톱 자동 로그인, 남은 로그인 안내와 로그인할 앱 열기 | [development/git.md](development/git.md) |
 | autoupdate | 저장소 자동 갱신 등록 (로그인할 때와 10분마다) | 아래 "변경 전파" |
@@ -196,7 +196,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 - 기존 Claude Code `settings.json` 링크는 자동 갱신·일반 설치·기본 `--only dotfiles`에서 교체하지 않고 수동 작업 대기(pending)로 남긴다. 다른 단계와 갱신은 계속한다. 기존 기기는 Claude Code를 모두 종료하고 새로 실행하지 않는 동안 `./bootstrap.sh --only dotfiles --migrate-claude-settings`를 한 번 실행해야 한다. 명령은 `claude` 프로세스가 있거나 프로세스 조회에 실패하면 거부한다. 같은 디렉터리의 임시 파일에 현재 내용을 복사하고 아래 백업 경로에 보존한 뒤 링크와 내용을 재확인해 교체하며, 전환 후 내용도 검증한다. 전환 후 `./bootstrap.sh update`로 남은 pending을 정리한다. 전환 전에는 링크를 통한 설정 저장 때문에 갱신 보류가 다시 생길 수 있고, 같은 저장소 파일의 원격 값 변경도 기존 링크에 반영된다. 백업을 로컬 파일에 복사하면 내용을 복구할 수 있다 ([상세·실행 조건·롤백](agents/claude-code.md#설정)).
 - 같은 내용을 두 도구가 쓰는 파일은 저장소 안에서 링크한다. Codex `AGENTS.md`는 Claude Code `CLAUDE.md`를 가리킨다.
 - Paseo 프로필은 `paseo` 단계에서 별도로 병합한다. 설정이 없으면 같은 단계가 앱 없이 첫 설정부터 한다([새 기기에서](agents/paseo.md#새-기기에서)). 기존 프로필 갱신은 [Paseo 문서](agents/paseo.md#설치와-갱신) 참고.
-- [Paseo API 대체 프로필](agents/paseo.md#infisical에서-직접-api-프로필-가져오기)은 Infisical 로그인이 준비된 기기에서 `paseo` 단계와 자동 갱신이 Infisical `/ai`의 키 이름에 맞춰 등록한다. 각 에이전트는 실행할 때 선택한 프로필의 키를 가져온다. 같은 키를 OpenCode 계정으로도 저장해 맞춘다. [ZeroSub Claude API 가져오기](agents/paseo.md#claude-api-키를-zerosub에-한-번-가져오기)는 Claude 키를 한 번 읽어 이 기기의 ZeroSub 계정으로 등록한다.
+- [음성 키와 OpenCode 계정](agents/paseo.md#음성-키와-opencode-계정)은 Infisical 로그인이 준비된 기기에서 `paseo` 단계와 자동 갱신이 Infisical `/ai`의 키에 맞춘다. Paseo에는 API 키 프로필을 두지 않으며, 예전 bootstrap이 만든 API provider·프로필은 같은 실행이 지운다.
 - 직접 만든 스킬은 `agents/skills/`에서 관리한다. `paseo` 단계가 Claude(`~/.claude/skills`)·Codex(`~/.agents/skills`) 검색 경로에 같은 원본을 연결한다. 도구가 관리하는 기본 스킬과 구분해 `yw-` 접두사를 사용한다. 같은 이름의 다른 스킬이 있으면 덮어쓰지 않고 멈춘다.
 - 기존 파일은 `~/.local/state/bootstrap/backup/<시각>-<번호>/`로 옮긴 뒤 연결한다. 되돌리려면 링크(`~/.zshrc` 등)를 지우고 백업 폴더의 파일을 제자리로 옮긴다.
 - 기기마다 다른 설정은 `~/.zshrc.local`, `~/.gitconfig.local`에 둔다. 저장소에 넣지 않는다.

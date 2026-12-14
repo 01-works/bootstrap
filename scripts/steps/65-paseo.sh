@@ -74,9 +74,10 @@ plugins=0
 node "$BOOTSTRAP_ROOT/scripts/paseo-plugins.mjs" || plugins=$?
 skills=0
 node "$BOOTSTRAP_ROOT/scripts/paseo-skills.mjs" || skills=$?
-api_profiles=0
-if has infisical && has python3; then
-  run python3 "$BOOTSTRAP_ROOT/scripts/paseo-api-key.py" --infisical --if-ready --home "$paseo_home" </dev/null || api_profiles=$?
+api_keys=0
+# 예전 bootstrap이 만든 Paseo API provider·프로필을 지우고, Infisical이 준비됐으면 음성 키·OpenCode 계정을 맞춘다(scripts/paseo-api-key.py).
+if has python3; then
+  run python3 "$BOOTSTRAP_ROOT/scripts/paseo-api-key.py" --infisical --if-ready --home "$paseo_home" </dev/null || api_keys=$?
 fi
 # Tailscale 연결: Tailscale·Infisical·Paseo 앱이 준비되지 않은 기기는 건너뛴다(안내만). 실패·남은 일은 수동 작업 대기로 알린다.
 tailnet=0
@@ -91,7 +92,7 @@ else
   done < <(node "$BOOTSTRAP_ROOT/scripts/paseo-tailnet.mjs" 2>&1 || echo 'Tailscale 연결 실패: 스크립트 오류')
 fi
 st=0
-for s in "$links" "$desktop_settings" "$autostart" "$upgrade" "$profiles" "$plugins" "$skills" "$api_profiles" "$tailnet"; do
+for s in "$links" "$desktop_settings" "$autostart" "$upgrade" "$profiles" "$plugins" "$skills" "$api_keys" "$tailnet"; do
   [[ "$s" == 0 || "$s" == 2 ]] || exit 1
   [[ "$s" == 0 ]] || st=2
 done

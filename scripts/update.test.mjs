@@ -175,9 +175,9 @@ test('처음에는 preflight를 뺀 전 단계, 이후에는 바뀐 파일에 �
   assert.deepEqual(f.calls(), ['power 1']);
   assert.equal(f.notifications().length, 5);
 
-  f.push({ 'scripts/paseo-api-key.py': '# importer\n', 'scripts/paseo-infisical-provider.sh': '# launcher\n' });
+  f.push({ 'scripts/paseo-api-key.py': '# importer\n' });
   assert.equal(f.update('--auto').status, 0);
-  assert.deepEqual(f.calls(), ['paseo 1'], 'API 프로필 파일은 paseo 단계만');
+  assert.deepEqual(f.calls(), ['paseo 1'], '음성 키·OpenCode 계정 스크립트는 paseo 단계만');
 
   f.push({ 'scripts/steps/66-heavy.sh': mockStep('heavy') });
   assert.equal(f.update('--auto').status, 0);

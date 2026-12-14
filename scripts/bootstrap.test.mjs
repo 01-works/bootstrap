@@ -254,14 +254,14 @@ paseo() {
   }
 });
 
-test('paseo 단계: Infisical CLI가 있을 때만 선택적 API 프로필 등록을 시도한다', t => {
+test('paseo 단계: Python이 있으면 예전 API 프로필 정리와 음성 키·OpenCode 계정 맞춤을 시도한다', t => {
   const run = (cli, code) => mockStep(t, '65-paseo.sh', [
-    'has() { [[ "$1" != infisical || "$HAS_INFISICAL" == 1 ]]; }',
+    'has() { [[ "$1" != python3 || "$HAS_PYTHON" == 1 ]]; }',
     'is_laptop() { return 1; }',
     'node() { :; }',
     'run() { [[ "$1" == env ]] || "$@"; }',
     'python3() { printf "%s\\n" "$*"; return "$INSTALL_CODE"; }',
-  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1', PASEO_HOME: '/nonexistent/paseo-home', HAS_INFISICAL: cli, INSTALL_CODE: code }).result;
+  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1', PASEO_HOME: '/nonexistent/paseo-home', HAS_PYTHON: cli, INSTALL_CODE: code }).result;
   const skipped = run('0', '0');
   assert.equal(skipped.status, 0, skipped.stderr);
   assert.doesNotMatch(skipped.stdout, /paseo-api-key\.py/);
@@ -269,7 +269,7 @@ test('paseo 단계: Infisical CLI가 있을 때만 선택적 API 프로필 등�
   assert.equal(ready.status, 0, ready.stderr);
   assert.match(ready.stdout, /paseo-api-key\.py --infisical --if-ready --home \/nonexistent\/paseo-home/);
   const failed = run('1', '1');
-  assert.equal(failed.status, 1, '등록 자체의 실패는 갱신에서 재시도할 수 있게 전달한다');
+  assert.equal(failed.status, 1, '맞춤 자체의 실패는 갱신에서 재시도할 수 있게 전달한다');
 });
 
 test('paseo 단계: 사용자 스킬 연결이 실패해도 나머지 작업을 하고 실패로 끝난다', t => {
