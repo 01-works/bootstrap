@@ -4,8 +4,8 @@
 
 ## 두 개의 Chrome
 
-- 기본은 개인 탭과 분리된 Google Chrome Beta(`http://127.0.0.1:9333`)다. 로컬에서 승인 없이 제어하므로 전용 프로필 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome`의 기본 context에는 쿠키·비밀번호를 남기지 않는다. 에이전트가 만들었거나 테스트 전용으로 지정된 계정(로컬·staging·sandbox, 테스트 tenant, 테스트 결제 모드)은 작업마다 [별도 context](#별도-context)에서 로그인한다. 비밀번호는 비밀 저장소나 실행 중 생성값에서 읽고 출력·로그·기록에 남기지 않는다.
-- 사용자 본인의 실제 계정·결제 수단과 사람만 할 수 있는 MFA·본인 확인·동의 인계는 [개인 Chrome](#개인-chrome-사용)의 기존 로그인과 사용자 Allow 승인을 쓴다.
+- 기본은 개인 탭과 분리된 Google Chrome Beta(`http://127.0.0.1:9333`)다. 로컬에서 승인 없이 제어하므로 전용 프로필 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome`과 기본 context에는 로그인 상태를 남기지 않는다. 로그인은 에이전트가 테스트용으로 만들었거나 테스트 전용으로 지정된 계정(로컬·staging·sandbox, 테스트 tenant, 테스트 결제 모드)만 작업마다 [별도 context](#별도-context)에서 한다. 비밀번호는 비밀 저장소나 실행 중 생성값에서 읽고 Chrome에 저장하거나 출력·로그·기록에 남기지 않는다.
+- 사용자 본인의 실제 계정·결제 수단과 사람만 할 수 있는 MFA·본인 확인·동의는 [개인 Chrome](#개인-chrome-사용)의 기존 로그인과 사용자 Allow 승인을 쓴다.
 
 ## 운영 규칙
 
@@ -32,20 +32,20 @@
   ```
 
 - 다음 호출은 current tab을 재사용한다. owner가 없는 탭도 조작 가능하므로 직접 연 target만 전환·이동·닫는다. 에이전트 Chrome의 `activate_tab`은 사용자가 요청한 작업 탭에만 쓴다.
-- 종료 시 직접 연 창마다 `close_tab(tid)`를 시도하고, 이미 닫힌 창이 있어도 마지막에 `release_tabs()`한다. `release_tabs()`는 `new_tab()` 탭만 닫고 CDP 창은 남긴다. 사용자 인계 화면은 [개인 Chrome](#개인-chrome-사용)에 둔다. 예정된 후속 작업 창은 유지하고 owner와 창을 보고한다.
+- 종료 시 직접 연 창마다 `close_tab(tid)`를 시도하고, 이미 닫힌 창이 있어도 마지막에 `release_tabs()`한다. `release_tabs()`는 `new_tab()` 탭만 닫고 CDP 창은 남긴다. 사람만 할 수 있는 인증·동의 인계는 [개인 Chrome](#개인-chrome-사용)에 둔다. 예정된 후속 작업 창은 유지하고 owner와 창을 보고한다.
 - 미호출 30분(`BH_OWNER_IDLE`) 후 다른 owner가 모든 탭을 가져갈 수 있다. 이때 current tab 외에는 반납되고 current tab은 24시간(`BH_OWNER_FORGET`) 뒤 반납된다. 유휴 반납은 창을 닫지 않는다.
 
 ### 공유 상태
 
 - 페이지·쿠키·저장소·응답의 토큰·키·세션 값은 로컬 출력 포함 어디에도 남기지 않는다. 존재·노출 여부만 기록하고 노출 시 재발급 또는 세션 무효화·재로그인을 권한다.
 - 프로필 상태는 공유된다. 같은 origin 삭제·기본 context 설정 변경은 먼저 조율한다. 전역 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 금지한다. 자기 작업만 URL·도메인을 지정한 `Network.deleteCookies`나 `Storage.clearDataForOrigin`으로 지운다.
-- 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓰고, 끝나면 그 context를 dispose해 정리한다. 격리 전 [별도 context](#별도-context)를 확인한다.
+- 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓰고, 작업이 끝나거나 중단되면 그 context를 dispose한다. 격리 전 [별도 context](#별도-context)를 확인한다.
 - 복구 시도 전에 [실패와 복구](#실패와-복구)를 읽는다. timeout은 취소를 보장하지 않는다. 결과 불명 명령 재실행, 실행 중인 Chrome 강제 종료·재시작, 임의 연결 전환은 금지한다.
 - `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다. 승인을 피하려고 `BH_OWNER`를 빼지 않는다.
 
 ## 개인 Chrome 사용
 
-사용자 본인 계정이 필요한 작업은 개인 Chrome의 [선택한 프로필](#chrome-프로필-선택과-확인)에서 한다. 사용자에게 넘길 결제·로그인·인증 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
+사용자 본인의 실제 계정·결제 수단과 사람만 할 수 있는 인증·동의에는 개인 Chrome의 [선택한 프로필](#chrome-프로필-선택과-확인)을 쓴다. 넘길 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
 
 - 처음 한 번: 사용자가 개인 Chrome 주소창에 `chrome://inspect/#remote-debugging`을 열고 원격 디버깅 허용을 켠다. 켠 상태는 유지된다. 에이전트가 대신 켜지 않는다.
 - 에이전트 Chrome의 기본 연결과 섞이지 않게 이름 있는 daemon을 쓰고 `BU_CDP_URL`을 비운다. `BH_NAMED_LOCAL_DAEMON=1`도 붙인다. 없으면 `personal` daemon이 없을 때 CLI가 이름을 `default`로 바꿔, 공유 default daemon을 쓰거나 개인 Chrome에 붙은 default를 띄운다.
@@ -87,13 +87,13 @@
 ctx = cdp("Target.createBrowserContext", disposeOnDetach=True)["browserContextId"]
 tid = cdp("Target.createTarget", url="about:blank", browserContextId=ctx, newWindow=True, background=True)["targetId"]
 switch_tab(tid)
-# ... 끝나면 cdp("Target.disposeBrowserContext", browserContextId=ctx)
+# ... 작업이 끝나거나 중단되면 반드시: cdp("Target.disposeBrowserContext", browserContextId=ctx)
 ```
 
 ## 실패와 복구
 
 - `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다.
-- `daemon-outdated`는 [이전 구성](#이전-구성을-쓰던-기기)의 갱신 조건을 확인한다. `tab-closed`면 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
+- `daemon-outdated`는 [이전 구성](#이전-구성을-쓰던-기기)의 갱신 조건을 확인한다. `tab-closed`면 같은 context에 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
 - 개인 Chrome의 원격 디버깅이 켜져 있는데도 꺼져 있다는 오류·`DevToolsActivePort not found`·`Operation not permitted`가 나거나 CLI가 자체 Chromium을 띄우면, 체크박스를 요청하기 전에 같은 셸에서 `bootstrap doctor`를 실행한다. '개인 Chrome 데이터 읽기 막힘'이면 macOS가 에이전트를 실행한 프로그램(Paseo는 `node`)의 Chrome 데이터 접근을 막은 것이고, browser-harness가 이를 꺼짐으로 오진한 것이다. 사용자에게 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더 → 그 프로그램 → Google Chrome 허용을 요청하고, 목록에 없거나 풀리지 않으면 전체 디스크 접근 권한에 그 실행 파일을 추가하게 한다. 전체 디스크 접근은 재시작 없이 풀렸다. 다른 앱의 권한으로 파일을 복사해 연결하는 우회는 하지 않는다(2026-12-14, macOS 27.2에서 확인).
 - daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
 
