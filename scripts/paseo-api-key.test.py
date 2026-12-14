@@ -5,6 +5,7 @@ import copy
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -90,17 +91,20 @@ class ApiKeyTests(unittest.TestCase):
                 on_reload()
             return subprocess.CompletedProcess(command, reload_code)
 
-        with patch('sys.argv', ['script', '--home', str(self.home), *args]), \
-             patch.object(api_key.shutil, 'which', side_effect=lambda name: None if name in missing else f'/fake/{name}'), \
-             patch.object(api_key.subprocess, 'run', side_effect=run) as reload, \
-             patch.object(api_key.os, 'access', return_value=True), \
-             patch.object(api_key, 'opencode_login', return_value=login_ok) as self.login, \
-             contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            result = api_key.main()
-        self.output = output.getvalue()
-        self.assertNotIn('old-fixture-value', output.getvalue())
-        self.assertNotIn('sk-fixture-', output.getvalue())
-        self.assertNotIn('sk-or-', output.getvalue())
+        # 예외로 끝나도 출력을 남기고 키가 섞이지 않았는지 본다.
+        try:
+            with patch('sys.argv', ['script', '--home', str(self.home), *args]), \
+                 patch.object(api_key.shutil, 'which', side_effect=lambda name: None if name in missing else f'/fake/{name}'), \
+                 patch.object(api_key.subprocess, 'run', side_effect=run) as reload, \
+                 patch.object(api_key.os, 'access', return_value=True), \
+                 patch.object(api_key, 'opencode_login', return_value=login_ok) as self.login, \
+                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                result = api_key.main()
+        finally:
+            self.output = output.getvalue()
+            self.assertNotIn('old-fixture-value', self.output)
+            self.assertNotIn('sk-fixture-', self.output)
+            self.assertNotIn('sk-or-', self.output)
         return result, reload
 
     def test_concurrent_edit_is_preserved_and_temp_removed(self):
@@ -399,6 +403,60 @@ class ApiKeyTests(unittest.TestCase):
         self.assertIn('되돌리지 않았습니다', str(caught.exception))
         self.assertNotIn('되돌렸습니다', str(caught.exception))
         self.assertEqual(self.pi_auth.read_bytes(), changed)
+
+    def lock_pi_dir(self):
+        """auth.json을 되돌릴 때 권한 오류가 나게 Pi 디렉터리를 읽기 전용으로 바꾼다(지우기·임시 파일 만들기 실패)."""
+        if os.geteuid() == 0:
+            self.skipTest('root는 디렉터리 권한을 무시한다')
+        self.pi_dir.chmod(0o500)
+        self.addCleanup(self.pi_dir.chmod, 0o700)
+
+    def test_openrouter_pi_restore_failure_says_key_remains(self):
+        written = {'type': 'api_key', 'key': 'sk-or-fixture-key'}
+        for existing in (None, {'anthropic': {'type': 'api_key', 'key': 'other-fixture'}}):
+            with self.subTest(existing=existing):
+                self.pi_dir.mkdir(exist_ok=True)
+                self.pi_dir.chmod(0o700)
+                if existing:
+                    self.pi_auth.write_text(json.dumps(existing))
+                elif self.pi_auth.exists():
+                    self.pi_auth.unlink()
+                with self.assertRaises(ValueError) as caught:
+                    self.run_script(args=('--openrouter', '--no-reload'), stored=(True,), secret='sk-or-fixture-key',
+                                    pi_check=self.lock_pi_dir)
+                message = str(caught.exception)
+                self.assertIn('되돌리지 못해', message)
+                self.assertIn(f'{self.pi_auth}의 권한을 확인하고 openrouter 항목을 직접 지운', message)
+                self.assertNotIn('되돌렸습니다', message)
+                self.assertNotIn('그사이 auth.json이 바뀌어', message)
+                self.assertNotIn('sk-or-', message)
+                self.assertEqual(json.loads(self.pi_auth.read_text()), (existing or {}) | {'openrouter': written})
+
+    def test_openrouter_pi_check_interrupt_reports_restore_and_propagates(self):
+        changed = b'{"openrouter": {"type": "api_key", "key": "changed-fixture"}}'
+        def interrupt(before=lambda: None):
+            def check():
+                before()
+                raise KeyboardInterrupt
+            return check
+        cases = (('restored', interrupt(), 'auth.json을 원래대로 되돌렸습니다', None),
+                 ('changed', interrupt(lambda: self.pi_auth.write_bytes(changed)), '그사이 auth.json이 바뀌어 되돌리지 않았습니다', changed),
+                 ('failed', interrupt(self.lock_pi_dir), 'openrouter 항목을 직접 지운', 'written'))
+        for name, pi_check, expected, after in cases:
+            with self.subTest(result=name):
+                self.pi_dir.mkdir(exist_ok=True)
+                self.pi_dir.chmod(0o700)
+                if self.pi_auth.exists():
+                    self.pi_auth.unlink()
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_script(args=('--openrouter', '--no-reload'), stored=(True,), secret='sk-or-fixture-key', pi_check=pi_check)
+                self.assertIn('pi auth check)이 중단됐습니다.', self.output)
+                self.assertIn(expected, self.output)
+                saved = self.pi_auth.read_bytes() if self.pi_auth.exists() else None
+                if after == 'written':
+                    self.assertEqual(json.loads(saved), {'openrouter': {'type': 'api_key', 'key': 'sk-or-fixture-key'}})
+                else:
+                    self.assertEqual(saved, after)
 
     def test_openrouter_failure_keeps_config(self):
         original = self.path.read_bytes()

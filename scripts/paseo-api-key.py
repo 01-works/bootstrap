@@ -237,25 +237,40 @@ def pi_store_openrouter(pi, pi_dir, original, auth, key):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
     except (subprocess.TimeoutExpired, OSError):
         pass
-    finally:
-        restored = ready or restore_pi_auth(path, original, data)
+    except BaseException:
+        # 중단은 그대로 전파하되, 되돌린 결과는 알린다.
+        print(pi_restore_message('Pi OpenRouter 키 확인(pi auth check)이 중단됐습니다.',
+                                 restore_pi_auth(path, original, data), path), file=sys.stderr)
+        raise
     if not ready:
-        raise ValueError('Pi에 넣은 OpenRouter 키를 pi auth check --provider openrouter로 확인하지 못해 되돌렸습니다.' if restored else
-                         'Pi에 넣은 OpenRouter 키를 확인하지 못했고, 그사이 auth.json이 바뀌어 되돌리지 않았습니다. pi auth check --provider openrouter로 확인하세요.')
+        raise ValueError(pi_restore_message('Pi에 넣은 OpenRouter 키를 pi auth check --provider openrouter로 확인하지 못했습니다.',
+                                            restore_pi_auth(path, original, data), path))
 
 
 def restore_pi_auth(path, original, data):
-    """auth.json이 이 스크립트가 쓴 내용 그대로일 때만 원래대로 되돌린다. 되돌렸으면 True."""
+    """auth.json이 이 스크립트가 쓴 내용 그대로일 때만 원래대로 되돌린다.
+    'restored'(되돌림), 'changed'(그사이 다른 내용으로 바뀌어 건너뜀), 'failed'(권한·파일 접근 오류로 되돌리지 못함)."""
     try:
         if path.read_bytes() != data:
-            return False
+            return 'changed'
         if original is None:
             path.unlink()
         else:
             replace_file(path, data, original)
-    except (OSError, ValueError):
-        return False
-    return True
+    except (FileNotFoundError, ValueError):  # 그사이 지워졌거나, replace_file이 읽은 뒤 바뀐 것을 알아챘다.
+        return 'changed'
+    except OSError:
+        return 'failed'
+    return 'restored'
+
+
+def pi_restore_message(cause, result, path):
+    if result == 'restored':
+        return f'{cause} auth.json을 원래대로 되돌렸습니다.'
+    if result == 'changed':
+        return f'{cause} 그사이 auth.json이 바뀌어 되돌리지 않았습니다. pi auth check --provider openrouter로 확인하세요.'
+    return (f'{cause} 권한·파일 접근 오류로 auth.json을 되돌리지 못해 확인되지 않은 키가 남아 있습니다. '
+            f'그대로 두면 다음 실행이 Pi 등록을 건너뛰니, {path}의 권한을 확인하고 openrouter 항목을 직접 지운 뒤 다시 실행하세요.')
 
 
 def import_openrouter():
