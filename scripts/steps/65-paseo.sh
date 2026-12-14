@@ -75,8 +75,8 @@ node "$BOOTSTRAP_ROOT/scripts/paseo-plugins.mjs" || plugins=$?
 skills=0
 node "$BOOTSTRAP_ROOT/scripts/paseo-skills.mjs" || skills=$?
 api_keys=0
-# Infisical 키로 음성 키·OpenCode 계정을 맞추고 예전 bootstrap이 만든 Paseo API provider·프로필을 지운다(scripts/paseo-api-key.py).
-if has infisical && has python3; then
+# 예전 bootstrap이 만든 Paseo API provider·프로필을 지우고, Infisical이 준비됐으면 음성 키·OpenCode 계정을 맞춘다(scripts/paseo-api-key.py).
+if has python3; then
   run python3 "$BOOTSTRAP_ROOT/scripts/paseo-api-key.py" --infisical --if-ready --home "$paseo_home" </dev/null || api_keys=$?
 fi
 # Tailscale 연결: Tailscale·Infisical·Paseo 앱이 준비되지 않은 기기는 건너뛴다(안내만). 실패·남은 일은 수동 작업 대기로 알린다.

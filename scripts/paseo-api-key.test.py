@@ -35,7 +35,7 @@ class ApiKeyTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.config))
 
     def run_script(self, args=(), reload_code=0, login='fixture-profile', status=0, project=0, lookup_code=0,
-                   stored=(), secret=None, login_ok=True, daemon='running', listing=None, opencode=None):
+                   stored=(), secret=None, login_ok=True, daemon='running', listing=None, opencode=None, on_reload=None):
         output = io.StringIO()
         stored = list(stored)
         listing = DEFAULT_LISTING if listing is None else listing
@@ -54,6 +54,8 @@ class ApiKeyTests(unittest.TestCase):
                     c['active'] = c['id'] == command[4] if c['integrationID'] == command[3] else c['active']
                 return subprocess.CompletedProcess(command, 0)
             if command[1:3] == ['secrets', '--profile']:
+                if lookup_code == 'oserror':
+                    raise FileNotFoundError(command[0])
                 return subprocess.CompletedProcess(command, lookup_code, stdout=json.dumps(
                     [{'secretKey': k, 'secretValue': v} for k, v in listing.items()]))
             if command[1:3] == ['auth', 'list']:
@@ -69,6 +71,8 @@ class ApiKeyTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, lookup_code, stdout=f'{secret or "sk-fixture-" + command[3]}\n')
             if command[1:3] == ['daemon', 'status']:
                 return subprocess.CompletedProcess(command, 0, stdout=json.dumps(daemon if isinstance(daemon, dict) else {'localDaemon': daemon}) if daemon is not None else 'not json')
+            if on_reload:
+                on_reload()
             return subprocess.CompletedProcess(command, reload_code)
 
         with patch('sys.argv', ['script', '--home', str(self.home), *args]), \
@@ -94,30 +98,32 @@ class ApiKeyTests(unittest.TestCase):
 
     def old_setup(self):
         """예전 bootstrap이 만든 provider·프로필·실행 파일과, 남겨야 할 설정."""
-        runner, legacy, opencode = (self.home / name for name in
-                                    ('paseo-infisical-provider', 'infisical-api-provider', 'paseo-infisical-opencode'))
-        for path in (runner, legacy, opencode, self.home / api_key.OLD_ZEROSUB_RECEIPT):
+        runner, legacy, opencode, own = (self.home / name for name in
+                                         ('paseo-infisical-provider', 'infisical-api-provider', 'paseo-infisical-opencode', 'own-runner'))
+        for path in (runner, legacy, opencode, own):
             path.write_text('# fixture\n')
-        infisical_env = {'PASEO_INFISICAL_API_SECRET': 'ANTHROPIC_API_KEY_K', 'PASEO_INFISICAL_PROFILE': 'fixture-profile'}
-        own = self.home / 'own-runner'
-        own.write_text('# mine\n')
+        def infisical(secret):
+            return {'PASEO_INFISICAL_API_SECRET': secret, 'PASEO_INFISICAL_PROFILE': 'fixture-profile'}
         self.config['agents']['providers'].update({
             'claude': {'env': {'KEEP': 'unchanged'}},
-            'claude-api-k': {'extends': 'claude', 'label': 'Claude API (K)', 'command': [str(runner)], 'env': infisical_env},
-            'codex-api-office': {'extends': 'codex', 'command': [str(legacy)], 'env': {}},
-            'opencode-gpt-x': {'extends': 'opencode', 'command': [str(opencode)], 'env': {}},
+            'claude-api-k': {'extends': 'claude', 'label': 'Claude API (K)', 'command': [str(runner)], 'env': infisical('ANTHROPIC_API_KEY_K')},
+            'codex-api-office': {'extends': 'codex', 'command': [str(legacy)], 'env': infisical('GPT_API_KEY_OFFICE')},
+            # 선택용 프로필 없이 남은 provider도 실행 파일과 키 이름으로 알아본다.
+            'opencode-gpt-x': {'extends': 'opencode', 'command': [str(opencode)], 'env': infisical('GPT_API_KEY_X')},
             'claude-api': {'extends': 'claude', 'env': {'ANTHROPIC_API_KEY': 'old-fixture-value'}},
-            'mine': {'extends': 'claude', 'command': [str(own)]},
+            # 직접 만든 provider: Paseo home의 실행 파일을 써도 Infisical 키 이름이 없으면 남긴다.
+            'mine': {'extends': 'claude', 'command': [str(own)], 'env': {'PASEO_INFISICAL_API_SECRET': 'MY_OWN'}},
         })
         self.config['daemon']['agentProfiles'] += [
             {'id': 'local-api-claude-api-k', 'name': 'Claude API (K)', 'provider': 'claude-api-k'},
-            {'id': 'local-api-opencode-gpt-x', 'name': 'OpenCode GPT', 'provider': 'opencode-gpt-x'},
             {'id': 'local-api-claude-api', 'name': 'API', 'provider': 'claude-api'},
             {'id': 'custom', 'name': 'Custom', 'provider': 'claude-api-k'},
             {'id': 'mine', 'name': 'Mine', 'provider': 'mine'},
+            {'id': 'local-api-mine', 'name': 'Mine API', 'provider': 'mine'},
+            {'id': 'local-api-claude', 'name': 'Claude API', 'provider': 'claude'},
         ]
         self.path.write_text(json.dumps(self.config))
-        return [runner, legacy, opencode, self.home / api_key.OLD_ZEROSUB_RECEIPT], own
+        return [runner, legacy, opencode], own
 
     def assert_cleaned(self):
         config = json.loads(self.path.read_text())
@@ -132,9 +138,9 @@ class ApiKeyTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assert_cleaned()
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
-        self.assertIn('예전 Paseo API provider 4개·프로필 4개 제거.', self.output)
+        self.assertIn('예전 Paseo API provider 4개·프로필 5개 제거.', self.output)
         self.assertTrue(any(call.args[0][1] == 'reload' for call in run.call_args_list))
-        self.assertEqual([path for path in old if path.exists()], [], '예전 실행 파일과 ZeroSub 기록을 지운다')
+        self.assertEqual([path for path in old if path.exists()], [], '지운 provider의 실행 파일을 지운다')
         self.assertTrue(own.exists(), '직접 만든 provider의 실행 파일은 남긴다')
 
         before = self.path.read_bytes()
@@ -142,12 +148,24 @@ class ApiKeyTests(unittest.TestCase):
         self.assertEqual((result, self.output, self.path.read_bytes()), (0, '', before), '정리 뒤에는 조용하다')
         self.assertFalse(any(call.args[0][1] == 'reload' for call in run.call_args_list))
 
+    def test_files_with_old_names_are_kept_without_matching_provider(self):
+        files = [self.home / name for name in ('paseo-infisical-provider', 'infisical-api-provider', 'bootstrap-zerosub-claude.json')]
+        for path in files:
+            path.write_text('# not from this run\n')
+        original = self.path.read_bytes()
+        self.assertEqual(self.run_script(args=('--infisical', '--if-ready'), login='')[0], 0)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertTrue(all(path.exists() for path in files))
+
     def test_cleanup_is_saved_before_infisical_failure_is_reported(self):
-        old, _ = self.old_setup()
-        with self.assertRaisesRegex(ValueError, 'Infisical /ai'):
-            self.run_script(args=('--infisical', '--no-reload'), lookup_code=1)
-        self.assert_cleaned()
-        self.assertEqual([path for path in old if path.exists()], [])
+        for failure, message in ((1, 'Infisical /ai'), ('oserror', 'Infisical CLI')):
+            with self.subTest(failure=failure):
+                self.setUp()
+                old, _ = self.old_setup()
+                with self.assertRaisesRegex(ValueError, message):
+                    self.run_script(args=('--infisical', '--no-reload'), lookup_code=failure)
+                self.assert_cleaned()
+                self.assertEqual([path for path in old if path.exists()], [])
 
     def test_automatic_reload_failure_restores_config_and_old_files_for_next_cycle(self):
         old, _ = self.old_setup()
@@ -155,8 +173,16 @@ class ApiKeyTests(unittest.TestCase):
         result, run = self.run_script(args=('--infisical', '--if-ready'), reload_code=1)
         self.assertEqual(result, 1)
         self.assertEqual(self.path.read_bytes(), original, '다음 주기에 다시 저장하고 reload한다')
+        self.assertIn('설정을 되돌렸습니다', self.output)
         self.assertTrue(all(path.exists() for path in old))
         self.assertIn(['auth', 'import'], [c.args[0][1:3] for c in run.call_args_list], 'OpenCode는 따로 맞춘다')
+
+    def test_automatic_reload_failure_keeps_edit_made_after_save(self):
+        self.old_setup()
+        edited = b'{"changedElsewhere": true}'
+        with self.assertRaisesRegex(ValueError, '파일이 변경'):
+            self.run_script(args=('--infisical', '--if-ready'), reload_code=1, on_reload=lambda: self.path.write_bytes(edited))
+        self.assertEqual(self.path.read_bytes(), edited)
 
     def test_automatic_run_skips_infisical_without_login_or_project_access(self):
         original = self.path.read_bytes()
@@ -200,7 +226,7 @@ class ApiKeyTests(unittest.TestCase):
         original = self.path.read_bytes()
         with self.assertRaisesRegex(ValueError, 'infisical login'):
             self.run_script(args=('--infisical',), login='')
-        for broken in ({'listing': {'OPENROUTER_API_KEY': 'sk-or-x', 'GPT_API_KEY_TEMP': 'pending',
+        for broken in ({'listing': {'OPENROUTER_API_KEY': 'sk-or-x', 'GPT_API_KEY_TEMP': 'pending', 'GPT_API_KEY_NULL': None,
                                     'ANTHROPIC_API_KEY_lower': 'sk-fixture-x'}}, {'lookup_code': 1}):
             with self.subTest(broken=broken), self.assertRaisesRegex(ValueError, 'Infisical /ai'):
                 self.run_script(args=('--infisical', '--no-reload'), **broken)

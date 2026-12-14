@@ -25,9 +25,6 @@ API_SECRET = re.compile(r'(ANTHROPIC|GPT)_API_KEY_([A-Z0-9]+)')
 API_KEY = re.compile(r'sk-[A-Za-z0-9_-]+')
 API_FAMILIES = {'ANTHROPIC': ('Claude', 'anthropic'), 'GPT': ('GPT', 'openai')}
 OPENCODE_ID_PREFIX = 'cred_bootstrap_'
-# 예전 bootstrap이 Paseo home에 복사한 API provider 실행 파일과 ZeroSub 가져오기 기록. Paseo API 프로필은 더 만들지 않는다.
-OLD_RUNNERS = ('paseo-infisical-provider', 'infisical-api-provider')
-OLD_ZEROSUB_RECEIPT = 'bootstrap-zerosub-claude.json'
 OPENROUTER_SECRET = 'OPENROUTER_API_KEY'
 # Paseo 음성(받아쓰기·음성 모드)에 쓰는 키(앞에서부터)와 첫 설정값. 모델·목소리는 Paseo 기본값을 쓴다.
 VOICE_SECRETS = ('GPT_API_KEY_KDNHYK', 'GPT_API_KEY_OFFICE', 'GPT_API_KEY_K')
@@ -36,45 +33,57 @@ VOICE_FEATURES = {'dictation': {'stt': {'language': 'ko'}},
 ANSI = re.compile(rb'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.')
 
 
-def remove_api_profiles(home, config):
-    """예전 bootstrap이 만든 Paseo API provider와 그 provider를 쓰는 프로필을 지운다.
+def old_api_provider(home, provider_id, provider, selected):
+    """예전 bootstrap이 만든 Paseo API provider면 (실행 파일 또는 None), 아니면 False."""
+    if not isinstance(provider, dict) or 'extends' not in provider:
+        return False  # 내장 provider
+    env = provider.get('env') if isinstance(provider.get('env'), dict) else {}
+    command = provider.get('command')
+    # --infisical: Paseo home에 복사한 실행 파일 하나와 Infisical 키 이름으로 실행했다.
+    if (isinstance(command, list) and len(command) == 1 and isinstance(command[0], str) and
+            Path(command[0]).parent == home and API_SECRET.fullmatch(str(env.get('PASEO_INFISICAL_API_SECRET', '')))):
+        return Path(command[0])
+    # --create: 설정 파일에 Claude 키를 저장하고 선택용 프로필을 붙였다.
+    if provider_id in selected and provider.get('extends') == 'claude' and 'command' not in provider and env.get('ANTHROPIC_API_KEY'):
+        return None
+    return False
 
-    대상은 Paseo home의 실행 파일(OLD_RUNNERS)로 실행하는 provider와 선택용 프로필(ID `local-api-<provider>`)이 가리키는
-    provider이고, 내장 provider(extends 없음)는 건드리지 않는다. (지운 provider 수, 지운 프로필 수, 정리할 실행 파일)을 돌려준다.
+
+def remove_api_profiles(home, config):
+    """예전 bootstrap이 만든 Paseo API provider와 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`)을 지운다.
+
+    (지운 provider 수, 지운 프로필 수, 지운 provider의 실행 파일)을 돌려준다.
     """
     agents, daemon = config.get('agents'), config.get('daemon')
     providers = agents.get('providers') if isinstance(agents, dict) else None
+    providers = providers if isinstance(providers, dict) else {}
     profiles = daemon.get('agentProfiles') if isinstance(daemon, dict) else None
-    if not isinstance(providers, dict):
-        return 0, 0, set()
     profiles = profiles if isinstance(profiles, list) else []
-    runners = {str(home / name) for name in OLD_RUNNERS}
-    selected = {p.get('provider') for p in profiles if isinstance(p, dict) and p.get('id') == f"local-api-{p.get('provider')}"}
+    def generated(p):
+        return isinstance(p, dict) and p.get('id') == f"local-api-{p.get('provider')}"
+    selected = {p.get('provider') for p in profiles if generated(p)}
     removed, files = set(), set()
     for provider_id, provider in providers.items():
-        if not isinstance(provider, dict) or 'extends' not in provider:
-            continue
-        command = provider.get('command')
-        runner = command[0] if isinstance(command, list) and len(command) == 1 and isinstance(command[0], str) else None
-        if provider_id in selected or runner in runners:
+        runner = old_api_provider(home, provider_id, provider, selected)
+        if runner is not False:
             removed.add(provider_id)
-            if runner and Path(runner).parent == home:
-                files.add(Path(runner))
+            if runner:
+                files.add(runner)
     for provider_id in removed:
         del providers[provider_id]
     before = len(profiles)
-    profiles[:] = [p for p in profiles if not (isinstance(p, dict) and p.get('provider') in removed)]
+    profiles[:] = [p for p in profiles if not (generated(p) or isinstance(p, dict) and p.get('provider') in removed)]
     return len(removed), before - len(profiles), files
 
 
-def remove_old_files(home, config, files):
-    """남은 provider가 쓰지 않는 예전 실행 파일과 ZeroSub 가져오기 기록을 지운다."""
-    agents = config.get('agents')
-    providers = agents.get('providers') if isinstance(agents, dict) else None
-    providers = providers if isinstance(providers, dict) else {}
+def remove_old_runners(config, files):
+    """지운 provider의 실행 파일 중 남은 provider가 쓰지 않는 것을 지운다."""
+    if not files:
+        return
+    providers = config.get('agents', {}).get('providers', {})
     used = {c[0] for p in providers.values() if isinstance(p, dict)
             for c in [p.get('command')] if isinstance(c, list) and c}
-    for path in {*files, *(home / name for name in OLD_RUNNERS), home / OLD_ZEROSUB_RECEIPT}:
+    for path in files:
         if str(path) not in used and (path.is_symlink() or path.is_file()):
             path.unlink()
 
@@ -99,6 +108,7 @@ def replace_file(path, original, data, mode=0o600):
 def save_config(config_path, original, config):
     data = (json.dumps(config, ensure_ascii=False, indent=2) + '\n').encode()
     replace_file(config_path, original, data)
+    return data
 
 
 def active_infisical_project(cli, profile_name):
@@ -144,7 +154,7 @@ def infisical_api_keys(cli, profile, env):
         raise ValueError('Infisical /ai 목록을 읽지 못했습니다. 로그인과 접근 권한을 확인하세요.')
     # 형식이 맞지 않는 값(오타·임시값)은 없는 키로 본다.
     keys = {name: value.strip() for name, value in secrets.items()
-            if API_SECRET.fullmatch(name) and API_KEY.fullmatch(value.strip())}
+            if API_SECRET.fullmatch(name) and isinstance(value, str) and API_KEY.fullmatch(value.strip())}
     if not keys:
         # 목록이 비면 동기화가 기존 OpenCode 계정을 모두 지우게 되므로 멈춘다.
         raise ValueError('Infisical /ai에 Claude·GPT API 키가 없습니다.')
@@ -281,8 +291,9 @@ def choose_voice_key(config, keys, home):
 
 
 def sync_voice(config, key):
-    """음성 제공자를 정한 적 없는 기능은 OpenAI로 켜고, 이미 OpenAI를 쓰는 곳은 키만 맞춘다."""
+    """음성 제공자를 정한 적 없는 기능은 OpenAI로 켜고, 이미 OpenAI를 쓰는 곳은 키만 맞춘다. 바뀌었으면 True."""
     features = config.setdefault('features', {})
+    before = json.dumps(features, sort_keys=True)
     for name, sites in VOICE_FEATURES.items():
         feature = features.setdefault(name, {})
         if not any(site in feature for site in sites):
@@ -293,6 +304,7 @@ def sync_voice(config, key):
             # 다른 서버(baseUrl)로는 이 키를 보내지 않는다.
             if current.get('provider') == 'openai' and not current.get('baseUrl'):
                 current['apiKey'] = key
+    return json.dumps(features, sort_keys=True) != before
 
 
 def read_infisical_keys(if_ready=False):
@@ -420,32 +432,34 @@ def main():
     # 예전 API provider 정리는 Infisical 준비·조회 결과와 관계없이 저장한다.
     home = config_path.parent
     providers, profiles, old_files = remove_api_profiles(home, config)
-    cleaned = json.loads(json.dumps(config))
-    error = None
+    error, voice_changed = None, False
     try:
         keys = read_infisical_keys(args.if_ready)
     except ValueError as failure:
         keys, error = None, failure
+    except OSError:
+        keys, error = None, ValueError('Infisical CLI를 실행하지 못했습니다.')
     if keys:
         voice_key = choose_voice_key(config, keys, home)
-        if voice_key:
-            sync_voice(config, voice_key)
+        voice_changed = bool(voice_key) and sync_voice(config, voice_key)
     if providers or profiles:
         print(f'예전 Paseo API provider {providers}개·프로필 {profiles}개 제거.')
-    if keys is not None and (config != cleaned or not args.if_ready):
-        print('음성 키 맞춤.' if config != cleaned else '음성 키 변경 없음.')
+    if keys is not None and (voice_changed or not args.if_ready):
+        print('음성 키 맞춤.' if voice_changed else '음성 키 변경 없음.')
     code = 0
     if config != json.loads(original):
-        save_config(config_path, original, config)
+        saved = save_config(config_path, original, config)
         if args.no_reload:
             print('데몬에는 아직 반영하지 않았습니다 (--no-reload).')
         else:
             code = reload_paseo(cli, home, args.if_ready)
             if code and args.if_ready:
                 # 같은 파일이면 다음 주기가 reload를 건너뛰므로, 되돌려 다음 주기에 다시 맞추게 한다.
-                replace_file(config_path, config_path.read_bytes(), original)
+                # 저장 뒤 다른 곳에서 바꿨으면 되돌리지 않는다.
+                replace_file(config_path, saved, original)
+                print('설정을 되돌렸습니다. 다음 주기에 다시 맞춥니다.', file=sys.stderr)
     if not code:
-        remove_old_files(home, config, old_files)
+        remove_old_runners(config, old_files)
     if error:
         raise error
     if keys is None:
@@ -473,7 +487,7 @@ def reload_paseo(cli, home, if_ready):
         print('Paseo 데몬이 꺼져 있어 reload는 건너뜁니다. 다음에 데몬이 시작할 때 반영됩니다.')
         return 0
     if result is None or result.returncode != 0:
-        print('파일은 저장됐지만 Paseo reload를 확인하지 못했습니다. 해당 호스트의 설정을 다시 로드하세요.', file=sys.stderr)
+        print('Paseo reload를 확인하지 못했습니다. 해당 호스트의 설정을 다시 로드하세요.', file=sys.stderr)
         return 1
     print('Paseo reload 완료.')
     return 0
