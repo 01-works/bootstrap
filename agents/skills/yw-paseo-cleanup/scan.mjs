@@ -179,7 +179,7 @@ export function assertReadOnlyCommand(command, args) {
     ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'],
     ['symbolic-ref', '--quiet', '--short', 'HEAD'], ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'],
     ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}'],
-    ['status', '--porcelain=v2', '-z', '--untracked-files=all'], ['status', '--ignored=traditional', '--porcelain=v2', '-z', '--untracked-files=all'],
+    ['status', '--porcelain=v2', '-z', '--untracked-files=all'], ['status', '--ignored=traditional', '--porcelain=v2', '-z', '--untracked-files=normal'],
     ['worktree', 'list', '--porcelain', '-z'], ['branch', '-a', '--contains', 'HEAD', '--format=%(refname)'],
     ['tag', '--contains', 'HEAD'], ['log', '-1', '--format=%cI', 'HEAD'], ['config', '--get', 'remote.origin.url'],
   ];
@@ -230,8 +230,14 @@ export function inspectGit(path, options, gaps, prCache) {
   const branch = git(['symbolic-ref', '--quiet', '--short', 'HEAD'], [1]); g.branch = branch.ok ? branch.text.trim() : null; g.detached = !branch.ok && branch.code === 1;
   const upstream = git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'], [128]); g.upstream = upstream.ok ? upstream.text.trim() : null;
   if (g.upstream) { const diff = git(['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']); if (diff.ok) [g.ahead, g.behind] = diff.text.trim().split(/\s+/).map(Number); }
-  const status = git(['status', '--ignored=traditional', '--porcelain=v2', '-z', '--untracked-files=all']);
-  if (status.ok) Object.assign(g, parseStatus(status.text));
+  // Counts come from the file-level query; ignored entries are directory-level so node_modules-sized trees stay bounded.
+  const status = git(['status', '--porcelain=v2', '-z', '--untracked-files=all']);
+  const ignored = git(['status', '--ignored=traditional', '--porcelain=v2', '-z', '--untracked-files=normal']);
+  if (status.ok && ignored.ok) {
+    const { dirtyCount, untrackedCount } = parseStatus(status.text), second = parseStatus(ignored.text);
+    Object.assign(g, { dirtyCount, untrackedCount, ignoredCount: second.ignoredCount, ignoredPaths: second.ignoredPaths });
+    if (!dirtyCount && !untrackedCount && (second.dirtyCount || second.untrackedCount)) g.errors.push({ command: 'status', code: 'changed-between-queries' });
+  }
   const common = git(['rev-parse', '--git-common-dir']);
   if (common.ok) g.commonDir = canonical(resolve(path, common.text.trim()));
   const list = git(['worktree', 'list', '--porcelain', '-z']);

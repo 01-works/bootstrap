@@ -215,7 +215,7 @@ Paseo 소유 workspace worktree와 연결이 끊긴 worktree에 모두 적용한
   - 그 브랜치의 MERGED PR `headRefOid`가 현재 HEAD와 같다. 병합 뒤 커밋이 더 있으면 보존된 것이 아니다.
   - DETACHED HEAD면 제거 뒤에도 남는 브랜치·태그에서 도달할 수 있다.
     `--gh`는 HEAD에 연결된 PR을 별도로 조회한다. 조회 실패는 보류한다.
-- **ignored 파일:** 초안은 ignored가 있으면 보류한다. `scan.json`의 전체 목록을 저장소 기준 경로와 용도로 검토해 재생성 근거를 `plan.md`에 남긴다. 이름이 `dist`라고 해서 재생성 가능하다고 보지 않는다. 전부 재생성 가능하고 나머지 조건도 충족하면 A에, 보존 파일·불명 항목·불완전한 목록은 B에 둔다.
+- **ignored 파일:** 초안은 ignored가 있으면 보류한다. `scan.json`의 전체 목록을 저장소 기준 경로와 용도로 검토해 재생성 근거를 `plan.md`에 남긴다. 목록은 디렉터리 단위라 ignored 디렉터리는 `/`로 끝나는 한 항목이므로 그 안의 파일까지 확인한다. 이름이 `dist`라고 해서 재생성 가능하다고 보지 않는다. 전부 재생성 가능하고 나머지 조건도 충족하면 A에, 보존 파일·불명 항목·불완전한 목록은 B에 둔다.
 - **teardown:** 실행 내용과 영향 범위를 확인해 계획에 넣는다. 확인할 수 없는 teardown이 걸린 workspace는 A에 넣지 않는다.
 
 ## 계획과 승인
@@ -267,7 +267,7 @@ B의 결정은 보존할지, 추가 작업을 어디까지 할지를 정하는 �
    - 후손·이어받기·구독의 추가와 변경
    - heartbeat·schedule, PR·MR 감시(대상과 영향받는 후손)
    - workspace 구성원과 터미널
-   - git HEAD, 변경, untracked, 등록, 잠금 및 ignored 전체(`git status --ignored=traditional --porcelain=v2 -z --untracked-files=all`). 검토한 목록과 달라졌거나 재생성 확인을 갱신할 수 없으면 보류한다.
+   - git HEAD, 변경, untracked, 등록, 잠금 및 ignored 전체(`git status --ignored=traditional --porcelain=v2 -z --untracked-files=normal`). 검토한 목록과 달라졌거나 재생성 확인을 갱신할 수 없으면 보류한다.
    - teardown 정의와 내용
    - 다른 정리 주체가 이미 바꾼 상태
 
