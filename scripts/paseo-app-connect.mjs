@@ -1,4 +1,4 @@
-// paseo-skills-client.mjs·paseo-plugins-settings-client.mjs·paseo-zerosub-client.mjs가 Paseo 앱의 Node 런타임 안에서 쓴다.
+// paseo-skills-client.mjs·paseo-plugins-settings-client.mjs가 Paseo 앱의 Node 런타임 안에서 쓴다.
 // 로컬 데몬에 앱 CLI와 같은 방식으로 붙는다: paseo.pid의 listen 주소와 local-credential 토큰.
 // 클라이언트는 앱에 든 @getpaseo/client의 공개 진입점 `./node`(createHostClient)를 쓴다.
 // 0.20부터 CLI가 번들로 묶여 예전 내부 모듈(@getpaseo/cli/dist/utils/client.js)이 없어졌다.

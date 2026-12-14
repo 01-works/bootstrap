@@ -48,79 +48,17 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
 
 새 모델이 목록에 없으면 `opencode models --refresh` 후 `paseo reload`한다. Antigravity 프로필은 로그인이나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인 필요). OpenCode 계정은 OpenCode에서 관리한다.
 
-## Claude API 키와 프로필
+## 음성 키와 OpenCode 계정
 
-### Infisical에서 직접 API 프로필 가져오기
+bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI가 있고 로그인과 프로젝트 접근이 확인되면 Infisical `default` 프로젝트 `prod` 환경 `/ai`의 `ANTHROPIC_API_KEY_<이름>`·`GPT_API_KEY_<이름>`으로 아래 두 가지를 맞춘다. 준비되지 않은 기기는 건너뛴다. `<이름>`은 영문 대문자·숫자이고 `sk-`로 시작하지 않는 값은 건너뛴다. 처음 연결할 Mac에서는 `infisical login` 뒤 `./bootstrap.sh --only paseo`를 실행하고, 바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
 
-**Paseo API 대체 프로필**은 Infisical의 직접 API 키로 실행하는 Claude·GPT 프로필을 통칭한다. “Paseo API 대체 프로필 가져와 줘”는 Paseo 호스트에 아래 명령으로 이 프로필들을 등록해 달라는 뜻이다.
+Paseo에는 API 키로 실행하는 provider·프로필을 두지 않는다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 로그인과 관계없이 지운다. 대상은 Paseo home의 `paseo-infisical-provider`·`infisical-api-provider`로 실행하는 provider, 선택용 프로필(ID `local-api-<provider>`)이 가리키는 provider, 그 provider를 쓰는 프로필, 남은 실행 파일과 `bootstrap-zerosub-claude.json`이다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
 
-bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI, Claude Code, Codex CLI가 있으면 로그인과 프로젝트 접근을 확인한 뒤 프로필을 맞춘다. 준비되지 않은 기기는 건너뛴다.
+**OpenCode 계정**: OpenCode는 키를 이 기기에 저장한다(Infisical 로그인이 만료돼도 쓸 수 있다). 저장된 계정을 Infisical 값에 맞춰 추가·교체·로그아웃한다. 쓰던 계정의 키를 교체하면 그 계정을 다시 고른다. 대상은 bootstrap이 넣은 계정(ID `cred_bootstrap_…`, 이름 `Claude <이름>`·`GPT <이름>`)뿐이고, `opencode auth login`으로 직접 넣은 계정은 건드리지 않는다. 계정 전환은 `opencode auth switch anthropic "Claude <이름>"`.
 
-처음 연결할 Mac에서 Infisical CLI에 로그인한다. 초기 Paseo 설정을 마친 뒤 bootstrap 저장소 루트에서 다음 명령을 실행한다.
+**Paseo 음성**(받아쓰기·음성 모드): 키는 `GPT_API_KEY_KDNHYK` → `GPT_API_KEY_OFFICE` → `GPT_API_KEY_K` 순서다. 음성 제공자를 정한 적 없는 기기에서는 두 기능을 켜고 인식·말하기를 OpenAI, 인식 언어를 한국어로 설정한다. 그 뒤에는 OpenAI를 쓰는 곳의 키만 Infisical 값으로 맞추므로, **Settings → Voice**에서 끄거나 로컬 모델·다른 서버 주소로 바꾼 설정은 유지된다. Paseo는 음성 키를 Infisical에서 바로 읽지 못해 이 기기의 `config.json`(권한 600)에 저장한다. 음성 요청이 크레딧 소진으로 실패한 기록이 데몬 로그에 있으면 다음 주기에 앞에서부터 실제로 되는 키로 바꾼다. 실패가 없으면 확인 요청을 보내지 않고 쓰던 키를 유지한다. 순서는 `scripts/paseo-api-key.py`의 `VOICE_SECRETS`에서 고친다. [Paseo 음성 설정](https://paseo.sh/docs/voice.md)
 
-```sh
-infisical login  # CLI는 Brewfile이 설치한다
-./bootstrap.sh --only paseo
-```
-
-바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다. Infisical Cloud 로그인에는 `default` 프로젝트의 `prod` 환경 `/ai` 경로 읽기 권한이 필요하다.
-
-키 목록은 저장소에 두지 않고 Infisical `/ai`의 이름에서 정한다. 키를 추가·삭제하면 다음 주기에 프로필도 생기거나 지워진다(이 스크립트가 만든 provider만).
-
-| Infisical 키 이름 | 새 에이전트 모델 선택기의 **Profiles** | OpenCode 계정 |
-| --- | --- | --- |
-| `ANTHROPIC_API_KEY_<이름>` | Claude API (<이름>) | Anthropic · Claude <이름> |
-| `GPT_API_KEY_<이름>` | GPT API (<이름>) | OpenAI · GPT <이름> |
-
-`<이름>`은 영문 대문자·숫자이고 `sk-`로 시작하지 않는 값은 건너뛴다.
-
-Paseo 프로필은 실행 파일만 Paseo home에 복사하고 키 이름만 저장한다. 각 프로필로 새 에이전트를 시작하면 해당 키 하나를 Infisical에서 읽어 Anthropic 또는 OpenAI 공식 API에 연결하므로, 키를 교체하면 다음 실행부터 반영된다. 로그인이 만료되면 `infisical login`을 다시 실행하고, 다른 로그인 프로필로 바꿨다면 가져오기 명령도 다시 실행한다.
-
-OpenCode는 키를 이 기기에 저장한다(Infisical 로그인이 만료돼도 쓸 수 있다). 같은 주기에 저장된 계정을 Infisical 값에 맞춰 추가·교체·로그아웃한다. 쓰던 계정의 키를 교체하면 그 계정을 다시 고른다. 대상은 bootstrap이 넣은 계정(ID `cred_bootstrap_…`)뿐이고, `opencode auth login`으로 직접 넣은 계정은 건드리지 않는다. 계정 전환은 `opencode auth switch anthropic "Claude <이름>"`.
-
-**Paseo 음성**(받아쓰기·음성 모드)도 같은 주기에 맞춘다. 키는 `GPT_API_KEY_KDNHYK` → `GPT_API_KEY_OFFICE` → `GPT_API_KEY_K` 순서다. 음성 제공자를 정한 적 없는 기기에서는 두 기능을 켜고 인식·말하기를 OpenAI, 인식 언어를 한국어로 설정한다. 그 뒤에는 OpenAI를 쓰는 곳의 키만 Infisical 값으로 맞추므로, **Settings → Voice**에서 끄거나 로컬 모델·다른 서버 주소로 바꾼 설정은 유지된다. Paseo는 음성 키를 Infisical에서 바로 읽지 못해 이 기기의 `config.json`(권한 600)에 저장한다. 음성 요청이 크레딧 소진으로 실패한 기록이 데몬 로그에 있으면 다음 주기에 앞에서부터 실제로 되는 키로 바꾼다. 실패가 없으면 확인 요청을 보내지 않고 쓰던 키를 유지한다. 순서는 `scripts/paseo-api-key.py`의 `VOICE_SECRETS`에서 고친다. [Paseo 음성 설정](https://paseo.sh/docs/voice.md)
-
-등록과 API 호출은 별개다. Claude Console에 사용 가능한 잔액이 필요하다. ChatGPT에 연결된 월간 API 크레딧 혜택을 이용하는 조직은 일반 OpenAI Responses API가 성공해도 Codex의 API 키 요청이 거절될 수 있다. [OpenAI의 API 크레딧 혜택 안내](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions)
-
-### Claude API 키를 ZeroSub에 한 번 가져오기
-
-**ZeroSub Claude API 가져오기**는 Infisical의 Office·K·Y·HI 키를 한 번 읽어 이 Mac의 ZeroSub 계정으로 등록하는 작업이다.
-
-> 이 Mac에 ZeroSub Claude API 키 가져와 줘.
-
-이 기기에서 Paseo 앱과 ZeroSub를 켜고 Infisical에 로그인한 뒤 bootstrap 저장소 루트에서 실행한다.
-
-```sh
-python3 scripts/paseo-api-key.py --zerosub
-```
-
-**Accounts (ZeroSub) → Claude**에서 `office api`, `k api`, `y api`, `hi api`를 선택할 수 있다. 동일 키가 이미 등록돼 있으면 기존 계정을 사용한다. **GPT API (Office/K)**는 Paseo **Profiles**에서 사용한다.
-
-가져오기가 끝나면 해당 Claude 계정과 중복되는 bootstrap 프로필을 제거한다. 이후에도 ZeroSub 계정이 활성 상태인 동안 `paseo` 단계는 해당 프로필의 자동 등록을 건너뛴다. 이 기기의 Paseo home에 있는 `bootstrap-zerosub-claude.json`은 계정 연결만 기록한다. 프로필로 돌아가려면 그 파일을 지운 뒤 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
-
-ZeroSub에 저장한 키는 이 기기에 남으므로 실행할 때 Infisical에 다시 로그인할 필요가 없다. 키를 교체하면 ZeroSub의 해당 계정에서 키도 교체한다. 다른 기기에서는 필요할 때 그 기기에서 가져오기 명령을 한 번 실행한다. 등록한 Claude API 계정은 계정 선택에서 직접 바꾼다.
-
-### 로컬에 키를 입력하는 방식
-
-기존 `claude-api` provider의 키를 바꾸려면 터미널에서 실행한다.
-
-```sh
-python3 ~/dev/bootstrap/scripts/paseo-api-key.py
-```
-
-새 키를 숨김 입력으로 받아 로컬 Paseo의 `config.json`에서 해당 provider의 `ANTHROPIC_API_KEY`만 교체한다. 다른 설정을 보존하고 파일 권한을 600으로 설정한 뒤 `paseo reload`를 실행한다. 새 키는 해당 API provider로 새 에이전트를 시작해서 사용한다. 키를 명령 인자나 저장소에 넣지 않는다.
-
-키를 병행하려면 별도 provider와 선택용 프로필을 함께 만든다. 아래 명령은 두 번째 키를 입력받은 뒤에만 저장한다. 기존 `claude-api`의 키와 프로필은 유지된다.
-
-```sh
-python3 ~/dev/bootstrap/scripts/paseo-api-key.py --create --provider claude-api-2 --profile-name 'Claude API 2'
-```
-
-Paseo의 새 에이전트 모델 선택기에서 각 프로필을 고르면 해당 키를 사용한다. 새 프로필은 모델·모드·추론 수준을 고정하지 않으므로 생성 화면에서 선택한다. 이후 두 번째 키를 교체할 때는 `--provider claude-api-2`만 지정한다. 기존 provider에도 `--profile-name '원하는 이름'`을 붙이면 선택용 프로필을 추가할 수 있고, 이미 있는 프로필의 모델·모드 등은 보존한다. 같은 이름이 다른 provider에 쓰이면 중단한다.
-
-기본 home은 `PASEO_HOME`, 없으면 `~/.paseo`다. 다른 로컬 home은 `--home <경로>`, 파일만 저장하려면 `--no-reload`를 쓴다. reload 실패 시 키는 저장된 상태로 남으며 스크립트가 실패를 알린다. 이 스크립트는 수동 실행용이며 bootstrap 설치·자동 갱신 과정에서 키를 요구하지 않는다. 키와 개인 API 프로필은 각 기기에만 저장하며 공유 프로필 manifest에는 넣지 않는다. ZeroSub 구독 계정 전환과는 별개로, API 키 사이의 자동 전환은 [Paseo 음성](#infisical에서-직접-api-프로필-가져오기)에서만 한다.
-
-검증: `python3 scripts/paseo-api-key.test.py` (가짜 키·임시 home·reload 대역만 사용).
+다른 로컬 home은 `--home <경로>`, 파일만 저장하려면 `--no-reload`를 쓴다. 검증: `python3 scripts/paseo-api-key.test.py` (가짜 키·임시 home·reload 대역만 사용).
 
 ## 프로필
 
@@ -330,7 +268,7 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 
 ## 새 기기에서
 
-`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다(로컬 음성 모델을 받지 않는다. Infisical이 준비되면 [OpenAI 음성](#infisical에서-직접-api-프로필-가져오기)으로 켠다). 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
+`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다(로컬 음성 모델을 받지 않는다. Infisical이 준비되면 [OpenAI 음성](#음성-키와-opencode-계정)으로 켠다). 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
 
 macOS에서 `paseo` 단계는 `~/Library/Application Support/Paseo/desktop-settings.json`의 `settings.daemon.keepRunningAfterQuit`와 `migrations.daemonStopOnQuitDefaultApplied`를 `true`로 저장한다. Desktop이 관리하는 데몬도 앱을 닫을 때 계속 실행된다. 실행 중인 앱은 설정을 캐시하므로 파일 변경은 다음 앱 시작부터 적용된다. 현재 앱에서 적용하려면 Settings의 **Keep daemon running after quit**를 켠다. 파일은 `./bootstrap.sh doctor`에서 확인하고 `./bootstrap.sh --only paseo --dry-run`으로 보정 내용을 미리 볼 수 있다. Desktop 앱 업데이트 중에는 Desktop이 관리하는 데몬이 교체될 수 있으므로 에이전트가 한가할 때 한다. [Paseo 배포 모델](https://github.com/getpaseo/paseo/blob/main/docs/architecture.md#deployment-models)
 

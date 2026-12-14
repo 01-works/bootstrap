@@ -6,7 +6,7 @@
 brew "gh"
 brew "gitleaks"  # 이 저장소의 커밋 전 비밀값 검사
 
-# 비밀값: Infisical CLI. 기기마다 infisical login. Paseo 데몬 비밀번호·배치표·API 프로필을 읽는다 (agents/paseo.md)
+# 비밀값: Infisical CLI. 기기마다 infisical login. Paseo 데몬 비밀번호·배치표·음성 키를 읽는다 (agents/paseo.md)
 tap "infisical/get-cli"
 brew "infisical/get-cli/infisical"
 
