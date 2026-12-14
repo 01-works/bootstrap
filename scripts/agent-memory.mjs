@@ -1,4 +1,4 @@
-// Claude Code·Codex 로컬 메모리를 끄고, 예전에 넣은 Claude 자동 요약 창을 지워 모델별 기본값(auto)을 쓰게 하며, Codex 자동 요약 한도가 없으면 넣는다. 사용: node scripts/agent-memory.mjs [--check|--dry-run]
+// Claude Code·Codex 로컬 메모리를 끄고, 이전 기본값과 같은 Claude 자동 요약 창을 지워 모델별 기본값(auto)을 쓰게 하며, Codex 자동 요약 한도가 없으면 넣는다. 사용: node scripts/agent-memory.mjs [--check|--dry-run]
 // ZeroSub 계정 홈은 ~/.claude/settings.json에서 생성되고 ~/.codex/config.toml을 링크하므로 기본 홈만 고친다.
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -14,8 +14,8 @@ let failed = false;
 const ok = text => console.log(`  ✓ ${text}`);
 const fail = text => { console.error(`  ! ${text}`); failed = true; };
 
-// Claude는 모델별 기본값(auto)을 쓴다 (agents/claude-code.md#자동-요약). 이 스크립트가 예전에 넣은 값만 지우고,
-// 기기에서 따로 정한 값은 그대로 둔다.
+// Claude는 모델별 기본값(auto)을 쓴다 (agents/claude-code.md#자동-요약). 최상위 값이 이전 기본값(250000·400000)과 같으면
+// 출처와 상관없이 지우고, 그 밖의 값과 modelSettings는 그대로 둔다.
 const MANAGED_COMPACT_WINDOWS = [250000, 400000];
 const CODEX_COMPACT_LIMIT = 200000;
 

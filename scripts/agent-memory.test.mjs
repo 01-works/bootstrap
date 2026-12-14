@@ -52,15 +52,28 @@ test('기존 설정의 다른 값과 권한을 유지하고 메모리만 끈다.
   assert.equal(f.run('--check').status, 0);
 });
 
-test('기기에서 정한 자동 요약 창은 그대로 둔다', t => {
+test('기기에서 정한 자동 요약 창과 모델별 숫자 값은 그대로 둔다. 메모리를 끄며 다시 쓸 때도 유지한다', t => {
   const f = fixture(t, { settings: '{"autoMemoryEnabled":false,"autoCompactWindow":600000}' });
+  const before = readFileSync(f.file, 'utf8');
+  assert.equal(f.run('--check').status, 0);
+  assert.equal(f.run().status, 0);
+  assert.equal(readFileSync(f.file, 'utf8'), before);
+  const g = fixture(t, { settings: '{"autoMemoryEnabled":true,"autoCompactWindow":600000,"modelSettings":{"m":{"autoCompactWindow":300000}}}' });
+  assert.equal(g.run().status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(g.file, 'utf8')),
+    { autoMemoryEnabled: false, autoCompactWindow: 600000, modelSettings: { m: { autoCompactWindow: 300000 } } });
+  const h = fixture(t, { settings: '{"autoMemoryEnabled":false,"autoCompactWindow":250000,"modelSettings":{"m":{"autoCompactWindow":300000}}}' });
+  assert.equal(h.run().status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(h.file, 'utf8')),
+    { autoMemoryEnabled: false, modelSettings: { m: { autoCompactWindow: 300000 } } });
+});
   const before = readFileSync(f.file, 'utf8');
   assert.equal(f.run('--check').status, 0);
   assert.equal(f.run().status, 0);
   assert.equal(readFileSync(f.file, 'utf8'), before);
 });
 
-test('예전에 넣은 자동 요약 창(250000·400000)만 지워 auto를 쓰게 하고, 다른 값은 유지한다', t => {
+test('이전 기본값과 같은 자동 요약 창(250000·400000)만 지워 auto를 쓰게 하고, 다른 값은 유지한다', t => {
   for (const value of [250000, 400000]) {
     const f = fixture(t, { settings: `{"model":"x","autoMemoryEnabled":false,"autoCompactWindow":${value},"modelSettings":{"m":{"autoCompactWindow":"auto"}}}` });
     assert.equal(f.run('--check').status, 1);
