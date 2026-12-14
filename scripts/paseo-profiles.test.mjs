@@ -9,10 +9,10 @@ import { mergeProfiles } from './paseo-profiles.mjs';
 const manifest = JSON.parse(readFileSync(new URL('../agents/paseo-profiles.json', import.meta.url), 'utf8'));
 const script = new URL('./paseo-profiles.mjs', import.meta.url).pathname;
 
-test('역할마다 프로필 하나: 일반 감독은 Opus, 설계·일상 리뷰는 Astra, 구현은 Sol, Fable은 정책 검토·설계 전용', () => {
+test('역할마다 프로필 하나: 일반 감독과 구현은 Opus, 설계·1차 리뷰는 Astra, Fable은 정책 검토·설계 전용', () => {
   for (const [name, model, modeId, thinkingOptionId] of [
     ['Supervisor', 'claude-opus-5-5', 'bypassPermissions', 'high'],
-    ['Builder', 'gpt-6.2-sol', 'full-access', 'high'],
+    ['Builder', 'claude-opus-5-5', 'bypassPermissions', 'high'],
     ['Reviewer', 'gpt-6.3-astra', 'auto-review', 'medium'],
     ['Architect', 'gpt-6.3-astra', 'auto-review', 'xhigh'],
     ['Deep Reviewer', 'claude-opus-5-5', 'bypassPermissions', 'high'],
@@ -106,7 +106,7 @@ test('명시적 갱신은 ID·외형을 보존하고 제공자 기능을 교체�
 test('명시적 갱신은 제공자가 바뀔 때만 이전 제공자 전용 options를 지운다', () => {
   const existing = [
     { id: 'bootstrap-supervisor', name: 'Supervisor', provider: 'codex', options: { service_tier: 'fast' } },
-    { id: 'bootstrap-builder', name: 'Builder', provider: 'codex', options: { service_tier: 'fast' } },
+    { id: 'bootstrap-reviewer', name: 'Reviewer', provider: 'codex', options: { service_tier: 'fast' } },
   ];
   const { profiles } = mergeProfiles(existing, manifest, true);
   assert.equal(profiles[0].provider, 'claude');
