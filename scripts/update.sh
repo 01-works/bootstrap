@@ -8,7 +8,7 @@
 #      터미널에서 ./bootstrap.sh update를 실행하면 대기로 남은 단계까지 다시 실행한다.
 #   4. 결과를 상태 파일에 남기고, --auto는 결과가 바뀔 때만 알린다 (macOS 알림, 설정했으면 휴대폰).
 #   5. 실패해도 적용 기록은 앞으로 옮기고, 실패한 단계만 이어서 다시 시도한다 (같은 커밋은 한 시간 뒤).
-#   6. 저장소와 별개로 에이전트 CLI(Claude Code·Codex·OpenCode)를 단계보다 먼저 올린다. --auto는 하루에 한 번, 터미널에서는 매번 확인한다.
+#   6. 저장소와 별개로 에이전트 CLI(Claude Code·Codex·OpenCode·Pi)를 단계보다 먼저 올린다. --auto는 하루에 한 번, 터미널에서는 매번 확인한다.
 #   7. 받은 뒤 매번 저장소 밖 개인 배치표로 Paseo Tailscale 연결과 host의 work 값을 맞춘다 (scripts/paseo-tailnet.mjs, scripts/paseo-host-work.mjs).
 #      Infisical /ai의 Claude·GPT 키 목록에 Paseo 음성 키와 OpenCode 계정도 맞추고, 예전 Paseo API provider·프로필을 지운다 (scripts/paseo-api-key.py --infisical).
 # pull로 이 파일이 바뀌어도 읽던 내용이 섞이지 않도록 전체를 함수로 정의한 뒤 맨 끝에서 부른다.
@@ -178,7 +178,7 @@ update_clis() {
     return 0
   fi
   local cli sub before after st out='' failed=0
-  for cli in claude codex opencode; do
+  for cli in claude codex opencode pi; do  # pi update는 npm 설치를 같은 방식(--ignore-scripts)으로 다시 설치한다
     has "$cli" || continue
     sub=update
     [[ "$cli" != opencode ]] || sub=upgrade  # opencode v2의 공식 갱신 명령. v2 안에서만 올린다

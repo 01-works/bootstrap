@@ -87,11 +87,33 @@ claude() { return 1; }
 codex() { return 1; }
 paseo() { return 0; }
 curl() { echo 'unexpected installer download'; return 99; }
+npm() { echo 'unexpected npm install'; return 99; }
+pi() { return 1; }
 `);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /claude 실행 실패/);
   assert.match(result.stderr, /codex 실행 실패/);
-  assert.doesNotMatch(result.stdout + result.stderr, /unexpected installer/);
+  assert.match(result.stderr, /pi 실행 실패/);
+  assert.doesNotMatch(result.stdout + result.stderr, /unexpected (installer|npm)/);
+});
+
+test('Pi가 없으면 공식 문서의 npm 방식으로 설치하고, 설치 실패는 실패로 남긴다', t => {
+  const mocks = npmStatus => `
+has() { [[ "$1" != pi ]] && command -v "$1" >/dev/null 2>&1; }
+claude() { echo 'claude test'; }
+codex() { echo 'codex test'; }
+opencode() { echo '2.0.20'; }
+node() { :; }
+pi() { echo '1.10.0'; }
+npm() { printf 'npm %s\\n' "$*" >> "$BOOTSTRAP_ROOT/calls"; return ${npmStatus}; }
+`;
+  const { root, result } = mockStep(t, '60-agents.sh', mocks(0));
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(root, 'calls'), 'utf8'), 'npm install -g --ignore-scripts @earendil-works/pi-coding-agent\n');
+  assert.match(result.stdout, /pi 설치됨/);
+  const failed = mockStep(t, '60-agents.sh', mocks(1)).result;
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /pi 설치 실패/);
 });
 
 test('CLI 기동 검사는 실행 성공 여부로 판단', t => {
