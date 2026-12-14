@@ -111,3 +111,15 @@ test('검토함 서버가 멈추면 실행 중인 paseo도 끝내고 보내지 �
   assert.throws(() => process.kill(run.calls()[0].pid, 0), { code: 'ESRCH' });
   assert.equal(sends(run.calls()).length, 0);
 });
+
+test('tool이 sites면 sites 명령으로 안내하고, 모르는 tool은 3으로 끝난다', t => {
+  const result = fixture(t)(input('srv_self', { tool: 'sites' }));
+  assert.equal(result.status, 0, result.stderr);
+  const [send] = sends(result.calls);
+  assert.match(send.args[2], /sites decision dec_1 .*sites ack dec_1 --answer 12/);
+  assert.doesNotMatch(send.args[2], /ui-review/);
+  assert.match(message(parseInput(JSON.stringify(input()))), /ui-review item dec_1/);
+  const unknown = fixture(t)(input('srv_self', { tool: 'rm' }));
+  assert.equal(unknown.status, 3);
+  assert.equal(sends(unknown.calls).length, 0);
+});

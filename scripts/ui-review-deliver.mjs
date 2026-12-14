@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 검토함(ui-review)의 새 답을 물어본 Paseo 에이전트에게 알린다 (agents/paseo.md "작업 배치").
-// 검토함 서버가 답마다 실행하고 stdin으로 JSON {"decisionId","answerSeq","asker":{"agentId","serverId"}}을 준다.
+// 검토함 서버나 Sites 서버가 답마다 실행하고 stdin으로 JSON {"decisionId","answerSeq","asker":{"agentId","serverId"},"tool"?}을 준다.
+// tool은 받는 에이전트가 답을 확인할 명령이다: "ui-review"(없을 때 기본) 또는 "sites".
 // 알림일 뿐 승인이 아니다. 질문과 답 원문은 받지도 보내지도 않고, 받는 에이전트가 장부에서 현재 답을 확인한다.
 // 종료 코드: 0 상대 Paseo가 접수함, 3 보낼 수 없음(보관되었거나 없는 에이전트·잘못된 입력, 다시 보내지 않는다), 1 그 밖의 실패(나중에 다시).
 // 보관된 에이전트는 메시지를 받으면 다시 깨어나므로 보내기 직전에 확인한다.
@@ -26,14 +27,20 @@ class Failure extends Error {
 export function parseInput(text) {
   let input;
   try { input = JSON.parse(text); } catch { throw new Failure('입력이 JSON이 아님', 3); }
-  const { decisionId, answerSeq, asker } = input ?? {};
+  const { decisionId, answerSeq, asker, tool = 'ui-review' } = input ?? {};
   if (!matches(DECISION_ID, decisionId) || !Number.isSafeInteger(answerSeq) || answerSeq < 1
-      || !matches(AGENT_ID, asker?.agentId) || !matches(SERVER_ID, asker?.serverId)) throw new Failure('입력 형식 오류', 3);
-  return { decisionId, answerSeq, agentId: asker.agentId, serverId: asker.serverId };
+      || !matches(AGENT_ID, asker?.agentId) || !matches(SERVER_ID, asker?.serverId)
+      || !Object.hasOwn(TOOLS, tool)) throw new Failure('입력 형식 오류', 3);
+  return { decisionId, answerSeq, agentId: asker.agentId, serverId: asker.serverId, tool };
 }
 
-export const message = ({ decisionId, answerSeq }) =>
-  `[검토함 자동 알림 · 승인 아님] 결정 ${decisionId}에 새 답이 있습니다. ui-review item ${decisionId} 로 현재 답을 확인하고, 맡은 일이면 ui-review ack ${decisionId} --answer ${answerSeq} 가 성공한 뒤에만 진행하세요. ui-review는 검토함 서버 기기에서 실행합니다. 이미 처리했거나 다른 세션에 넘긴 일이면 넘어가세요.`;
+const TOOLS = {
+  'ui-review': ({ decisionId, answerSeq }) =>
+    `[검토함 자동 알림 · 승인 아님] 결정 ${decisionId}에 새 답이 있습니다. ui-review item ${decisionId} 로 현재 답을 확인하고, 맡은 일이면 ui-review ack ${decisionId} --answer ${answerSeq} 가 성공한 뒤에만 진행하세요. ui-review는 검토함 서버 기기에서 실행합니다. 이미 처리했거나 다른 세션에 넘긴 일이면 넘어가세요.`,
+  sites: ({ decisionId, answerSeq }) =>
+    `[Sites 자동 알림 · 승인 아님] 결정 ${decisionId}에 새 답이 있습니다. sites decision ${decisionId} 로 현재 답을 확인하고, 맡은 일이면 sites ack ${decisionId} --answer ${answerSeq} 가 성공한 뒤에만 진행하세요. 이미 처리했거나 다른 세션에 넘긴 일이면 넘어가세요.`,
+};
+export const message = input => TOOLS[input.tool ?? 'ui-review'](input);
 
 // 등록 host 중 같은 serverId로 연결된 것 하나의 주소. 꺼짐·끊김·중복이면 실패로 둔다.
 export function pickTarget(hosts, serverId) {
