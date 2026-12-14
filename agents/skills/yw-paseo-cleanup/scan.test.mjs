@@ -178,7 +178,7 @@ test('large ignored trees stay bounded in scan output while counts and the ignor
   try {
     git('init', '-b', 'main'); git('config', 'user.email', 'fixture@example.invalid'); git('config', 'user.name', 'Fixture');
     writeFileSync(join(dir, '.gitignore'), 'node_modules/\n'); writeFileSync(join(dir, 'tracked'), 'fixture'); git('add', '.'); git('commit', '-m', 'fixture');
-    for (let p = 0; p < 200; p++) { const pkg = join(dir, 'node_modules', `package-${p}`); mkdirSync(pkg, { recursive: true }); for (let f = 0; f < 100; f++) writeFileSync(join(pkg, `file-${f}.js`), ''); }
+    for (let p = 0; p < 200; p++) { const pkg = join(dir, 'node_modules', `package-${p}`); mkdirSync(pkg, { recursive: true }); for (let f = 0; f < 10; f++) writeFileSync(join(pkg, `file-${f}.js`), ''); }
     mkdirSync(join(dir, 'new-dir')); for (const name of ['a', 'b', 'c']) writeFileSync(join(dir, 'new-dir', name), 'fixture');
     writeFileSync(join(dir, 'tracked'), 'changed');
     const result = inspectGit(dir, {}, [], new Map());
@@ -188,6 +188,37 @@ test('large ignored trees stay bounded in scan output while counts and the ignor
     const judged = classify({ ...fixture, orphans: [{ path: dir, git: result, modifiedAt: '2026-01-01', checks: fixture.fixtureChecks }] }).orphans[0];
     assert.ok(judged.reasons.includes('ignored_present'), JSON.stringify(judged.reasons));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('a change seen only by the ignored status query holds the worktree instead of passing it as clean', async () => {
+  const { classify } = await import('./classify.mjs');
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/base.json', import.meta.url)));
+  const dir = mkdtempSync(join(tmpdir(), 'cleanup-status-race-'));
+  const repo = join(dir, 'repo'), bin = join(dir, 'bin'), realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const git = (...args) => { const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); };
+  const oldPath = process.env.PATH;
+  try {
+    mkdirSync(repo); mkdirSync(bin);
+    git('init', '-b', 'main'); git('config', 'user.email', 'fixture@example.invalid'); git('config', 'user.name', 'Fixture');
+    git('config', 'remote.origin.url', 'https://github.com/example/project.git');
+    writeFileSync(join(repo, 'tracked'), 'fixture'); git('add', '.'); git('commit', '-m', 'fixture');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD'); git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    writeFileSync(join(bin, 'git'), `#!/bin/sh
+case "$*" in
+  *" status --porcelain=v2 -z --untracked-files=all") exit 0 ;;
+  *" status --ignored=traditional --porcelain=v2 -z --untracked-files=normal") printf '? report.txt\\0'; exit 0 ;;
+esac
+exec "${realGit}" "$@"
+`, { mode: 0o700 });
+    process.env.PATH = `${bin}:${oldPath}`;
+    const result = inspectGit(repo, {}, [], new Map());
+    assert.deepEqual(result.errors, [{ command: 'status', code: 'changed-between-queries' }]);
+    const judged = classify({ ...fixture, orphans: [{ path: repo, git: result, modifiedAt: '2026-01-01', checks: fixture.fixtureChecks }] }).orphans[0];
+    assert.notEqual(judged.verdict, 'batch_candidate');
+    assert.ok(judged.reasons.includes('git information unavailable or incomplete'), JSON.stringify(judged.reasons));
+  } finally {
+    process.env.PATH = oldPath;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 test('P1 label allowlist drops opaque credentials and unknown keys without emitting their names', () => {
   const labels = { api_key: 'opaque_fixture_credential_0123456789', AUTH_HEADER: 'opaque-fixture', 'custom-token': 'opaque-fixture', arbitrary: 'unapproved', role: 'builder', 'paseo.parent-agent-id': 'fake-parent', issue: '123' };

@@ -234,8 +234,9 @@ export function inspectGit(path, options, gaps, prCache) {
   const status = git(['status', '--porcelain=v2', '-z', '--untracked-files=all']);
   const ignored = git(['status', '--ignored=traditional', '--porcelain=v2', '-z', '--untracked-files=normal']);
   if (status.ok && ignored.ok) {
-    const { dirtyCount, untrackedCount } = parseStatus(status.text), { ignoredCount, ignoredPaths } = parseStatus(ignored.text);
-    Object.assign(g, { dirtyCount, untrackedCount, ignoredCount, ignoredPaths });
+    const { dirtyCount, untrackedCount } = parseStatus(status.text), second = parseStatus(ignored.text);
+    Object.assign(g, { dirtyCount, untrackedCount, ignoredCount: second.ignoredCount, ignoredPaths: second.ignoredPaths });
+    if (!dirtyCount && !untrackedCount && (second.dirtyCount || second.untrackedCount)) g.errors.push({ command: 'status', code: 'changed-between-queries' });
   }
   const common = git(['rev-parse', '--git-common-dir']);
   if (common.ok) g.commonDir = canonical(resolve(path, common.text.trim()));
