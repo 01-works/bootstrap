@@ -20,7 +20,7 @@
 | 01sw, sw | 01 SOFTWARE 제품 | 그 저장소 AGENTS.md |
 
 - 그냥 "workspace"는 Paseo workspace다. 메모·할 일·일정 이야기면 ws로 본다. 갈리면 묻는다.
-- review는 "review에 올려·review에서 확인해"처럼 장소로 쓰면 Sites의 결정·새 화면(남은 항목은 예전 검토함)이고, "review해·리뷰해"처럼 동사로 쓰면 코드 리뷰다. 갈리면 묻는다.
+- review는 "review에 올려·review에서 확인해"처럼 장소로 쓰면 위 표의 결정·화면 확인 장소이고, "review해·리뷰해"처럼 동사로 쓰면 코드 리뷰다. 갈리면 묻는다.
 
 ## Paseo
 
