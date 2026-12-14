@@ -58,6 +58,6 @@ if [[ "$DRY_RUN" != 1 && ! -e "$marker" ]] && ! unattended; then
   for app in Claude ChatGPT Tailscale; do open -a "$app" 2>/dev/null || true; done
   launchctl kickstart "gui/$(id -u)/local.bootstrap.agent-chrome" 2>/dev/null || true
   mkdir -p "$BOOTSTRAP_STATE" && touch "$marker"
-  info '로그인할 앱을 열었습니다. Chrome Beta의 에이전트 전용 창은 로그인 없이 사용하세요'
+  info '로그인할 앱을 열었습니다. Chrome Beta의 에이전트 전용 창에는 직접 로그인하지 마세요'
 fi
 exit "$pending"
