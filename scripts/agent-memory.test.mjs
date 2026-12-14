@@ -67,11 +67,6 @@ test('기기에서 정한 자동 요약 창과 모델별 숫자 값은 그대로
   assert.deepEqual(JSON.parse(readFileSync(h.file, 'utf8')),
     { autoMemoryEnabled: false, modelSettings: { m: { autoCompactWindow: 300000 } } });
 });
-  const before = readFileSync(f.file, 'utf8');
-  assert.equal(f.run('--check').status, 0);
-  assert.equal(f.run().status, 0);
-  assert.equal(readFileSync(f.file, 'utf8'), before);
-});
 
 test('이전 기본값과 같은 자동 요약 창(250000·400000)만 지워 auto를 쓰게 하고, 다른 값은 유지한다', t => {
   for (const value of [250000, 400000]) {
