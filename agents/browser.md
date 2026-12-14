@@ -4,8 +4,8 @@
 
 ## 두 개의 Chrome
 
-- 비인증 작업은 개인 탭과 분리된 Google Chrome Beta(기본 연결, `http://127.0.0.1:9333`). 로컬에서 승인 없이 제어하므로 전용 프로필 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome`에 로그인 정보를 저장하지 않고 서비스에도 로그인하지 않는다.
-- 인증·사용자 인계는 [개인 Chrome](#개인-chrome-사용)의 기존 로그인과 사용자 Allow 승인을 쓴다.
+- 기본은 개인 탭과 분리된 Google Chrome Beta(`http://127.0.0.1:9333`)다. 로컬에서 승인 없이 제어하므로 전용 프로필 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome`의 기본 context에는 쿠키·비밀번호를 남기지 않는다. 에이전트가 만들었거나 테스트 전용으로 지정된 계정(로컬·staging·sandbox, 테스트 tenant, 테스트 결제 모드)은 작업마다 [별도 context](#별도-context)에서 로그인한다. 비밀번호는 비밀 저장소나 실행 중 생성값에서 읽고 출력·로그·기록에 남기지 않는다.
+- 사용자 본인의 실제 계정·결제 수단과 사람만 할 수 있는 MFA·본인 확인·동의 인계는 [개인 Chrome](#개인-chrome-사용)의 기존 로그인과 사용자 Allow 승인을 쓴다.
 
 ## 운영 규칙
 
@@ -39,13 +39,13 @@
 
 - 페이지·쿠키·저장소·응답의 토큰·키·세션 값은 로컬 출력 포함 어디에도 남기지 않는다. 존재·노출 여부만 기록하고 노출 시 재발급 또는 세션 무효화·재로그인을 권한다.
 - 프로필 상태는 공유된다. 같은 origin 삭제·기본 context 설정 변경은 먼저 조율한다. 전역 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 금지한다. 자기 작업만 URL·도메인을 지정한 `Network.deleteCookies`나 `Storage.clearDataForOrigin`으로 지운다.
-- 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓴다. 격리 전 [별도 context](#별도-context)를 확인한다.
+- 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓰고, 끝나면 그 context를 dispose해 정리한다. 격리 전 [별도 context](#별도-context)를 확인한다.
 - 복구 시도 전에 [실패와 복구](#실패와-복구)를 읽는다. timeout은 취소를 보장하지 않는다. 결과 불명 명령 재실행, 실행 중인 Chrome 강제 종료·재시작, 임의 연결 전환은 금지한다.
 - `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다. 승인을 피하려고 `BH_OWNER`를 빼지 않는다.
 
 ## 개인 Chrome 사용
 
-로그인이 필요한 작업은 개인 Chrome의 [선택한 프로필](#chrome-프로필-선택과-확인)에서 한다. 사용자에게 넘길 결제·로그인·인증 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
+사용자 본인 계정이 필요한 작업은 개인 Chrome의 [선택한 프로필](#chrome-프로필-선택과-확인)에서 한다. 사용자에게 넘길 결제·로그인·인증 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
 
 - 처음 한 번: 사용자가 개인 Chrome 주소창에 `chrome://inspect/#remote-debugging`을 열고 원격 디버깅 허용을 켠다. 켠 상태는 유지된다. 에이전트가 대신 켜지 않는다.
 - 에이전트 Chrome의 기본 연결과 섞이지 않게 이름 있는 daemon을 쓰고 `BU_CDP_URL`을 비운다. `BH_NAMED_LOCAL_DAEMON=1`도 붙인다. 없으면 `personal` daemon이 없을 때 CLI가 이름을 `default`로 바꿔, 공유 default daemon을 쓰거나 개인 Chrome에 붙은 default를 띄운다.
@@ -56,7 +56,7 @@
   PY
   ```
 
-- 개인 Chrome에서는 daemon을 하나 연결할 때마다 사용자가 Allow를 승인해야 한다. 그래서 `personal` daemon은 하나만 두고, 여러 에이전트가 각자의 `BH_OWNER`로 동시에 쓴다. 이미 떠 있으면 새로 연결하지 않고 그대로 쓴다(`BH_REQUIRE_EXISTING_DAEMON=1`을 붙이면 새 연결·Allow 없이 기존 daemon만 쓴다).
+- 개인 Chrome에서는 daemon을 하나 연결할 때마다 사용자가 Allow를 승인해야 한다. 그래서 `personal` daemon은 하나만 두고, 여러 에이전트가 각자의 `BH_OWNER`와 own 창으로 동시에 쓴다. 순번·반납을 기다리지 않고, 같은 사이트의 로그인 상태를 바꾸는 작업처럼 실제로 겹칠 때만 조율한다. 이미 떠 있으면 새로 연결하지 않고 그대로 쓴다(`BH_REQUIRE_EXISTING_DAEMON=1`을 붙이면 새 연결·Allow 없이 기존 daemon만 쓴다).
 - Chrome이 Allow 창을 띄우면 사용자에게 승인을 요청하고 기다린다. 에이전트가 대신 누르거나 원래 명령을 다시 실행하지 않는다. 개인 Chrome을 강제 종료·재실행하지 않는다.
 - 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 작업이 끝나면 확인용으로 만든 own 탭만 닫는다. `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`는 모든 에이전트의 연결을 끊고 다음 연결에 Allow가 다시 필요하므로, 다른 에이전트가 쓰지 않고 사용자가 연결을 끊으라고 할 때만 한다.
 
