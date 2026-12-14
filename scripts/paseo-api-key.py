@@ -33,24 +33,23 @@ VOICE_FEATURES = {'dictation': {'stt': {'language': 'ko'}},
 ANSI = re.compile(rb'\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.')
 
 
-def old_api_provider(home, provider_id, provider, selected):
-    """예전 bootstrap이 만든 Paseo API provider면 (실행 파일 또는 None), 아니면 False."""
+def old_runner(home, provider):
+    """예전 bootstrap --infisical이 만든 provider면 그 실행 파일. Paseo home에 복사한 실행 파일 하나와 Infisical 키 이름으로 실행했다.
+
+    수동 --create·--profile-name으로 키를 넣은 provider는 사용자 provider와 구별할 수 없어 남긴다.
+    """
     if not isinstance(provider, dict) or 'extends' not in provider:
-        return False  # 내장 provider
+        return None  # 내장 provider
     env = provider.get('env') if isinstance(provider.get('env'), dict) else {}
     command = provider.get('command')
-    # --infisical: Paseo home에 복사한 실행 파일 하나와 Infisical 키 이름으로 실행했다.
     if (isinstance(command, list) and len(command) == 1 and isinstance(command[0], str) and
             Path(command[0]).parent == home and API_SECRET.fullmatch(str(env.get('PASEO_INFISICAL_API_SECRET', '')))):
         return Path(command[0])
-    # --create: 설정 파일에 Claude 키를 저장하고 선택용 프로필을 붙였다.
-    if provider_id in selected and provider.get('extends') == 'claude' and 'command' not in provider and env.get('ANTHROPIC_API_KEY'):
-        return None
-    return False
+    return None
 
 
 def remove_api_profiles(home, config):
-    """예전 bootstrap이 만든 Paseo API provider와 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`)을 지운다.
+    """예전 bootstrap이 만든 Paseo API provider와 그 provider를 쓰는 프로필, bootstrap이 만든 선택용 프로필(ID `local-api-<provider>`)을 지운다.
 
     (지운 provider 수, 지운 프로필 수, 지운 provider의 실행 파일)을 돌려준다.
     """
@@ -61,14 +60,9 @@ def remove_api_profiles(home, config):
     profiles = profiles if isinstance(profiles, list) else []
     def generated(p):
         return isinstance(p, dict) and p.get('id') == f"local-api-{p.get('provider')}"
-    selected = {p.get('provider') for p in profiles if generated(p)}
-    removed, files = set(), set()
-    for provider_id, provider in providers.items():
-        runner = old_api_provider(home, provider_id, provider, selected)
-        if runner is not False:
-            removed.add(provider_id)
-            if runner:
-                files.add(runner)
+    runners = {provider_id: old_runner(home, provider) for provider_id, provider in providers.items()}
+    removed = {provider_id for provider_id, runner in runners.items() if runner}
+    files = {runners[provider_id] for provider_id in removed}
     for provider_id in removed:
         del providers[provider_id]
     before = len(profiles)

@@ -110,6 +110,7 @@ class ApiKeyTests(unittest.TestCase):
             'codex-api-office': {'extends': 'codex', 'command': [str(legacy)], 'env': infisical('GPT_API_KEY_OFFICE')},
             # 선택용 프로필 없이 남은 provider도 실행 파일과 키 이름으로 알아본다.
             'opencode-gpt-x': {'extends': 'opencode', 'command': [str(opencode)], 'env': infisical('GPT_API_KEY_X')},
+            # 수동으로 키를 넣은 provider는 사용자 provider와 구별할 수 없어 남기고 선택용 프로필만 지운다.
             'claude-api': {'extends': 'claude', 'env': {'ANTHROPIC_API_KEY': 'old-fixture-value'}},
             # 직접 만든 provider: Paseo home의 실행 파일을 써도 Infisical 키 이름이 없으면 남긴다.
             'mine': {'extends': 'claude', 'command': [str(own)], 'env': {'PASEO_INFISICAL_API_SECRET': 'MY_OWN'}},
@@ -127,10 +128,9 @@ class ApiKeyTests(unittest.TestCase):
 
     def assert_cleaned(self):
         config = json.loads(self.path.read_text())
-        self.assertEqual(sorted(config['agents']['providers']), ['claude', 'mine', 'opencode'])
+        self.assertEqual(sorted(config['agents']['providers']), ['claude', 'claude-api', 'mine', 'opencode'])
         self.assertEqual(config['agents']['providers']['claude'], {'env': {'KEEP': 'unchanged'}})
         self.assertEqual([p['id'] for p in config['daemon']['agentProfiles']], ['other', 'mine'])
-        self.assertNotIn('old-fixture-value', self.path.read_text())
 
     def test_old_api_profiles_are_removed_even_without_infisical(self):
         old, own = self.old_setup()
@@ -138,7 +138,7 @@ class ApiKeyTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assert_cleaned()
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
-        self.assertIn('예전 Paseo API provider 4개·프로필 5개 제거.', self.output)
+        self.assertIn('예전 Paseo API provider 3개·프로필 5개 제거.', self.output)
         self.assertTrue(any(call.args[0][1] == 'reload' for call in run.call_args_list))
         self.assertEqual([path for path in old if path.exists()], [], '지운 provider의 실행 파일을 지운다')
         self.assertTrue(own.exists(), '직접 만든 provider의 실행 파일은 남긴다')

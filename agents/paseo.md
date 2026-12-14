@@ -52,7 +52,7 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
 
 bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI가 있고 로그인과 프로젝트 접근이 확인되면 Infisical `default` 프로젝트 `prod` 환경 `/ai`의 `ANTHROPIC_API_KEY_<이름>`·`GPT_API_KEY_<이름>`으로 아래 두 가지를 맞춘다. 준비되지 않은 기기는 건너뛴다. `<이름>`은 영문 대문자·숫자이고 `sk-`로 시작하지 않는 값은 건너뛴다. 처음 연결할 Mac에서는 `infisical login` 뒤 `./bootstrap.sh --only paseo`를 실행하고, 바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
 
-Paseo에는 API 키로 실행하는 provider·프로필을 두지 않는다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 준비와 관계없이 지운다. 대상은 Paseo home의 실행 파일과 Infisical 키 이름으로 실행하는 provider, 설정 파일에 Claude 키를 저장하고 선택용 프로필(ID `local-api-<provider>`)을 붙인 provider, 이 provider들을 쓰는 프로필, 선택용 프로필, 다른 provider가 쓰지 않게 된 그 실행 파일이다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
+Paseo에는 API 키로 실행하는 provider·프로필을 두지 않는다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 준비와 관계없이 지운다. 대상은 Paseo home의 실행 파일과 Infisical 키 이름으로 실행하는 provider, 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`), 다른 provider가 쓰지 않게 된 그 실행 파일이다. 예전 수동 입력으로 키를 넣은 provider는 사용자가 만든 것과 구별할 수 없어 선택용 프로필만 지운다. 필요 없으면 Paseo 앱 Settings → 호스트 → Providers에서 지운다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
 
 **OpenCode 계정**: OpenCode는 키를 이 기기에 저장한다(Infisical 로그인이 만료돼도 쓸 수 있다). 저장된 계정을 Infisical 값에 맞춰 추가·교체·로그아웃한다. 쓰던 계정의 키를 교체하면 그 계정을 다시 고른다. 대상은 bootstrap이 넣은 계정(ID `cred_bootstrap_…`, 이름 `Claude <이름>`·`GPT <이름>`)뿐이고, `opencode auth login`으로 직접 넣은 계정은 건드리지 않는다. 계정 전환은 `opencode auth switch anthropic "Claude <이름>"`.
 
