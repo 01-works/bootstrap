@@ -13,6 +13,7 @@ env:
   MACOS_TESTS: >-
     scripts/bootstrap.test.mjs
     scripts/browser-use-setup.test.mjs
+    scripts/doctor.test.mjs
     scripts/dotfiles.test.mjs
     scripts/heavy-install.test.mjs
     scripts/install.test.mjs
