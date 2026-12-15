@@ -15,6 +15,8 @@ import { dirname, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+export const isShared = work => (work ?? '').split(',').includes('공용');
+export const personalHosts = table => new Map([...table].filter(([, entry]) => !isShared(entry.work)));
 const pretty = path => path.startsWith(`${homedir()}/`) ? `~/${path.slice(homedir().length + 1)}` : path;
 const SERVER_ID = /^[A-Za-z0-9_-]+$/;
 const WORK = /^[가-힣A-Za-z0-9_-]+(,[가-힣A-Za-z0-9_-]+)*$/;
@@ -154,7 +156,7 @@ async function sync(home, deadline) {
     try {
       const { syncSites } = await import('./sites-cli.mjs');
       const self = readFileSync(idFile, 'utf8').trim();
-      const message = await syncSites(homedir(), self, table, async () => {
+      const message = await syncSites(homedir(), self, personalHosts(table), async () => {
         const key = 'SITES_CLI_ENROLLMENT';
         // 공유값은 비활성 표식만 허용한다. 개인 override가 없는 프로필은 등록하지 않는다.
         const [shared, personal] = await Promise.all([readSecret(run, key), readSecret(run, key, true)]);

@@ -3,7 +3,6 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isShared } from './paseo-tailnet.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const origin = 'https://sites.01.software';
@@ -18,8 +17,7 @@ export async function syncSites(home, self, table, secret, request = fetch) {
   const file = join(dir, 'cli.json'), pending = file + '.pending';
   const server = join(home, 'Library/Application Support/01-sites/hosted/data');
   const owner = join(server, '.env.cli-owner');
-  const personal = id => table.has(id) && !isShared(table.get(id).work);
-  if (!personal(self)) {
+  if (!table.has(self)) {
     for (const path of [file, pending]) {
       if (existsSync(path) && JSON.parse(readFileSync(path, 'utf8')).bootstrap === true)
         rmSync(path);
@@ -37,7 +35,7 @@ export async function syncSites(home, self, table, secret, request = fetch) {
     if (!/^[a-f0-9]{64}$/.test(account)) throw Error('account');
     const devices = {};
     for (const [id, { label }] of table) {
-      if (personal(id)) devices[digest(proof(id))] = label || 'Mac ' + digest(id).slice(0, 6);
+      devices[digest(proof(id))] = label || 'Mac ' + digest(id).slice(0, 6);
     }
     save(join(server, '.env.cli-roster.json'), { account, devices, expires: Date.now() + 86400000 });
   }

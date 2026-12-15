@@ -156,7 +156,7 @@ process.exit(9);
   const state = join(home, '.local/state/bootstrap/update/host-work');
   const read = path => existsSync(path) ? readFileSync(path, 'utf8') : '';
   return {
-    fake, bin, infisicalBin, statePath: state,
+    home, fake, bin, infisicalBin, statePath: state,
     run: (args = [], extra = {}) => spawnSync(process.execPath, [script, ...args], { env: { ...env, ...extra }, encoding: 'utf8' }),
     writeTable(text) { writeFileSync(join(fake, 'table'), text); },
     loginPids: () => read(join(fake, 'login-pids')).split('\n').filter(Boolean).map(Number),
@@ -166,6 +166,17 @@ process.exit(9);
     state: () => read(state).trim(),
   };
 }
+
+test('CLI: 공용 Mac의 server-id가 있으면 Sites 등록 값을 요청하지 않고 host 동기화를 마친다', t => {
+  const f = fixture(t);
+  mkdirSync(join(f.home, '.paseo'));
+  writeFileSync(join(f.home, '.paseo/server-id'), 'srv_a');
+  f.writeTable('srv_a 공용');
+  const result = f.run(['--auto']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(f.infisicalCalls().join(' '), /SITES_CLI_ENROLLMENT/);
+  assert.equal(f.calls()[0], 'host ls --json');
+});
 
 test('CLI: 배치표에 있는 등록 host만 바꾸고, work 밖 metadata가 있는 host·배치표 밖 host는 그대로, 같은 값이면 무변경', t => {
   const f = fixture(t);
