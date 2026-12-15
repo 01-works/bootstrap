@@ -40,12 +40,14 @@ install_cli codex https://chatgpt.com/codex/install.sh sh
 
 # Sites는 계정 연결 없이 --help로 실행을 확인할 수 있다.
 install_sites() {
-  local bin="$HOME/.local/bin" tmp
+  local bin="$HOME/.local/bin" tmp checksum
   if has sites; then
     sites --help >/dev/null || return 1
     # 이전 공식 배포본만 교체한다. 직접 설치한 다른 명령과 로컬 수정은 보존한다.
+    checksum="$(shasum -a 256 "$bin/sites" 2>/dev/null | cut -d' ' -f1)" || checksum=""
     if [[ "$(command -v sites)" != "$bin/sites" || -L "$bin/sites" ]] ||
-       [[ "$(shasum -a 256 "$bin/sites" | cut -d' ' -f1)" != 244b783ee22a80a657327c69a25a498277ac43527c5e509711f07626d5eaa7a9 ]]; then
+       [[ "$checksum" != 244b783ee22a80a657327c69a25a498277ac43527c5e509711f07626d5eaa7a9 &&
+          "$checksum" != d5bd5049b40e94e69b5da47885623cf389370892552c3e2bbf83f7f7cac3049b ]]; then
       ok "sites ($(command -v sites))"
       return 0
     fi
