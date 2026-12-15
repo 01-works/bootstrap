@@ -34,18 +34,16 @@ export function mergeProfiles(existing, manifest, update = false) {
   const profiles = structuredClone(existing);
   const changes = [];
   const drift = [];
-  // 기존 Opus Builder의 이름을 Pi가 이어받는다. 갱신 전에도 두 역할을 구별한다.
-  const legacyBuilder = profiles.find(p => p.name === 'Builder' &&
-    (p.id === 'bootstrap-builder' || (p.provider === 'claude' && p.id !== 'bootstrap-deepseek-pi' &&
-      !profiles.some(other => other.name === 'Advanced Builder'))));
+  // 다른 역할이 이전 이름을 이어받아도 저장소가 관리하는 ID는 원래 역할을 따른다.
+  const managedIds = new Set(manifest.profiles.map(p => p.id));
   for (const wanted of manifest.profiles) {
-    const matches = profiles.filter(profile => profile.id === wanted.id ||
-      (profile === legacyBuilder ? 'Advanced Builder' : profile.name) === wanted.name ||
-      manifest.renames?.[profile.name] === wanted.name);
+    const matches = profiles.filter(profile => managedIds.has(profile.id)
+      ? profile.id === wanted.id
+      : profile.name === wanted.name || manifest.renames?.[profile.name] === wanted.name);
     if (matches.length > 1) throw new Error(`프로필 매칭이 모호합니다: ${wanted.name}`);
     const current = matches[0];
     if (!current) {
-      if (!update && legacyBuilder && wanted.name === 'Builder') {
+      if (!update && profiles.some(p => p.name === wanted.name)) {
         drift.push(wanted.name);
         continue;
       }

@@ -107,20 +107,22 @@ test('기존 Builder와 DeepSeek의 ID와 외형을 보존하고 이름을 한 �
     { ...manifest.profiles.find(p => p.name === 'Builder'), color: 'green' }
   ]);
   assert.deepEqual(mergeProfiles(profiles, manifest, true).changes, []);
+  const restored = mergeProfiles(profiles, { profiles: existing }, true);
+  assert.deepEqual(restored.profiles.slice(0, 2), existing);
 });
 
 test('Pi가 없던 기기는 갱신 전까지 기존 Builder 이름을 유지한다', () => {
-  const existing = [{ id: 'user-id', name: 'Builder', provider: 'claude', model: 'custom' }];
+  const existing = [{ id: 'bootstrap-builder', name: 'Builder', provider: 'claude', model: 'custom' }];
   const pending = mergeProfiles(existing, manifest);
   assert.deepEqual(pending.drift, ['Advanced Builder', 'Builder']);
   assert.deepEqual(pending.profiles.filter(p => p.name === 'Builder'), existing);
   const { profiles } = mergeProfiles(pending.profiles, manifest, true);
-  assert.equal(profiles.find(p => p.name === 'Advanced Builder').id, 'user-id');
+  assert.equal(profiles.find(p => p.name === 'Advanced Builder').id, 'bootstrap-builder');
   assert.equal(profiles.find(p => p.name === 'Builder').provider, 'pi');
 });
 
 test('기존 개인 설정 유지, 누락 추가, 반복 실행 시 중복 없음', () => {
-  const existing = [{ id: 'user-id', name: 'Builder', provider: 'pi', model: 'custom' },
+  const existing = [{ id: 'user-id', name: 'Builder', provider: 'claude', model: 'custom' },
     { id: 'personal', name: 'Personal', provider: 'codex' }];
   const result = mergeProfiles(existing, manifest);
   assert.deepEqual(result.profiles.slice(0, 2), existing);

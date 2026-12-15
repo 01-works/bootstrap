@@ -189,7 +189,7 @@ Frontend Builder는 새 화면·레이아웃·타이포그래피·모션처럼 �
 
 ## 설치와 갱신
 
-`paseo` 단계는 먼저 사용자 스킬을 연결하고, `$PASEO_HOME/config.json`(기본 `~/.paseo/config.json`)의 `daemon.agentProfiles`에 없는 프로필만 추가하며, Paseo 도구 제공은 켜고 머지된 워크스페이스 자동 아카이브는 끈다. 이름 또는 ID가 일치하는 기존 프로필과 개인 프로필은 유지한다. 기존 Opus `Builder`와 `DeepSeek (Pi)`는 명시적 갱신 때 각각 `Advanced Builder`와 `Builder`로 바뀐다. 예전 `Cross Reviewer`는 `Deep Reviewer`의 이전 이름으로 인식한다. Paseo 설정이 아직 없어도 스킬은 연결된다.
+`paseo` 단계는 먼저 사용자 스킬을 연결하고, `$PASEO_HOME/config.json`(기본 `~/.paseo/config.json`)의 `daemon.agentProfiles`에 없는 프로필만 추가하며, Paseo 도구 제공은 켜고 머지된 워크스페이스 자동 아카이브는 끈다. 이름 또는 ID가 일치하는 기존 프로필과 개인 프로필은 유지한다. 기존 Opus `Builder`와 `DeepSeek (Pi)`는 명시적 갱신 때 각각 `Advanced Builder`와 `Builder`로 바뀐다. 이름을 되돌릴 때는 현재 ID 우선 병합 코드를 유지하고 프로필 원장과 지침만 이전 버전으로 복원해 갱신한다. 예전 병합 코드는 같은 이름과 다른 ID가 충돌해 실패한다. 예전 `Cross Reviewer`는 `Deep Reviewer`의 이전 이름으로 인식한다. Paseo 설정이 아직 없어도 스킬은 연결된다.
 
 ```sh
 ./bootstrap.sh --only paseo --dry-run
