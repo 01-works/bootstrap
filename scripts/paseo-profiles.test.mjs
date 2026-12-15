@@ -53,7 +53,10 @@ test('DeepSeek (Pi)는 사용자가 ds로 부르는 선택용 프로필이고 Pi
   assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
     ['pi', 'openrouter/deepseek/deepseek-v4.1-flash-1214', undefined, 'high']);
   assert.match(profile.notes, /사용자가 ds라고 부르면 이 프로필/);
-  assert.match(profile.notes, /사용자가 직접 고를 때만 쓰고 Supervisor는 자동으로 고르지 않는다/);
+  assert.match(profile.notes, /요구사항·범위·검증 기준이 분명한 구현·수정/);
+  assert.match(profile.notes, /설계 판단이 섞인 구현/);
+  assert.match(profile.notes, /Builder\(Opus\)에 맡긴다/);
+  assert.match(profile.notes, /새 Reviewer\(Astra\) 세션의 1차 리뷰/);
   assert.match(profile.notes, /감독, 브라우저·UI 검증, 리뷰 결함 확정에는 쓰지 않/);
   assert.match(profile.notes, /바꾸지 말라고 적고 끝난 뒤 git status로 확인/);
   assert.match(profile.notes, /pi update --models 후 paseo reload/);

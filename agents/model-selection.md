@@ -22,6 +22,10 @@
 - 로케일 의존 해시 정렬, 깊이가 다른 관계 비교, 소유 정보 변경 금지처럼 도메인 지식이 필요한 버그는 어느 모델도 찾지 못했다. 스캔은 테스트와 리뷰를 대신하지 않는다.
 - 한계: 버그 23개, 모델당 한 번 실행이라 한두 개 차이(예: Neon 10, Sol 9)는 우연일 수 있다. 채점자 Opus도 참가 모델이다. DeepSeek·Kimi는 OpenCode, Gemini는 Antigravity에서 돌아 실행 환경 차이를 분리하지 못했다. 외부 코드 리뷰 벤치마크(Kodus·Macroscope)는 DeepSeek·Kimi의 재현율을 높게 봤지만 이 비교에서는 반대였다.
 
+## 구현 비교 (2026-12-15)
+
+복원 로직 수정은 DeepSeek·Opus·Sol 세 구현을 diff와 테스트로 비교했다. 모두 요구사항을 충족했고 DeepSeek은 삭제된 파일을 복원 실패로 분류했다. OpenCode 제거(13개 파일)는 DeepSeek과 Opus 구현을 같은 지시문으로 별도 Policy Reviewer(Astra) 세션에서 검토했다. 두 안 모두 blocking 0·should 1·nit 2였다. PR #300의 리뷰 지적 두 건은 DeepSeek만 반영했고 요청 세션이 diff를 확인했으며 CI test가 통과했다. 별도 리뷰 과제에서 같은 PR diff의 정답 7건 중 DeepSeek은 2건, Opus는 2건과 일부, Sol은 3건, Neon은 3건과 일부를 찾았다. 이 비교만으로 일반화하지 않는다.
+
 ## 감독 운영 비교 (2026-12-02)
 
 한 기기에서 비공개 제품 저장소 lane 감독 9개가 2026-11-24~27에 Opus, 이어서 Astra로 같은 lane을 이어 받았다. 같은 기간 Opus로 남은 lane 3개를 대조군으로 두고, lane 원장·총괄 기록과 GitHub 병합 시각을 대조했다.
@@ -50,9 +54,10 @@
 | Supervisor(일반 lane 감독, UX 포함) | Claude Opus 5.5 | 사용자 결정(2026-12-13). [운영 비교](#총괄감독-운영-비교-2026-12-13)에서 진척이 Astra보다 뒤진다는 근거가 없었고, 감독이 Codex 한도로 한꺼번에 멈추는 일을 줄인다 | [이전 비교](#감독-운영-비교-2026-12-02)에서 승인·위임 범위를 넘은 병합이 반복됐다. 돈·권한·승격 lane에는 쓰지 않고 총괄(Astra)이 감사한다. Builder·Frontend Builder·Deep Reviewer와 Claude 구독 한도를 나눠 쓴다 |
 | 총괄, 돈·권한·승격 lane 감독(직접 선택) | GPT-6.3 Astra | 사용자 결정(2026-12-13). 승인 범위를 넘는 오류가 적었고, 총괄은 대부분의 감독(Opus)과 다른 계열이라 감사에 맞다 | 보고가 장황하고 대기 중 수동적이었다. 6.3 총괄의 품질은 아직 비교하지 못했다. Architect·Reviewer와 Codex 한도를 나눠 쓴다 |
 | Architect | GPT-6.3 Astra | 2026-11-29 당시 감독 체계의 Opus 사용 중 설계가 큰 몫이었다(세션 첫 지시 키워드로 역할 분류한 근사치). 주요 설계 결정은 Astra가 맡고 복잡한 원인 분석과 대안 검토는 Opus가 맡는다(2026-12-13) | 설계 품질은 자체 비교로 재지 않았다. 총괄·Reviewer와 Codex 쿼터를 나눠 쓴다. 고위험 설계는 Deep Reviewer(Opus)가 다른 계열로 검토한다 |
-| Builder | Claude Opus 5.5 | 사용자 결정(2026-12-14). Claude 구독 한도는 남고 GPT 한도가 부족해, 위임이 가장 많은 역할(2026-11-22~25 원격 3대 위임 세션 95개 중 60개, 세션 수 기준)을 GPT 사용량 밖으로 옮긴다. 2026-11-26~12-14에는 같은 이유를 반대로 적용해 GPT-6.2 Sol이었다 | 구현 능력은 자체 비교로 재지 않았다. 1차 리뷰는 다른 계열인 Reviewer(Astra)가 맡는다. 일반 감독·Frontend Builder·Deep Reviewer와 Claude 구독 한도를 나눠 쓴다 |
+| Builder | Claude Opus 5.5 | 사용자 결정(2026-12-14). Claude 구독 한도는 남고 GPT 한도가 부족해, 위임이 가장 많은 역할(2026-11-22~25 원격 3대 위임 세션 95개 중 60개, 세션 수 기준)을 GPT 사용량 밖으로 옮긴다. 2026-11-26~12-14에는 같은 이유를 반대로 적용해 GPT-6.2 Sol이었다 | 12월 14일 배정 결정 당시 구현 능력은 자체 비교로 재지 않았다. 1차 리뷰는 다른 계열인 Reviewer(Astra)가 맡는다. 일반 감독·Frontend Builder·Deep Reviewer와 Claude 구독 한도를 나눠 쓴다 |
+| DeepSeek (Pi) | DeepSeek V4.1 Flash 1214 (OpenRouter, Pi) | 사용자 결정(2026-12-15). 요구사항·범위·검증 기준이 분명한 구현·수정에 선택용으로 배정한다. [구현 비교](#구현-비교-2026-12-15) | — |
 | Frontend Builder | Claude Opus 5.5 | WebDev Arena 디자인 부문 1위(2026-11-11 기준) | Arena는 사용자 투표라 실제 화면은 브라우저로 검증한다 |
-| Reviewer | GPT-6.3 Astra | 구현(Opus)과 다른 계열로 Builder·Frontend Builder 결과의 1차 리뷰를 맡는다. GPT 한도를 아끼려고 큰 변경도 medium을 쓴다(2026-12-14) | 리뷰 품질·작업당 비용은 다른 모델과 직접 비교하지 않았다 |
+| Reviewer | GPT-6.3 Astra | 구현 모델과 다른 계열로 구현 결과의 1차 리뷰를 맡는다. GPT 한도를 아끼려고 큰 변경도 medium을 쓴다(2026-12-14) | 리뷰 품질·작업당 비용은 다른 모델과 직접 비교하지 않았다 |
 | Deep Reviewer | Claude Opus 5.5 | 에이전트 코딩 최상위권이고, 자체 비교에서 지적이 적고 근거를 따져 후보를 걸러 냈다 | 확정 정밀도는 재지 않았다. Opus 결과에 다른 계열 검토가 필요하면 Reviewer(Astra)가 맡는다 |
 | Policy Reviewer (Fable / Astra) | Claude Fable 5.2 / GPT-6.3 Astra | Fable은 에이전트 코딩, Astra는 과학·전문 업무에서 앞선다 | 작업당 비용이 Fable이 약 6배라 Policy Reviewer 프로필은 정책 변경 검토와 새 운영 정책 설계에만 쓴다 |
 | Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | Gemini Cross-check와 같은 쿼터를 나눠 쓴다. 결과는 후보로만 쓴다 |
@@ -68,6 +73,7 @@
 ## 다시 볼 조건
 
 - GPT 한도에 여유가 생기거나 Claude 한도로 감독·Builder가 함께 멈추는 일이 생기면 Builder 모델을 다시 비교한다.
+- DeepSeek (Pi)에 배정한 작업의 리뷰 왕복이나 재작업이 Builder 배정보다 많아지면 배정을 되돌린다.
 - Reviewer(Astra medium)의 1차 리뷰, 특히 큰 변경에서 누락이 늘면 리뷰 배정과 추론 강도를 다시 비교한다.
 - Architect(Astra)로 Codex 한도 막힘이나 설계 재작업이 눈에 띄게 늘면 설계 모델을 다시 비교한다.
 - 총괄(Astra)이 막힌 lane을 먼저 찾지 못하거나 Codex 한도로 멈추면 총괄을 Opus로 바꾸는 안을 검토한다. 일반 감독(Opus)이 승인·위임 범위를 넘거나 Claude 한도로 자주 멈추면 감독 배분을 다시 비교한다.
