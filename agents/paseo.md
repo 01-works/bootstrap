@@ -33,7 +33,7 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
 
 공유 프로필 중 OpenRouter 모델은 선택용 `DeepSeek (Pi)` 하나이고 Paseo 내장 Pi provider로 실행한다. 그 밖의 OpenRouter 모델은 Paseo 내장 OpenCode provider로 쓴다. 둘 다 직접 골라 쓸 기기만 연결한다. `agents` 단계가 OpenCode v2 공식 설치 스크립트로 `~/.opencode/bin`에 설치하고, 자동 갱신이 하루에 한 번 `opencode upgrade`를 실행한다. Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
 
-**OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 OpenCode와 (설치돼 있으면) Pi에 등록하고 Paseo의 OpenCode provider(기본값 꺼짐)를 켜는 작업이다. Pi provider는 기본으로 켜져 있다.
+**OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다. Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다). OpenCode에는 등록하지 않으므로, OpenCode로 OpenRouter를 쓰려면 `opencode auth login`에서 OpenRouter를 고르고 키를 넣은 뒤 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 켠다.
 
 > 이 Mac에 OpenRouter 가져와 줘.
 
@@ -49,7 +49,7 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
    python3 scripts/paseo-api-key.py --openrouter
    ```
 
-   OpenCode는 키를 터미널 입력으로만 받아서, 스크립트가 가상 터미널로 `opencode auth login openrouter`에 키를 넣는다. 키는 명령 인자·환경변수·출력에 남지 않고 OpenCode 데이터(`~/.local/share/opencode`)에만 저장된다. 다시 로그인하면 OpenCode가 계정을 하나 더 만들어서, OpenRouter가 이미 등록돼 있으면 등록은 건너뛰고 provider만 켠다. 키를 바꿀 때는 `opencode auth logout openrouter` 후 다시 실행한다. Infisical 없이 하려면 `opencode auth login`에서 OpenRouter를 고르고 키를 넣은 뒤 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 켠다. Pi는 `pi auth login --api-key`가 대화형 터미널을 요구해서, 스크립트가 Pi `auth.json`(`~/.pi/agent`, 권한 600)에 다른 provider 값은 두고 `openrouter`만 더해 원자적으로 바꾼 뒤 `pi auth check --provider openrouter`로 확인한다. 이미 `openrouter`가 있으면 건너뛰고, 키를 바꿀 때는 `pi auth logout openrouter` 후 다시 실행한다.
+   Pi는 `pi auth login --api-key`가 대화형 터미널을 요구해서, 스크립트가 Pi `auth.json`(`~/.pi/agent`, 권한 600)에 다른 provider 값은 두고 `openrouter`만 더해 원자적으로 바꾼 뒤 `pi auth check --provider openrouter`로 확인하고, 확인하지 못하면 되돌린다. 이 확인은 키가 저장됐는지만 보고(환경변수 `OPENROUTER_API_KEY`는 빼고 확인) OpenRouter에서 유효한지는 보지 않는다. 키는 명령 인자·환경변수·출력에 남지 않는다. 이미 `openrouter`가 있으면 건너뛰고, 키를 바꿀 때는 `pi auth logout openrouter` 후 다시 실행한다.
 2. 확인: `paseo provider diagnostic opencode`·`paseo provider diagnostic pi`(Ready), `paseo provider models opencode`·`paseo provider models pi`에 쓸 모델 ID가 있는지.
 
 새 모델이 목록에 없으면 `opencode models --refresh`·`pi update --models` 후 `paseo reload`한다. Antigravity 프로필과 `DeepSeek (Pi)`는 로그인·키나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인, OpenRouter 가져오기 필요). OpenCode 계정은 OpenCode에서 관리한다.
