@@ -54,7 +54,7 @@ test('DeepSeek (Pi)는 사용자가 ds로 부르는 프로필이고 Pi에 없는
     ['pi', 'openrouter/deepseek/deepseek-v4.1-flash-1214', undefined, 'high']);
   assert.match(profile.notes, /사용자가 ds라고 부르면 이 프로필/);
   assert.match(profile.notes, /요구사항·범위·검증 기준이 분명한 구현·수정/);
-  assert.match(profile.notes, /리뷰 지적 반영 회차[^\n]*기본으로 이 프로필에 배정/);
+  assert.match(profile.notes, /분명한 구현·수정과 리뷰 지적 반영 회차[^\n]*기본으로 이 프로필에 배정/);
   assert.match(profile.notes, /설계 판단이 필요한 작업/);
   assert.match(profile.notes, /Builder\(Opus\)에 맡긴다/);
   assert.match(profile.notes, /새 Reviewer\(Astra\) 세션의 1차 리뷰/);
