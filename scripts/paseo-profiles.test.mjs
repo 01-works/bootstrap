@@ -9,7 +9,7 @@ import { mergeProfiles } from './paseo-profiles.mjs';
 const manifest = JSON.parse(readFileSync(new URL('../agents/paseo-profiles.json', import.meta.url), 'utf8'));
 const script = new URL('./paseo-profiles.mjs', import.meta.url).pathname;
 
-test('역할마다 프로필 하나: 일반 감독과 구현은 Opus, 설계·1차 리뷰는 Astra, Fable은 정책 검토·설계 전용', () => {
+test('역할마다 프로필 하나: 일반 감독과 판단이 필요한 구현은 Opus, 설계·1차 리뷰는 Astra, Fable은 정책 검토·설계 전용', () => {
   for (const [name, model, modeId, thinkingOptionId] of [
     ['Supervisor', 'claude-opus-5-5', 'bypassPermissions', 'high'],
     ['Builder', 'claude-opus-5-5', 'bypassPermissions', 'high'],
@@ -25,6 +25,12 @@ test('역할마다 프로필 하나: 일반 감독과 구현은 Opus, 설계·1�
   }
   const supervisor = manifest.profiles.find(p => p.name === 'Supervisor');
   assert.equal(supervisor.provider, 'claude');
+  // 범위가 분명한 구현은 DeepSeek (Pi), 판단이 필요한 구현은 Builder로 감독 notes와 Builder notes가 같은 기준을 쓴다.
+  assert.match(supervisor.notes, /분명한 구현·수정과 리뷰 지적 반영 회차는 DeepSeek \(Pi\), 그 밖의 구현·탐색·테스트는 Builder/);
+  assert.doesNotMatch(supervisor.notes, /일반 구현[^.]*Builder/);
+  const builder = manifest.profiles.find(p => p.name === 'Builder');
+  assert.match(builder.notes, /설계 판단이 필요한 구현, 돈·권한·보안·워크플로 정책, Paseo 도구·브라우저/);
+  assert.match(builder.notes, /분명한 구현·수정과 리뷰 지적 반영 회차는 DeepSeek \(Pi\)가 기본/);
   assert.match(supervisor.notes, /총괄과 돈\(결제·정산\)·권한\(보안 포함\)·운영 승격을 다루는 lane 감독은 이 프로필 대신 codex\/gpt-6\.3-astra\(high, full-access\)를 직접 선택한다/);
   // 비용 때문에 Fable은 정책 검토·설계 프로필에만, Astra는 구현 결과의 1차 리뷰, 설계와 정책 검토·설계에만 둔다. 모델 대체 프로필은 두지 않는다.
   assert.deepEqual(manifest.profiles.filter(p => /fable|astra/i.test(p.model ?? '')).map(p => p.name),
