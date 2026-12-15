@@ -85,7 +85,6 @@ test('Claude/Codex 실행 실패를 설치 성공으로 처리하거나 덮어�
   const { result } = mockStep(t, '60-agents.sh', `
 claude() { return 1; }
 codex() { return 1; }
-opencode() { echo '2.0.20'; }  # 기기에 설치된 opencode에 따라 결과가 바뀌지 않게 고정
 paseo() { return 0; }
 curl() { echo 'unexpected installer download'; return 99; }
 `);
@@ -255,7 +254,7 @@ paseo() {
   }
 });
 
-test('paseo 단계: Python이 있으면 예전 API 프로필 정리와 음성 키·OpenCode 계정 맞춤을 시도한다', t => {
+test('paseo 단계: Python이 있으면 예전 API 프로필 정리와 음성 키 맞춤을 시도한다', t => {
   const run = (cli, code) => mockStep(t, '65-paseo.sh', [
     'has() { [[ "$1" != python3 || "$HAS_PYTHON" == 1 ]]; }',
     'is_laptop() { return 1; }',

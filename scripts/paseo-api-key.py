@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Infisical /ai 키로 Paseo 음성 키와 OpenCode 계정을 맞추고, 예전 bootstrap이 만든 Paseo API provider·프로필을 지운다."""
+"""Infisical /ai 키로 Paseo 음성 키를 맞추고, 예전 bootstrap이 만든 Paseo API provider·프로필을 지운다."""
 import argparse
 import json
 import os
@@ -14,11 +14,9 @@ import urllib.request
 
 INFISICAL_DOMAIN = "https://app.infisical.com/api"
 INFISICAL_PROJECT_ID = "7cc30bec-94ce-45b0-b1c7-e1613de839fd"
-# Infisical /ai의 이 이름들이 OpenCode 계정이 된다. 키를 추가·교체·삭제하면 자동 갱신이 맞춘다.
+# 예전 bootstrap이 만든 Paseo API provider가 실행할 때 읽던 Infisical /ai 키 이름. 정리 대상을 알아보는 데만 쓴다.
 API_SECRET = re.compile(r'(ANTHROPIC|GPT)_API_KEY_([A-Z0-9]+)')
 API_KEY = re.compile(r'sk-[A-Za-z0-9_-]+')
-API_FAMILIES = {'ANTHROPIC': ('Claude', 'anthropic'), 'GPT': ('GPT', 'openai')}
-OPENCODE_ID_PREFIX = 'cred_bootstrap_'
 OPENROUTER_SECRET = 'OPENROUTER_API_KEY'
 # Paseo 음성(받아쓰기·음성 모드)에 쓰는 키(앞에서부터)와 첫 설정값. 모델·목소리는 Paseo 기본값을 쓴다.
 VOICE_SECRETS = ('GPT_API_KEY_KDNHYK', 'GPT_API_KEY_OFFICE', 'GPT_API_KEY_K')
@@ -126,8 +124,8 @@ def infisical_secret(cli, profile, secret, env):
     return '' if result.returncode else result.stdout.strip()
 
 
-def infisical_api_keys(cli, profile, env):
-    """/ai의 Claude·GPT 키를 {이름: 값}으로 읽는다. 값은 출력하지 않는다."""
+def infisical_voice_keys(cli, profile, env):
+    """/ai의 음성용 키(VOICE_SECRETS)를 {이름: 값}으로 읽는다. 값은 출력하지 않는다."""
     result = subprocess.run([cli, 'secrets', '--profile', profile, '--domain', INFISICAL_DOMAIN,
                              '--projectId', INFISICAL_PROJECT_ID, '--env', 'prod', '--path', '/ai',
                              '--output', 'json', '--expand=false', '--silent'],
@@ -140,20 +138,8 @@ def infisical_api_keys(cli, profile, env):
     if secrets is None:
         raise ValueError('Infisical /ai 목록을 읽지 못했습니다. 로그인과 접근 권한을 확인하세요.')
     # 형식이 맞지 않는 값(오타·임시값)은 없는 키로 본다.
-    keys = {name: value.strip() for name, value in secrets.items()
-            if API_SECRET.fullmatch(name) and isinstance(value, str) and API_KEY.fullmatch(value.strip())}
-    if not keys:
-        # 목록이 비면 동기화가 기존 OpenCode 계정을 모두 지우게 되므로 멈춘다.
-        raise ValueError('Infisical /ai에 Claude·GPT API 키가 없습니다.')
-    return keys
-
-
-def opencode_accounts(names):
-    """(Infisical 이름, OpenCode ID, OpenCode 이름, OpenCode integration)"""
-    for name in sorted(names):
-        family, suffix = API_SECRET.fullmatch(name).groups()
-        title, integration = API_FAMILIES[family]
-        yield name, f'{OPENCODE_ID_PREFIX}{title.lower()}_{suffix.lower()}', f'{title} {suffix}', integration
+    return {name: value.strip() for name, value in secrets.items()
+            if name in VOICE_SECRETS and isinstance(value, str) and API_KEY.fullmatch(value.strip())}
 
 
 def pi_agent_dir():
@@ -319,7 +305,7 @@ def sync_voice(config, key):
 
 
 def read_infisical_keys(if_ready=False):
-    """Infisical /ai의 Claude·GPT 키. 로그인·프로젝트 접근이 준비되지 않았으면(if_ready) None."""
+    """Infisical /ai의 음성용 키. 로그인·프로젝트 접근이 준비되지 않았으면(if_ready) None."""
     binary = shutil.which('infisical')
     if not binary:
         if if_ready:
@@ -339,49 +325,9 @@ def read_infisical_keys(if_ready=False):
     env = os.environ.copy()
     env.pop('INFISICAL_TOKEN', None)
     try:
-        return infisical_api_keys(cli, profile_name, env)
+        return infisical_voice_keys(cli, profile_name, env)
     except subprocess.TimeoutExpired:
         raise ValueError('Infisical /ai 목록 조회 시간이 초과되었습니다.') from None
-
-
-def opencode_auth(opencode, *args, data=None):
-    # 키는 stdin으로만 넘긴다. 출력에 키가 섞일 수 있어 오류 원문은 보이지 않는다.
-    try:
-        result = subprocess.run([opencode, 'auth', *args], cwd='/', input=data, capture_output=True, text=True, timeout=60)
-    except subprocess.TimeoutExpired:
-        raise ValueError(f'OpenCode auth {args[0]} 시간이 초과됐습니다. 다시 실행하세요.') from None
-    if result.returncode:
-        raise ValueError(f'OpenCode auth {args[0]} 실패. 터미널에서 opencode auth list로 상태를 확인하세요.')
-    return result.stdout
-
-
-def sync_opencode(opencode, keys):
-    """OpenCode에 저장된 bootstrap 계정(ID 접두사)을 Infisical에 맞춘다. 직접 추가한 계정은 건드리지 않는다. 바꾼 개수를 돌려준다."""
-    exported = opencode_auth(opencode, 'export')
-    try:
-        stored = {c['id']: c for c in json.loads(exported) if str(c.get('id', '')).startswith(OPENCODE_ID_PREFIX)}
-    except (ValueError, TypeError, KeyError, AttributeError):
-        raise ValueError('OpenCode 계정 목록을 해석하지 못했습니다.') from None
-    target = {credential_id: {'id': credential_id, 'integrationID': integration, 'label': label, 'active': False,
-                              'value': {'type': 'key', 'key': keys[secret]}}
-              for secret, credential_id, label, integration in opencode_accounts(keys)}
-    changes = 0
-    for credential_id, current in stored.items():
-        new = target.get(credential_id)
-        if new and (current.get('label'), current.get('value')) == (new['label'], new['value']):
-            del target[credential_id]
-            continue
-        opencode_auth(opencode, 'logout', current.get('integrationID', ''), credential_id)
-        if new is None:
-            changes += 1
-        elif current.get('active'):
-            new['active'] = True  # 쓰던 계정의 키를 바꿨으면 다시 고른다
-    if target:
-        opencode_auth(opencode, 'import', data=json.dumps(list(target.values())))
-        for credential in target.values():
-            if credential['active']:
-                opencode_auth(opencode, 'switch', credential['integrationID'], credential['id'])
-    return changes + len(target)
 
 
 def daemon_stopped(cli, home, env):
@@ -398,7 +344,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--infisical', action='store_true',
-                      help='예전 Paseo API provider·프로필 정리, Infisical 키로 음성 키·OpenCode 계정 맞춤')
+                      help='예전 Paseo API provider·프로필 정리, Infisical 키로 음성 키 맞춤')
     mode.add_argument('--openrouter', action='store_true', help='Infisical의 OpenRouter 키를 이 기기의 Pi에 등록(Paseo 설정은 바꾸지 않음)')
     parser.add_argument('--if-ready', action='store_true', help='Infisical 인증·프로젝트 접근이 준비된 경우에만 키를 읽는다(정리는 항상)')
     parser.add_argument('--home', type=Path, default=Path(os.environ.get('PASEO_HOME') or '~/.paseo'), help='로컬 Paseo home')
@@ -465,14 +411,6 @@ def main():
         remove_old_runners(config, old_files)
     if error:
         raise error
-    if keys is None:
-        return code
-    # OpenCode는 Paseo 반영 뒤에 맞춘다. 여기서 실패해도 Paseo 쪽은 이미 끝났다.
-    opencode = shutil.which('opencode') or str(Path.home() / '.opencode/bin/opencode')
-    synced = sync_opencode(opencode, keys) if os.access(opencode, os.X_OK) else None
-    if synced or not args.if_ready:
-        print('OpenCode 없음: OpenCode 계정은 건너뜁니다.' if synced is None else
-              f'OpenCode API 계정 {synced}개 반영.' if synced else 'OpenCode API 계정 변경 없음.')
     return code
 
 
