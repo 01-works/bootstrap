@@ -12,7 +12,7 @@ const script = new URL('./paseo-profiles.mjs', import.meta.url).pathname;
 test('역할마다 프로필 하나: 일반 감독과 판단이 필요한 구현은 Opus, 설계·1차 리뷰는 Astra, Fable은 정책 검토·설계 전용', () => {
   for (const [name, model, modeId, thinkingOptionId] of [
     ['Supervisor', 'claude-opus-5-5', 'bypassPermissions', 'high'],
-    ['Builder', 'claude-opus-5-5', 'bypassPermissions', 'high'],
+    ['Advanced Builder', 'claude-opus-5-5', 'bypassPermissions', 'high'],
     ['Reviewer', 'gpt-6.3-astra', 'auto-review', 'medium'],
     ['Architect', 'gpt-6.3-astra', 'auto-review', 'xhigh'],
     ['Deep Reviewer', 'claude-opus-5-5', 'bypassPermissions', 'high'],
@@ -25,12 +25,12 @@ test('역할마다 프로필 하나: 일반 감독과 판단이 필요한 구현
   }
   const supervisor = manifest.profiles.find(p => p.name === 'Supervisor');
   assert.equal(supervisor.provider, 'claude');
-  // 범위가 분명한 구현은 DeepSeek (Pi), 판단이 필요한 구현은 Builder로 감독 notes와 Builder notes가 같은 기준을 쓴다.
-  assert.match(supervisor.notes, /분명한 구현·수정과 리뷰 지적 반영 회차는 DeepSeek \(Pi\), 그 밖의 구현·탐색·테스트는 Builder/);
+  // 범위가 분명한 구현은 Builder, 판단이 필요한 구현은 Advanced Builder로 감독 notes와 Advanced Builder notes가 같은 기준을 쓴다.
+  assert.match(supervisor.notes, /분명한 구현·수정과 리뷰 지적 반영 회차는 Builder, 그 밖의 구현·탐색·테스트는 Advanced Builder/);
   assert.doesNotMatch(supervisor.notes, /일반 구현[^.]*Builder/);
-  const builder = manifest.profiles.find(p => p.name === 'Builder');
+  const builder = manifest.profiles.find(p => p.name === 'Advanced Builder');
   assert.match(builder.notes, /설계 판단이 필요한 구현, 돈·권한·보안·워크플로 정책, Paseo 도구·브라우저/);
-  assert.match(builder.notes, /분명한 구현·수정과 리뷰 지적 반영 회차는 DeepSeek \(Pi\)가 기본/);
+  assert.match(builder.notes, /분명한 구현·수정과 리뷰 지적 반영 회차는 Builder가 기본/);
   assert.match(supervisor.notes, /총괄과 돈\(결제·정산\)·권한\(보안 포함\)·운영 승격을 다루는 lane 감독은 이 프로필 대신 codex\/gpt-6\.3-astra\(high, full-access\)를 직접 선택한다/);
   // 비용 때문에 Fable은 정책 검토·설계 프로필에만, Astra는 구현 결과의 1차 리뷰, 설계와 정책 검토·설계에만 둔다. 모델 대체 프로필은 두지 않는다.
   assert.deepEqual(manifest.profiles.filter(p => /fable|astra/i.test(p.model ?? '')).map(p => p.name),
@@ -54,15 +54,15 @@ test('Opus (agy)는 역할 없이 사용자가 직접 고르는 선택용 프로
   assert.match(profile.notes, /감독 작업과 브라우저 작업에는 쓰지 않/);
 });
 
-test('DeepSeek (Pi)는 사용자가 ds로 부르는 프로필이고 Pi에 없는 모드를 지정하지 않는다', () => {
-  const profile = manifest.profiles.find(p => p.name === 'DeepSeek (Pi)');
+test('Builder는 사용자가 ds로 부르는 프로필이고 Pi에 없는 모드를 지정하지 않는다', () => {
+  const profile = manifest.profiles.find(p => p.name === 'Builder');
   assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
     ['pi', 'openrouter/deepseek/deepseek-v4.1-flash-1214', undefined, 'high']);
   assert.match(profile.notes, /사용자가 ds라고 부르면 이 프로필/);
   assert.match(profile.notes, /요구사항·범위·검증 기준이 분명한 구현·수정/);
   assert.match(profile.notes, /분명한 구현·수정과 리뷰 지적 반영 회차[^\n]*기본으로 이 프로필에 배정/);
   assert.match(profile.notes, /설계 판단이 필요한 작업/);
-  assert.match(profile.notes, /Builder\(Opus\)에 맡긴다/);
+  assert.match(profile.notes, /Advanced Builder\(Opus\)에 맡긴다/);
   assert.match(profile.notes, /새 Reviewer\(Astra\) 세션의 1차 리뷰/);
   assert.match(profile.notes, /감독, 브라우저·UI 검증, 리뷰 결함 확정에는 쓰지 않/);
   assert.match(profile.notes, /바꾸지 말라고 적고 끝난 뒤 git status로 확인/);
@@ -95,8 +95,32 @@ test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권�
   }
 });
 
+test('기존 Builder와 DeepSeek의 ID와 외형을 보존하고 이름을 한 번만 바꾼다', () => {
+  const existing = [
+    { id: 'bootstrap-builder', name: 'Builder', provider: 'claude', icon: 'hammer' },
+    { id: 'bootstrap-deepseek-pi', name: 'DeepSeek (Pi)', provider: 'pi', color: 'green' }
+  ];
+  assert.deepEqual(mergeProfiles(existing, manifest).profiles.slice(0, 2), existing);
+  const { profiles } = mergeProfiles(existing, manifest, true);
+  assert.deepEqual(profiles.slice(0, 2), [
+    { ...manifest.profiles.find(p => p.name === 'Advanced Builder'), icon: 'hammer' },
+    { ...manifest.profiles.find(p => p.name === 'Builder'), color: 'green' }
+  ]);
+  assert.deepEqual(mergeProfiles(profiles, manifest, true).changes, []);
+});
+
+test('Pi가 없던 기기는 갱신 전까지 기존 Builder 이름을 유지한다', () => {
+  const existing = [{ id: 'user-id', name: 'Builder', provider: 'claude', model: 'custom' }];
+  const pending = mergeProfiles(existing, manifest);
+  assert.deepEqual(pending.drift, ['Advanced Builder', 'Builder']);
+  assert.deepEqual(pending.profiles.filter(p => p.name === 'Builder'), existing);
+  const { profiles } = mergeProfiles(pending.profiles, manifest, true);
+  assert.equal(profiles.find(p => p.name === 'Advanced Builder').id, 'user-id');
+  assert.equal(profiles.find(p => p.name === 'Builder').provider, 'pi');
+});
+
 test('기존 개인 설정 유지, 누락 추가, 반복 실행 시 중복 없음', () => {
-  const existing = [{ id: 'user-id', name: 'Builder', provider: 'claude', model: 'custom' },
+  const existing = [{ id: 'user-id', name: 'Builder', provider: 'pi', model: 'custom' },
     { id: 'personal', name: 'Personal', provider: 'codex' }];
   const result = mergeProfiles(existing, manifest);
   assert.deepEqual(result.profiles.slice(0, 2), existing);
