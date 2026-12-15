@@ -50,7 +50,7 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
    ```
 
    Pi는 `pi auth login --api-key`가 대화형 터미널을 요구해서, 스크립트가 Pi `auth.json`(`~/.pi/agent`, 권한 600)에 다른 provider 값은 두고 `openrouter`만 더해 원자적으로 바꾼 뒤 `pi auth check --provider openrouter`로 확인하고, 확인하지 못하면 되돌린다. 이 확인은 키가 저장됐는지만 보고(환경변수 `OPENROUTER_API_KEY`는 빼고 확인) OpenRouter에서 유효한지는 보지 않는다. 키는 명령 인자·환경변수·출력에 남지 않는다. 이미 `openrouter`가 있으면 건너뛰고, 키를 바꿀 때는 `pi auth logout openrouter` 후 다시 실행한다.
-2. 확인: `paseo provider diagnostic opencode`·`paseo provider diagnostic pi`(Ready), `paseo provider models opencode`·`paseo provider models pi`에 쓸 모델 ID가 있는지.
+2. 확인: `pi auth check --provider openrouter`, `paseo provider diagnostic pi`(Ready), `paseo provider models pi`에 쓸 모델 ID가 있는지.
 
 새 모델이 목록에 없으면 `opencode models --refresh`·`pi update --models` 후 `paseo reload`한다. Antigravity 프로필과 `DeepSeek (Pi)`는 로그인·키나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인, OpenRouter 가져오기 필요). OpenCode 계정은 OpenCode에서 관리한다.
 
