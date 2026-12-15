@@ -18,7 +18,11 @@
 
 한 줄 설치는 Xcode 명령줄 도구(설치 창 없이)부터 저장소 받기(`~/dev/bootstrap`), 모든 단계, 최종 doctor까지 이어서 한다. 중간에 멈추면 같은 한 줄을 다시 실행한다. 이미 받은 기기에서는 저장소를 갱신(fast-forward)한 뒤 실행한다. 할 일만 보려면 끝에 ` install --dry-run`, 다른 위치에 받으려면 앞에 `BOOTSTRAP_DIR=<경로>`를 붙인다.
 
-**01 Sites**를 쓸 Mac은 Sites 계정 메뉴 ‘내 컴퓨터’에서 받은 명령을 그 Mac에서 한 번 실행한다. `sites --help`로 설치를, `sites`로 접근 가능한 프로젝트를 확인한다. 기존 기기에서 명령이 없으면 `./bootstrap.sh update` 후 `./bootstrap.sh --only agents`로 설치할 수 있다. 기존 설치와 기기별 인증 정보는 그대로 둔다.
+**01 Sites**는 `agents` 단계에서 설치한다. `sites --help`로 설치를, `sites orgs`로 조직 접근을 확인한다. 자동 갱신은 Infisical에 로그인한 뒤 배치표에 등록된 개인 Mac을 CLI 전용으로 연결한다. 기존 ‘내 컴퓨터’ 연결이 있으면 그 계정을 먼저 쓴다. 자동 연결 대상이 아닌 Mac은 Sites 계정 메뉴 ‘내 컴퓨터’에서 명령을 받아 직접 연결할 수 있다.
+
+- 등록에는 `HOST_WORK`와 같은 위치의 `SITES_CLI_ENROLLMENT` 개인 override가 필요하다. 공유값은 `disabled`다. 공용·미등록 Mac은 자동 연결하지 않는다. 개인 override를 가진 Infisical 프로필은 공용 Mac에 로그인하지 않는다.
+- 서버 Mac의 운영자가 지정한 계정에만 연결한다. 서버는 배치표를 갱신할 때 등록 증명의 해시를 다시 만들고 24시간 동안 갱신하지 못하면 자동 인증을 중단한다. 기기 키는 각 Mac의 `~/.01-sites/cli.json`에만 둔다. Sites ‘내 컴퓨터’에서 해제하면 같은 등록 증명으로 다시 연결되지 않는다.
+- `sites org create <이름>`으로 조직을 만들고 `sites project create <조직ID> <이름>`으로 주소 없는 기획을 시작한다. 최초 선언은 `sites declaration <프로젝트ID> --set new < sites.json`으로 저장한다.
 
 도구별 공식 문서와 설치 방법을 고른 이유는 [TOOLS.md](TOOLS.md). 설치가 실패하면 여기부터 본다.
 

@@ -43,10 +43,13 @@ install_sites() {
   local bin="$HOME/.local/bin" tmp
   if has sites; then
     sites --help >/dev/null || return 1
-    ok "sites ($(command -v sites))"
-    return 0
-  fi
-  if [[ -e "$bin/sites" || -L "$bin/sites" ]]; then
+    # 이전 공식 배포본만 교체한다. 직접 설치한 다른 명령과 로컬 수정은 보존한다.
+    if [[ "$(command -v sites)" != "$bin/sites" || -L "$bin/sites" ]] ||
+       [[ "$(shasum -a 256 "$bin/sites" | cut -d' ' -f1)" != 244b783ee22a80a657327c69a25a498277ac43527c5e509711f07626d5eaa7a9 ]]; then
+      ok "sites ($(command -v sites))"
+      return 0
+    fi
+  elif [[ -e "$bin/sites" || -L "$bin/sites" ]]; then
     warn "기존 경로 유지: $bin/sites"
     return 1
   fi
@@ -60,7 +63,7 @@ install_sites() {
      chmod 755 "$tmp/sites" && "$tmp/sites" --help >/dev/null &&
      mv "$tmp/sites" "$bin/sites"; then
     rmdir "$tmp"
-    ok "sites 설치됨. 처음 쓰는 기기는 Sites 계정 메뉴 ‘내 컴퓨터’에서 연결하세요"
+    ok "sites 설치됨. 개인 Mac은 Infisical 로그인 후 자동 갱신에서 연결합니다"
   else
     rm -rf "$tmp"
     return 1

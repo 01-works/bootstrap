@@ -9,7 +9,7 @@
 // 배치표 조회 실패·형식 오류·데몬 응답 실패는 짧은 코드로 알리고 0으로 끝난다(자동 갱신을 막지 않는다). 결과 한 줄을 상태 파일에 남긴다.
 // 자동 갱신(scripts/update.sh)이 바뀐 파일과 관계없이 매번 부른다. --auto는 바꾼 것과 바뀐 결과만 출력한다.
 // Infisical·Paseo 호출 전체는 20초 안에 끝낸다. 넘기면 프로세스 그룹째 SIGKILL로 끝내고 다음 주기에 다시 본다.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -110,7 +110,7 @@ export function runGroup(command, args, options, deadline) {
 // paseo-tailnet.mjs도 데몬 비밀번호(PASEO_DAEMON_PASSWORD)를 같은 방식으로 읽는다.
 // 읽기 전에 scripts/paseo-api-key.py의 active_infisical_project와 같이 로그인·프로젝트 접근을 확인한다. 만료된 세션에서
 // secrets get이 재로그인을 띄우지 않게 하고, 오프라인이면 CLI의 백업 값 대신 건너뛴다.
-export async function readSecret(run, key = INFISICAL.key) {
+export async function readSecret(run, key = INFISICAL.key, personal = false) {
   const env = { ...process.env };
   delete env.INFISICAL_TOKEN;  // 로그인 프로필로만 읽는다
   const infisical = args => run('infisical', [...args, '--silent'], { cwd: '/', env });
@@ -128,7 +128,7 @@ export async function readSecret(run, key = INFISICAL.key) {
     if (checked.status !== 0) return { code };
   }
   const got = await infisical(['secrets', 'get', key, ...scope, '--projectId', INFISICAL.projectId,
-    '--env', INFISICAL.env, '--path', INFISICAL.path, '--plain', '--expand=false', '--secret-overriding=false', '--include-imports=false']);
+    '--env', INFISICAL.env, '--path', INFISICAL.path, '--plain', '--expand=false', '--secret-overriding=' + personal, '--include-imports=false']);
   if (cliCode(got)) return { code: cliCode(got) };
   // 오프라인이면 CLI가 마지막 백업을 내고 stderr에 경고한다. 백업은 --secret-overriding·--include-imports 범위를 구분하지 않아
   // 다른 범위의 값일 수 있고, 다음 주기에 바로잡힌다는 보장도 없으므로 버린다.
@@ -148,6 +148,21 @@ async function sync(home, deadline) {
     return { result: `host work 맞춤 건너뜀: 배치표 형식 오류 (${error.message})`, lines: [] };
   }
   if (!table.size) return { result: 'host work 맞춤 건너뜀: 배치표가 비어 있음', lines: [] };
+
+  const idFile = join(home, 'server-id');
+  if (home === join(homedir(), '.paseo') && existsSync(idFile)) {
+    try {
+      const { syncSites } = await import('./sites-cli.mjs');
+      const self = readFileSync(idFile, 'utf8').trim();
+      const message = await syncSites(homedir(), self, table, async () => {
+        const key = 'SITES_CLI_ENROLLMENT';
+        // 공유값은 비활성 표식만 허용한다. 개인 override가 없는 프로필은 등록하지 않는다.
+        const [shared, personal] = await Promise.all([readSecret(run, key), readSecret(run, key, true)]);
+        if (shared.text?.trim() === 'disabled') return personal.text?.trim();
+      });
+      if (message) console.log(message);
+    } catch { console.log('Sites CLI 연결 확인 실패. 다음 갱신에서 재시도합니다'); }
+  }
 
   const listed = await paseo(['host', 'ls', '--json']);
   let hosts = null;
