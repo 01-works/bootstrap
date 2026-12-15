@@ -18,6 +18,8 @@
 
 한 줄 설치는 Xcode 명령줄 도구(설치 창 없이)부터 저장소 받기(`~/dev/bootstrap`), 모든 단계, 최종 doctor까지 이어서 한다. 중간에 멈추면 같은 한 줄을 다시 실행한다. 이미 받은 기기에서는 저장소를 갱신(fast-forward)한 뒤 실행한다. 할 일만 보려면 끝에 ` install --dry-run`, 다른 위치에 받으려면 앞에 `BOOTSTRAP_DIR=<경로>`를 붙인다.
 
+**01 Sites**를 쓸 Mac은 Sites 계정 메뉴 ‘내 컴퓨터’에서 받은 명령을 그 Mac에서 한 번 실행한다. `sites --help`로 설치를, `sites`로 접근 가능한 프로젝트를 확인한다. 기존 기기에서 명령이 없으면 `./bootstrap.sh update` 후 `./bootstrap.sh --only agents`로 설치할 수 있다. 기존 설치와 기기별 인증 정보는 그대로 둔다.
+
 도구별 공식 문서와 설치 방법을 고른 이유는 [TOOLS.md](TOOLS.md). 설치가 실패하면 여기부터 본다.
 
 브라우저 작업은 [Browser Use](agents/browser.md), 네이티브 앱 GUI 작업은 [Computer Use](agents/computer-use.md)를 쓴다. Computer Use는 앱 설치와 별개로 기기마다 활성화·권한 설정이 필요하다.
@@ -51,7 +53,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 | power | 노트북: 충전 중 잠자기 안 함. 데스크톱: 늘 켜두기(화면은 10분 뒤 끔), 정전 후 자동 켜기, 원격 접속 확인 | [macos/system-settings.md](macos/system-settings.md) |
 | dotfiles | `home/`의 설정 파일을 `~`에 연결 | 아래 "설정 파일" |
 | runtimes | Node(fnm) 기본 버전, pnpm, Vercel CLI | [development/node.md](development/node.md) |
-| agents | Claude Code, Codex CLI 설치 (공식 스크립트) | [agents/](agents/README.md) |
+| agents | Claude Code, Codex CLI, Sites CLI(`sites`) 설치 | [agents/](agents/README.md) |
 | browser | Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser.md](agents/browser.md) |
 | paseo | 사용자 스킬 연결, Paseo 데몬 첫 설정(앱 없이, relay 끔), 없는 프로필 추가, Paseo 도구 켜기, 기본 플러그인 설치·버전 맞춤, Paseo 기본 스킬 첫 설치, Infisical 로그인·프로젝트 접근이 있는 기기는 음성 키 맞춤(예전 API 프로필은 지움), 데스크톱은 로그인 시 데몬 시작과 Paseo 새 버전 올리기, Tailscale 연결(데몬 비밀번호·배치표 기기 host 자동 등록·이름 맞춤·ui 기기와 dock-autohide 기기 Dock 숨김) | [agents/paseo.md](agents/paseo.md) |
 | heavy | 공용 heavy 대기열 도구 `yw-heavy`를 `~/.local/bin`에 설치 (모든 기기) | [agents/heavy-queue.md](agents/heavy-queue.md) |

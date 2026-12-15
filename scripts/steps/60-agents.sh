@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 코딩 에이전트 CLI. 모두 공식 문서가 기본으로 안내하는 설치 스크립트를 쓰고 스스로 업데이트된다. 근거: TOOLS.md
+# 코딩 에이전트 CLI. Claude Code와 Codex는 공식 문서가 기본으로 안내하는 설치 스크립트를 쓰고 스스로 업데이트된다. 근거: TOOLS.md
 # claude·codex는 ~/.local/bin에 설치된다.
 # 앱(Claude, ChatGPT, Paseo)은 Brewfile에서 설치된다. 로그인 안내는 auth 단계가 모아서 보여 준다.
 set -euo pipefail
@@ -37,6 +37,39 @@ install_cli() {
 
 install_cli claude https://claude.ai/install.sh bash
 install_cli codex https://chatgpt.com/codex/install.sh sh
+
+# Sites는 계정 연결 없이 --help로 실행을 확인할 수 있다.
+install_sites() {
+  local bin="$HOME/.local/bin" tmp
+  if has sites; then
+    sites --help >/dev/null || return 1
+    ok "sites ($(command -v sites))"
+    return 0
+  fi
+  if [[ -e "$bin/sites" || -L "$bin/sites" ]]; then
+    warn "기존 경로 유지: $bin/sites"
+    return 1
+  fi
+  if [[ "$DRY_RUN" == 1 ]]; then
+    info "[dry-run] Sites CLI를 $bin/sites 에 설치"
+    return 0
+  fi
+  mkdir -p "$bin" || return 1
+  tmp="$(mktemp -d "$bin/.sites.XXXXXX")" || return 1
+  if curl -fsS --max-time 60 https://sites.01.software/sites.mjs -o "$tmp/sites" &&
+     chmod 755 "$tmp/sites" && "$tmp/sites" --help >/dev/null &&
+     mv "$tmp/sites" "$bin/sites"; then
+    rmdir "$tmp"
+    ok "sites 설치됨. 처음 쓰는 기기는 Sites 계정 메뉴 ‘내 컴퓨터’에서 연결하세요"
+  else
+    rm -rf "$tmp"
+    return 1
+  fi
+}
+if ! install_sites; then
+  warn "sites 설치 또는 실행 실패. 다시: ./bootstrap.sh --only agents"
+  failed=1
+fi
 
 # 로컬 메모리는 기기마다 달라지므로 끄고, 예전에 넣은 Claude 자동 요약 창 값을 지운다 (agents/README.md#메모리, agents/claude-code.md#자동-요약). 설치가 실패한 CLI는 위에서 이미 알렸다.
 if has node && cli_works claude && cli_works codex; then

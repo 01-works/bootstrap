@@ -85,6 +85,7 @@ test('Claude/Codex 실행 실패를 설치 성공으로 처리하거나 덮어�
   const { result } = mockStep(t, '60-agents.sh', `
 claude() { return 1; }
 codex() { return 1; }
+sites() { return 0; }
 paseo() { return 0; }
 curl() { echo 'unexpected installer download'; return 99; }
 `);
@@ -92,6 +93,24 @@ curl() { echo 'unexpected installer download'; return 99; }
   assert.match(result.stderr, /claude 실행 실패/);
   assert.match(result.stderr, /codex 실행 실패/);
   assert.doesNotMatch(result.stdout + result.stderr, /unexpected installer/);
+});
+
+test('Sites는 연결 없이 설치하고 재실행 때 기존 CLI를 유지한다', t => {
+  const { root, result, rerun } = mockStep(t, '60-agents.sh', `
+HOME="$BOOTSTRAP_ROOT"
+PATH="$HOME/.local/bin:/usr/bin:/bin"
+claude() { return 0; }
+codex() { return 0; }
+node() { return 0; }
+curl() {
+  [[ ! -e "$HOME/download" ]] || return 1
+  touch "$HOME/download"
+  printf '%s\\n' '#!/bin/bash' '[[ "$1" == --help ]]' > "\${!#}"
+}
+`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(existsSync(join(root, '.local/bin/sites')));
+  assert.equal(rerun().status, 0);
 });
 
 test('CLI 기동 검사는 실행 성공 여부로 판단', t => {

@@ -55,6 +55,7 @@ done
 for cmd in claude codex uv; do
   if cli_works "$cmd"; then pass "$cmd 실행"; else miss "$cmd 없음 또는 실행 실패 ($(command -v "$cmd" || true))"; fi
 done
+if sites --help >/dev/null 2>&1; then pass "sites 실행"; else miss "sites 실행 안 됨 (./bootstrap.sh --only agents)"; fi
 if vercel --version >/dev/null 2>&1; then pass "vercel"; else miss "vercel 실행 안 됨 (./bootstrap.sh --only runtimes)"; fi
 if has node; then
   major="$(node --version | sed -E 's/^v([0-9]+).*/\1/')"
