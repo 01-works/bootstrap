@@ -14,7 +14,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { parseHosts, readSecret, runGroup } from './paseo-host-work.mjs';
+import { isShared, parseHosts, readSecret, runGroup } from './paseo-host-work.mjs';
 import { appRuntime, runAppScript } from './paseo-skills.mjs';
 
 const TIMEOUT_MS = 30_000;
@@ -35,7 +35,7 @@ export function parseTailscale(text) {
   return { selfIp, peers };
 }
 
-export const isShared = work => (work ?? '').split(',').includes('공용');
+export { isShared };
 
 // 배치표의 이 기기 work 값으로 Dock 자동 숨김을 맞춘다. 바꿨으면 설명을, 그대로면 null.
 // local: 이 기기에 dock-autohide 파일이 있는지. 있으면 work와 관계없이 숨긴다.
