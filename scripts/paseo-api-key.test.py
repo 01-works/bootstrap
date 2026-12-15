@@ -245,6 +245,17 @@ class ApiKeyTests(unittest.TestCase):
 
         off = {'dictation': {'enabled': False}, 'voiceMode': {'enabled': False}}
         self.assertEqual(sync(off, listing=no_voice), off, '음성용 키가 없으면 그대로 둔다')
+        existing = {
+            'dictation': {'enabled': True, 'stt': {'provider': 'openai', 'language': 'ko', 'apiKey': 'sk-fixture-voice'}},
+            'voiceMode': {'enabled': True, 'stt': {'provider': 'openai', 'language': 'ko', 'apiKey': 'sk-fixture-voice'},
+                          'tts': {'provider': 'openai', 'apiKey': 'sk-fixture-voice'}},
+        }
+        self.path.write_text(json.dumps(self.config | {'features': existing}))
+        before_empty = self.path.read_bytes()
+        result, run = self.run_script(args=('--infisical',), listing={})
+        self.assertEqual(result, 0)
+        self.assertEqual(self.path.read_bytes(), before_empty, '키 목록이 비면 기존 음성 키를 그대로 둔다')
+        self.assertFalse(any(call.args[0][1] == 'reload' for call in run.call_args_list))
         stt = {'provider': 'openai', 'language': 'ko', 'apiKey': 'sk-fixture-voice'}
         features = sync(off, listing=listing)
         self.assertEqual(features, {

@@ -54,7 +54,7 @@ OpenRouter 모델은 선택용 공유 프로필 `DeepSeek (Pi)`로 Paseo 내장 
 
 새 모델이 목록에 없으면 `pi update --models` 후 `paseo reload`한다. Antigravity 프로필과 `DeepSeek (Pi)`는 로그인·키나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인, OpenRouter 가져오기 필요).
 
-**OpenCode**는 쓰지 않는다. 예전 bootstrap이 설치하고 넣은 OpenCode 실행 파일·계정·데이터는 자동으로 지우지 않는다. 지우려면 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 끈 뒤 `~/.opencode`, `~/.config/opencode`, `~/.local/share/opencode`(계정 키 포함), `~/.local/state/opencode`, `~/.cache/opencode`를 지운다.
+**OpenCode**는 쓰지 않는다. 예전 bootstrap이 설치하고 넣은 OpenCode 실행 파일·계정·데이터는 자동으로 지우지 않는다. 지우려면 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 끈 뒤 `~/.opencode`, `~/.config/opencode`, `~/.local/share/opencode`(계정 키 포함), `~/.local/state/opencode`, `~/.cache/opencode`를 지운다. OpenCode v2를 쓴 기기는 디렉터리를 지우기 전에 `~/.opencode/bin/opencode service stop`으로 사용자별 백그라운드 서버를 먼저 멈춘다.
 
 ## 음성 키
 
