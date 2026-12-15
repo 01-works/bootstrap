@@ -374,9 +374,9 @@ class ApiKeyTests(unittest.TestCase):
         # Pi 전용 실행은 PASEO_HOME을 해석하지 않는다(없는 사용자의 ~user 경로도 인자 파싱에서 실패하지 않는다).
         self.pi_dir.mkdir()
         self.pi_auth.write_text('{"openrouter": {"type": "api_key", "key": "existing"}}')
-        with patch.dict(api_key.os.environ, {'PASEO_HOME': '~nosuchuser-fixture/paseo'}), \
-             patch('sys.argv', ['script', '--openrouter']), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(api_key.main(), 0)
+        # --home 기본값은 인자와 관계없이 add_argument에서 만들어지므로 run_script의 --home으로도 확인된다.
+        with patch.dict(api_key.os.environ, {'PASEO_HOME': '~nosuchuser-fixture/paseo'}):
+            self.assertEqual(self.openrouter()[0], 0)
 
     def test_openrouter_stops_before_infisical_when_pi_unusable(self):
         # Pi 없음, Pi 경로 해석 실패, 깨지거나 지나치게 깊은 auth.json. 파일은 바꾸지 않는다.
