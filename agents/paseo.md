@@ -68,14 +68,14 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 
 ## 프로필
 
-작업에 필요한 역할만 배정한다. 일반 lane 감독과 일반 구현, 복잡한 분석은 Opus에 맡긴다. 총괄과 돈·권한·승격 lane 감독, 주요 설계 결정, 구현 결과의 1차 리뷰는 Astra가 맡는다. 넓은 결함 후보 탐색은 Neon에 맡기고 결함은 코드와 실행 근거로 확인한다. [모델 선택 근거와 다시 볼 조건](model-selection.md)을 참고한다.
+작업에 필요한 역할만 배정한다. 일반 lane 감독과 판단이 필요한 구현, 복잡한 분석은 Opus에 맡긴다. 범위가 분명한 구현·수정은 DeepSeek (Pi)에 맡긴다. 총괄과 돈·권한·승격 lane 감독, 주요 설계 결정, 구현 결과의 1차 리뷰는 Astra가 맡는다. 넓은 결함 후보 탐색은 Neon에 맡기고 결함은 코드와 실행 근거로 확인한다. [모델 선택 근거와 다시 볼 조건](model-selection.md)을 참고한다.
 
-역할별 기본 프로필은 하나씩 둔다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. `DeepSeek (Pi)`(사용자가 ds라고 부른다)는 Supervisor가 요구사항·범위·검증 기준이 분명한 구현·수정에 배정할 수 있다. 리뷰 지적 반영 회차(리뷰가 위치·조건·근거를 제시한 지적을 고치는 일, CI 실패 수정 포함)는 기본으로 이 프로필에 배정하고 사용자의 명시적 배정이 우선한다. 범위가 모호하거나 설계 판단이 필요한 작업, 돈·권한·보안·워크플로 정책을 다루거나 Paseo 도구·브라우저가 필요한 작업은 Builder(Opus)가 맡는다. DeepSeek (Pi) 결과는 새 Reviewer(Astra) 세션의 1차 리뷰를 받는다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.3 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 비공개 제품 저장소의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 총괄 스킬의 새 운영 정책 설계와 논쟁적인 지적에는 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
+역할별 기본 프로필은 하나씩 둔다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. `DeepSeek (Pi)`(사용자가 ds라고 부른다)는 요구사항·범위·검증 기준이 분명한 구현·수정과 리뷰 지적 반영 회차(리뷰가 위치·조건·근거를 제시한 지적을 고치는 일, CI 실패 수정 포함)의 기본 배정이고 사용자의 명시적 배정이 우선한다. 범위가 모호하거나 설계 판단이 필요한 작업, 돈·권한·보안·워크플로 정책을 다루거나 Paseo 도구·브라우저가 필요한 작업은 Builder(Opus)가 맡는다. DeepSeek (Pi) 결과는 새 Reviewer(Astra) 세션의 1차 리뷰를 받는다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.3 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 비공개 제품 저장소의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 총괄 스킬의 새 운영 정책 설계와 논쟁적인 지적에는 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
 
 | 프로필 | 기본 모델 | 추론 | 모드 | 맡길 일 |
 |---|---|---|---|---|
 | Supervisor | Claude Opus 5.5 | high | bypassPermissions | 일반 lane 감독(UX 포함). 총괄과 돈·권한·승격 lane 감독은 아래처럼 Astra를 직접 선택 |
-| Builder | Claude Opus 5.5 | high | bypassPermissions | 일반 구현·수정·테스트 |
+| Builder | Claude Opus 5.5 | high | bypassPermissions | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안·워크플로 정책, Paseo 도구·브라우저가 필요한 구현·수정·테스트 |
 | Frontend Builder | Claude Opus 5.5 | high | bypassPermissions | 시각적 완성도가 중요한 UI 구현과 브라우저 검증 |
 | Reviewer | GPT-6.3 Astra | medium | auto-review + plan | 구현 결과의 1차 리뷰 |
 | Architect | GPT-6.3 Astra | xhigh | auto-review + plan | 주요 아키텍처 결정과 설계 |
@@ -85,10 +85,10 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 | Scan Reviewer | Gemini 4 Neon (Antigravity) | high | full-access | 넓은 코드 범위를 나눠 결함 후보 탐색 |
 | Gemini Cross-check | Gemini 4 Neon (Antigravity) | high | full-access | 다른 계열에서 반례·누락 탐색 |
 | Opus (agy) | Claude Opus 5.5 (Antigravity) | high | full-access | 사용자가 직접 선택할 때만 사용 |
-| DeepSeek (Pi) | DeepSeek V4.1 Flash 1214 (OpenRouter, Pi) | high | 없음(권한 확인 없이 실행) | 요구사항·범위·검증 기준이 분명한 구현·수정, 리뷰 지적 반영 회차 기본 배정. 구현 결과의 1차 리뷰는 Reviewer(Astra) |
+| DeepSeek (Pi) | DeepSeek V4.1 Flash 1214 (OpenRouter, Pi) | high | 없음(권한 확인 없이 실행) | 요구사항·범위·검증 기준이 분명한 구현·수정과 리뷰 지적 반영 회차의 기본 배정. 구현 결과의 1차 리뷰는 Reviewer(Astra) |
 
 - Supervisor는 화면·문구·동선을 판단하는 UX 감독을 포함한 일반 lane 감독이 쓴다. 총괄과 돈(결제·정산)·권한(보안 포함)·운영 승격을 다루는 lane 감독은 새 세션을 만들 때 GPT-6.3 Astra(`codex/gpt-6.3-astra`, high, `full-access`)를 직접 선택한다. UX 감독은 수정 작업을 Frontend Builder에 맡긴다. Supervisor는 여러 작업·프로젝트의 우선순위·의존성·할당·진행·검증·완료를 관리한다. 직접 구현하지 않고 수정·테스트·통합과 큰 탐색은 Paseo 작업자에게 맡긴다. 내장 서브에이전트는 짧은 읽기 전용 확인에만 쓴다.
-- 기본 흐름: Builder 구현 → 새 세션에서 독립 리뷰 → Supervisor가 결과 확인. 1차 리뷰는 구현 모델과 다른 계열인 Reviewer가 맡고, 복잡한 원인 분석·설계 대안 검토는 Deep Reviewer가 맡는다. 리뷰 좌석 수와 추가 리뷰는 [yw-supervisor의 진행과 검증](skills/yw-supervisor/SKILL.md#진행과-검증)을 따른다.
+- 기본 흐름: 구현 담당자(Builder 또는 DeepSeek (Pi)) 구현 → 새 세션에서 독립 리뷰 → Supervisor가 결과 확인. 1차 리뷰는 구현 모델과 다른 계열인 Reviewer가 맡고, 복잡한 원인 분석·설계 대안 검토는 Deep Reviewer가 맡는다. 리뷰 좌석 수와 추가 리뷰는 [yw-supervisor의 진행과 검증](skills/yw-supervisor/SKILL.md#진행과-검증)을 따른다.
 - 같은 모델이 작성했더라도 독립 리뷰가 가능하다. 리뷰에는 요구사항·diff·관련 코드·검증 결과를 전달하고, 지적은 코드 근거·발생 조건·영향·재현 방법으로 검증한다.
 - 다른 계열 검토가 필요하면 작성 모델과 계열이 다른 리뷰 프로필에서 고른다.
 - Claude 프로필은 모두 권한 확인 없이 실행한다(`bypassPermissions`). Claude plan 모드는 ZeroSub 계정 폴더의 공유 plans 링크 때문에 plan 파일을 쓸 때마다 권한을 묻기 때문이다. Claude 리뷰 프로필의 읽기 전용은 지시문으로만 지켜진다. Codex 감독·구현은 `full-access`, Codex 리뷰·설계는 auto-review + plan을 쓴다. Policy Reviewer (Astra)는 plan을 끈다. 수정 금지 지시를 받은 검토가 plan을 마칠 때 뜨는 구현 승인이 통과된 뒤 파일을 고친 적이 있어서다. 그래서 Astra의 읽기 전용도 Claude 리뷰 프로필처럼 지시문으로만 지켜진다.
@@ -105,6 +105,7 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 | 막힌 역할 | 대응 |
 |---|---|
 | Builder(Opus) | GPT-6.2 Sol(`codex/gpt-6.2-sol`, high, `full-access`)을 직접 선택하고 1차 리뷰는 독립된 새 Reviewer 세션에 맡긴다. |
+| DeepSeek (Pi) | 실행 실패(키·크레딧·모델 없음 포함)나 한도로 막히면 그 작업만 Builder(Opus)로 옮긴다. |
 | Reviewer(Astra) | Claude Opus 5.5를 직접 선택해 독립된 새 세션에 맡긴다. 다른 계열 리뷰 자리도 Gemini Cross-check는 결함 후보 탐색에만 보태고 확정은 그 Opus 세션이 하며, 대상 저장소가 다른 계열 리뷰를 필수로 요구하면 충족 전까지 완료 처리하지 않는다. |
 | lane 감독·총괄, 설계·UI 구현·심층 리뷰 | 진행 상태를 보존하고 원래 배정으로 재개한다. 다른 모델로 인계하려면 [예산·대체 결정](skills/yw-supervisor/SKILL.md#에스컬레이션-계약)을 따른다. |
 | 정책 검토·총괄 합의 | 필요한 상대 계열을 유지한다. 지정된 검토자가 없으면 [미합의로 남기거나 사용자 지정 구성을 쓴다](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치). |
@@ -169,7 +170,7 @@ lane 이름·`tasks.md`·감독 ID·인계·승인·종료는 [감독 계약](sk
 
 총괄은 진행 중인 다른 lane을 인수·중단·정리하거나 작업자에게 직접 지시하지 않는다. 순찰·재개는 스킬 조건을 따르고 누적 사용자 목표의 완료를 교차 모델로 판정한 세션만 안전 대조 뒤 archive한다. `tasks.md`는 현재 상태, `log.md`는 경과이며 직접 배정한 작업의 소유 기록은 `-chief` 없는 폴더에 따로 둔다. local workspace archive 뒤에도 기록 폴더는 보존한다. 세부 발견·합의·정리·인계는 [총괄 스킬](skills/yw-chief-supervisor/SKILL.md)을 따른다.
 
-Frontend Builder는 새 화면·레이아웃·타이포그래피·모션처럼 시각적 선택이 중요한 작업에 사용한다. API 연결·상태 관리·확정된 디자인의 단순 수정, 보이는 결과를 바꾸지 않는 컴포넌트 교체·라이브러리 이전은 Builder가 기본이다. 시각 작업과 기능 작업은 나누는 것이 유익할 때만 분리하고, 한 작업자로 충분한 작은 작업을 억지로 쪼개지 않는다. 같은 파일을 동시에 수정하지 않도록 독립 worktree 또는 순차 작업으로 배정한다. 디자인 방향이 없으면 작업자가 기존 제품에서 근거를 찾거나 중요한 선택을 질문하게 하고, 불필요한 재디자인은 피한다. UI 완료 근거에는 실제 브라우저에서 확인한 렌더링·반응형·키보드 조작·주요 흐름이 포함되어야 한다.
+Frontend Builder는 새 화면·레이아웃·타이포그래피·모션처럼 시각적 선택이 중요한 작업에 사용한다. API 연결·상태 관리·확정된 디자인의 단순 수정, 보이는 결과를 바꾸지 않는 컴포넌트 교체·라이브러리 이전은 일반 구현 배정(Builder 또는 DeepSeek (Pi))을 따른다. 시각 작업과 기능 작업은 나누는 것이 유익할 때만 분리하고, 한 작업자로 충분한 작은 작업을 억지로 쪼개지 않는다. 같은 파일을 동시에 수정하지 않도록 독립 worktree 또는 순차 작업으로 배정한다. 디자인 방향이 없으면 작업자가 기존 제품에서 근거를 찾거나 중요한 선택을 질문하게 하고, 불필요한 재디자인은 피한다. UI 완료 근거에는 실제 브라우저에서 확인한 렌더링·반응형·키보드 조작·주요 흐름이 포함되어야 한다.
 
 이 배정은 사용자 선호를 반영한 초기 운영 기준이며, Opus가 모든 프론트엔드에서 Sol보다 우수하다는 비교 결과를 뜻하지 않는다. [Anthropic의 Opus 5.5 가이드](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5#frontend-design-defaults)도 구체적인 디자인 방향이 없으면 기본 스타일로 흐른다고 설명한다. 기존 디자인 시스템과 참고 화면을 함께 전달하고 결과로 배정을 조정한다.
 
