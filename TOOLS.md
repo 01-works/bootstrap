@@ -142,6 +142,7 @@ flowchart LR
 |---|---|---|---|---|
 | Claude Code | `agents` 단계 (공식 설치 스크립트) | [code.claude.com](https://code.claude.com/docs/en/setup) | 공식 권장. 스스로 업데이트되고, 자동 갱신이 하루에 한 번 `claude update`도 실행한다 | 2026-11-18 |
 | Claude 앱 | `cask "claude"` | [claude.com](https://claude.com/download) | | 2026-10-07 |
+| Sites CLI | `agents` 단계 | [공식 배포 파일](https://sites.01.software/sites.mjs) | Node.js로 실행하는 단일 파일을 `~/.local/bin/sites`에 설치한다. 기기 연결 전에도 `--help`로 검사할 수 있다 | 2026-12-15 |
 | Codex CLI | `agents` 단계 (공식 설치 스크립트) | [learn.chatgpt.com](https://learn.chatgpt.com/docs/codex/cli) | 공식 기본 방법. `~/.local/bin`에 설치된다. 자체 업데이트는 직접 실행할 때만 돌아서 자동 갱신이 하루에 한 번 `codex update`를 실행한다 ([agents/codex.md](agents/codex.md)) | 2026-11-18 |
 | ChatGPT 앱 | `cask "chatgpt"` | [learn.chatgpt.com](https://learn.chatgpt.com/docs/app) | 2026-07부터 Codex 앱이 ChatGPT 앱에 합쳐졌다 ([changelog](https://learn.chatgpt.com/docs/changelog)). 업데이트가 잦아 Homebrew가 OpenAI보다 먼저 새 버전으로 올라가 설치가 실패할 때가 있다. 하루쯤 뒤 다시 하거나 공식 페이지에서 받는다 | 2026-10-07 |
 | Paseo | `cask "paseo"` | [paseo.sh/download](https://paseo.sh/download), [paseo.sh/docs](https://paseo.sh/docs) | cask가 앱 안의 `paseo` CLI도 연결한다 | 2026-10-07 |
