@@ -31,7 +31,7 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
 
 ## OpenRouter 모델 (Pi)
 
-OpenRouter 모델은 선택용 공유 프로필 `DeepSeek (Pi)`로 Paseo 내장 Pi provider에서 쓴다. 쓸 기기만 연결하고, Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
+OpenRouter 모델은 공유 프로필 `DeepSeek (Pi)`로 Paseo 내장 Pi provider에서 쓴다. 쓸 기기만 연결하고, Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
 
 **OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다. Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다).
 
@@ -70,7 +70,7 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 
 작업에 필요한 역할만 배정한다. 일반 lane 감독과 일반 구현, 복잡한 분석은 Opus에 맡긴다. 총괄과 돈·권한·승격 lane 감독, 주요 설계 결정, 구현 결과의 1차 리뷰는 Astra가 맡는다. 넓은 결함 후보 탐색은 Neon에 맡기고 결함은 코드와 실행 근거로 확인한다. [모델 선택 근거와 다시 볼 조건](model-selection.md)을 참고한다.
 
-역할별 기본 프로필은 하나씩 둔다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. `DeepSeek (Pi)`(사용자가 ds라고 부른다)는 Supervisor가 요구사항·범위·검증 기준이 분명한 구현·수정에 배정한다. 리뷰 지적 반영 회차(리뷰가 위치·조건·근거를 제시한 지적을 고치는 일, CI 실패 수정 포함)는 기본으로 이 프로필에 배정하고 사용자의 명시적 배정이 우선한다. 범위가 모호하거나 설계 판단이 섞인 구현, 지적이 설계 판단을 요구하거나 돈·권한·보안·워크플로 정책·Paseo 도구나 브라우저가 필요한 작업은 Builder(Opus)가 맡는다. DeepSeek (Pi) 결과는 새 Reviewer(Astra) 세션의 1차 리뷰를 받는다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.3 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 비공개 제품 저장소의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 총괄 스킬의 새 운영 정책 설계와 논쟁적인 지적에는 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
+역할별 기본 프로필은 하나씩 둔다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. `DeepSeek (Pi)`(사용자가 ds라고 부른다)는 Supervisor가 요구사항·범위·검증 기준이 분명한 구현·수정에 배정할 수 있다. 리뷰 지적 반영 회차(리뷰가 위치·조건·근거를 제시한 지적을 고치는 일, CI 실패 수정 포함)는 기본으로 이 프로필에 배정하고 사용자의 명시적 배정이 우선한다. 범위가 모호하거나 설계 판단이 필요한 작업, 돈·권한·보안·워크플로 정책을 다루거나 Paseo 도구·브라우저가 필요한 작업은 Builder(Opus)가 맡는다. DeepSeek (Pi) 결과는 새 Reviewer(Astra) 세션의 1차 리뷰를 받는다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.3 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 비공개 제품 저장소의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 총괄 스킬의 새 운영 정책 설계와 논쟁적인 지적에는 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
 
 | 프로필 | 기본 모델 | 추론 | 모드 | 맡길 일 |
 |---|---|---|---|---|
