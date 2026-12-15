@@ -34,12 +34,19 @@ export function mergeProfiles(existing, manifest, update = false) {
   const profiles = structuredClone(existing);
   const changes = [];
   const drift = [];
+  // 다른 역할이 이전 이름을 이어받아도 저장소가 관리하는 ID는 원래 역할을 따른다.
+  const managedIds = new Set(manifest.profiles.map(p => p.id));
   for (const wanted of manifest.profiles) {
-    const matches = profiles.filter(profile => profile.id === wanted.id || profile.name === wanted.name ||
-      manifest.renames?.[profile.name] === wanted.name);
+    const matches = profiles.filter(profile => managedIds.has(profile.id)
+      ? profile.id === wanted.id
+      : profile.name === wanted.name || manifest.renames?.[profile.name] === wanted.name);
     if (matches.length > 1) throw new Error(`프로필 매칭이 모호합니다: ${wanted.name}`);
     const current = matches[0];
     if (!current) {
+      if (!update && profiles.some(p => p.name === wanted.name)) {
+        drift.push(wanted.name);
+        continue;
+      }
       profiles.push(structuredClone(wanted));
       changes.push(`추가: ${wanted.name}`);
     } else if (fields.some(key => !isDeepStrictEqual(current[key], wanted[key]))) {
