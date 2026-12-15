@@ -29,11 +29,11 @@ Gemini CLI(`gemini --acp`)를 ACP provider로 붙이는 방법은 쓰지 않는�
 
 Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `agy -p /usage`를 실행해 모델 그룹별 사용량을 확인한다. 공식 ZeroSub v1.35.0의 Antigravity 계정 추가는 Linux용이다. macOS에서는 [ZeroSub macOS 패치](zerosub-macos.md)를 쓴다.
 
-## OpenRouter 모델 (OpenCode·Pi)
+## OpenRouter 모델 (Pi)
 
-공유 프로필 중 OpenRouter 모델은 선택용 `DeepSeek (Pi)` 하나이고 Paseo 내장 Pi provider로 실행한다. 그 밖의 OpenRouter 모델은 Paseo 내장 OpenCode provider로 쓴다. 둘 다 직접 골라 쓸 기기만 연결한다. `agents` 단계가 OpenCode v2 공식 설치 스크립트로 `~/.opencode/bin`에 설치하고, 자동 갱신이 하루에 한 번 `opencode upgrade`를 실행한다. Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
+OpenRouter 모델은 선택용 공유 프로필 `DeepSeek (Pi)`로 Paseo 내장 Pi provider에서 쓴다. 쓸 기기만 연결하고, Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
 
-**OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다. Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다). OpenCode에는 등록하지 않으므로, OpenCode로 OpenRouter를 쓰려면 `opencode auth login`에서 OpenRouter를 고르고 키를 넣은 뒤 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 켠다.
+**OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다. Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다).
 
 > 이 Mac에 OpenRouter 가져와 줘.
 
@@ -52,15 +52,15 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
    Pi는 `pi auth login --api-key`가 대화형 터미널을 요구해서, 스크립트가 Pi `auth.json`(`~/.pi/agent`, 권한 600)에 다른 provider 값은 두고 `openrouter`만 더해 원자적으로 바꾼 뒤 `pi auth check --provider openrouter`로 확인하고, 확인하지 못하면 되돌린다. 이 확인은 키가 저장됐는지만 보고(환경변수 `OPENROUTER_API_KEY`는 빼고 확인) OpenRouter에서 유효한지는 보지 않는다. 키는 명령 인자·환경변수·출력에 남지 않는다. 이미 `openrouter`가 있으면 건너뛰고, 키를 바꿀 때는 `pi auth logout openrouter` 후 다시 실행한다.
 2. 확인: `pi auth check --provider openrouter`, `paseo provider diagnostic pi`(Ready), `paseo provider models pi`에 쓸 모델 ID가 있는지.
 
-새 모델이 목록에 없으면 `opencode models --refresh`·`pi update --models` 후 `paseo reload`한다. Antigravity 프로필과 `DeepSeek (Pi)`는 로그인·키나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인, OpenRouter 가져오기 필요). OpenCode 계정은 OpenCode에서 관리한다.
+새 모델이 목록에 없으면 `pi update --models` 후 `paseo reload`한다. Antigravity 프로필과 `DeepSeek (Pi)`는 로그인·키나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인, OpenRouter 가져오기 필요).
 
-## 음성 키와 OpenCode 계정
+**OpenCode**는 쓰지 않는다. 예전 bootstrap이 설치하고 넣은 OpenCode 실행 파일·계정·데이터는 자동으로 지우지 않는다. 지우려면 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 끈 뒤 `~/.opencode`, `~/.config/opencode`, `~/.local/share/opencode`(계정 키 포함), `~/.local/state/opencode`, `~/.cache/opencode`를 지운다.
 
-bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI가 있고 로그인과 프로젝트 접근이 확인되면 Infisical `default` 프로젝트 `prod` 환경 `/ai`의 `ANTHROPIC_API_KEY_<이름>`·`GPT_API_KEY_<이름>`으로 아래 두 가지를 맞춘다. 준비되지 않은 기기는 건너뛴다. `<이름>`은 영문 대문자·숫자이고 `sk-`로 시작하지 않는 값은 건너뛴다. 처음 연결할 Mac에서는 `infisical login` 뒤 `./bootstrap.sh --only paseo`를 실행하고, 바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
+## 음성 키
 
-Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필을 만들지 않는다. 내장 provider(OpenCode·Pi 등)의 인증은 해당 CLI에서 관리한다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 준비와 관계없이 지운다. 대상은 Paseo home의 실행 파일과 Infisical 키 이름으로 실행하는 provider, 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`), 다른 provider가 쓰지 않게 된 그 실행 파일이다. 예전 수동 입력으로 키를 넣은 provider는 사용자가 만든 것과 구별할 수 없어 선택용 프로필만 지운다. 필요 없으면 Paseo 앱 Settings → 호스트 → Providers에서 지운다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
+bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI가 있고 로그인과 프로젝트 접근이 확인되면 Infisical `default` 프로젝트 `prod` 환경 `/ai`의 GPT 키로 Paseo 음성 키를 맞춘다. 준비되지 않은 기기는 건너뛴다. `sk-`로 시작하지 않는 값은 없는 키로 본다. 처음 연결할 Mac에서는 `infisical login` 뒤 `./bootstrap.sh --only paseo`를 실행하고, 바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
 
-**OpenCode 계정**: OpenCode는 키를 이 기기에 저장한다(Infisical 로그인이 만료돼도 쓸 수 있다). 저장된 계정을 Infisical 값에 맞춰 추가·교체·로그아웃한다. 쓰던 계정의 키를 교체하면 그 계정을 다시 고른다. 대상은 bootstrap이 넣은 계정(ID `cred_bootstrap_…`, 이름 `Claude <이름>`·`GPT <이름>`)뿐이고, `opencode auth login`으로 직접 넣은 계정은 건드리지 않는다. 계정 전환은 `opencode auth switch anthropic "Claude <이름>"`.
+Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필을 만들지 않는다. 내장 provider(Pi 등)의 인증은 해당 CLI에서 관리한다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 준비와 관계없이 지운다. 대상은 Paseo home의 실행 파일과 Infisical 키 이름으로 실행하는 provider, 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`), 다른 provider가 쓰지 않게 된 그 실행 파일이다. 예전 수동 입력으로 키를 넣은 provider는 사용자가 만든 것과 구별할 수 없어 선택용 프로필만 지운다. 필요 없으면 Paseo 앱 Settings → 호스트 → Providers에서 지운다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
 
 **Paseo 음성**(받아쓰기·음성 모드): 키는 `GPT_API_KEY_KDNHYK` → `GPT_API_KEY_OFFICE` → `GPT_API_KEY_K` 순서다. 음성 제공자를 정한 적 없는 기기에서는 두 기능을 켜고 인식·말하기를 OpenAI, 인식 언어를 한국어로 설정한다. 그 뒤에는 OpenAI를 쓰는 곳의 키만 Infisical 값으로 맞추므로, **Settings → Voice**에서 끄거나 로컬 모델·다른 서버 주소로 바꾼 설정은 유지된다. Paseo는 음성 키를 Infisical에서 바로 읽지 못해 이 기기의 `config.json`(권한 600)에 저장한다. 음성 요청이 크레딧 소진으로 실패한 기록이 데몬 로그에 있으면 다음 주기에 앞에서부터 실제로 되는 키로 바꾼다. 실패가 없으면 확인 요청을 보내지 않고 쓰던 키를 유지한다. 순서는 `scripts/paseo-api-key.py`의 `VOICE_SECRETS`에서 고친다. [Paseo 음성 설정](https://paseo.sh/docs/voice.md)
 
@@ -276,7 +276,7 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 
 ## 새 기기에서
 
-`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다(로컬 음성 모델을 받지 않는다. Infisical이 준비되면 [OpenAI 음성](#음성-키와-opencode-계정)으로 켠다). 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
+`paseo` 단계가 설정이 없으면 앱의 첫 실행 화면 대신 공식 CLI로 첫 설정을 하고 데몬을 띄운다: `paseo onboard --no-relay --voice disable`. 고정값은 relay 끔, 음성 기능 끔이다(로컬 음성 모델을 받지 않는다. Infisical이 준비되면 [OpenAI 음성](#음성-키)으로 켠다). 이어서 같은 단계에서 프로필과 Paseo 도구 설정, [Tailscale 연결](#tailscale-연결)까지 끝난다. 기기 사이 연결과 휴대폰 앱은 relay·연결 링크 대신 Tailscale로 붙는다. 데몬 비밀번호를 아는 사람은 그 데몬의 전체 권한(owner)을 받고, 앱은 그 데몬에 host로 등록된 기기도 `via <serverId>` 경유 연결로 추가해 함께 조작하게 한다(사람별 권한 없음). 다른 사람도 연결하는 기기는 README의 공용 기기 규칙을 따른다 ([원격 접속](../macos/system-settings.md#원격-접속)).
 
 macOS에서 `paseo` 단계는 `~/Library/Application Support/Paseo/desktop-settings.json`의 `settings.daemon.keepRunningAfterQuit`와 `migrations.daemonStopOnQuitDefaultApplied`를 `true`로 저장한다. Desktop이 관리하는 데몬도 앱을 닫을 때 계속 실행된다. 실행 중인 앱은 설정을 캐시하므로 파일 변경은 다음 앱 시작부터 적용된다. 현재 앱에서 적용하려면 Settings의 **Keep daemon running after quit**를 켠다. 파일은 `./bootstrap.sh doctor`에서 확인하고 `./bootstrap.sh --only paseo --dry-run`으로 보정 내용을 미리 볼 수 있다. Desktop 앱 업데이트 중에는 Desktop이 관리하는 데몬이 교체될 수 있으므로 에이전트가 한가할 때 한다. [Paseo 배포 모델](https://github.com/getpaseo/paseo/blob/main/docs/architecture.md#deployment-models)
 

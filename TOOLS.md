@@ -57,7 +57,6 @@ flowchart LR
     CLAUDEAPP["Claude 앱"]
     CHATGPT["ChatGPT 앱<br/>= Codex 앱"]
     CODEX["Codex CLI<br/>터미널용"]
-    OPENCODE["OpenCode<br/>OpenRouter 모델"]
     PI["Pi<br/>OpenRouter DeepSeek"]
     AGY["Antigravity CLI (agy)<br/>Gemini 모델·Opus"]
     PASEO["Paseo<br/>앱 · CLI · 스킬"]
@@ -65,7 +64,6 @@ flowchart LR
   CHATGPT -->|브라우저 · 컴퓨터 사용 도구| CODEX
   CC --> PASEO
   CODEX --> PASEO
-  OPENCODE --> PASEO
   PNPM -->|전역 설치| PI
   PI --> PASEO
   AGY --> PASEO
@@ -92,7 +90,7 @@ flowchart LR
   classDef bundled fill:#dcfce7,stroke:#16a34a,color:#000
   classDef use fill:#ffffff,stroke:#d1d5db,color:#333
 
-  class BREW,CC,CODEX,OPENCODE,PNPM script
+  class BREW,CC,CODEX,PNPM script
   class CLT,NODE,NPM,VM,VERCEL,PI,BU bundled
   class FNM,COLIMA,DOCKER,CLAUDEAPP,CHATGPT,PASEO,AGY,CF,GH,GL,TSAPP,CHROME,CHROMEBETA,UV brew
   class PP,NP,GIT,HOOK,LOCAL use
@@ -118,7 +116,7 @@ flowchart LR
 | Homebrew | `homebrew` 단계 (공식 설치 스크립트) | [docs.brew.sh](https://docs.brew.sh/Installation) | Apple Silicon은 최신 설치기, Intel은 지원 종료 전 공식 설치기 버전 고정. Intel은 Tier 3 → [설치 안내](development/homebrew.md#intel-mac). 설치 후 `brew shellenv`를 셸 설정에 넣는다 → [`.zprofile`](home/zsh/.zprofile) | 2026-10-07 |
 | Brewfile | `brew bundle` | [docs.brew.sh](https://docs.brew.sh/Brew-Bundle-and-Brewfile) | | 2026-10-07 |
 | gh | `Brewfile` | [GitHub](https://github.com/cli/cli/blob/trunk/docs/install_macos.md) | Homebrew가 공식 권장 방법 | 2026-10-07 |
-| Infisical CLI | `Brewfile` (`infisical/get-cli` tap) | [Infisical](https://infisical.com/docs/cli/overview) | 공식 tap. 기기마다 `infisical login`. Paseo 데몬 비밀번호·배치표(`/paseo-hosts`)와 음성 키·OpenCode 계정(`/ai`)을 읽는다 | 2026-12-15 |
+| Infisical CLI | `Brewfile` (`infisical/get-cli` tap) | [Infisical](https://infisical.com/docs/cli/overview) | 공식 tap. 기기마다 `infisical login`. Paseo 데몬 비밀번호·배치표(`/paseo-hosts`)와 음성 키·OpenRouter 키(`/ai`)를 읽는다 | 2026-12-15 |
 | gitleaks | `Brewfile` | [GitHub](https://github.com/gitleaks/gitleaks) | 이 저장소의 커밋 전 비밀값 검사용. 기능 추가는 끝났고 보안 패치만 나온다 (후속 도구는 Betterleaks) | 2026-10-07 |
 | Tailscale 앱 | `cask "tailscale-app"` | [tailscale.com](https://tailscale.com/docs/install/mac) | Standalone 버전, 공식 권장. `tailscale` 명령어는 PATH에 두지 않는다. doctor는 앱에 든 명령어로 연결·키 만료를 확인한다 (명령어가 필요하면 앱 설정 → [CLI integration](https://tailscale.com/docs/reference/tailscale-cli)) | 2026-10-20 |
 
@@ -148,8 +146,7 @@ flowchart LR
 | ChatGPT 앱 | `cask "chatgpt"` | [learn.chatgpt.com](https://learn.chatgpt.com/docs/app) | 2026-07부터 Codex 앱이 ChatGPT 앱에 합쳐졌다 ([changelog](https://learn.chatgpt.com/docs/changelog)). 업데이트가 잦아 Homebrew가 OpenAI보다 먼저 새 버전으로 올라가 설치가 실패할 때가 있다. 하루쯤 뒤 다시 하거나 공식 페이지에서 받는다 | 2026-10-07 |
 | Paseo | `cask "paseo"` | [paseo.sh/download](https://paseo.sh/download), [paseo.sh/docs](https://paseo.sh/docs) | cask가 앱 안의 `paseo` CLI도 연결한다 | 2026-10-07 |
 | Antigravity CLI (`agy`) | `cask "antigravity-cli"` (Apple Silicon·Intel) | [antigravity.google](https://antigravity.google/product/antigravity-cli), [Paseo](https://paseo.sh/docs/supported-providers/antigravity.md) | Paseo에서 Gemini 모델(Gemini Cross-check·Scan Reviewer)과 `Opus (agy)`를 쓰는 경로. Gemini CLI는 개인 Google 계정 로그인이 막혀(Antigravity로 이전 안내) 쓰지 않는다. Homebrew 설치는 `agy update`가 꺼져 있어 `brew upgrade --cask antigravity-cli`로 갱신한다. 로그인은 기기마다 `agy`를 한 번 실행해 사용자가 한다 | 2026-11-21 |
-| OpenCode | `agents` 단계 (v2 공식 설치 스크립트, `--no-modify-path`) | [opencode.ai](https://opencode.ai/docs/), [Paseo](https://paseo.sh/docs/supported-providers/opencode.md) | Paseo에서 OpenRouter 모델을 직접 골라 쓰는 경로(공유 프로필은 쓰지 않음). `~/.opencode/bin`에 설치되고 PATH는 `.zprofile`이 맡는다. 예전 `opencode.ai/install`과 npm `latest`는 v1에 머문다. Homebrew formula는 Apple Silicon·Tahoe 밖에서 소스 빌드라 쓰지 않는다. Paseo는 v2를 2.0.10 이상부터 받는다. 자동 갱신이 하루에 한 번 `opencode upgrade`(v2 안에서만)를 실행한다. OpenRouter 로그인은 기기마다 한 번 `opencode auth login`으로 한다(`paseo-api-key.py --openrouter`는 Pi에만 등록) | 2026-11-21 |
-| Pi | 직접 설치 (`pnpm add -g --ignore-scripts @earendil-works/pi-coding-agent`, [agents/paseo.md](agents/paseo.md#openrouter-모델-opencodepi)) | [pi.dev](https://pi.dev), [Paseo](https://paseo.sh/docs/supported-providers/pi.md) | Paseo 선택용 프로필 `DeepSeek (Pi)`로 OpenRouter의 DeepSeek을 쓰는 경로. 쓸 기기에만 설치하며 bootstrap이 설치·갱신하지 않는다. 공식 설치 스크립트(`pi.dev/install.sh`)는 대화형이고, 공식 문서의 npm 전역 설치는 Node 버전별로 깔려서 Vercel CLI처럼 pnpm 전역(`~/Library/pnpm`)을 쓴다. Node 22.19 이상이 필요하다. 갱신은 `pi update`(pnpm 설치를 알아보고 `pnpm install -g --ignore-scripts`로 다시 설치). 공통 지시는 `~/.pi/agent/AGENTS.md` 링크로 읽는다. OpenRouter 키는 기기마다 한 번 `paseo-api-key.py --openrouter`(Infisical)로 `~/.pi/agent/auth.json`에 넣는다 | 2026-12-15 |
+| Pi | 직접 설치 (`pnpm add -g --ignore-scripts @earendil-works/pi-coding-agent`, [agents/paseo.md](agents/paseo.md#openrouter-모델-pi)) | [pi.dev](https://pi.dev), [Paseo](https://paseo.sh/docs/supported-providers/pi.md) | Paseo 선택용 프로필 `DeepSeek (Pi)`로 OpenRouter의 DeepSeek을 쓰는 경로. 쓸 기기에만 설치하며 bootstrap이 설치·갱신하지 않는다. 공식 설치 스크립트(`pi.dev/install.sh`)는 대화형이고, 공식 문서의 npm 전역 설치는 Node 버전별로 깔려서 Vercel CLI처럼 pnpm 전역(`~/Library/pnpm`)을 쓴다. Node 22.19 이상이 필요하다. 갱신은 `pi update`(pnpm 설치를 알아보고 `pnpm install -g --ignore-scripts`로 다시 설치). 공통 지시는 `~/.pi/agent/AGENTS.md` 링크로 읽는다. OpenRouter 키는 기기마다 한 번 `paseo-api-key.py --openrouter`(Infisical)로 `~/.pi/agent/auth.json`에 넣는다 | 2026-12-15 |
 
 ripgrep은 따로 설치하지 않는다. Claude Code는 `rg`가 없으면 내장 ripgrep으로 대신하고, Codex CLI는 ripgrep을 함께 설치한다.
 

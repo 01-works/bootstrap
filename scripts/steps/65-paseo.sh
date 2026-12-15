@@ -75,7 +75,7 @@ node "$BOOTSTRAP_ROOT/scripts/paseo-plugins.mjs" || plugins=$?
 skills=0
 node "$BOOTSTRAP_ROOT/scripts/paseo-skills.mjs" || skills=$?
 api_keys=0
-# 예전 bootstrap이 만든 Paseo API provider·프로필을 지우고, Infisical이 준비됐으면 음성 키·OpenCode 계정을 맞춘다(scripts/paseo-api-key.py).
+# 예전 bootstrap이 만든 Paseo API provider·프로필을 지우고, Infisical이 준비됐으면 음성 키를 맞춘다(scripts/paseo-api-key.py).
 if has python3; then
   run python3 "$BOOTSTRAP_ROOT/scripts/paseo-api-key.py" --infisical --if-ready --home "$paseo_home" </dev/null || api_keys=$?
 fi

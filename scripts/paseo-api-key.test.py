@@ -42,23 +42,10 @@ class ApiKeyTests(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def run_script(self, args=(), reload_code=0, login='fixture-profile', status=0, project=0, lookup_code=0,
-                   secret=None, daemon='running', listing=None, opencode=None, on_reload=None, missing=(), pi_check=0):
+                   secret=None, daemon='running', listing=None, on_reload=None, missing=(), pi_check=0):
         output = io.StringIO()
         listing = DEFAULT_LISTING if listing is None else listing
-        self.opencode = [] if opencode is None else opencode
         def run(command, **kwargs):
-            if command[1:3] == ['auth', 'export']:
-                return subprocess.CompletedProcess(command, 0, stdout=json.dumps(self.opencode))
-            if command[1:3] == ['auth', 'logout']:
-                self.opencode[:] = [c for c in self.opencode if c['id'] != command[4]]
-                return subprocess.CompletedProcess(command, 0)
-            if command[1:3] == ['auth', 'import']:
-                self.opencode.extend(json.loads(kwargs['input']))
-                return subprocess.CompletedProcess(command, 0)
-            if command[1:3] == ['auth', 'switch']:
-                for c in self.opencode:
-                    c['active'] = c['id'] == command[4] if c['integrationID'] == command[3] else c['active']
-                return subprocess.CompletedProcess(command, 0)
             if command[1:3] == ['secrets', '--profile']:
                 if lookup_code == 'oserror':
                     raise FileNotFoundError(command[0])
@@ -185,12 +172,11 @@ class ApiKeyTests(unittest.TestCase):
     def test_automatic_reload_failure_restores_config_and_old_files_for_next_cycle(self):
         old, _ = self.old_setup()
         original = self.path.read_bytes()
-        result, run = self.run_script(args=('--infisical', '--if-ready'), reload_code=1)
+        result, _ = self.run_script(args=('--infisical', '--if-ready'), reload_code=1)
         self.assertEqual(result, 1)
         self.assertEqual(self.path.read_bytes(), original, '다음 주기에 다시 저장하고 reload한다')
         self.assertIn('설정을 되돌렸습니다', self.output)
         self.assertTrue(all(path.exists() for path in old))
-        self.assertIn(['auth', 'import'], [c.args[0][1:3] for c in run.call_args_list], 'OpenCode는 따로 맞춘다')
 
     def test_automatic_reload_failure_keeps_edit_made_after_save(self):
         self.old_setup()
@@ -215,7 +201,7 @@ class ApiKeyTests(unittest.TestCase):
         calls = [call.args[0] for call in run.call_args_list]
         self.assertEqual([call[1:3] for call in calls],
                          [['profile', 'current'], ['login', 'status'], ['secrets-manager', 'projects'],
-                          ['secrets', '--profile'], ['reload', '--home'], ['auth', 'export'], ['auth', 'import']])
+                          ['secrets', '--profile'], ['reload', '--home']])
         self.assertIn(api_key.INFISICAL_PROJECT_ID, calls[2])
         self.assertEqual(calls[4], ['/fake/paseo', 'reload', '--home', str(self.home)])
         self.assertNotIn('PASEO_HOST', run.call_args_list[4].kwargs['env'])
@@ -237,19 +223,19 @@ class ApiKeyTests(unittest.TestCase):
         self.assertEqual(result, 0, '바뀐 것이 없으면 reload하지 않는다')
         self.assertFalse(any(call.args[0][1] == 'reload' for call in run.call_args_list))
 
-    def test_manual_run_stops_on_missing_login_or_empty_listing(self):
+    def test_manual_run_stops_on_missing_login_or_listing_failure(self):
         original = self.path.read_bytes()
         with self.assertRaisesRegex(ValueError, 'infisical login'):
             self.run_script(args=('--infisical',), login='')
-        for broken in ({'listing': {'OPENROUTER_API_KEY': 'sk-or-x', 'GPT_API_KEY_TEMP': 'pending', 'GPT_API_KEY_NULL': None,
-                                    'ANTHROPIC_API_KEY_lower': 'sk-fixture-x'}}, {'lookup_code': 1}):
-            with self.subTest(broken=broken), self.assertRaisesRegex(ValueError, 'Infisical /ai'):
-                self.run_script(args=('--infisical', '--no-reload'), **broken)
+        with self.assertRaisesRegex(ValueError, 'Infisical /ai'):
+            self.run_script(args=('--infisical', '--no-reload'), lookup_code=1)
         self.assertEqual(self.path.read_bytes(), original)
 
     def test_voice_uses_infisical_key_and_keeps_user_choices(self):
         args = ('--infisical', '--no-reload')
-        no_voice = {k: v for k, v in DEFAULT_LISTING.items() if k not in api_key.VOICE_SECRETS}
+        # 형식이 맞지 않는 음성용 값(임시값·빈 값)은 없는 키로 본다.
+        no_voice = {k: v for k, v in DEFAULT_LISTING.items() if k not in api_key.VOICE_SECRETS} | {
+            'GPT_API_KEY_KDNHYK': 'pending', 'GPT_API_KEY_OFFICE': None}
         listing = DEFAULT_LISTING | {'GPT_API_KEY_KDNHYK': 'sk-fixture-voice'}
         def sync(features=None, **kwargs):
             if features is not None:
@@ -303,33 +289,6 @@ class ApiKeyTests(unittest.TestCase):
         self.assertEqual(sync([applied, failure('insufficient_quota', 'Speech synthesis error')], {k}), (k, 3))
         self.assertEqual(sync([applied, spent], {'sk-fixture-voice'}), ('sk-fixture-voice', 1), '충전한 앞 키로 돌아온다')
 
-    def test_opencode_accounts_follow_infisical_and_keep_manual_ones(self):
-        manual = {'id': 'cred_manual', 'integrationID': 'anthropic', 'label': 'Mine', 'active': True,
-                  'value': {'type': 'key', 'key': 'sk-fixture-manual'}}
-        store = [manual]
-        self.run_script(args=('--infisical', '--no-reload'), opencode=store)
-        ids = {c['id']: c for c in store}
-        self.assertEqual(set(ids), {'cred_manual', 'cred_bootstrap_claude_office', 'cred_bootstrap_claude_k',
-                                    'cred_bootstrap_claude_y', 'cred_bootstrap_claude_hi',
-                                    'cred_bootstrap_gpt_office', 'cred_bootstrap_gpt_k'})
-        self.assertEqual(ids['cred_bootstrap_gpt_office']['label'], 'GPT OFFICE')
-
-        # 변경이 없으면 목록만 읽는다.
-        _, run = self.run_script(args=('--infisical', '--no-reload'), opencode=store)
-        self.assertEqual([c.args[0][1:3] for c in run.call_args_list if c.args[0][1] == 'auth'], [['auth', 'export']])
-
-        # 쓰던 계정의 키를 바꾸면 다시 고르고, 지운 키의 계정은 로그아웃한다. 직접 넣은 계정은 그대로다.
-        for c in store:
-            c['active'] = c['id'] == 'cred_bootstrap_claude_y' if c['integrationID'] == 'anthropic' else c['active']
-        listing = DEFAULT_LISTING | {'ANTHROPIC_API_KEY_Y': 'sk-fixture-rotated'}
-        del listing['GPT_API_KEY_K']
-        self.run_script(args=('--infisical', '--no-reload'), listing=listing, opencode=store)
-        ids = {c['id']: c for c in store}
-        self.assertNotIn('cred_bootstrap_gpt_k', ids)
-        self.assertEqual(ids['cred_bootstrap_claude_y']['value']['key'], 'sk-fixture-rotated')
-        self.assertTrue(ids['cred_bootstrap_claude_y']['active'])
-        self.assertEqual(ids['cred_manual'], manual | {'active': False})
-
     def openrouter(self, **kwargs):
         """--openrouter를 OpenRouter 키와 함께 실행한다. 실패는 ValueError로 끝난다(스크립트는 종료 코드 1)."""
         return self.run_script(args=('--openrouter',), **({'secret': 'sk-or-fixture-key'} | kwargs))
@@ -354,7 +313,7 @@ class ApiKeyTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), config)
         commands = [c.args[0] for c in run.call_args_list]
         self.assertNotIn('sk-or-', repr(commands))
-        self.assertFalse(any(c[1] == 'reload' or 'opencode' in c[0] for c in commands), 'Paseo reload·OpenCode는 부르지 않는다')
+        self.assertFalse(any(c[1] == 'reload' for c in commands), 'Paseo reload는 부르지 않는다')
         check = next(c for c in run.call_args_list if c.args[0] == ['/fake/pi', 'auth', 'check', '--provider', 'openrouter'])
         self.assertNotIn('OPENROUTER_API_KEY', check.kwargs['env'])
         self.assertEqual(check.kwargs['env'].get('PI_CODING_AGENT_DIR'), str(self.pi_dir), '다른 환경은 그대로 넘긴다')
