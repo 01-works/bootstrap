@@ -1,0 +1,12 @@
+# 위험 경로 리뷰 대상 (agents/risk-review.md). 줄마다 저장소 루트 기준 glob.
+# 자동 실행·권한·비밀값을 다루는 곳
+.github/
+.githooks/
+install.sh
+bootstrap.sh
+scripts/risk-review.mjs
+scripts/launch-agents.mjs
+scripts/update.sh
+scripts/paseo-api-key.py
+home/claude/
+home/codex/

@@ -14,3 +14,6 @@ fi
 # 자동 갱신은 자기 등록을 다시 올리지 않는다. 내렸다 올리면 실행 중인 갱신이 함께 끝난다(바뀌었으면 대기).
 # shellcheck disable=SC2046
 node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only update "$(device_flag)" $(no_restart_flag)
+# 위험 경로 PR 리뷰: 설정 파일(~/.config/bootstrap/risk-review.json)이 있는 기기에서만 등록하고, 없으면 내린다 (agents/risk-review.md).
+# shellcheck disable=SC2046
+node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only risk-review "$(device_flag)" $(no_restart_flag)
