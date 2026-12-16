@@ -9,11 +9,12 @@ LaunchAgent `local.bootstrap.risk-review`가 5분마다 `scripts/risk-review.mjs
 1. 설정한 저장소의 열린 PR을 본다. 초안과 포크 PR은 건너뛴다(상태 없음).
 2. 병합 대상 브랜치의 `.github/risk-paths`를 읽는다. 없으면 그 저장소는 건너뛴다. PR이 목록을 고쳐 빠져나가지 못하게, 목록 파일 자체를 바꾼 PR도 위험 경로로 본다.
 3. 위험 경로를 건드리지 않았으면 바로 `success`(위험 경로 없음)를 올린다. 필수 체크로 두어도 다른 PR이 막히지 않는다.
-4. 건드렸으면 `pending`을 올리고 PR head를 임시 worktree로 꺼내 `codex exec -s read-only`(모델 `gpt-6.3-astra`, 출력 형식 고정)로 리뷰한다. 저장소 `AGENTS.md`의 `## Code Review Rules`를 따르게 한다.
+4. 건드렸으면 `pending`을 올리고, diff를 파일로 만든 뒤 PR head를 임시 worktree로 꺼내 `codex exec -s read-only`(모델 `gpt-6.3-astra`, 출력 형식 고정)로 리뷰한다. 리뷰 규칙은 병합 대상 브랜치 `AGENTS.md`의 `## Code Review Rules` 절을 넣는다. PR이 바꾼 `AGENTS.md`가 지침이 되지 않게 Codex의 프로젝트 문서 읽기는 끈다.
 5. P0/P1 지적이 있으면 `failure`, 없으면 `success`. 지적 전체는 PR 리뷰 코멘트(COMMENT)로 남긴다. 새 커밋을 push하면 새 SHA를 다시 리뷰한다.
-6. Codex 실패(한도 포함)는 다음 주기에 다시 시도하고, 3번 실패하면 `error`로 남긴다.
+6. 리뷰 실패(Codex 한도 포함)는 다음 주기에 다시 시도하고, 3번 실패하면 `error`로 남긴다. GitHub 조회·게시 실패는 횟수를 세지 않고 다음 주기에 이어서 한다. 리뷰를 마치고 상태만 못 올렸으면 리뷰를 반복하지 않고 상태만 다시 올린다.
+7. 목록을 읽은 뒤 PR에 새 커밋이 push됐으면 그 SHA는 건너뛰고 다음 주기에 새 SHA를 본다.
 
-리뷰는 한 번에 하나씩 돈다. 판정과 시도 횟수는 `~/.local/state/bootstrap/risk-review/state.json`, 로그는 같은 폴더의 `risk-review.log`, 받아 둔 저장소는 `repos/`에 있다.
+리뷰는 한 번에 하나씩 돈다(launchd는 앞 실행이 끝나기 전에 다시 띄우지 않는다. 손으로는 `--dry-run`만 돌린다). 판정과 시도 횟수는 `~/.local/state/bootstrap/risk-review/state.json`, 로그는 같은 폴더의 `risk-review.log`, 받아 둔 저장소는 `repos/`에 있다.
 
 ## `.github/risk-paths`
 
@@ -39,5 +40,7 @@ node scripts/risk-review.mjs tick --dry-run   # 올리지 않고 판정만 본�
 끄려면 설정 파일을 지우고 `./bootstrap.sh --only autoupdate`를 다시 실행한다.
 
 ## 병합 강제
+
+초안·포크 PR에는 상태가 붙지 않으므로, 필수 체크로 두면 포크 PR은 소유자가 직접 확인해 병합해야 한다. 외부 기여를 받는 저장소는 이 점을 정한 뒤 켠다.
 
 관찰 모드로 오탐·누락을 확인한 뒤 저장소 ruleset의 필수 체크에 `risk-review`를 넣는다. 지금은 상태를 `gh` 로그인 계정으로 올리므로 작성 에이전트도 같은 이름의 상태를 올릴 수 있다. 실수가 아니라 고의 우회까지 막으려면 리뷰 전용 GitHub App으로 올리고 필수 체크를 그 App으로 한정한다(후속 작업, App 생성은 저장소 소유자).

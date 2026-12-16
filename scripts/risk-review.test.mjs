@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { CONTEXT, MAX_ATTEMPTS, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, reviewBody, riskyFiles, tick } from './risk-review.mjs';
+import { CONTEXT, MAX_ATTEMPTS, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
 
 test('glob: * stays inside a directory, ** crosses, trailing / means everything below', () => {
   assert.ok(globToRegExp('scripts/*.sh').test('scripts/a.sh'));
@@ -34,29 +34,46 @@ test('only P0/P1 block, and the review body escapes table cells', () => {
   assert.match(reviewBody({ result: { summary: 's', findings: [] }, sha: 'a'.repeat(40), risky: ['x'] }), /통과/);
 });
 
+test('review rules come from the AGENTS.md section only', () => {
+  assert.equal(reviewRules('# A\n## Code Review Rules\n- money\n- auth\n## Other\nx'), '- money\n- auth');
+  assert.equal(reviewRules('## Code Review Rules\nlast'), 'last');
+  assert.equal(reviewRules(null), '');
+  assert.match(prompt({ diffPath: '/t/pr.diff', risky: ['a'], rules: '- money' }), /target branch\):\n- money$/);
+  assert.doesNotMatch(prompt({ diffPath: '/t/pr.diff', risky: ['a'], rules: '' }), /target branch/);
+});
+
 // gh·git·codex를 흉내 낸다. 호출 기록을 남기고 PR별 파일 목록과 Codex 결과를 돌려준다.
-function fixture({ prs, files, riskText = 'secure/\n', codex = { summary: 'ok', findings: [] }, codexFails = false }) {
+function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, codex = { summary: 'ok', findings: [] }, codexFails = false, head }) {
   const home = mkdtempSync(join(tmpdir(), 'risk-review-'));
   const env = { XDG_CONFIG_HOME: join(home, 'c'), XDG_STATE_HOME: join(home, 's') };
   const p = paths({ home, env });
   mkdirSync(dirname(p.config), { recursive: true });
   writeFileSync(p.config, JSON.stringify({ repos: ['o/r'] }));
   const calls = [];
+  const fail = { status: null };
+  const open = { list: prs };
+  let fetched;
   const ok = stdout => ({ status: 0, stdout, stderr: '' });
+  const notFound = { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
   const run = (cmd, args) => {
     calls.push([cmd, ...args]);
     const a = args.join(' ');
-    if (cmd === 'gh' && a.includes('/contents/')) return riskText === null ? { status: 1, stdout: '', stderr: 'HTTP 404: Not Found' } : ok(riskText);
-    if (cmd === 'gh' && a.startsWith('api repos/o/r/pulls?')) return ok(JSON.stringify(prs));
-    if (cmd === 'gh' && a.includes('/files')) return ok(`${files[a.match(/pulls\/(\d+)\/files/)[1]].join('\n')}\n`);
+    if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(riskText);
+    if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) return agentsMd === null ? notFound : ok(agentsMd);
+    if (cmd === 'gh' && a.includes('/pulls?state=open')) {
+      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || 'o/r', base: 'main' })).join('\n'));
+    }
     if (cmd === 'gh' && a.includes('/reviews')) return ok(JSON.stringify({ html_url: 'https://x/review' }));
-    if (cmd === 'gh' && a.includes('/statuses/')) return ok('{}');
+    if (cmd === 'gh' && a.includes('/statuses/')) return fail.status && fail.status(a) ? { status: 1, stdout: '', stderr: 'HTTP 502' } : ok('{}');
     if (cmd === 'gh' && args[0] === 'repo') { mkdirSync(join(args[3], '.git'), { recursive: true }); return ok(''); }
-    if (cmd === 'git' && args.includes('rev-parse')) return ok(`${prs[0].head.sha}\n`);
-    if (cmd === 'git' && args.includes('merge-base')) return ok('b'.repeat(40));
+    if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
+    if (cmd === 'git' && args.includes('rev-parse')) return ok(`${head ?? prs.find(pr => pr.number === fetched).sha}\n`);
+    if (cmd === 'git' && args.includes('merge-base')) return ok(`${'b'.repeat(40)}\n`);
+    if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\n')}\n`);
+    if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
     if (cmd === 'git') return ok('');
     if (cmd === 'codex') {
-      if (codexFails) return { status: 1, stdout: '', stderr: 'limit' };
+      if (codexFails) return { status: 1, stdout: '', stderr: 'usage limit' };
       writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify(codex));
       return ok('');
     }
@@ -64,41 +81,45 @@ function fixture({ prs, files, riskText = 'secure/\n', codex = { summary: 'ok', 
   };
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
-  return { home, env, p, run, calls, statuses, go: (o = {}) => tick({ home, env, run, log: () => {}, ...o }) };
+  const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
+  return { p, calls, fail, open, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+    go: (o = {}) => tick({ home, env, run, log: () => {}, ...o }) };
 }
-const pr = (number, sha, extra = {}) => ({ number, draft: false, head: { sha, repo: { full_name: 'o/r' } }, base: { ref: 'main' }, ...extra });
+const pr = (number, sha, extra = {}) => ({ number, draft: false, sha, ...extra });
 
 test('a PR without risk paths gets success once, without running Codex', () => {
   const f = fixture({ prs: [pr(1, '1'.repeat(40))], files: { 1: ['README.md'] } });
   assert.equal(f.go(), 0);
   assert.deepEqual(f.statuses(), [{ state: 'success', context: CONTEXT }]);
-  assert.equal(f.calls.some(c => c[0] === 'codex'), false);
+  assert.equal(f.count('codex'), 0);
   f.calls.length = 0;
   assert.equal(f.go(), 0);
-  assert.equal(f.calls.filter(c => c.join(' ').includes('/files')).length, 0, '같은 SHA는 다시 보지 않음');
+  assert.equal(f.count('fetch'), 0, '같은 SHA는 다시 보지 않음');
 });
 
-test('a risky PR is reviewed read-only and blocked on P1', () => {
-  const f = fixture({ prs: [pr(2, '2'.repeat(40))], files: { 2: ['secure/key.ts'] },
+test('a risky PR is reviewed read-only with the diff file and base review rules, and blocked on P1', () => {
+  const f = fixture({ prs: [pr(2, '2'.repeat(40))], files: { 2: ['secure/key.ts'] }, agentsMd: '## Code Review Rules\n- 결제 금액\n',
     codex: { summary: 's', findings: [{ severity: 'P1', file: 'secure/key.ts', line: 3, title: 't', detail: 'd' }] } });
   assert.equal(f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
   const codex = f.calls.find(c => c[0] === 'codex');
   assert.deepEqual(codex.slice(1, 4), ['exec', '-s', 'read-only']);
+  assert.ok(codex.includes('project_doc_max_bytes=0'), 'PR의 AGENTS.md를 읽지 않음');
+  assert.match(codex.at(-1), /pr\.diff/);
+  assert.match(codex.at(-1), /- 결제 금액/);
   assert.ok(f.calls.some(c => c.join(' ').includes('event=COMMENT')));
-  assert.equal(JSON.parse(readFileSync(f.p.stateFile, 'utf8'))[`o/r@${'2'.repeat(40)}`].result, 'block');
-  assert.equal(existsSync(f.p.lock), false, '잠금 해제');
+  assert.equal(f.state()[`o/r@${'2'.repeat(40)}`].result, 'block');
 });
 
-test('renaming a file out of a risk path still counts as risky', () => {
+test('renames count as delete+add so moving a file out of a risk path is risky', () => {
   const f = fixture({ prs: [pr(3, '3'.repeat(40))], files: { 3: ['public/key.ts', 'secure/key.ts'] } });
   f.go();
+  assert.ok(f.calls.some(c => c[0] === 'git' && c.includes('--name-only') && c.includes('--no-renames')));
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
 });
 
 test('drafts, forks and repos without a risk list get no status', () => {
-  const f = fixture({ prs: [pr(4, '4'.repeat(40), { draft: true }), pr(5, '5'.repeat(40), { head: { sha: '5'.repeat(40), repo: { full_name: 'x/r' } } })],
-    files: { 4: ['secure/a'], 5: ['secure/a'] } });
+  const f = fixture({ prs: [pr(4, '4'.repeat(40), { draft: true }), pr(5, '5'.repeat(40), { headRepo: 'x/r' })], files: { 4: ['secure/a'], 5: ['secure/a'] } });
   f.go();
   assert.deepEqual(f.statuses(), []);
   const g = fixture({ prs: [pr(6, '6'.repeat(40))], files: { 6: ['secure/a'] }, riskText: null });
@@ -106,23 +127,56 @@ test('drafts, forks and repos without a risk list get no status', () => {
   assert.deepEqual(g.statuses(), []);
 });
 
+test('a push after listing skips the old SHA without a status', () => {
+  const f = fixture({ prs: [pr(7, '7'.repeat(40))], files: { 7: ['secure/a'] }, head: 'f'.repeat(40) });
+  assert.equal(f.go(), 0);
+  assert.deepEqual(f.statuses(), []);
+  assert.equal(f.count('codex'), 0);
+});
+
 test('Codex failures retry on the next tick and end in error after the limit', () => {
-  const f = fixture({ prs: [pr(7, '7'.repeat(40))], files: { 7: ['secure/a'] }, codexFails: true });
+  const f = fixture({ prs: [pr(8, '8'.repeat(40))], files: { 8: ['secure/a'] }, codexFails: true });
   for (let i = 0; i < MAX_ATTEMPTS + 1; i++) f.go();
   const states = f.statuses().map(s => s.state);
-  assert.equal(states.filter(s => s === 'pending').length, MAX_ATTEMPTS);
+  assert.equal(f.count('codex'), MAX_ATTEMPTS);
   assert.equal(states.at(-1), 'error');
 });
 
-test('dry-run posts nothing and takes no lock; a live lock skips the tick', () => {
-  const f = fixture({ prs: [pr(8, '8'.repeat(40))], files: { 8: ['secure/a'] } });
-  f.go({ dryRun: true });
-  assert.deepEqual(f.statuses(), []);
-  assert.equal(f.calls.some(c => c[0] === 'codex'), false);
-  mkdirSync(f.p.lock, { recursive: true });
-  writeFileSync(join(f.p.lock, 'owner.json'), JSON.stringify({ pid: process.pid }));
+test('a failed final status is retried without re-running Codex or re-posting the review', () => {
+  const f = fixture({ prs: [pr(9, '9'.repeat(40))], files: { 9: ['secure/a'] } });
+  f.fail.status = a => !a.includes('state=pending');
+  assert.equal(f.go(), 1);
+  assert.equal(f.state()[`o/r@${'9'.repeat(40)}`].result, 'pass', '리뷰 결과는 저장');
+  assert.equal(f.state()[`o/r@${'9'.repeat(40)}`].done, undefined);
+  f.fail.status = null;
   assert.equal(f.go(), 0);
-  assert.deepEqual(f.statuses(), []);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('/reviews'), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success', 'success']);
+  assert.equal(f.state()[`o/r@${'9'.repeat(40)}`].done, true);
+});
+
+test('GitHub failures before the review do not count as review attempts', () => {
+  const f = fixture({ prs: [pr(10, 'a'.repeat(40))], files: { 10: ['secure/a'] } });
+  f.fail.status = () => true;
+  for (let i = 0; i < MAX_ATTEMPTS + 1; i++) assert.equal(f.go(), 1);
+  assert.equal(f.count('codex'), 0);
+  f.fail.status = null;
+  assert.equal(f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+});
+
+test('closed PRs drop out of the state, and dry-run posts nothing', () => {
+  const f = fixture({ prs: [pr(12, 'd'.repeat(40))], files: { 12: ['README.md'] } });
+  f.go();
+  assert.ok(f.state()[`o/r@${'d'.repeat(40)}`]);
+  f.open.list = [];
+  f.go();
+  assert.deepEqual(f.state(), {});
+  const g = fixture({ prs: [pr(13, 'e'.repeat(40))], files: { 13: ['secure/a'] } });
+  g.go({ dryRun: true });
+  assert.deepEqual(g.statuses(), []);
+  assert.equal(g.count('codex'), 0);
 });
 
 test('missing config exits 1', () => {

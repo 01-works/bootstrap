@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { paths as riskReviewPaths } from './risk-review.mjs';
 
 export const AGENT_CHROME_PORT = 9333;
 export const AGENT_CHROME_URL = `http://127.0.0.1:${AGENT_CHROME_PORT}`;
@@ -19,10 +20,10 @@ export const UPDATE_INTERVAL = 600;
 export const PASEO_CHECK_INTERVAL = 60;
 // Paseo 업그레이드 확인 주기(초). 최신 버전은 하루에 한 번 확인하고, 올릴 버전이 있으면 에이전트가 쉴 때까지 이 주기로 다시 본다.
 export const PASEO_UPGRADE_INTERVAL = 3600;
-// 위험 경로 PR 리뷰 확인 주기(초). 리뷰가 이보다 길면 다음 주기는 잠금을 보고 그냥 끝난다 (scripts/risk-review.mjs).
+// 위험 경로 PR 리뷰 확인 주기(초). launchd는 앞 실행이 끝나기 전에 다시 띄우지 않는다 (scripts/risk-review.mjs).
 export const RISK_REVIEW_INTERVAL = 300;
 // 위험 경로 리뷰를 켜는 설정 파일. 이 파일이 있는 기기 한 대에서만 돈다 (agents/risk-review.md).
-export const riskReviewConfig = ({ home, env = {} }) => join(env.XDG_CONFIG_HOME || join(home, '.config'), 'bootstrap/risk-review.json');
+export const riskReviewConfig = ({ home, env = {} }) => riskReviewPaths({ home, env }).config;
 // 역할별로 끄는 자동 시작. verifier 기기는 검증만 하므로 에이전트 Chrome과 Paseo 데몬을 띄우지 않는다.
 // 업그레이드도 끈다: 새 버전을 올린 뒤 데몬을 띄우기 때문이다 (scripts/paseo-upgrade.sh).
 export const ROLE_DISABLED = { verifier: ['agent-chrome', 'paseo', 'paseo-upgrade'] };
@@ -109,7 +110,7 @@ export function definitions({ home, laptop, env = {}, root = REPO_ROOT, roles = 
       runAtLoad: true, keepAlive: false, processType: 'Background', startInterval: UPDATE_INTERVAL,
       log: join(updateState, 'update.log'), dirs: [updateState], env: stateEnv,
     },
-    // gh·git·codex를 쓰므로 로그인 셸과 같은 PATH를 준다. Codex는 이 기기의 구독 로그인으로 돈다.
+    // gh·git·codex·node를 찾을 PATH를 준다(scripts/lib.sh의 PATH와 같은 위치). Codex는 이 기기의 구독 로그인으로 돈다.
     'risk-review': existsSync(riskReviewConfig({ home, env })) ? {
       label: LABELS['risk-review'], args: ['/usr/bin/env', 'node', join(root, 'scripts/risk-review.mjs'), 'tick'],
       runAtLoad: true, keepAlive: false, processType: 'Background', startInterval: RISK_REVIEW_INTERVAL,
@@ -235,16 +236,10 @@ export function apply({ home = homedir(), env = process.env, laptop, only, check
   for (const name of only ? [only] : Object.keys(defs)) {
     if (!(name in defs)) throw new Error(`알 수 없는 대상: ${name}`);
     const def = defs[name];
-    const role = disabledBy(name, roles);
+    // 역할이 끈 등록과 설정을 지운 위험 경로 리뷰는 내린다.
+    const role = disabledBy(name, roles) || (name === 'risk-review' && !def ? '위험 경로 리뷰(설정 없음)' : null);
     if (role) {
       const result = removeAgent(LABELS[name], role, { home, check, dryRun, run, uid });
-      if (result === 2) pending = true;
-      else status = Math.max(status, result);
-      continue;
-    }
-    if (!def && name === 'risk-review') {
-      // 설정 파일을 지우면 등록도 내린다.
-      const result = removeAgent(LABELS[name], '위험 경로 리뷰(설정 없음)', { home, check, dryRun, run, uid });
       if (result === 2) pending = true;
       else status = Math.max(status, result);
       continue;
