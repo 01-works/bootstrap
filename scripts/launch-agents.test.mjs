@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { AGENT_CHROME_URL, LABELS, PASEO_CHECK_INTERVAL, PASEO_UPGRADE_INTERVAL, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist } from './launch-agents.mjs';
+import { AGENT_CHROME_URL, LABELS, RISK_REVIEW_INTERVAL, riskReviewConfig, PASEO_CHECK_INTERVAL, PASEO_UPGRADE_INTERVAL, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist } from './launch-agents.mjs';
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), 'bootstrap-launch-test-'));
@@ -79,7 +79,7 @@ test('적용: dry-run·check 무변경, 등록·.env 추가, 재실행 무변경
   assert.equal(existsSync(join(f.home, 'Library')), false);
   assert.equal(existsSync(envPath), false);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
-  for (const label of Object.values(LABELS)) assert.ok(f.loaded.has(label));
+  for (const [name, label] of Object.entries(LABELS)) assert.equal(f.loaded.has(label), name !== 'risk-review', name);
   assert.equal(readFileSync(envPath, 'utf8'), `BU_CDP_URL=${AGENT_CHROME_URL}\n`);
   assert.equal(statSync(envPath).mode & 0o777, 0o600);
   assert.ok(existsSync(join(f.home, '.local/share/bootstrap/agent-chrome')));
@@ -262,4 +262,23 @@ test('roles를 넘기면 상태 파일 대신 그 역할로 판단한다 (role.s
   f.setRole(false);
   assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', check: true, roles: ['verifier'] }), 1, '켠 뒤로 보면 남아 있음');
   assert.throws(() => apply({ ...f.options, laptop: false, roles: ['builder'] }), /알 수 없는 역할/);
+});
+
+test('위험 경로 리뷰는 설정 파일이 있는 기기에서만 등록하고, 설정을 지우면 내린다', t => {
+  const f = fixture(t);
+  assert.equal(definitions({ home: f.home, laptop: false })['risk-review'], null);
+  const config = riskReviewConfig({ home: f.home });
+  mkdirSync(join(config, '..'), { recursive: true });
+  writeFileSync(config, '{"repos":["o/r"]}');
+  const def = definitions({ home: f.home, laptop: true, root: '/repo' })['risk-review'];
+  assert.deepEqual(def.args, ['/usr/bin/env', 'node', '/repo/scripts/risk-review.mjs', 'tick']);
+  assert.equal(def.startInterval, RISK_REVIEW_INTERVAL);
+  assert.match(def.env.PATH, /\.local\/bin/);
+  assert.equal(apply({ ...f.options, laptop: true, only: 'risk-review' }), 0);
+  assert.ok(f.loaded.has(LABELS['risk-review']));
+  rmSync(config);
+  assert.equal(apply({ ...f.options, laptop: true, only: 'risk-review', check: true }), 1, '남은 등록은 check에서 실패');
+  assert.equal(apply({ ...f.options, laptop: true, only: 'risk-review' }), 0);
+  assert.equal(f.loaded.has(LABELS['risk-review']), false);
+  assert.equal(existsSync(f.agentPath(LABELS['risk-review'])), false);
 });
