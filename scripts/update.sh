@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 저장소 변경을 이 기기에 반영한다: ./bootstrap.sh update [--auto] [--dry-run]
+# 저장소 변경을 이 기기에 반영한다: ./bootstrap.sh update [--auto] [--dry-run] 
 # 모든 기기에서 LaunchAgent(local.bootstrap.update)가 로그인할 때와 10분마다 --auto로 부른다 (autoupdate 단계).
 #   1. fetch 후 fast-forward만 한다. 커밋 안 된 변경이 있거나 갈라졌으면 받지 않고 보류로 알린다. push·merge는 하지 않는다.
 #      받았으면 받은 커밋의 update.sh로 다시 시작한다 (그 커밋의 규칙으로 단계를 고른다).
