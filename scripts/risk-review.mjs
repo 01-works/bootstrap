@@ -185,7 +185,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
         let token = installationToken({ app: config.app, repo, home, exec });
         if (token) {
           let minted = now();
-          poster = 'app';
+          poster = `app:${config.app.id}`;
           post = (args, opts) => {
             if (now() - minted > TOKEN_REFRESH_MS) {
               token = installationToken({ app: config.app, repo, home, exec });
@@ -218,7 +218,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
       if (text === null) return null;
       const patterns = [];
       for (const line of parseRiskPaths(text)) {
-        const m = /^include\s+(\S+)$/.exec(line);
+        const m = /^include\s+(.+)$/.exec(line);
         if (!m) { patterns.push(line); continue; }
         const included = fromBase(ref, m[1]);
         if (included === null) throw new Error(`include 파일 없음: ${m[1]}`);
@@ -232,6 +232,8 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
       const key = `${repo}@${pr.base}@${sha}`;
       const tag = `${repo}#${pr.number} ${sha.slice(0, 12)}`;
       let entry = state[key] || {};
+      // 예전 기록에서 실패가 확정된 것(result 없이 done)은 error 판정으로 본다.
+      if (entry.done && !entry.result) entry = { ...entry, result: 'error' };
       // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
       if (entry.done && (entry.by || 'gh') === poster) continue;
       // 초안과 포크 PR은 리뷰하지 않는다. 필수 체크로 두면 상태가 없어 병합되지 않는다.

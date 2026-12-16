@@ -264,7 +264,7 @@ test('switching to the App re-posts stored verdicts under the App without re-rev
   assert.equal(f.count('codex'), 1, '다시 리뷰하지 않음');
   assert.equal(f.count('/reviews'), 1, '코멘트도 다시 달지 않음');
   assert.deepEqual(f.tokens, ['ghs_app', 'ghs_app'], '두 PR의 최종 상태를 App으로 다시 올림');
-  assert.ok(Object.values(f.state()).every(e => e.by === 'app'));
+  assert.ok(Object.values(f.state()).every(e => e.by === 'app:7'));
   f.tokens.length = 0;
   f.go();
   assert.deepEqual(f.tokens, [], '그 뒤로는 건너뜀');
@@ -280,4 +280,21 @@ test('the installation token is refreshed after 50 minutes', () => {
   // 한 번 부를 때마다 20분이 지난다고 본다.
   assert.equal(f.go({ now: () => (t += 20 * 60 * 1000) }), 0);
   assert.ok(f.calls.filter(c => c[0] === 'curl' && c.at(-1).includes('access_tokens')).length >= 2);
+});
+
+test('include paths may contain spaces, and legacy failed records re-post error without re-reviewing', () => {
+  const f = fixture({ prs: [pr(60, '6'.repeat(39) + '0')], files: { 60: ['docs/my list.txt'] },
+    riskText: 'include docs/my list.txt\n', extra: { 'docs/my list.txt': 'x/\n' } });
+  f.go();
+  assert.equal(f.count('codex'), 1, '포함 파일 자체 변경은 위험 경로');
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const dir = mkdtempSync(join(tmpdir(), 'risk-review-key-'));
+  writeFileSync(join(dir, 'key.pem'), privateKey.export({ type: 'pkcs1', format: 'pem' }));
+  const g = fixture({ prs: [pr(61, '6'.repeat(39) + '1')], files: { 61: ['secure/a'] } });
+  mkdirSync(g.p.state, { recursive: true });
+  writeFileSync(g.p.stateFile, JSON.stringify({ [`o/r@main@${'6'.repeat(39)}1`]: { done: true, attempts: MAX_ATTEMPTS, at: new Date().toISOString() } }));
+  g.setApp({ id: 7, keyFile: join(dir, 'key.pem') });
+  assert.equal(g.go(), 0);
+  assert.equal(g.count('codex'), 0);
+  assert.deepEqual(g.statuses().map(s => s.state), ['error']);
 });
