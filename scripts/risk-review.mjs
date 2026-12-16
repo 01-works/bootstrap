@@ -2,12 +2,15 @@
 // 병합 대상 브랜치의 .github/risk-paths에 맞는 파일을 바꾼 PR을 이 기기의 Codex(구독 로그인, 읽기 전용 샌드박스)로 리뷰하고
 // 결과를 커밋 상태 risk-review와 PR 리뷰 코멘트로 올린다. 위험 경로가 없는 PR은 바로 success를 올린다.
 // 설정 파일(~/.config/bootstrap/risk-review.json, {"repos": ["owner/name"]})이 있는 기기에서만 LaunchAgent가 주기마다 tick을 실행한다.
+// 설정에 "app": {"id": <App ID>, "keyFile": "<비밀키 경로>"}가 있고 그 App이 저장소에 설치돼 있으면 상태와 코멘트를 App 이름으로 올린다.
+// 필수 체크를 그 App으로 한정하면 작성자 계정(gh 로그인)으로는 상태를 흉내 낼 수 없다. 설치되지 않은 저장소는 gh 로그인으로 올린다.
 // launchd는 같은 작업을 겹쳐 띄우지 않는다. 손으로는 --dry-run만 돌린다.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { createSign } from 'node:crypto';
 
 export const CONTEXT = 'risk-review';
 export const RISK_FILE = '.github/risk-paths';
@@ -105,6 +108,32 @@ function makeRunner(run) {
   return { exec, gh: (args, opts) => exec('gh', args, opts), git: (dir, args, opts) => exec('git', ['-C', dir, ...args], opts) };
 }
 
+// GitHub App JWT (RS256, 10분 미만). 설치 토큰을 받을 때만 쓴다.
+export function appJwt({ appId, key, now = Date.now }) {
+  const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const t = Math.floor(now() / 1000);
+  const body = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ iat: t - 60, exp: t + 540, iss: String(appId) })}`;
+  return `${body}.${createSign('RSA-SHA256').update(body).sign(key, 'base64url')}`;
+}
+
+// 저장소에 App이 설치돼 있으면 한 시간짜리 설치 토큰, 없으면 null(gh 로그인으로 올림).
+function installationToken({ app, repo, home, exec }) {
+  const key = readFileSync(app.keyFile.replace(/^~(?=\/)/, home));
+  const api = (method, path) => {
+    const jwt = appJwt({ appId: app.id, key });
+    const r = exec('curl', ['-sS', '-X', method, '-w', '\n%{http_code}', '-H', `Authorization: Bearer ${jwt}`,
+      '-H', 'Accept: application/vnd.github+json', `https://api.github.com/${path}`]);
+    const i = r.lastIndexOf('\n');
+    return { code: Number(r.slice(i + 1)), body: r.slice(0, i) };
+  };
+  const inst = api('GET', `repos/${repo}/installation`);
+  if (inst.code === 404) return null;
+  if (inst.code !== 200) throw new Error(`App 설치 조회 실패 ${inst.code}`);
+  const tok = api('POST', `app/installations/${JSON.parse(inst.body).id}/access_tokens`);
+  if (tok.code !== 201) throw new Error(`App 토큰 발급 실패 ${tok.code}`);
+  return JSON.parse(tok.body).token;
+}
+
 function readJson(path, fallback) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; }
 }
@@ -129,13 +158,23 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
   const state = readJson(p.stateFile, {});
   const save = () => { if (!dryRun) { mkdirSync(p.state, { recursive: true }); writeFileSync(p.stateFile, `${JSON.stringify(state, null, 2)}\n`); } };
   const at = () => new Date(now()).toISOString();
+  // 상태·코멘트 게시용 gh. App 토큰이 있으면 그 토큰으로 올린다.
+  let post = gh;
   const status = (repo, sha, s, description, url) => {
     if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
-    gh(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
+    post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
       '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
   };
   let failed = false;
   for (const repo of config.repos) {
+    post = gh;
+    if (config.app && !dryRun) {
+      // App 설정이 있는데 토큰을 못 받으면 gh 로그인으로 대신 올리지 않는다(필수 체크가 App 한정이면 의미 없는 상태가 된다).
+      try {
+        const token = installationToken({ app: config.app, repo, home, exec });
+        if (token) post = (args, opts) => exec('gh', args, { ...opts, env: { ...process.env, ...env, GH_TOKEN: token } });
+      } catch (e) { log(`${repo}: ${e.message}`); failed = true; continue; }
+    }
     let pulls;
     try {
       pulls = gh(['api', '--paginate', `repos/${repo}/pulls?state=open&per_page=100`, '--jq',
@@ -204,7 +243,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
             continue;
           }
           const block = blocking(result.findings).length;
-          const url = JSON.parse(gh(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
+          const url = JSON.parse(post(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
             '-f', 'event=COMMENT', '-f', `body=${reviewBody({ result, sha, risky })}`])).html_url;
           Object.assign(entry, { result: block ? 'block' : 'pass', block, total: result.findings.length, url });
           state[key] = { ...entry, at: at() };
