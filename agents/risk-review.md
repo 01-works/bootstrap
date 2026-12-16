@@ -24,7 +24,11 @@ LaunchAgent `local.bootstrap.risk-review`가 5분마다 `scripts/risk-review.mjs
 # 결제
 apps/*/billing/
 **/migrations/**
+# 저장소가 이미 관리하는 경로 목록(한 줄에 경로 하나)을 그대로 더한다. 그 파일 자체도 위험 경로가 된다.
+include docs/evidence-paths.txt
 ```
+
+`include`는 같은 브랜치의 파일을 한 단계만 펼친다. 파일이 없으면 그 저장소는 상태를 올리지 않고 다음 주기에 다시 본다.
 
 ## 켜기
 
@@ -48,6 +52,7 @@ node scripts/risk-review.mjs tick --dry-run   # 올리지 않고 판정만 본�
 - App 권한: Commit statuses 쓰기, Pull requests 쓰기, Contents·Metadata 읽기. webhook은 끈다. 저장소 소유 조직에 만들고 대상 저장소에만 설치한다(소유자 작업).
 - 비밀키는 리뷰 기기에만 둔다(`chmod 600`). 설정 파일에 `"app": {"id": <App ID>, "keyFile": "~/.config/bootstrap/risk-review-app.pem"}`를 더한다.
 - App이 설치된 저장소는 App 이름으로, 설치되지 않은 저장소는 `gh` 로그인으로 올린다. App 설정이 있는데 키를 못 읽거나 토큰을 못 받으면 그 저장소는 올리지 않고 다음 주기에 다시 한다.
+- App을 켜면 열린 PR의 기존 판정을 다시 리뷰하지 않고 상태만 App 이름으로 다시 올린다.
 - ruleset의 required status check에 `risk-review`를 그 App(integration)으로 한정해 넣는다.
 
 같은 기기의 다른 에이전트가 비밀키 파일을 일부러 읽으면 막지 못한다. 실수나 지름길로 상태를 흉내 내는 것을 막는 장치다.

@@ -18,6 +18,7 @@ export const MODEL = 'gpt-6.3-astra';
 export const MAX_ATTEMPTS = 3;
 const TIMEOUT_MS = 5 * 60 * 1000;
 const LONG_TIMEOUT_MS = 30 * 60 * 1000;
+const TOKEN_REFRESH_MS = 50 * 60 * 1000;
 const BLOCKING = new Set(['P0', 'P1']);
 
 export const SCHEMA = {
@@ -158,21 +159,42 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
   const state = readJson(p.stateFile, {});
   const save = () => { if (!dryRun) { mkdirSync(p.state, { recursive: true }); writeFileSync(p.stateFile, `${JSON.stringify(state, null, 2)}\n`); } };
   const at = () => new Date(now()).toISOString();
-  // 상태·코멘트 게시용 gh. App 토큰이 있으면 그 토큰으로 올린다.
+  // 상태·코멘트 게시용 gh. App 토큰이 있으면 그 토큰으로 올린다. poster는 누가 올렸는지 기록해, 바뀌면 상태를 다시 올린다.
   let post = gh;
+  let poster = 'gh';
   const status = (repo, sha, s, description, url) => {
     if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
     post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
       '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
   };
+  // 저장한 판정으로 최종 상태를 올린다.
+  const finalStatus = (repo, sha, e) => {
+    if (e.result === 'not-risky') return status(repo, sha, 'success', '위험 경로 없음');
+    if (e.result === 'error') return status(repo, sha, 'error', `리뷰 실패 ${e.attempts}회. 새 커밋을 push하면 다시 시도`);
+    status(repo, sha, e.result === 'block' ? 'failure' : 'success',
+      e.result === 'block' ? `차단: P0/P1 ${e.block}건` : `통과 (지적 ${e.total}건, 차단 없음)`, e.url);
+  };
   let failed = false;
   for (const repo of config.repos) {
     post = gh;
+    poster = 'gh';
     if (config.app && !dryRun) {
       // App 설정이 있는데 토큰을 못 받으면 gh 로그인으로 대신 올리지 않는다(필수 체크가 App 한정이면 의미 없는 상태가 된다).
+      // 설치 토큰은 한 시간짜리라 50분이 지나면 새로 받는다(긴 리뷰가 이어질 때).
       try {
-        const token = installationToken({ app: config.app, repo, home, exec });
-        if (token) post = (args, opts) => exec('gh', args, { ...opts, env: { ...process.env, ...env, GH_TOKEN: token } });
+        let token = installationToken({ app: config.app, repo, home, exec });
+        if (token) {
+          let minted = now();
+          poster = 'app';
+          post = (args, opts) => {
+            if (now() - minted > TOKEN_REFRESH_MS) {
+              token = installationToken({ app: config.app, repo, home, exec });
+              if (!token) throw new Error('App 설치가 사라짐');
+              minted = now();
+            }
+            return exec('gh', args, { ...opts, env: { ...process.env, ...env, GH_TOKEN: token } });
+          };
+        }
       } catch (e) { log(`${repo}: ${e.message}`); failed = true; continue; }
     }
     let pulls;
@@ -189,21 +211,37 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
       try { return gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${file}?ref=${encodeURIComponent(ref)}`]); }
       catch (e) { if (/404|Not Found/.test(e.message)) return null; throw e; }
     };
+    // `include <파일>` 줄은 그 파일(같은 브랜치)의 줄을 목록에 더한다. 저장소가 이미 관리하는 경로 목록을 다시 쓰기 위해서다.
+    // 포함한 파일 자체도 위험 경로로 본다. 한 단계만 펼친다.
+    const riskPatterns = ref => {
+      const text = fromBase(ref, RISK_FILE);
+      if (text === null) return null;
+      const patterns = [];
+      for (const line of parseRiskPaths(text)) {
+        const m = /^include\s+(\S+)$/.exec(line);
+        if (!m) { patterns.push(line); continue; }
+        const included = fromBase(ref, m[1]);
+        if (included === null) throw new Error(`include 파일 없음: ${m[1]}`);
+        patterns.push(m[1], ...parseRiskPaths(included).filter(l => !/^include\s/.test(l)));
+      }
+      return patterns;
+    };
     for (const pr of pulls) {
       const { sha } = pr;
       // 병합 대상이 바뀌면 그 대상의 위험 경로로 다시 본다.
       const key = `${repo}@${pr.base}@${sha}`;
       const tag = `${repo}#${pr.number} ${sha.slice(0, 12)}`;
-      const entry = state[key] || {};
-      if (entry.done) continue;
+      let entry = state[key] || {};
+      // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
+      if (entry.done && (entry.by || 'gh') === poster) continue;
       // 초안과 포크 PR은 리뷰하지 않는다. 필수 체크로 두면 상태가 없어 병합되지 않는다.
       if (pr.draft || pr.headRepo !== repo) continue;
       try {
         // 목록은 PR이 아니라 병합 대상 브랜치에서 읽는다.
-        if (!riskCache.has(pr.base)) riskCache.set(pr.base, fromBase(pr.base, RISK_FILE));
-        const riskText = riskCache.get(pr.base);
-        if (riskText === null) continue;
-        // 리뷰를 마치고 상태만 못 올렸으면 결과를 다시 올린다. Codex와 코멘트를 반복하지 않는다.
+        if (!riskCache.has(pr.base)) riskCache.set(pr.base, riskPatterns(pr.base));
+        const patterns = riskCache.get(pr.base);
+        if (patterns === null) continue;
+        // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
         if (!entry.result) {
           const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
           git(mirror, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/pull/${pr.number}/head:refs/risk-review/pr`,
@@ -214,45 +252,41 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
           // 이름 바꾸기를 삭제+추가로 보아 위험 경로에서 빼내는 경우도 잡는다.
           // -z: 한글 등 비ASCII 파일명을 따옴표·이스케이프 없이 받는다.
           const files = git(mirror, ['diff', '-z', '--name-only', '--no-renames', base, sha]).split('\0').filter(Boolean);
-          const risky = riskyFiles(files, parseRiskPaths(riskText));
+          const risky = riskyFiles(files, patterns);
           if (!risky.length) {
-            status(repo, sha, 'success', '위험 경로 없음');
-            state[key] = { done: true, result: 'not-risky', at: at() };
-            log(`${tag}: 위험 경로 없음`);
-            save();
-            continue;
-          }
-          if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); continue; }
-          status(repo, sha, 'pending', `리뷰 중: 위험 경로 ${risky.length}개`);
-          const rules = reviewRules(fromBase(pr.base, 'AGENTS.md'));
-          let result;
-          try {
-            result = review({ mirror, base, sha, risky, rules, exec, git });
-          } catch (e) {
-            // Codex 실패(한도 포함)만 시도 횟수로 센다. GitHub·git·네트워크 실패는 다음 주기에 그대로 다시 한다.
-            if (!e.codex) throw e;
-            const attempts = (entry.attempts || 0) + 1;
-            state[key] = { attempts, at: at() };
-            log(`${tag}: 리뷰 실패 ${attempts}/${MAX_ATTEMPTS} ${e.message}`);
-            failed = true;
-            if (attempts >= MAX_ATTEMPTS) {
-              status(repo, sha, 'error', `리뷰 실패 ${attempts}회. 새 커밋을 push하면 다시 시도`);
-              state[key].done = true;
+            entry = { result: 'not-risky' };
+          } else {
+            if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); continue; }
+            status(repo, sha, 'pending', `리뷰 중: 위험 경로 ${risky.length}개`);
+            const rules = reviewRules(fromBase(pr.base, 'AGENTS.md'));
+            let result;
+            try {
+              result = review({ mirror, base, sha, risky, rules, exec, git });
+            } catch (e) {
+              // Codex 실패(한도 포함)만 시도 횟수로 센다. GitHub·git·네트워크 실패는 다음 주기에 그대로 다시 한다.
+              if (!e.codex) throw e;
+              const attempts = (entry.attempts || 0) + 1;
+              log(`${tag}: 리뷰 실패 ${attempts}/${MAX_ATTEMPTS} ${e.message}`);
+              failed = true;
+              state[key] = { attempts, at: at() };
+              save();
+              if (attempts < MAX_ATTEMPTS) continue;
+              result = null;
+              entry = { result: 'error', attempts };
             }
-            save();
-            continue;
+            if (result) {
+              const block = blocking(result.findings).length;
+              const url = JSON.parse(post(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
+                '-f', 'event=COMMENT', '-f', `body=${reviewBody({ result, sha, risky })}`])).html_url;
+              entry = { result: block ? 'block' : 'pass', block, total: result.findings.length, url };
+            }
           }
-          const block = blocking(result.findings).length;
-          const url = JSON.parse(post(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
-            '-f', 'event=COMMENT', '-f', `body=${reviewBody({ result, sha, risky })}`])).html_url;
-          Object.assign(entry, { result: block ? 'block' : 'pass', block, total: result.findings.length, url });
           state[key] = { ...entry, at: at() };
           save();
         }
-        status(repo, sha, entry.result === 'block' ? 'failure' : 'success',
-          entry.result === 'block' ? `차단: P0/P1 ${entry.block}건` : `통과 (지적 ${entry.total}건, 차단 없음)`, entry.url);
-        state[key] = { ...entry, done: true, at: at() };
-        log(`${tag}: ${entry.result} ${entry.url}`);
+        finalStatus(repo, sha, entry);
+        state[key] = { ...entry, done: true, by: poster, at: at() };
+        log(`${tag}: ${entry.result}${entry.url ? ` ${entry.url}` : ''}`);
       } catch (e) {
         failed = true;
         log(`${tag}: 실패, 다음 주기에 다시 ${e.message}`);
