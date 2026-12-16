@@ -48,19 +48,20 @@
 사용자 본인의 실제 계정·결제 수단과 사람만 할 수 있는 인증·동의에는 개인 Chrome의 [선택한 프로필](#chrome-프로필-선택과-확인)을 쓴다. 넘길 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
 
 - 처음 한 번: 사용자가 개인 Chrome 주소창에 `chrome://inspect/#remote-debugging`을 열고 원격 디버깅 허용을 켠다. 켠 상태는 유지된다. 에이전트가 대신 켜지 않는다.
-- 에이전트 Chrome의 기본 연결과 섞이지 않게 이름 있는 daemon `personal`을 쓰고, 개인 Chrome이 연 주소에 `BU_CDP_WS`로 바로 붙는다. 주소는 `chrome://inspect/#remote-debugging`에 표시되는 서버 주소이며 기본은 9222다. 모든 호출에 같은 접두어를 쓴다. 빠뜨리면 다른 브라우저로 연결되거나(`personal` daemon이 없을 때 임시 Chromium) `browser-mismatch`로 멈춘다.
+- 에이전트 Chrome의 기본 연결과 섞이지 않게 이름 있는 daemon `personal`을 쓰고, 개인 Chrome이 연 포트에 `BU_CDP_WS`로 바로 붙는다. 포트는 아래 첫 명령으로 찾는다. 보통 9222지만 충돌하면 Chrome이 다른 포트를 고른다. 출력이 없으면 원격 디버깅이 꺼진 것이므로 사용자에게 위의 허용을 요청한다. `Google Chrome`이 아닌 프로그램의 포트로는 붙지 않는다. 모든 호출에 같은 접두어를 쓴다.
 
   ```sh
+  lsof -nP -iTCP -sTCP:LISTEN -Fcn | awk '/^c/{c=substr($0,2)} /^n/ && c=="Google Chrome"{sub(/^n/,""); print}'   # 예: 127.0.0.1:9222
   BU_CDP_URL= BU_CDP_WS=ws://127.0.0.1:9222/devtools/browser BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
   print(page_info())
   PY
   ```
 
-- 주소를 직접 주는 이유: 주소가 없으면 browser-harness는 Chrome 데이터 폴더의 `DevToolsActivePort`를 읽는다. macOS는 에이전트를 띄운 실행 주체의 이 폴더 접근을 자주 막았다. 실행 주체는 Paseo 앱, 업데이트 임시 폴더에서 도는 Paseo, fnm node 등 기기와 시점마다 달랐다. 그러면 browser-harness가 '원격 디버깅 꺼짐'으로 오진하고 임시 Chromium을 띄웠다. 고정 주소 연결은 이 차단과 무관하게 붙었다(2026-12-14~17, 두 기기에서 세 번).
-- 연결 전에 `lsof -nP -iTCP:9222 -sTCP:LISTEN -Fc`로 그 포트를 듣는 프로그램이 `Google Chrome`인지 확인한다. 없으면 사용자에게 위의 원격 디버깅 허용을 요청하고, 다른 프로그램이면 연결하지 않고 보고한다.
+- 주소를 직접 주면 browser-harness가 Chrome 데이터 폴더의 `DevToolsActivePort`를 읽지 않는다. macOS가 에이전트 실행 주체의 이 폴더 접근을 막으면 browser-harness는 '원격 디버깅 꺼짐'으로 오진하고 임시 Chromium을 띄운다. 이 차단은 실행 주체를 바꿔 가며 두 기기에서 반복됐다(2026-12-11~17).
 - 개인 Chrome에서는 daemon을 하나 연결할 때마다 사용자가 Allow를 승인해야 한다. 그래서 `personal` daemon은 하나만 두고, 여러 에이전트가 각자의 `BH_OWNER`와 own 창으로 동시에 쓴다. 주소로 붙은 daemon은 쉬어도 내려가지 않는다. 그래서 한 번 승인하면 Chrome이나 daemon이 끝날 때까지 다른 에이전트도 추가 Allow 없이 쓴다. 순번·반납을 기다리지 않고, 같은 사이트의 로그인 상태를 바꾸는 작업처럼 실제로 겹칠 때만 조율한다. 이미 떠 있으면 새로 연결하지 않고 그대로 쓴다(`BH_REQUIRE_EXISTING_DAEMON=1`을 붙이면 새 연결·Allow 없이 기존 daemon만 쓴다).
-- Chrome이 Allow 창을 띄우면 사용자에게 승인을 요청한다. 에이전트가 대신 누르지 않는다. 주소로 붙을 때는 승인 대기가 약 10초뿐이다(websockets 기본 연결 제한). 그 안에 못 누르면 `CDP WS handshake failed`로 끝나고 창도 닫힌다. 이때는 사용자에게 바로 누를 준비를 부탁한 뒤 한 번만 다시 연결한다. 개인 Chrome을 강제 종료·재실행하지 않는다.
-- 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 작업이 끝나면 확인용으로 만든 own 탭만 닫는다. `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`는 모든 에이전트의 연결을 끊고 다음 연결에 Allow가 다시 필요하다. 그래서 다른 에이전트가 쓰지 않고 사용자가 연결을 끊으라고 할 때만 한다. 예외로, `personal` daemon이 개인 Chrome이 아닌 브라우저(주소 없이 호출해 뜬 임시 Chromium 등)에 붙어 있으면 그 daemon은 바로 내린다. 그 상태는 다른 에이전트도 엉뚱한 브라우저를 쓰게 만든다.
+- `browser-mismatch`에서 기존 `personal`이 `local`로 나오면 주소 없이 연결한 이전 방식의 daemon이다. 같은 개인 Chrome이므로 끊지 않는다. 그 daemon이 끝날 때까지는 `BU_CDP_WS`를 빼고 `BH_REQUIRE_EXISTING_DAEMON=1`을 붙여 쓴다.
+- 새로 연결하기 전에 Allow 창이 곧 뜬다고 사용자에게 알린다. 에이전트가 대신 누르지 않는다. 주소로 붙을 때는 승인 대기가 약 10초뿐이다(websockets 기본 연결 제한). 그 안에 못 누르면 `CDP WS handshake failed`로 끝난다. 이때는 남은 승인 창을 닫아 달라고 하고, 바로 누를 준비를 부탁한 뒤 한 번만 다시 연결한다. 개인 Chrome을 강제 종료·재실행하지 않는다.
+- 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 작업이 끝나면 확인용으로 만든 own 탭만 닫는다. `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`는 모든 에이전트의 연결을 끊고 다음 연결에 Allow가 다시 필요하다. 그래서 다른 에이전트가 쓰지 않고 사용자가 연결을 끊으라고 할 때만 한다.
 
 ### Chrome 프로필 선택과 확인
 
@@ -96,7 +97,7 @@ switch_tab(tid)
 
 - `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다.
 - `daemon-outdated`는 [이전 구성](#이전-구성을-쓰던-기기)의 갱신 조건을 확인한다. `tab-closed`면 같은 context에 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
-- 개인 Chrome 작업에서 '원격 디버깅 꺼짐'·`DevToolsActivePort not found`·임시 Chromium이 나오면 `BU_CDP_WS` 없이 호출한 것이다. 그 호출로 뜬 `personal` daemon을 내리고 [개인 Chrome 사용](#개인-chrome-사용)의 접두어로 다시 붙는다. 체크박스는 9222를 듣는 `Google Chrome`이 없을 때만 요청한다. macOS 파일 접근 권한 변경이나 Chrome 데이터 파일을 복사하는 우회는 하지 않는다.
+- 개인 Chrome 작업에서 '원격 디버깅 꺼짐'·`DevToolsActivePort not found`·임시 Chromium이 나오면 `BU_CDP_WS` 없이 호출한 것이다. [개인 Chrome 사용](#개인-chrome-사용)의 접두어로 다시 호출한다. 임시 Chromium은 별도 daemon(`personal-chromium`)이라 공유 연결에 끼어들지 않는다. 이를 닫는 `--reload`는 공유 `personal`도 끊으므로 다른 에이전트가 쓰지 않을 때만 한다. 체크박스는 `Google Chrome`이 듣는 포트가 없을 때만 요청한다. macOS 파일 접근 권한 변경이나 Chrome 데이터 파일을 복사하는 우회는 하지 않는다.
 - daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
 
 ## 설치와 확인
