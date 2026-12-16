@@ -143,7 +143,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
         .split('\n').filter(Boolean).map(l => JSON.parse(l));
     } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
     // 닫힌 PR과 지난 커밋의 기록은 지운다.
-    const open = new Set(pulls.map(pr => `${repo}@${pr.sha}`));
+    const open = new Set(pulls.map(pr => `${repo}@${pr.base}@${pr.sha}`));
     for (const key of Object.keys(state)) if (key.startsWith(`${repo}@`) && !open.has(key)) delete state[key];
     const riskCache = new Map();
     const fromBase = (ref, file) => {
@@ -152,7 +152,8 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
     };
     for (const pr of pulls) {
       const { sha } = pr;
-      const key = `${repo}@${sha}`;
+      // 병합 대상이 바뀌면 그 대상의 위험 경로로 다시 본다.
+      const key = `${repo}@${pr.base}@${sha}`;
       const tag = `${repo}#${pr.number} ${sha.slice(0, 12)}`;
       const entry = state[key] || {};
       if (entry.done) continue;
@@ -172,7 +173,8 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
           if (git(mirror, ['rev-parse', 'refs/risk-review/pr']).trim() !== sha) { log(`${tag}: head가 바뀜, 다음 주기에 새 커밋을 본다`); continue; }
           const base = git(mirror, ['merge-base', sha, 'refs/risk-review/base']).trim();
           // 이름 바꾸기를 삭제+추가로 보아 위험 경로에서 빼내는 경우도 잡는다.
-          const files = git(mirror, ['diff', '--name-only', '--no-renames', base, sha]).split('\n').filter(Boolean);
+          // -z: 한글 등 비ASCII 파일명을 따옴표·이스케이프 없이 받는다.
+          const files = git(mirror, ['diff', '-z', '--name-only', '--no-renames', base, sha]).split('\0').filter(Boolean);
           const risky = riskyFiles(files, parseRiskPaths(riskText));
           if (!risky.length) {
             status(repo, sha, 'success', '위험 경로 없음');
@@ -183,11 +185,13 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
           }
           if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); continue; }
           status(repo, sha, 'pending', `리뷰 중: 위험 경로 ${risky.length}개`);
+          const rules = reviewRules(fromBase(pr.base, 'AGENTS.md'));
           let result;
           try {
-            result = review({ mirror, base, sha, risky, rules: reviewRules(fromBase(pr.base, 'AGENTS.md')), exec, git });
+            result = review({ mirror, base, sha, risky, rules, exec, git });
           } catch (e) {
-            // Codex 실패(한도 포함)만 시도 횟수로 센다. GitHub·네트워크 실패는 다음 주기에 그대로 다시 한다.
+            // Codex 실패(한도 포함)만 시도 횟수로 센다. GitHub·git·네트워크 실패는 다음 주기에 그대로 다시 한다.
+            if (!e.codex) throw e;
             const attempts = (entry.attempts || 0) + 1;
             state[key] = { attempts, at: at() };
             log(`${tag}: 리뷰 실패 ${attempts}/${MAX_ATTEMPTS} ${e.message}`);
@@ -233,12 +237,15 @@ function review({ mirror, base, sha, risky, rules, exec, git }) {
     if (!readFileSync(diffPath, 'utf8').trim()) throw new Error('diff가 비어 있음');
     git(mirror, ['worktree', 'add', '--quiet', '--detach', wt, sha], { timeout: LONG_TIMEOUT_MS });
     writeFileSync(join(tmp, 'schema.json'), JSON.stringify(SCHEMA));
-    exec('codex', ['exec', '-s', 'read-only', '--ephemeral', '-m', MODEL, '-c', 'project_doc_max_bytes=0', '-C', wt,
+    const codex = (fn) => { try { return fn(); } catch (e) { e.codex = true; throw e; } };
+    codex(() => exec('codex', ['exec', '-s', 'read-only', '--ephemeral', '-m', MODEL, '-c', 'project_doc_max_bytes=0', '-C', wt,
       '--output-schema', join(tmp, 'schema.json'), '-o', join(tmp, 'out.json'), prompt({ diffPath, risky, rules })],
-    { timeout: LONG_TIMEOUT_MS });
-    const result = JSON.parse(readFileSync(join(tmp, 'out.json'), 'utf8'));
-    if (typeof result.summary !== 'string' || !Array.isArray(result.findings)) throw new Error('Codex 결과 형식이 다름');
-    return result;
+    { timeout: LONG_TIMEOUT_MS }));
+    return codex(() => {
+      const result = JSON.parse(readFileSync(join(tmp, 'out.json'), 'utf8'));
+      if (typeof result.summary !== 'string' || !Array.isArray(result.findings)) throw new Error('Codex 결과 형식이 다름');
+      return result;
+    });
   } finally {
     try { git(mirror, ['worktree', 'remove', '--force', wt]); } catch { /* 아래에서 정리 */ }
     rmSync(tmp, { recursive: true, force: true });

@@ -59,7 +59,10 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, codex = 
     calls.push([cmd, ...args]);
     const a = args.join(' ');
     if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(riskText);
-    if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) return agentsMd === null ? notFound : ok(agentsMd);
+    if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) {
+      if (fail.agents) return { status: 1, stdout: '', stderr: 'HTTP 502' };
+      return agentsMd == null ? notFound : ok(agentsMd);
+    }
     if (cmd === 'gh' && a.includes('/pulls?state=open')) {
       return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || 'o/r', base: 'main' })).join('\n'));
     }
@@ -69,7 +72,7 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, codex = 
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
     if (cmd === 'git' && args.includes('rev-parse')) return ok(`${head ?? prs.find(pr => pr.number === fetched).sha}\n`);
     if (cmd === 'git' && args.includes('merge-base')) return ok(`${'b'.repeat(40)}\n`);
-    if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\n')}\n`);
+    if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
     if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
     if (cmd === 'git') return ok('');
     if (cmd === 'codex') {
@@ -108,14 +111,32 @@ test('a risky PR is reviewed read-only with the diff file and base review rules,
   assert.match(codex.at(-1), /pr\.diff/);
   assert.match(codex.at(-1), /- 결제 금액/);
   assert.ok(f.calls.some(c => c.join(' ').includes('event=COMMENT')));
-  assert.equal(f.state()[`o/r@${'2'.repeat(40)}`].result, 'block');
+  assert.equal(f.state()[`o/r@main@${'2'.repeat(40)}`].result, 'block');
 });
 
 test('renames count as delete+add so moving a file out of a risk path is risky', () => {
   const f = fixture({ prs: [pr(3, '3'.repeat(40))], files: { 3: ['public/key.ts', 'secure/key.ts'] } });
   f.go();
-  assert.ok(f.calls.some(c => c[0] === 'git' && c.includes('--name-only') && c.includes('--no-renames')));
+  assert.ok(f.calls.some(c => c[0] === 'git' && c.includes('--name-only') && c.includes('--no-renames') && c.includes('-z')));
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
+});
+
+test('non-ASCII file names match risk paths', () => {
+  const f = fixture({ prs: [pr(14, '1'.repeat(39) + '4')], files: { 14: ['secure/결제.ts'] } });
+  f.go();
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
+  assert.equal(f.count('codex'), 1);
+});
+
+test('git failures while preparing the review do not count as review attempts', () => {
+  const f = fixture({ prs: [pr(15, '1'.repeat(39) + '5')], files: { 15: ['secure/a'] }, agentsMd: undefined });
+  f.fail.agents = true;
+  for (let i = 0; i < MAX_ATTEMPTS + 1; i++) assert.equal(f.go(), 1);
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.statuses().filter(s => s.state === 'error').length, 0);
+  f.fail.agents = false;
+  assert.equal(f.go(), 0);
+  assert.equal(f.count('codex'), 1);
 });
 
 test('drafts, forks and repos without a risk list get no status', () => {
@@ -146,14 +167,14 @@ test('a failed final status is retried without re-running Codex or re-posting th
   const f = fixture({ prs: [pr(9, '9'.repeat(40))], files: { 9: ['secure/a'] } });
   f.fail.status = a => !a.includes('state=pending');
   assert.equal(f.go(), 1);
-  assert.equal(f.state()[`o/r@${'9'.repeat(40)}`].result, 'pass', '리뷰 결과는 저장');
-  assert.equal(f.state()[`o/r@${'9'.repeat(40)}`].done, undefined);
+  assert.equal(f.state()[`o/r@main@${'9'.repeat(40)}`].result, 'pass', '리뷰 결과는 저장');
+  assert.equal(f.state()[`o/r@main@${'9'.repeat(40)}`].done, undefined);
   f.fail.status = null;
   assert.equal(f.go(), 0);
   assert.equal(f.count('codex'), 1);
   assert.equal(f.count('/reviews'), 1);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success', 'success']);
-  assert.equal(f.state()[`o/r@${'9'.repeat(40)}`].done, true);
+  assert.equal(f.state()[`o/r@main@${'9'.repeat(40)}`].done, true);
 });
 
 test('GitHub failures before the review do not count as review attempts', () => {
@@ -169,7 +190,7 @@ test('GitHub failures before the review do not count as review attempts', () => 
 test('closed PRs drop out of the state, and dry-run posts nothing', () => {
   const f = fixture({ prs: [pr(12, 'd'.repeat(40))], files: { 12: ['README.md'] } });
   f.go();
-  assert.ok(f.state()[`o/r@${'d'.repeat(40)}`]);
+  assert.ok(f.state()[`o/r@main@${'d'.repeat(40)}`]);
   f.open.list = [];
   f.go();
   assert.deepEqual(f.state(), {});
