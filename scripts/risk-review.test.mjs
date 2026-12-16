@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { CONTEXT, MAX_ATTEMPTS, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
+import { generateKeyPairSync, createVerify } from 'node:crypto';
+import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
 
 test('glob: * stays inside a directory, ** crosses, trailing / means everything below', () => {
   assert.ok(globToRegExp('scripts/*.sh').test('scripts/a.sh'));
@@ -43,22 +44,29 @@ test('review rules come from the AGENTS.md section only', () => {
 });
 
 // gh·git·codex를 흉내 낸다. 호출 기록을 남기고 PR별 파일 목록과 Codex 결과를 돌려준다.
-function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, codex = { summary: 'ok', findings: [] }, codexFails = false, head }) {
+function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head }) {
   const home = mkdtempSync(join(tmpdir(), 'risk-review-'));
   const env = { XDG_CONFIG_HOME: join(home, 'c'), XDG_STATE_HOME: join(home, 's') };
   const p = paths({ home, env });
   mkdirSync(dirname(p.config), { recursive: true });
-  writeFileSync(p.config, JSON.stringify({ repos: ['o/r'] }));
+  writeFileSync(p.config, JSON.stringify({ repos: ['o/r'], ...app ? { app } : {} }));
   const calls = [];
   const fail = { status: null };
   const open = { list: prs };
   let fetched;
   const ok = stdout => ({ status: 0, stdout, stderr: '' });
   const notFound = { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
-  const run = (cmd, args) => {
+  const tokens = [];
+  const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
     const a = args.join(' ');
+    if (cmd === 'curl') {
+      if (a.includes('/app/installations/42/access_tokens')) return ok('{"token":"ghs_app"}\n201');
+      if (a.includes('/installation')) return installed ? ok('{"id":42}\n200') : ok('{}\n404');
+    }
+    if (cmd === 'gh' && /statuses|reviews/.test(a)) tokens.push(opts.env?.GH_TOKEN ?? null);
     if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(riskText);
+    for (const [file, text] of Object.entries(extra)) if (cmd === 'gh' && a.includes(`/contents/${file}?`)) return text === null ? notFound : ok(text);
     if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) {
       if (fail.agents) return { status: 1, stdout: '', stderr: 'HTTP 502' };
       return agentsMd == null ? notFound : ok(agentsMd);
@@ -85,7 +93,8 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, codex = 
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
   const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
-  return { p, calls, fail, open, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+  return { p, calls, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+    setApp: a => writeFileSync(p.config, JSON.stringify({ repos: ['o/r'], app: a })),
     go: (o = {}) => tick({ home, env, run, log: () => {}, ...o }) };
 }
 const pr = (number, sha, extra = {}) => ({ number, draft: false, sha, ...extra });
@@ -203,4 +212,102 @@ test('closed PRs drop out of the state, and dry-run posts nothing', () => {
 test('missing config exits 1', () => {
   const home = mkdtempSync(join(tmpdir(), 'risk-review-'));
   assert.equal(tick({ home, env: { XDG_CONFIG_HOME: join(home, 'none') }, run: () => { throw new Error('no'); }, log: () => {} }), 1);
+});
+
+test('App JWT is RS256 signed with the App ID as issuer', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwt = appJwt({ appId: 7, key: privateKey.export({ type: 'pkcs1', format: 'pem' }), now: () => 1_000_000_000_000 });
+  const [h, b, sig] = jwt.split('.');
+  assert.deepEqual(JSON.parse(Buffer.from(h, 'base64url')), { alg: 'RS256', typ: 'JWT' });
+  assert.deepEqual(JSON.parse(Buffer.from(b, 'base64url')), { iat: 1_000_000_000 - 60, exp: 1_000_000_000 + 540, iss: '7' });
+  assert.ok(createVerify('RSA-SHA256').update(`${h}.${b}`).verify(publicKey, sig, 'base64url'));
+});
+
+test('with an installed App, statuses and reviews are posted with the installation token', () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const dir = mkdtempSync(join(tmpdir(), 'risk-review-key-'));
+  writeFileSync(join(dir, 'key.pem'), privateKey.export({ type: 'pkcs1', format: 'pem' }));
+  const f = fixture({ prs: [pr(20, '2'.repeat(39) + '0')], files: { 20: ['secure/a'] }, app: { id: 7, keyFile: join(dir, 'key.pem') } });
+  assert.equal(f.go(), 0);
+  assert.deepEqual(f.tokens, ['ghs_app', 'ghs_app', 'ghs_app'], 'pending·review·final 모두 App 토큰');
+  assert.ok(f.calls.find(c => c[0] === 'curl').some(x => /^Authorization: Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(x)));
+  const g = fixture({ prs: [pr(21, '2'.repeat(39) + '1')], files: { 21: ['README.md'] }, app: { id: 7, keyFile: join(dir, 'key.pem') }, installed: false });
+  assert.equal(g.go(), 0);
+  assert.deepEqual(g.tokens, [null], '설치 안 된 저장소는 gh 로그인');
+  const h = fixture({ prs: [pr(22, '2'.repeat(39) + '2')], files: { 22: ['README.md'] }, app: { id: 7, keyFile: join(dir, 'missing.pem') } });
+  assert.equal(h.go(), 1);
+  assert.deepEqual(h.statuses(), [], '키를 못 읽으면 gh 로그인으로 대신 올리지 않음');
+});
+
+test('include pulls paths from a file on the target branch, and the included file itself is risky', () => {
+  const f = fixture({ prs: [pr(30, '3'.repeat(39) + '0'), pr(31, '3'.repeat(39) + '1'), pr(32, '3'.repeat(39) + '2')],
+    files: { 30: ['docs/evidence.txt'], 31: ['tests/contract.test.ts'], 32: ['README.md'] },
+    riskText: 'secure/\ninclude docs/evidence.txt\n', extra: { 'docs/evidence.txt': '# 증거\ntests/contract.test.ts\ninclude nested.txt\n' } });
+  assert.equal(f.go(), 0);
+  assert.equal(f.count('codex'), 2, '포함 파일 변경과 포함된 경로 변경');
+  assert.equal(f.calls.some(c => c.join(' ').includes('nested.txt')), false, '한 단계만 펼침');
+  const g = fixture({ prs: [pr(33, '3'.repeat(39) + '3')], files: { 33: ['README.md'] }, riskText: 'include missing.txt\n', extra: { 'missing.txt': null } });
+  assert.equal(g.go(), 1);
+  assert.deepEqual(g.statuses(), []);
+});
+
+test('switching to the App re-posts stored verdicts under the App without re-reviewing', () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const dir = mkdtempSync(join(tmpdir(), 'risk-review-key-'));
+  writeFileSync(join(dir, 'key.pem'), privateKey.export({ type: 'pkcs1', format: 'pem' }));
+  const f = fixture({ prs: [pr(40, '4'.repeat(39) + '0'), pr(41, '4'.repeat(39) + '1')], files: { 40: ['secure/a'], 41: ['README.md'] } });
+  f.go();
+  assert.equal(f.count('codex'), 1);
+  f.setApp({ id: 7, keyFile: join(dir, 'key.pem') });
+  f.tokens.length = 0;
+  assert.equal(f.go(), 0);
+  assert.equal(f.count('codex'), 1, '다시 리뷰하지 않음');
+  assert.equal(f.count('/reviews'), 1, '코멘트도 다시 달지 않음');
+  assert.deepEqual(f.tokens, ['ghs_app', 'ghs_app'], '두 PR의 최종 상태를 App으로 다시 올림');
+  assert.ok(f.calls.filter(c => c.includes('--name-only')).length >= 3, '위험 경로 없음 판정은 지금 목록으로 다시 계산');
+  assert.ok(Object.values(f.state()).every(e => e.by === 'app:7'));
+  f.tokens.length = 0;
+  f.go();
+  assert.deepEqual(f.tokens, [], '그 뒤로는 건너뜀');
+});
+
+test('the installation token is refreshed after 50 minutes', () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const dir = mkdtempSync(join(tmpdir(), 'risk-review-key-'));
+  writeFileSync(join(dir, 'key.pem'), privateKey.export({ type: 'pkcs1', format: 'pem' }));
+  const f = fixture({ prs: [pr(50, '5'.repeat(39) + '0'), pr(51, '5'.repeat(39) + '1')], files: { 50: ['secure/a'], 51: ['secure/b'] },
+    app: { id: 7, keyFile: join(dir, 'key.pem') } });
+  let t = 0;
+  // 한 번 부를 때마다 20분이 지난다고 본다.
+  assert.equal(f.go({ now: () => (t += 20 * 60 * 1000) }), 0);
+  assert.ok(f.calls.filter(c => c[0] === 'curl' && c.at(-1).includes('access_tokens')).length >= 2);
+});
+
+test('include paths may contain spaces, and legacy failed records re-post error without re-reviewing', () => {
+  const f = fixture({ prs: [pr(60, '6'.repeat(39) + '0')], files: { 60: ['docs/my list.txt'] },
+    riskText: 'include docs/my list.txt\n', extra: { 'docs/my%20list.txt': 'x/\n' } });
+  f.go();
+  assert.equal(f.count('codex'), 1, '포함 파일 자체 변경은 위험 경로');
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const dir = mkdtempSync(join(tmpdir(), 'risk-review-key-'));
+  writeFileSync(join(dir, 'key.pem'), privateKey.export({ type: 'pkcs1', format: 'pem' }));
+  const g = fixture({ prs: [pr(61, '6'.repeat(39) + '1')], files: { 61: ['secure/a'] } });
+  mkdirSync(g.p.state, { recursive: true });
+  writeFileSync(g.p.stateFile, JSON.stringify({ [`o/r@main@${'6'.repeat(39)}1`]: { done: true, attempts: MAX_ATTEMPTS, at: new Date().toISOString() } }));
+  g.setApp({ id: 7, keyFile: join(dir, 'key.pem') });
+  assert.equal(g.go(), 0);
+  assert.equal(g.count('codex'), 0);
+  assert.deepEqual(g.statuses().map(s => s.state), ['error']);
+});
+
+test('a not-risky verdict is re-judged when the risk list changes, including legacy records without a list', () => {
+  const sha = '7'.repeat(39) + '0';
+  const f = fixture({ prs: [pr(70, sha)], files: { 70: ['docs/a.md'] } });
+  mkdirSync(f.p.state, { recursive: true });
+  writeFileSync(f.p.stateFile, JSON.stringify({ [`o/r@main@${sha}`]: { result: 'not-risky', done: true, by: 'gh', at: new Date().toISOString() } }));
+  f.go();
+  assert.equal(f.count('--name-only'), 1, '목록 기록 없는 예전 판정은 다시 계산');
+  f.calls.length = 0;
+  f.go();
+  assert.equal(f.count('--name-only'), 0, '같은 목록이면 재사용');
 });
