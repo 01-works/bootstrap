@@ -264,6 +264,7 @@ test('switching to the App re-posts stored verdicts under the App without re-rev
   assert.equal(f.count('codex'), 1, '다시 리뷰하지 않음');
   assert.equal(f.count('/reviews'), 1, '코멘트도 다시 달지 않음');
   assert.deepEqual(f.tokens, ['ghs_app', 'ghs_app'], '두 PR의 최종 상태를 App으로 다시 올림');
+  assert.ok(f.calls.filter(c => c.includes('--name-only')).length >= 3, '위험 경로 없음 판정은 지금 목록으로 다시 계산');
   assert.ok(Object.values(f.state()).every(e => e.by === 'app:7'));
   f.tokens.length = 0;
   f.go();
@@ -284,7 +285,7 @@ test('the installation token is refreshed after 50 minutes', () => {
 
 test('include paths may contain spaces, and legacy failed records re-post error without re-reviewing', () => {
   const f = fixture({ prs: [pr(60, '6'.repeat(39) + '0')], files: { 60: ['docs/my list.txt'] },
-    riskText: 'include docs/my list.txt\n', extra: { 'docs/my list.txt': 'x/\n' } });
+    riskText: 'include docs/my list.txt\n', extra: { 'docs/my%20list.txt': 'x/\n' } });
   f.go();
   assert.equal(f.count('codex'), 1, '포함 파일 자체 변경은 위험 경로');
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });

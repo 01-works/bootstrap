@@ -208,7 +208,8 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
     for (const key of Object.keys(state)) if (key.startsWith(`${repo}@`) && !open.has(key)) delete state[key];
     const riskCache = new Map();
     const fromBase = (ref, file) => {
-      try { return gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${file}?ref=${encodeURIComponent(ref)}`]); }
+      const path = file.split('/').map(encodeURIComponent).join('/');
+      try { return gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`]); }
       catch (e) { if (/404|Not Found/.test(e.message)) return null; throw e; }
     };
     // `include <파일>` 줄은 그 파일(같은 브랜치)의 줄을 목록에 더한다. 저장소가 이미 관리하는 경로 목록을 다시 쓰기 위해서다.
@@ -234,6 +235,8 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
       let entry = state[key] || {};
       // 예전 기록에서 실패가 확정된 것(result 없이 done)은 error 판정으로 본다.
       if (entry.done && !entry.result) entry = { ...entry, result: 'error' };
+      // 게시 주체가 바뀌면 리뷰 결과는 재사용하되, '위험 경로 없음'은 지금 목록으로 다시 판정한다(Codex 비용 없음).
+      if (entry.result === 'not-risky' && (entry.by || 'gh') !== poster) entry = {};
       // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
       if (entry.done && (entry.by || 'gh') === poster) continue;
       // 초안과 포크 PR은 리뷰하지 않는다. 필수 체크로 두면 상태가 없어 병합되지 않는다.
