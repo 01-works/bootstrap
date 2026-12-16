@@ -180,18 +180,6 @@ elif has node; then
     miss "에이전트 Chrome이 응답하지 않음 (launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome)"
   fi
 fi
-# 개인 Chrome 데이터: macOS 파일 및 폴더 보호가 막으면 browser-harness는 '원격 디버깅 꺼짐'으로 오진한다.
-# 내용은 읽지 않고 열 수 있는지만 본다. 허용은 실행 주체 단위라 결과는 doctor를 실행한 셸 기준이다.
-chrome_state="$HOME/Library/Application Support/Google/Chrome/Local State"
-if [[ -e "$chrome_state" ]]; then
-  if (: <"$chrome_state") 2>/dev/null; then
-    pass "개인 Chrome 데이터 읽기 (이 셸 기준)"
-  else
-    wait_for_user "개인 Chrome 데이터 읽기 막힘: 원격 디버깅 꺼짐이 아니라 macOS 파일 및 폴더 차단. 시스템 설정 > 개인정보 보호 및 보안 > 파일 및 폴더 > (이 셸을 띄운 실행 주체) > Google Chrome 허용, 안 되면 전체 디스크 접근 권한에 그 실행 파일 추가"
-    paseo_program="$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$HOME/Library/LaunchAgents/local.bootstrap.paseo.plist" 2>/dev/null)" &&
-      info "Paseo LaunchAgent 실행 경로: $paseo_program"
-  fi
-fi
 
 step "heavy 대기열"
 lockf_check="$(mktemp "${TMPDIR:-/tmp}/yw-heavy-lockf.XXXXXX")"
