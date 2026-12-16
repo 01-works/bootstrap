@@ -299,3 +299,15 @@ test('include paths may contain spaces, and legacy failed records re-post error 
   assert.equal(g.count('codex'), 0);
   assert.deepEqual(g.statuses().map(s => s.state), ['error']);
 });
+
+test('a not-risky verdict is re-judged when the risk list changes, including legacy records without a list', () => {
+  const sha = '7'.repeat(39) + '0';
+  const f = fixture({ prs: [pr(70, sha)], files: { 70: ['docs/a.md'] } });
+  mkdirSync(f.p.state, { recursive: true });
+  writeFileSync(f.p.stateFile, JSON.stringify({ [`o/r@main@${sha}`]: { result: 'not-risky', done: true, by: 'gh', at: new Date().toISOString() } }));
+  f.go();
+  assert.equal(f.count('--name-only'), 1, '목록 기록 없는 예전 판정은 다시 계산');
+  f.calls.length = 0;
+  f.go();
+  assert.equal(f.count('--name-only'), 0, '같은 목록이면 재사용');
+});

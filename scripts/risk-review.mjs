@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { createSign } from 'node:crypto';
+import { createHash, createSign } from 'node:crypto';
 
 export const CONTEXT = 'risk-review';
 export const RISK_FILE = '.github/risk-paths';
@@ -235,10 +235,6 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
       let entry = state[key] || {};
       // 예전 기록에서 실패가 확정된 것(result 없이 done)은 error 판정으로 본다.
       if (entry.done && !entry.result) entry = { ...entry, result: 'error' };
-      // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
-      if (entry.done && (entry.by || 'gh') === poster) continue;
-      // 아직 게시하지 못했거나 게시 주체가 바뀐 '위험 경로 없음'은 지금 목록으로 다시 판정한다(Codex 비용 없음). 리뷰 결과만 재사용한다.
-      if (entry.result === 'not-risky') entry = {};
       // 초안과 포크 PR은 리뷰하지 않는다. 필수 체크로 두면 상태가 없어 병합되지 않는다.
       if (pr.draft || pr.headRepo !== repo) continue;
       try {
@@ -246,6 +242,12 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
         if (!riskCache.has(pr.base)) riskCache.set(pr.base, riskPatterns(pr.base));
         const patterns = riskCache.get(pr.base);
         if (patterns === null) continue;
+        const list = createHash('sha256').update(patterns.join('\n')).digest('hex').slice(0, 16);
+        // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
+        const posted = entry.done && (entry.by || 'gh') === poster;
+        // '위험 경로 없음'은 같은 목록으로 같은 주체가 게시한 것만 재사용한다(다시 판정해도 Codex 비용 없음). 리뷰 결과는 그대로 재사용한다.
+        if (entry.result === 'not-risky' && !(posted && entry.list === list)) entry = {};
+        else if (posted) continue;
         // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
         if (!entry.result) {
           const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
@@ -259,7 +261,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
           const files = git(mirror, ['diff', '-z', '--name-only', '--no-renames', base, sha]).split('\0').filter(Boolean);
           const risky = riskyFiles(files, patterns);
           if (!risky.length) {
-            entry = { result: 'not-risky' };
+            entry = { result: 'not-risky', list };
           } else {
             if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); continue; }
             status(repo, sha, 'pending', `리뷰 중: 위험 경로 ${risky.length}개`);
