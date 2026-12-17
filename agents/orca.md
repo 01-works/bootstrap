@@ -35,7 +35,21 @@
    launchctl bootout "gui/$(id -u)/com.stablyai.orca.serve"; launchctl bootstrap "gui/$(id -u)" "$P"
    ```
 
-3. 연결 링크를 만든다: 서버에서 `orca pair --address <Tailscale 주소>`. 클라이언트의 설정 → 원격 Orca 서버 → 서버 추가에 붙여 넣는다. 링크는 비밀값이라 명령 인자·출력·기록에 남기지 않고, 쓴 뒤 서버에서 `orca pair --rotate`로 폐기한다.
+3. 클라이언트를 서버에 연결한다. 연결 링크(코드)는 한 번만 쓰이고, 서버마다 쓰지 않은 링크는 하나만 유지된다. 링크는 비밀값이라 출력·기록에 남기지 않는다.
+
+   새 클라이언트(노트북 등)는 `scripts/orca-invite.mjs`로 서버 전체에 한 번에 연결한다. Infisical에 로그인돼 있어야 한다.
+
+   ```sh
+   # 이미 모든 서버에 연결된 기기에서: 이 기기의 서버와 저장된 원격 서버마다 새 링크를 만들어 Infisical /orca-invite에 둔다
+   node scripts/orca-invite.mjs issue
+   # 새 클라이언트에서 (하루 안에): 아직 없는 서버만 저장하고, Infisical 값을 지운다
+   node scripts/orca-invite.mjs join
+   ```
+
+   - 원격 서버의 링크는 issue를 실행한 기기가 그 서버에 연 Orca 터미널에서 만든다. 그래서 그 기기의 연결을 서버에서 해제하면 이 링크로 연결한 클라이언트도 함께 끊긴다. 그때는 issue·join을 다시 한다.
+   - issue는 서버마다 `--rotate`로 아직 쓰지 않은 이전 링크를 폐기한다. join은 같은 주소가 이미 저장된 서버와 자기 자신을 건너뛰고, 실패한 서버가 있어도 값을 지우므로 issue부터 다시 한다.
+   - join 중 링크가 `orca environment add`의 명령 인자로 잠깐 보인다(CLI가 인자로만 받는다).
+   - 서버 하나만 연결할 때는 서버에서 `orca pair --address <Tailscale 주소>`로 링크를 만들어 클라이언트의 설정 → 원격 Orca 서버 → 서버 추가에 붙여 넣는다.
 
 - 원격 터미널로만 설치한 기기에서는 Orca를 처음 실행하면 프로세스가 CPU를 쓰지 않고 멈춰 `orca` 명령이 끝나지 않을 수 있다. 시스템 로그에는 `ASP: Security policy would not allow process`가 남는다. 사람이 그 기기 화면에 한 번 들어가면 풀리고, 그 뒤로는 화면 없이 쓴다. 격리 표시를 지우거나 다시 설치해도 풀리지 않았다.
 - 등록 이름에 그 기기가 맡는 일을 붙여 둔다(예: `<기기> (외주·verifier)`). 작업 종류에 따라 기기를 자동으로 고르지 않고 표시용으로만 쓴다.
