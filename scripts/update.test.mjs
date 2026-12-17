@@ -38,6 +38,8 @@ function fixture(t) {
   writeFileSync(join(bin, 'curl'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$MOCK/push"\n', { mode: 0o755 });
   writeFileSync(join(bin, 'ps'), '#!/bin/sh\nprintf \'%s\\n\' codex\n', { mode: 0o755 });
   writeFileSync(join(bin, 'scutil'), '#!/bin/sh\necho TestMac\n', { mode: 0o755 });
+  // Paseo가 있는 기기를 흉내 낸다. 없는 기기는 Paseo 기기 연결 맞춤을 건너뛴다 (agents/orca.md).
+  writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   // 에이전트 CLI 대역: update·upgrade 호출을 남긴다. opencode는 설치된 기기에서도 올리지 않는지 보려고 둔다. $MOCK/next-<이름>이 있으면 그 버전으로 올리고, $MOCK/exit-cli-<이름>의 코드로 끝난다.
   for (const name of ['claude', 'codex', 'opencode']) {
     writeFileSync(join(bin, name), `#!/bin/sh
@@ -836,3 +838,4 @@ test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, �
   assert.deepEqual(f.cli(), ['claude update', 'codex update']);
   assert.deepEqual(f.calls(), ['dotfiles 1']);
 });
+

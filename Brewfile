@@ -21,8 +21,10 @@ brew "docker"
 # 앱. Claude Code·Codex CLI는 자동 업데이트되는 공식 스크립트로 설치한다 (scripts/steps/60-agents.sh)
 cask "claude"
 cask "chatgpt"        # Codex 앱 포함
-cask "paseo"
-cask "antigravity-cli"  # agy. Paseo의 Antigravity provider로 Gemini 모델과 Opus (agy)를 쓴다 (agents/paseo.md)
+# 에이전트 관리는 Orca (agents/orca.md). Paseo는 새 기기에 설치하지 않는다. 이미 설치된 기기의 Paseo는 그대로 둔다.
+tap "stablyai/orca"
+cask "stablyai/orca/orca"  # 그냥 "orca"는 다른 앱(Plotly)이다
+cask "antigravity-cli"  # agy. Orca·Paseo의 Antigravity 에이전트가 Gemini 모델을 쓴다
 cask "tailscale-app"  # 기기 간 원격 접속
 
 # 브라우저 (agents/browser.md). 에이전트는 Chrome Beta의 전용 프로필을 Browser Use CLI로 조작한다.

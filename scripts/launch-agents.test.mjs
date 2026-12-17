@@ -11,6 +11,8 @@ function fixture(t) {
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const chromeBinary = join(home, 'Google Chrome Beta');
   writeFileSync(chromeBinary, '');
+  const paseoBinary = join(home, 'paseo');
+  writeFileSync(paseoBinary, '');
   // launchctl 대역: 등록 상태와 실행 중인 프로세스만 흉내 낸다.
   const loaded = new Set();
   const running = new Set();
@@ -29,7 +31,7 @@ function fixture(t) {
     }
     throw new Error(`예상하지 못한 호출: ${args.join(' ')}`);
   };
-  const options = { home, env: {}, run, uid: 501, chromeBinary };
+  const options = { home, env: {}, run, uid: 501, chromeBinary, paseoBinary };
   const agentPath = label => join(home, 'Library/LaunchAgents', `${label}.plist`);
   // 기기 역할 켜기·끄기 (scripts/role.sh의 상태 파일).
   const roleFile = join(home, '.config/bootstrap/roles/verifier');
@@ -281,4 +283,19 @@ test('위험 경로 리뷰는 설정 파일이 있는 기기에서만 등록하�
   assert.equal(apply({ ...f.options, laptop: true, only: 'risk-review' }), 0);
   assert.equal(f.loaded.has(LABELS['risk-review']), false);
   assert.equal(existsSync(f.agentPath(LABELS['risk-review'])), false);
+});
+
+test('Paseo가 없는 기기는 Paseo 자동 시작을 등록하지 않고, 남은 등록은 내린다', t => {
+  const f = fixture(t);
+  const options = { ...f.options, paseoBinary: join(f.home, 'missing') };
+  assert.equal(apply({ ...options, laptop: false }), 0);
+  for (const name of ['paseo', 'paseo-upgrade']) {
+    assert.ok(!existsSync(f.agentPath(LABELS[name])), `${name} 등록 안 함`);
+    assert.equal(apply({ ...options, laptop: false, only: name, check: true }), 0);
+  }
+  assert.ok(existsSync(f.agentPath(LABELS.update)), '다른 등록은 그대로');
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo' }), 0);
+  assert.ok(existsSync(f.agentPath(LABELS.paseo)));
+  assert.equal(apply({ ...options, laptop: false, only: 'paseo' }), 0);
+  assert.ok(!existsSync(f.agentPath(LABELS.paseo)), 'Paseo를 지운 뒤에는 내림');
 });

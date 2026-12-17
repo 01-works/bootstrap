@@ -228,6 +228,7 @@ update_clis() {
 # Tailscale 연결은 30초 제한 안에서 Infisical을 읽고, 앱 런타임에서 기기마다 4초까지 접속해 본다. 45초를 넘기면 끝낸다.
 sync_host_work() {
   has node || return 0
+  has paseo || return 0  # Paseo를 설치하지 않은 기기 (agents/orca.md)
   if [[ "$DRY_RUN" == 1 ]]; then
     info '[dry-run] 개인 배치표로 Paseo Tailscale 연결·host work 맞춤 확인'
     return 0
