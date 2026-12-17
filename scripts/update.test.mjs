@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, rmSync, utimesSync, lstatSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, rmSync, utimesSync, lstatSync, readdirSync, symlinkSync, readlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,8 +57,10 @@ esac
 
   const write = (dir, files) => {
     for (const [path, content] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), content, { mode: 0o755 });
+      const target = join(dir, path);
+      if (content === null) { rmSync(target, { force: true }); continue; }
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content, { mode: 0o755 });
     }
   };
   for (const path of ['bootstrap.sh', 'scripts/lib.sh', 'scripts/update.sh']) {
@@ -181,13 +183,6 @@ test('처음에는 preflight를 뺀 전 단계, 이후에는 바뀐 파일에 �
   assert.equal(f.update('--auto').status, 0);
   assert.deepEqual(f.calls(), ['paseo 1'], '음성 키 스크립트는 paseo 단계만');
 
-  f.push({ 'scripts/steps/66-heavy.sh': mockStep('heavy') });
-  assert.equal(f.update('--auto').status, 0);
-  assert.deepEqual(f.calls(), ['heavy 1'], '새 단계 파일은 그 단계');
-  f.push({ 'scripts/yw-heavy.sh': '# yw-heavy\n' });
-  assert.equal(f.update('--auto').status, 0);
-  assert.deepEqual(f.calls(), ['heavy 1'], 'yw-heavy 원본은 heavy 단계');
-
   f.push({ 'scripts/steps/90-roles.sh': mockStep('roles') });
   assert.equal(f.update('--auto').status, 0);
   assert.deepEqual(f.calls(), ['roles 1'], '새 단계 파일은 그 단계');
@@ -211,17 +206,17 @@ test('새 사용자 스킬 원본이 오면 paseo 단계로 연결하고 내용 
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
   f.calls();
-  const skillPath = 'agents/skills/yw-chief-supervisor/SKILL.md';
-  f.push({ [skillPath]: 'chief skill v1\n' });
+  const skillPath = 'agents/skills/yw-paseo-cleanup/SKILL.md';
+  f.push({ [skillPath]: 'cleanup skill v1\n' });
   let result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.calls(), ['paseo 1']);
-  assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'chief skill v1\n');
-  f.push({ [skillPath]: 'chief skill v2\n' });
+  assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'cleanup skill v1\n');
+  f.push({ [skillPath]: 'cleanup skill v2\n' });
   result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.calls(), ['paseo 1']);
-  assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'chief skill v2\n');
+  assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'cleanup skill v2\n');
 });
 
 test('orca 단계가 있으면 orca-serve·스킬 변경 시 orca 단계를 실행한다', t => {
@@ -273,25 +268,62 @@ test('수동 작업 대기는 자동으로 반복하지 않고, 터미널에서 
   assert.equal(f.status().banner, '');
 });
 
-test('heavy 사용 중 보류는 다음 자동 갱신에서 다시 확인하고 다른 수동 대기는 유지한다', t => {
+test('스킬 삭제 갱신은 기존 설치 링크만 정리하고 사용자 스킬·LaunchAgent·기존 yw-heavy를 보존한다', t => {
   const f = fixture(t);
-  f.exitWith('power', 2);
-  assert.equal(f.update('--auto').status, 2);
+  assert.equal(f.update('--auto').status, 0);
   f.calls();
-  f.exitWith('heavy', 2);
-  f.push({ 'scripts/steps/66-heavy.sh': mockStep('heavy') });
-  assert.equal(f.update('--auto').status, 2);
-  assert.deepEqual(f.calls(), ['heavy 1']);
-  assert.equal(f.status().pending, 'power heavy');
-  assert.equal(f.update('--auto').status, 2, '같은 커밋의 다음 자동 갱신도 재시도');
-  assert.deepEqual(f.calls(), ['heavy 1'], '일반 수동 대기는 자동 실행하지 않는다');
-  f.exitWith('heavy', null);
-  assert.equal(f.update('--auto').status, 2, '사용 중 참여자가 끝나면 heavy를 적용');
-  assert.deepEqual(f.calls(), ['heavy 1']);
-  assert.equal(f.status().pending, 'power', '완료한 heavy만 pending에서 제거');
-  assert.equal(f.update('--auto').status, 0, '실행할 단계가 없으면 기존의 무작업 성공 코드를 유지');
-  assert.equal(f.status().pending, 'power');
-  assert.deepEqual(f.calls(), [], '완료한 heavy는 매번 다시 실행하지 않는다');
+  const oldSkills = { 'agents/skills/yw-supervisor/SKILL.md': 'old supervisor\n', 'agents/skills/yw-chief-supervisor/SKILL.md': 'old chief\n' };
+  f.push(oldSkills);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  const home = join(f.root, 'home');
+  const agents = join(home, '.agents/skills'), claude = join(home, '.claude/skills');
+  const personal = join(f.root, 'personal-skill');
+  mkdirSync(agents, { recursive: true });
+  mkdirSync(claude, { recursive: true });
+  mkdirSync(personal);
+  writeFileSync(join(personal, 'SKILL.md'), 'personal');
+  symlinkSync(join(f.work, 'agents/skills/yw-supervisor'), join(agents, 'yw-supervisor'), 'dir');
+  symlinkSync(join(f.work, 'agents/skills/yw-chief-supervisor'), join(claude, 'yw-chief-supervisor'), 'dir');
+  symlinkSync(personal, join(agents, 'my-skill'), 'dir');
+  symlinkSync(join(f.work, 'agents/skills/yw-supervisor'), join(agents, 'my-alias'), 'dir');
+  mkdirSync(join(claude, 'my-file'));
+  writeFileSync(join(claude, 'my-file/SKILL.md'), 'user skill');
+  const launch = join(home, 'Library/LaunchAgents');
+  mkdirSync(launch, { recursive: true });
+  writeFileSync(join(launch, 'local.bootstrap.update.plist'), 'update plist');
+  writeFileSync(join(launch, 'com.example.user.plist'), 'user service');
+  const heavyBin = join(home, '.local/bin/yw-heavy');
+  mkdirSync(dirname(heavyBin), { recursive: true });
+  writeFileSync(heavyBin, '#!/bin/bash\n# 공용 heavy 대기열\n', { mode: 0o755 });
+  const queueLock = join(f.root, 'yw-heavy-queue');
+  writeFileSync(queueLock, 'queue');
+
+  const paseoStep = '#!/usr/bin/env bash\nprintf \'%s %s\\n\' paseo "${BOOTSTRAP_UNATTENDED:-0}" >> "$MOCK/calls"\nnode "$BOOTSTRAP_ROOT/scripts/agent-skills.mjs" --home "$HOME"\n';
+  f.push({
+    'agents/skills/yw-supervisor/SKILL.md': null,
+    'agents/skills/yw-chief-supervisor/SKILL.md': null,
+    'agents/skills/yw-workspace/SKILL.md': readFileSync(join(repo, 'agents/skills/yw-workspace/SKILL.md'), 'utf8'),
+    'agents/skills/yw-paseo-cleanup/SKILL.md': readFileSync(join(repo, 'agents/skills/yw-paseo-cleanup/SKILL.md'), 'utf8'),
+    'scripts/agent-skills.mjs': readFileSync(join(repo, 'scripts/agent-skills.mjs'), 'utf8'),
+    'scripts/skill-paths.mjs': readFileSync(join(repo, 'scripts/skill-paths.mjs'), 'utf8'),
+    'scripts/steps/65-paseo.sh': paseoStep,
+  });
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1']);
+  for (const stale of [join(agents, 'yw-supervisor'), join(claude, 'yw-chief-supervisor')]) {
+    assert.throws(() => lstatSync(stale), { code: 'ENOENT' });
+  }
+  assert.equal(readlinkSync(join(agents, 'my-skill')), personal);
+  assert.equal(readlinkSync(join(agents, 'my-alias')), join(f.work, 'agents/skills/yw-supervisor'), '개인 별칭은 보존');
+  assert.equal(readFileSync(join(claude, 'my-file/SKILL.md'), 'utf8'), 'user skill');
+  assert.equal(readlinkSync(join(agents, 'yw-workspace')), realpathSync(join(f.work, 'agents/skills/yw-workspace')));
+  assert.equal(readlinkSync(join(claude, 'yw-paseo-cleanup')), realpathSync(join(f.work, 'agents/skills/yw-paseo-cleanup')));
+  assert.equal(readFileSync(join(launch, 'local.bootstrap.update.plist'), 'utf8'), 'update plist');
+  assert.equal(readFileSync(join(launch, 'com.example.user.plist'), 'utf8'), 'user service');
+  assert.equal(readFileSync(heavyBin, 'utf8'), '#!/bin/bash\n# 공용 heavy 대기열\n');
+  assert.equal(readFileSync(queueLock, 'utf8'), 'queue');
 });
 
 test('실패한 단계만 이어서 다시 시도하고, 같은 커밋은 한 시간 뒤에 자동으로 다시 시도한다', t => {
