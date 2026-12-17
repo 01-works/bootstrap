@@ -5,7 +5,8 @@
 // 설정에 "app": {"id": <App ID>, "keyFile": "<비밀키 경로>"}가 있고 그 App이 저장소에 설치돼 있으면 상태와 코멘트를 App 이름으로 올린다.
 // 필수 체크를 그 App으로 한정하면 작성자 계정(gh 로그인)으로는 상태를 흉내 낼 수 없다. 설치되지 않은 저장소는 gh 로그인으로 올린다.
 // 설정에 "claude": {"configDir": "<CLAUDE_CONFIG_DIR, 생략 가능>"}가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(읽기 도구만)로 대신 리뷰한다.
-// 설정에 "credits": true가 있으면 두 도구 모두 Infisical /ai의 계정별 API 키를 먼저 차례로 쓰고, 모두 실패하면 구독 로그인으로 한다.
+// 설정에 "credits": true가 있으면 Infisical /ai의 계정별 API 키를 먼저 차례로 쓰고, 모두 실패하면 구독 로그인으로 한다.
+// OpenAI API 키는 Codex에서 막히는 조직(ChatGPT 구독의 월간 API 크레딧)이 있어 Pi로 부르고, 구독 로그인은 Codex로 한다.
 // launchd는 같은 작업을 겹쳐 띄우지 않는다. 손으로는 --dry-run만 돌린다.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -41,8 +42,8 @@ export const SCHEMA = {
 const INFISICAL_DOMAIN = 'https://app.infisical.com/api';
 const INFISICAL_PROJECT_ID = '7cc30bec-94ce-45b0-b1c7-e1613de839fd';
 const KEY_PREFIX = { openai: 'GPT_API_KEY_', anthropic: 'ANTHROPIC_API_KEY_' };
-// 구독 로그인으로 돌릴 때 지우는 API 인증 환경 변수. Claude 사용자 설정의 apiKeyHelper는 지울 수 없다.
-const API_AUTH_ENV = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+// 모든 시도에서 지우는 상속 API 인증·주소 환경 변수(키가 다른 주소로 가지 않게). Claude 사용자 설정의 apiKeyHelper는 지울 수 없다.
+const API_AUTH_ENV = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
 // 비밀값처럼 보이는 문자열과 이번 실행에서 읽은 키 값을 지운다. 로그·오류·리뷰 본문에 쓰기 직전에 거친다.
 const SECRET_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g;
@@ -83,7 +84,7 @@ export function creditKeys(secrets, provider) {
 }
 
 // 계정을 바꾸면 나아질 수 있는 오류만 다음 시도로 넘어간다: HTTP 401·402·403·429, 인증·잔액·한도를 뜻하는 구체적 문구, 결과 형식 오류.
-const NEXT_ACCOUNT = /\b(?:401|402|403|429)\b|quota|credit balance|insufficient[_ ](?:quota|credit|balance|funds)|invalid[_ ](?:api[_ ]?key|x-api-key)|unauthori[sz]ed|authentication_error|authentication failed|rate[- _]?limit|usage limit|결과 형식/i;
+const NEXT_ACCOUNT = /\b(?:401|402|403|429)\b|quota|credit balance|insufficient[_ ](?:quota|credit|balance|funds)|no credits remaining|invalid[_ ](?:api[_ ]?key|x-api-key)|unauthori[sz]ed|authentication_error|authentication failed|rate[- _]?limit|usage limit|결과 형식/i;
 
 // 크레딧 키를 차례로 쓰고, 모두 넘어가면(또는 credits가 꺼져 있으면) API 인증을 지운 구독 로그인으로 한 번 더 한다.
 // run(credit)은 실행·파싱·검증을 마친 결과를 돌려준다. 남은 시간이 1분보다 적으면 계정 조회도, 다음 시도도 하지 않는다.
@@ -166,6 +167,12 @@ export function reviewBody({ result, sha, risky }) {
   }
   lines.push('', `<sub>이 기기의 ${result.reviewer || 'Codex'} 읽기 전용 리뷰. P0/P1이 있으면 risk-review 상태가 failure다. 새 커밋을 push하면 다시 리뷰한다.</sub>`);
   return lines.join('\n');
+}
+
+// Pi는 출력 스키마를 강제하지 못하므로 JSON 한 덩어리만 답하게 하고, 앞뒤 코드 울타리나 설명은 떼고 읽는다.
+export function parseJsonReply(text) {
+  const t = String(text ?? '');
+  return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
 }
 
 export function prompt({ diffPath, risky, rules, checkout }) {
@@ -405,8 +412,10 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
     git(mirror, ['worktree', 'add', '--quiet', '--detach', wt, sha], { timeout: LONG_TIMEOUT_MS });
     writeFileSync(join(tmp, 'schema.json'), JSON.stringify(SCHEMA));
     const codex = (fn) => { try { return fn(); } catch (e) { e.codex = true; throw e; } };
+    const finding = f => f && ['P0', 'P1', 'P2', 'P3'].includes(f.severity) && typeof f.file === 'string' && Number.isInteger(f.line)
+      && typeof f.title === 'string' && typeof f.detail === 'string';
     const valid = (result, who) => {
-      if (!result || typeof result.summary !== 'string' || !Array.isArray(result.findings)) throw new Error(`${who} 결과 형식이 다름`);
+      if (!result || typeof result.summary !== 'string' || !Array.isArray(result.findings) || !result.findings.every(finding)) throw new Error(`${who} 결과 형식이 다름`);
       return result;
     };
     const deadline = now() + REVIEW_BUDGET_MS;
@@ -415,26 +424,35 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
     const accounts = () => (creditSecrets ??= loadCreditSecrets({ exec, env, log }));
     const shared = { env, log, secrets, deadline, now, credits, accounts };
     try {
-      return codex(() => withCredits({ ...shared, provider: 'openai', who: 'Codex', run: ({ credit, timeout, authEnv }) => {
-        // 시도마다 결과 파일과 인증 폴더를 따로 두고, 끝나면 인증 폴더를 바로 지운다.
-        const out = join(tmp, `out-${++attempt}.json`);
-        const codexHome = credit ? mkdtempSync(join(tmp, 'codex-home-')) : null;
-        try {
-          if (credit) writeFileSync(join(codexHome, 'auth.json'), `${JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: credit.key })}\n`, { mode: 0o600 });
-          exec('codex', ['exec', '-s', 'read-only', '--ephemeral', '-m', MODEL, '-c', 'project_doc_max_bytes=0', '-c', `model_reasoning_effort=${EFFORT}`, '-C', wt,
-            '--output-schema', join(tmp, 'schema.json'), '-o', out, prompt({ diffPath, risky, rules })],
-          { timeout, env: credit ? { ...authEnv, CODEX_HOME: codexHome, OPENAI_API_KEY: credit.key } : authEnv });
-          if (!existsSync(out)) throw new Error('Codex 결과 형식이 다름(결과 파일 없음)');
-          let parsed;
-          try { parsed = JSON.parse(readFileSync(out, 'utf8')); } catch { throw new Error('Codex 결과 형식이 다름(JSON 아님)'); }
-          return valid(parsed, 'Codex');
-        } finally {
-          if (codexHome) rmSync(codexHome, { recursive: true, force: true });
+      return codex(() => withCredits({ ...shared, provider: 'openai', who: 'OpenAI', run: ({ credit, timeout, authEnv }) => {
+        if (credit) {
+          // API 키: Pi(읽기 도구만, 사용자·프로젝트 설정과 AGENTS.md를 읽지 않음). 설정 폴더는 시도마다 따로 두고 끝나면 지운다.
+          const agentDir = mkdtempSync(join(tmp, 'pi-agent-'));
+          try {
+            const raw = exec('pi', ['-p', '--provider', 'openai', '--model', MODEL, '--thinking', EFFORT, '--tools', 'read,grep,find,ls',
+              '--no-session', '--no-extensions', '--no-skills', '--no-mcp', '--no-context-files', '--no-prompt-templates', '--no-themes', '--no-approve', '--offline',
+              '--', `${prompt({ diffPath, risky, rules })}\n\nReply with only one JSON object matching this JSON Schema:\n${JSON.stringify(SCHEMA)}`],
+            { cwd: wt, timeout, env: { ...authEnv, OPENAI_API_KEY: credit.key, PI_CODING_AGENT_DIR: agentDir } });
+            let parsed;
+            try { parsed = parseJsonReply(raw); } catch { throw new Error('Pi 결과 형식이 다름(JSON 아님)'); }
+            return { ...valid(parsed, 'Pi'), reviewer: `Pi(${MODEL})` };
+          } finally {
+            rmSync(agentDir, { recursive: true, force: true });
+          }
         }
+        // 구독 로그인: Codex 읽기 전용 샌드박스. 시도마다 결과 파일을 따로 둔다.
+        const out = join(tmp, `out-${++attempt}.json`);
+        exec('codex', ['exec', '-s', 'read-only', '--ephemeral', '-m', MODEL, '-c', 'project_doc_max_bytes=0', '-c', `model_reasoning_effort=${EFFORT}`, '-C', wt,
+          '--output-schema', join(tmp, 'schema.json'), '-o', out, prompt({ diffPath, risky, rules })],
+        { timeout, env: authEnv });
+        if (!existsSync(out)) throw new Error('Codex 결과 형식이 다름(결과 파일 없음)');
+        let parsed;
+        try { parsed = JSON.parse(readFileSync(out, 'utf8')); } catch { throw new Error('Codex 결과 형식이 다름(JSON 아님)'); }
+        return valid(parsed, 'Codex');
       } }));
     } catch (e) {
       if (!claude) throw e;
-      log(`Codex 실패, Claude로 대신 리뷰 ${e.message}`);
+      log(`OpenAI 리뷰 실패, Claude로 대신 리뷰 ${e.message}`);
       // 예비: Claude Code(--bare는 API 키만 받으므로 쓰지 않는다).
       // 작업 폴더를 checkout과 나란한 빈 폴더(diff만 둠)로 두어 PR의 CLAUDE.md·.claude 설정을 읽지 않고, 읽기 도구만 연다.
       // checkout은 --add-dir로만 열고, 추가 폴더의 CLAUDE.md 읽기는 끈다.
