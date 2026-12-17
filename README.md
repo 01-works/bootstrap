@@ -13,7 +13,7 @@
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/01-works/bootstrap/main/install.sh)"
    ```
 
-3. **로그인**: 설치가 끝나며 열어 준 앱(Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 `infisical login` 후 `~/dev/bootstrap/bootstrap.sh --only paseo`([Tailscale 연결](agents/paseo.md#tailscale-연결)), `claude`·`codex` 첫 실행. Antigravity 프로필(Gemini Cross-check·Scan Reviewer·Opus (agy))을 쓸 기기는 `agy` 첫 실행, `Builder` 프로필을 쓸 기기는 Pi 설치와 [OpenRouter 가져오기](agents/paseo.md#openrouter-모델-pi), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
+3. **로그인**: 설치가 끝나며 열어 준 앱(Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 [Infisical](#infisical-변수-찾기)에 `infisical login`으로 로그인한 후 `~/dev/bootstrap/bootstrap.sh --only paseo`([Tailscale 연결](agents/paseo.md#tailscale-연결)), `claude`·`codex` 첫 실행. Antigravity 프로필(Gemini Cross-check·Scan Reviewer·Opus (agy))을 쓸 기기는 `agy` 첫 실행, `Builder` 프로필을 쓸 기기는 Pi 설치와 [OpenRouter 가져오기](agents/paseo.md#openrouter-모델-pi), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
 4. **화면 설정**: 새 터미널에서 `~/dev/bootstrap/bootstrap.sh doctor`. 실패·대기를 해결하고 마지막의 "직접 확인할 것"을 처리한다 (5분)
 
 한 줄 설치는 Xcode 명령줄 도구(설치 창 없이)부터 저장소 받기(`~/dev/bootstrap`), 모든 단계, 최종 doctor까지 이어서 한다. 중간에 멈추면 같은 한 줄을 다시 실행한다. 이미 받은 기기에서는 저장소를 갱신(fast-forward)한 뒤 실행한다. 할 일만 보려면 끝에 ` install --dry-run`, 다른 위치에 받으려면 앞에 `BOOTSTRAP_DIR=<경로>`를 붙인다.
@@ -202,12 +202,41 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 - 기존 Claude Code `settings.json` 링크는 자동 갱신·일반 설치·기본 `--only dotfiles`에서 교체하지 않고 수동 작업 대기(pending)로 남긴다. 다른 단계와 갱신은 계속한다. 기존 기기는 Claude Code를 모두 종료하고 새로 실행하지 않는 동안 `./bootstrap.sh --only dotfiles --migrate-claude-settings`를 한 번 실행해야 한다. 명령은 `claude` 프로세스가 있거나 프로세스 조회에 실패하면 거부한다. 같은 디렉터리의 임시 파일에 현재 내용을 복사하고 아래 백업 경로에 보존한 뒤 링크와 내용을 재확인해 교체하며, 전환 후 내용도 검증한다. 전환 후 `./bootstrap.sh update`로 남은 pending을 정리한다. 전환 전에는 링크를 통한 설정 저장 때문에 갱신 보류가 다시 생길 수 있고, 같은 저장소 파일의 원격 값 변경도 기존 링크에 반영된다. 백업을 로컬 파일에 복사하면 내용을 복구할 수 있다 ([상세·실행 조건·롤백](agents/claude-code.md#설정)).
 - 같은 내용을 두 도구가 쓰는 파일은 저장소 안에서 링크한다. Codex `AGENTS.md`와 Pi `~/.pi/agent/AGENTS.md`는 Claude Code `CLAUDE.md`를 가리킨다.
 - Paseo 프로필은 `paseo` 단계에서 별도로 병합한다. 설정이 없으면 같은 단계가 앱 없이 첫 설정부터 한다([새 기기에서](agents/paseo.md#새-기기에서)). 기존 프로필 갱신은 [Paseo 문서](agents/paseo.md#설치와-갱신) 참고.
-- [음성 키](agents/paseo.md#음성-키)는 Infisical 로그인이 준비된 기기에서 `paseo` 단계와 자동 갱신이 Infisical `/ai`의 키에 맞춘다. Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필은 만들지 않고(내장 provider의 인증은 해당 CLI가 관리), 예전 bootstrap이 만든 API provider·프로필은 같은 실행이 지운다.
+- [음성 키](agents/paseo.md#음성-키)는 Infisical 로그인이 준비된 기기에서 `paseo` 단계와 자동 갱신이 Infisical `default` 프로젝트의 `prod` 환경 `/ai`에 있는 키에 맞춘다. Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필은 만들지 않고(내장 provider의 인증은 해당 CLI가 관리), 예전 bootstrap이 만든 API provider·프로필은 같은 실행이 지운다.
 - 직접 만든 스킬은 `agents/skills/`에서 관리한다. `paseo` 단계가 Claude(`~/.claude/skills`)·Codex(`~/.agents/skills`) 검색 경로에 같은 원본을 연결한다. 도구가 관리하는 기본 스킬과 구분해 `yw-` 접두사를 사용한다. 같은 이름의 다른 스킬이 있으면 덮어쓰지 않고 멈춘다.
 - 기존 파일은 `~/.local/state/bootstrap/backup/<시각>-<번호>/`로 옮긴 뒤 연결한다. 되돌리려면 링크(`~/.zshrc` 등)를 지우고 백업 폴더의 파일을 제자리로 옮긴다.
 - 기기마다 다른 설정은 `~/.zshrc.local`, `~/.gitconfig.local`에 둔다. 저장소에 넣지 않는다.
-- API 키 같은 비밀값은 `~/.zsh_secrets`에 `export`로 두고 권한은 600으로 한다. `.zshrc`가 있으면 읽는다. 저장소에는 넣지 않고, 커밋 전에 gitleaks가 한 번 더 검사한다. 여러 기기에서 쓰는 키는 Infisical `bootstrap` 프로젝트(`prod` `/common`)에 보관만 하고, 새 기기에서 필요할 때 복사해 넣는다. 자동으로 받지 않는다: 기기마다 로그인해야 해서 붙여 넣기보다 줄어드는 일이 없다(#93). 예외로 Paseo host 배치표(`/paseo-hosts`의 `HOST_WORK`)는 자동 갱신이 읽는다.
+- API 키 같은 비밀값은 `~/.zsh_secrets`에 `export`로 두고 권한은 600으로 한다. `.zshrc`가 있으면 읽는다. 저장소에는 넣지 않고, 커밋 전에 gitleaks가 한 번 더 검사한다. 새 기기에서 필요한 값은 [Infisical 변수 찾기](#infisical-변수-찾기)를 보고 복사한다.
 - 넣지 않는 것: 인증 파일(`auth.json`, gh `hosts.yml`), SSH 개인키, 각 도구의 세션·캐시·기록, 도구가 설치해 주는 스킬·플러그인(그 도구가 관리한다).
+
+## Infisical 변수 찾기
+
+두 프로젝트 모두 환경은 `prod`다. 변수 이름이나 서비스 이름으로 이 표를 검색한다. `*`는 계정이나 기기별 접미사를 뜻한다.
+
+**`default` · 서비스 연동과 AI**
+
+| 경로 | 변수 | 용도 |
+|---|---|---|
+| `/ai` | `GPT_API_KEY_*`, `ANTHROPIC_API_KEY_*` | 일반 API 호출, [Paseo 음성](agents/paseo.md#음성-키)은 GPT 키 사용 |
+| `/ai` | `OPENROUTER_API_KEY` | [Pi에 OpenRouter 등록](agents/paseo.md#openrouter-모델-pi) |
+| `/ai` | `ELEVENLABS_API_KEY`, `FAL_AI_API_KEY`, `FIRECRAWL_API_KEY`, `FIREWORKS_API_KEY`, `TRIPO_API_KEY` | 각 서비스 API |
+| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*` | 계정별 사용량 조회 |
+| `/cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare 계정과 API 접근 |
+| `/figma` | `ADMIN_TOKEN`, `COMMENT_READ_TOKEN` | Figma 관리와 댓글 조회 |
+| `/npm` | `NPM_TOKEN` | npm 인증 |
+| `/resend` | `RESEND_API_KEY` | 메일 발송 |
+| `/sentry` | `SENTRY_API_KEY`, `SENTRY_INTERNAL_INTEGRATION_TOKEN` | Sentry API와 내부 연동 |
+
+**`bootstrap` · 기기 설정과 운영**
+
+| 경로 | 변수 | 용도 |
+|---|---|---|
+| `/openrouter` | `OPENROUTER_API_KEY` | 기기 설정용으로 별도 보관. Pi가 읽는 `default`의 `/ai` 키와 값이 다르다. |
+| `/paseo-hosts` | `HOST_WORK`, `PASEO_HOST_*`, `PASEO_DAEMON_PASSWORD` | [기기 배치](agents/paseo.md#작업-배치)와 [데몬 연결](agents/paseo.md#tailscale-연결) |
+| `/paseo-hosts` | `SITES_CLI_ENROLLMENT` | 01 Sites 개인 Mac 등록용 override |
+| `/slack` | `HERMES_SLACK_BOT_TOKEN` | Hermes의 Slack 봇 |
+| `/verifier` | `VERIFIER_HEARTBEAT_URL`, `VERIFIER_STATUS_TOKEN` | verifier 상태 보고 |
+| `/workspace` | `WORKSPACE_MASTER_KEY_B64` | workspace 마스터 키 |
 
 ## 구조
 

@@ -33,7 +33,7 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
 
 OpenRouter 모델은 공유 프로필 `Builder`로 Paseo 내장 Pi provider에서 쓴다. 쓸 기기만 연결하고, Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
 
-**OpenRouter 가져오기**는 Infisical `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다. Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다).
+**OpenRouter 가져오기**는 [Infisical](../README.md#infisical-변수-찾기) `default` 프로젝트 `prod` 환경 `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다. Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다).
 
 > 이 Mac에 OpenRouter 가져와 줘.
 
