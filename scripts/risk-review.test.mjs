@@ -44,12 +44,12 @@ test('review rules come from the AGENTS.md section only', () => {
 });
 
 // gh·git·codex를 흉내 낸다. 호출 기록을 남기고 PR별 파일 목록과 Codex 결과를 돌려준다.
-function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head }) {
+function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head, claude, claudeOut }) {
   const home = mkdtempSync(join(tmpdir(), 'risk-review-'));
   const env = { XDG_CONFIG_HOME: join(home, 'c'), XDG_STATE_HOME: join(home, 's') };
   const p = paths({ home, env });
   mkdirSync(dirname(p.config), { recursive: true });
-  writeFileSync(p.config, JSON.stringify({ repos: ['o/r'], ...app ? { app } : {} }));
+  writeFileSync(p.config, JSON.stringify({ repos: ['o/r'], ...app ? { app } : {}, ...claude ? { claude } : {} }));
   const calls = [];
   const fail = { status: null };
   const open = { list: prs };
@@ -57,8 +57,10 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, ins
   const ok = stdout => ({ status: 0, stdout, stderr: '' });
   const notFound = { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
   const tokens = [];
+  const opts_ = [];
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
+    if (cmd === 'claude') { opts_.push(opts); return claudeOut === null ? { status: 1, stdout: '', stderr: 'limit' } : ok(JSON.stringify(claudeOut)); }
     const a = args.join(' ');
     if (cmd === 'curl') {
       if (a.includes('/app/installations/42/access_tokens')) return ok('{"token":"ghs_app"}\n201');
@@ -93,7 +95,7 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, ins
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
   const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
-  return { p, calls, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+  return { p, calls, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
     setApp: a => writeFileSync(p.config, JSON.stringify({ repos: ['o/r'], app: a })),
     go: (o = {}) => tick({ home, env, run, log: () => {}, ...o }) };
 }
@@ -310,4 +312,26 @@ test('a not-risky verdict is re-judged when the risk list changes, including leg
   f.calls.length = 0;
   f.go();
   assert.equal(f.count('--name-only'), 0, '같은 목록이면 재사용');
+});
+
+test('when Codex fails, a configured Claude fallback reviews outside the checkout with read-only tools', () => {
+  const finding = { severity: 'P1', file: 'secure/a', line: 3, title: 'leak', detail: 'token printed' };
+  const f = fixture({ prs: [pr(80, '8'.repeat(39) + '0')], files: { 80: ['secure/a'] }, codexFails: true,
+    claude: { configDir: '~/.claude-x' }, claudeOut: { is_error: false, structured_output: { summary: 's', findings: [finding] } } });
+  assert.equal(f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+  const c = f.calls.find(c => c[0] === 'claude');
+  assert.equal(c[c.indexOf('--tools') + 1], 'Read,Grep,Glob');
+  assert.ok(c.includes('--setting-sources') && !c.includes('--bare'), '구독 로그인, 사용자 설정만');
+  const wt = c[c.indexOf('--add-dir') + 1];
+  assert.ok(!f.opts[0].cwd.startsWith(wt) && wt.startsWith(f.opts[0].cwd), 'checkout 밖에서 실행');
+  assert.ok(f.opts[0].env.CLAUDE_CONFIG_DIR.endsWith('/.claude-x') && !f.opts[0].env.CLAUDE_CONFIG_DIR.startsWith('~'));
+  const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
+  assert.ok(body.includes('이 기기의 Claude 읽기 전용 리뷰'));
+  const g = fixture({ prs: [pr(81, '8'.repeat(39) + '1')], files: { 81: ['secure/a'] }, codexFails: true, claude: {}, claudeOut: null });
+  assert.equal(g.go(), 1);
+  assert.equal(g.state()[`o/r@main@${'8'.repeat(39)}1`].attempts, 1, '둘 다 실패하면 한 번으로 센다');
+  const h = fixture({ prs: [pr(82, '8'.repeat(39) + '2')], files: { 82: ['secure/a'] }, codexFails: true });
+  h.go();
+  assert.equal(h.count('claude'), 0, '설정이 없으면 예비를 쓰지 않음');
 });
