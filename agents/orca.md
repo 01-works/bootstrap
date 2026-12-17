@@ -53,7 +53,7 @@
 
 | 역할 | `--agent` | `--model` | `--effort` | 맡길 일 |
 |---|---|---|---|---|
-| 코디네이터 (감독) | `claude` | `claude-opus-5-5` | `medium` | 작업 분해, `orca orchestration` 워커 배정, 리뷰·병합 판단 |
+| 코디네이터 | `claude` | `claude-opus-5-5` | `medium` | 작업 분해, `orca orchestration` 워커 배정, 리뷰·병합 판단 |
 | Builder (기본 구현·수정) | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`)* | 범위가 분명한 로직·API·테스트 구현, 리뷰 지적 반영, CI 수정 |
 | Frontend Builder | `claude` | `claude-opus-5-5` | `medium` | 시각 완성도가 중요한 UI 구현과 Orca 내장 브라우저(`orca tab`·`snapshot`) 검증 |
 | Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안, 통합 |

@@ -10,7 +10,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const fields = ['name', 'provider', 'model', 'modeId', 'thinkingOptionId', 'featureValues', 'notes'];
 // 모든 기기에 적용하는 데몬 설정.
 const switches = [
-  ['daemon.mcp.injectIntoAgents', '에이전트에 Paseo 도구 제공', true],  // yw-supervisor가 사용
+  ['daemon.mcp.injectIntoAgents', '에이전트에 Paseo 도구 제공', true],
   ['daemon.autoArchiveAfterMerge', '머지된 워크스페이스 자동 아카이브', false],
 ];
 

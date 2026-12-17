@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, rmSync, utimesSync, lstatSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, rmSync, utimesSync, lstatSync, readdirSync, symlinkSync, readlinkSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,17 +17,18 @@ exit "$(cat "$MOCK/exit-${name}" 2>/dev/null || echo 0)"
 const STEPS = ['00-preflight', '20-homebrew', '35-power', '40-dotfiles', '65-paseo', '80-autoupdate'];
 
 // 원격 저장소, 다른 기기(seed), 이 기기(work). 실제 update.sh·bootstrap.sh·lib.sh에 대역 단계를 붙인다.
-function fixture(t) {
+function fixture(t, { paseo = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'bootstrap-update-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const remote = join(root, 'remote.git'), seed = join(root, 'seed'), work = join(root, 'work');
   const mock = join(root, 'mock'), bin = join(root, 'bin'), state = join(root, 'state/bootstrap/update');
   for (const dir of [seed, mock, bin]) mkdirSync(dir, { recursive: true });
+  const basePath = paseo ? process.env.PATH : process.env.PATH.split(':').filter(dir => !existsSync(join(dir, 'paseo'))).join(':');
   const env = { ...process.env, ...gitEnv, HOME: join(root, 'home'), XDG_STATE_HOME: join(root, 'state'),
-    XDG_CONFIG_HOME: join(root, 'config'), PATH: `${bin}:${process.env.PATH}`, MOCK: mock, DRY_RUN: '0', ASSUME_YES: '0',
+    XDG_CONFIG_HOME: join(root, 'config'), PATH: `${bin}:${basePath}`, MOCK: mock, DRY_RUN: '0', ASSUME_YES: '0',
     // lib.sh가 Homebrew 경로를 대역보다 앞에 넣지 않게 한다. Homebrew에 설치된 실제 CLI를 부르면 안 된다.
     BOOTSTRAP_BREW_PREFIX: join(root, 'no-brew'), BOOTSTRAP_CLI_UPDATE_TIMEOUT: '3' };
-  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME']) delete env[key];
+  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete env[key];
   const git = (cwd, ...args) => {
     const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
@@ -39,7 +40,8 @@ function fixture(t) {
   writeFileSync(join(bin, 'ps'), '#!/bin/sh\nprintf \'%s\\n\' codex\n', { mode: 0o755 });
   writeFileSync(join(bin, 'scutil'), '#!/bin/sh\necho TestMac\n', { mode: 0o755 });
   // Paseo가 있는 기기를 흉내 낸다. 없는 기기는 Paseo 기기 연결 맞춤을 건너뛴다 (agents/orca.md).
-  writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  if (paseo) writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  else symlinkSync(process.execPath, join(bin, 'node'));
   // 에이전트 CLI 대역: update·upgrade 호출을 남긴다. opencode는 설치된 기기에서도 올리지 않는지 보려고 둔다. $MOCK/next-<이름>이 있으면 그 버전으로 올리고, $MOCK/exit-cli-<이름>의 코드로 끝난다.
   for (const name of ['claude', 'codex', 'opencode']) {
     writeFileSync(join(bin, name), `#!/bin/sh
@@ -57,8 +59,10 @@ esac
 
   const write = (dir, files) => {
     for (const [path, content] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), content, { mode: 0o755 });
+      const target = join(dir, path);
+      if (content === null) { rmSync(target, { force: true }); continue; }
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content, { mode: 0o755 });
     }
   };
   for (const path of ['bootstrap.sh', 'scripts/lib.sh', 'scripts/update.sh']) {
@@ -83,8 +87,9 @@ esac
     'scripts/paseo-api-key.py': "import os, sys\nmock = os.environ['MOCK']\n" +
       "open(mock + '/api-keys', 'a').write('run ' + ' '.join(sys.argv[1:]) + '\\n')\n" +
       "os.path.exists(mock + '/api-keys-out') and sys.stdout.write(open(mock + '/api-keys-out').read())\n",
-    'scripts/paseo-profiles.mjs': "import { appendFileSync } from 'node:fs';\n" +
-      "appendFileSync(process.env.MOCK + '/calls', `paseo-profiles ${process.argv.slice(2).join(' ')}\\n`);\n",
+    'scripts/paseo-profiles.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
+      "appendFileSync(process.env.MOCK + '/calls', `paseo-profiles ${process.argv.slice(2).join(' ')}\\n`);\n" +
+      "if (existsSync(process.env.MOCK + '/paseo-profiles-exit')) process.exit(Number(readFileSync(process.env.MOCK + '/paseo-profiles-exit', 'utf8')) || 1);\n",
     'README.md': 'readme\n', 'Brewfile': 'brew "git"\n', 'home/zsh/.zshrc': '# zsh\n', 'agents/paseo-profiles.json': '[]\n',
     ...Object.fromEntries(STEPS.map(file => [`scripts/steps/${file}.sh`, mockStep(file.replace(/^\d+-/, ''))])),
   });
@@ -137,6 +142,69 @@ test('bootstrap 갱신에서는 플러그인 새 버전을 조회하지 않는�
   assert.equal(f.applied(), f.head());
 });
 
+test('Paseo가 없는 Orca 기기는 프로필 갱신을 실행하지 않고 수동 대기로 남기지 않는다', t => {
+  const f = fixture(t, { paseo: false });
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  writeFileSync(join(f.mock, 'paseo-profiles-exit'), '2');
+  f.push({ 'agents/paseo-profiles.json': '[1]\n' });
+  const dry = f.update('--dry-run');
+  assert.equal(dry.status, 0, output(dry));
+  assert.match(dry.stdout, /\[dry-run\] 실행할 단계: paseo paseo-profiles$/m);
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1']);
+  assert.equal(f.status().result, 'ok');
+  assert.equal(f.status().pending, '');
+});
+
+test('Paseo 단계가 도중에 CLI를 복구하면 node와 paseo가 같은 PATH 디렉터리여도 이어서 프로필을 갱신한다', t => {
+  const same = mkdtempSync(join(tmpdir(), 'bootstrap-node-paseo-'));
+  t.after(() => rmSync(same, { recursive: true, force: true }));
+  symlinkSync(process.execPath, join(same, 'node'));
+  writeFileSync(join(same, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${same}:/usr/bin:/bin:/usr/sbin:/sbin`;
+  t.after(() => { process.env.PATH = oldPath; });
+  const f = fixture(t, { paseo: false });
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  const paseoPath = JSON.stringify(join(f.root, 'bin/paseo'));
+  const step = `#!/usr/bin/env bash
+printf '%s %s\\n' paseo "\${BOOTSTRAP_UNATTENDED:-0}" >> "$MOCK/calls"
+printf '%s\\n' '#!/bin/sh' 'exit 0' > ${paseoPath}
+chmod 755 ${paseoPath}
+`;
+  f.push({ 'agents/paseo-profiles.json': '[1]\n', 'scripts/steps/65-paseo.sh': step });
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1', 'paseo-profiles --update']);
+  assert.equal(f.status().result, 'ok');
+});
+
+test('기존 Paseo 설정이 있고 CLI가 일시 장애면 실패로 남기고 복구 뒤 갱신한다', t => {
+  const f = fixture(t, { paseo: false });
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  const home = join(f.root, 'home');
+  mkdirSync(join(home, '.paseo'), { recursive: true });
+  writeFileSync(join(home, '.paseo/config.json'), '{}\n');
+  writeFileSync(join(f.mock, 'paseo-profiles-exit'), '1');
+  f.push({ 'agents/paseo-profiles.json': '[1]\n' });
+  let result = f.update('--auto');
+  assert.equal(result.status, 1, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1', 'paseo-profiles --update']);
+  assert.equal(f.status().result, 'failed');
+  assert.match(f.status().failed, /paseo-profiles/);
+  rmSync(join(f.mock, 'paseo-profiles-exit'));
+  writeFileSync(join(f.root, 'bin/paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  result = f.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo-profiles --update']);
+  assert.equal(f.status().result, 'ok');
+  assert.equal(f.status().failed, '');
+});
+
 test('처음에는 preflight를 뺀 전 단계, 이후에는 바뀐 파일에 해당하는 단계만 무인으로 실행한다', t => {
   const f = fixture(t);
   let result = f.update('--auto');
@@ -181,13 +249,6 @@ test('처음에는 preflight를 뺀 전 단계, 이후에는 바뀐 파일에 �
   assert.equal(f.update('--auto').status, 0);
   assert.deepEqual(f.calls(), ['paseo 1'], '음성 키 스크립트는 paseo 단계만');
 
-  f.push({ 'scripts/steps/66-heavy.sh': mockStep('heavy') });
-  assert.equal(f.update('--auto').status, 0);
-  assert.deepEqual(f.calls(), ['heavy 1'], '새 단계 파일은 그 단계');
-  f.push({ 'scripts/yw-heavy.sh': '# yw-heavy\n' });
-  assert.equal(f.update('--auto').status, 0);
-  assert.deepEqual(f.calls(), ['heavy 1'], 'yw-heavy 원본은 heavy 단계');
-
   f.push({ 'scripts/steps/90-roles.sh': mockStep('roles') });
   assert.equal(f.update('--auto').status, 0);
   assert.deepEqual(f.calls(), ['roles 1'], '새 단계 파일은 그 단계');
@@ -211,17 +272,17 @@ test('새 사용자 스킬 원본이 오면 paseo 단계로 연결하고 내용 
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
   f.calls();
-  const skillPath = 'agents/skills/yw-chief-supervisor/SKILL.md';
-  f.push({ [skillPath]: 'chief skill v1\n' });
+  const skillPath = 'agents/skills/yw-paseo-cleanup/SKILL.md';
+  f.push({ [skillPath]: 'cleanup skill v1\n' });
   let result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.calls(), ['paseo 1']);
-  assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'chief skill v1\n');
-  f.push({ [skillPath]: 'chief skill v2\n' });
+  assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'cleanup skill v1\n');
+  f.push({ [skillPath]: 'cleanup skill v2\n' });
   result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.calls(), ['paseo 1']);
-  assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'chief skill v2\n');
+  assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'cleanup skill v2\n');
 });
 
 test('orca 단계가 있으면 orca-serve·스킬 변경 시 orca 단계를 실행한다', t => {
@@ -273,25 +334,62 @@ test('수동 작업 대기는 자동으로 반복하지 않고, 터미널에서 
   assert.equal(f.status().banner, '');
 });
 
-test('heavy 사용 중 보류는 다음 자동 갱신에서 다시 확인하고 다른 수동 대기는 유지한다', t => {
+test('스킬 삭제 갱신은 기존 설치 링크만 정리하고 사용자 스킬·LaunchAgent·기존 yw-heavy를 보존한다', t => {
   const f = fixture(t);
-  f.exitWith('power', 2);
-  assert.equal(f.update('--auto').status, 2);
+  assert.equal(f.update('--auto').status, 0);
   f.calls();
-  f.exitWith('heavy', 2);
-  f.push({ 'scripts/steps/66-heavy.sh': mockStep('heavy') });
-  assert.equal(f.update('--auto').status, 2);
-  assert.deepEqual(f.calls(), ['heavy 1']);
-  assert.equal(f.status().pending, 'power heavy');
-  assert.equal(f.update('--auto').status, 2, '같은 커밋의 다음 자동 갱신도 재시도');
-  assert.deepEqual(f.calls(), ['heavy 1'], '일반 수동 대기는 자동 실행하지 않는다');
-  f.exitWith('heavy', null);
-  assert.equal(f.update('--auto').status, 2, '사용 중 참여자가 끝나면 heavy를 적용');
-  assert.deepEqual(f.calls(), ['heavy 1']);
-  assert.equal(f.status().pending, 'power', '완료한 heavy만 pending에서 제거');
-  assert.equal(f.update('--auto').status, 0, '실행할 단계가 없으면 기존의 무작업 성공 코드를 유지');
-  assert.equal(f.status().pending, 'power');
-  assert.deepEqual(f.calls(), [], '완료한 heavy는 매번 다시 실행하지 않는다');
+  const oldSkills = { 'agents/skills/yw-supervisor/SKILL.md': 'old supervisor\n', 'agents/skills/yw-chief-supervisor/SKILL.md': 'old chief\n' };
+  f.push(oldSkills);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  const home = join(f.root, 'home');
+  const agents = join(home, '.agents/skills'), claude = join(home, '.claude/skills');
+  const personal = join(f.root, 'personal-skill');
+  mkdirSync(agents, { recursive: true });
+  mkdirSync(claude, { recursive: true });
+  mkdirSync(personal);
+  writeFileSync(join(personal, 'SKILL.md'), 'personal');
+  symlinkSync(realpathSync(join(f.work, 'agents/skills/yw-supervisor')), join(agents, 'yw-supervisor'), 'dir');
+  symlinkSync(realpathSync(join(f.work, 'agents/skills/yw-chief-supervisor')), join(claude, 'yw-chief-supervisor'), 'dir');
+  symlinkSync(personal, join(agents, 'my-skill'), 'dir');
+  symlinkSync(join(f.work, 'agents/skills/yw-supervisor'), join(agents, 'my-alias'), 'dir');
+  mkdirSync(join(claude, 'my-file'));
+  writeFileSync(join(claude, 'my-file/SKILL.md'), 'user skill');
+  const launch = join(home, 'Library/LaunchAgents');
+  mkdirSync(launch, { recursive: true });
+  writeFileSync(join(launch, 'local.bootstrap.update.plist'), 'update plist');
+  writeFileSync(join(launch, 'com.example.user.plist'), 'user service');
+  const heavyBin = join(home, '.local/bin/yw-heavy');
+  mkdirSync(dirname(heavyBin), { recursive: true });
+  writeFileSync(heavyBin, '#!/bin/bash\n# 공용 heavy 대기열\n', { mode: 0o755 });
+  const queueLock = join(f.root, 'yw-heavy-queue');
+  writeFileSync(queueLock, 'queue');
+
+  const paseoStep = '#!/usr/bin/env bash\nprintf \'%s %s\\n\' paseo "${BOOTSTRAP_UNATTENDED:-0}" >> "$MOCK/calls"\nnode "$BOOTSTRAP_ROOT/scripts/agent-skills.mjs" --home "$HOME"\n';
+  f.push({
+    'agents/skills/yw-supervisor/SKILL.md': null,
+    'agents/skills/yw-chief-supervisor/SKILL.md': null,
+    'agents/skills/yw-workspace/SKILL.md': readFileSync(join(repo, 'agents/skills/yw-workspace/SKILL.md'), 'utf8'),
+    'agents/skills/yw-paseo-cleanup/SKILL.md': readFileSync(join(repo, 'agents/skills/yw-paseo-cleanup/SKILL.md'), 'utf8'),
+    'scripts/agent-skills.mjs': readFileSync(join(repo, 'scripts/agent-skills.mjs'), 'utf8'),
+    'scripts/skill-paths.mjs': readFileSync(join(repo, 'scripts/skill-paths.mjs'), 'utf8'),
+    'scripts/steps/65-paseo.sh': paseoStep,
+  });
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1']);
+  for (const stale of [join(agents, 'yw-supervisor'), join(claude, 'yw-chief-supervisor')]) {
+    assert.throws(() => lstatSync(stale), { code: 'ENOENT' });
+  }
+  assert.equal(readlinkSync(join(agents, 'my-skill')), personal);
+  assert.equal(readlinkSync(join(agents, 'my-alias')), join(f.work, 'agents/skills/yw-supervisor'), '개인 별칭은 보존');
+  assert.equal(readFileSync(join(claude, 'my-file/SKILL.md'), 'utf8'), 'user skill');
+  assert.equal(readlinkSync(join(agents, 'yw-workspace')), realpathSync(join(f.work, 'agents/skills/yw-workspace')));
+  assert.equal(readlinkSync(join(claude, 'yw-paseo-cleanup')), realpathSync(join(f.work, 'agents/skills/yw-paseo-cleanup')));
+  assert.equal(readFileSync(join(launch, 'local.bootstrap.update.plist'), 'utf8'), 'update plist');
+  assert.equal(readFileSync(join(launch, 'com.example.user.plist'), 'utf8'), 'user service');
+  assert.equal(readFileSync(heavyBin, 'utf8'), '#!/bin/bash\n# 공용 heavy 대기열\n');
+  assert.equal(readFileSync(queueLock, 'utf8'), 'queue');
 });
 
 test('실패한 단계만 이어서 다시 시도하고, 같은 커밋은 한 시간 뒤에 자동으로 다시 시도한다', t => {
@@ -848,7 +946,7 @@ test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, �
   const env = { ...process.env, ...gitEnv, HOME: join(f.root, 'home'), XDG_STATE_HOME: join(f.root, 'state'),
     XDG_CONFIG_HOME: join(f.root, 'config'), PATH: `${join(f.root, 'bin')}:${process.env.PATH}`, MOCK: f.mock,
     DRY_RUN: '0', ASSUME_YES: '0', BOOTSTRAP_BREW_PREFIX: join(f.root, 'no-brew'), BOOTSTRAP_UPDATE_REEXEC: '1' };
-  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME']) delete env[key];
+  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete env[key];
   f.git(f.work, 'merge', '-q', '--ff-only', '@{u}');
   result = spawnSync('/bin/bash', [join(f.work, 'scripts/update.sh'), '--auto'], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, output(result));

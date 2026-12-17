@@ -67,7 +67,6 @@ steps_for_paths() {
       scripts/browser-use-setup.mjs) out="$out browser" ;;
       scripts/agent-memory.mjs) out="$out agents" ;;
       scripts/brew-outside-casks.sh) out="$out homebrew" ;;
-      scripts/yw-heavy.sh) out="$out heavy" ;;
       scripts/role.sh | scripts/verifier-logs.sh | scripts/verifier-clock.mjs) out="$out roles" ;;
       scripts/steps/[0-9]*-*.sh)
         path="${path##*/}"
@@ -399,8 +398,6 @@ main() {
   fi
   steps="$steps $prev_failed"
   [[ "$AUTO" == 1 ]] || steps="$steps $prev_pending"
-  # heavy의 사용 중 보류는 시간이 지나면 풀린다. 일반 수동 대기는 유지하고 heavy만 매번 확인한다.
-  if contains heavy $prev_pending; then steps="$steps heavy"; fi
   # shellcheck disable=SC2086
   steps="$(ordered $steps)"
 
@@ -445,9 +442,14 @@ main() {
     BOOTSTRAP_UNATTENDED="$AUTO" BOOTSTRAP_RESULTS="$results" bash "$BOOTSTRAP_ROOT/bootstrap.sh" --only "${only#,}" || true
   fi
   if contains paseo-profiles $steps; then
-    step 'Paseo 기존 프로필을 저장소 값으로 갱신'
-    st=0
-    node "$BOOTSTRAP_ROOT/scripts/paseo-profiles.mjs" --update || st=$?
+    if has paseo || [[ -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
+      step 'Paseo 기존 프로필을 저장소 값으로 갱신'
+      st=0
+      node "$BOOTSTRAP_ROOT/scripts/paseo-profiles.mjs" --update || st=$?
+    else
+      info 'Paseo 없음: Paseo 프로필 갱신을 건너뜁니다 (에이전트 관리는 Orca, agents/orca.md)'
+      st=0
+    fi
     printf 'paseo-profiles %s\n' "$st" >>"$results"
   fi
 

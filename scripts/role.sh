@@ -3,7 +3,7 @@
 # 모든 기기가 같은 세팅이다. 일부 기기에만 필요한 설정은 역할로 켠다 (README "기기 역할"). 지금은 verifier 하나다.
 # verifier: 무거운 검증을 맡는 기기. colima 메모리·로그인 자동 시작을 정하고, 에이전트 Chrome·Paseo 데몬·Paseo 업그레이드 자동 시작을 끄고,
 #   로그 디렉터리를 만들고, 그 로그만 읽는 SSH 키(강제 명령 verifier-logs)를 등록한다.
-#   --shared: 작업 기기를 겸한다. 자동 시작을 끄지 않고, yw-heavy가 verifier-loop에 별도 검증 자리를 준다 (상태 파일 shared=1).
+#   --shared: 작업 기기를 겸한다. 자동 시작을 끄지 않는다 (상태 파일 shared=1).
 # 켠 역할은 상태 파일(~/.config/bootstrap/roles/<역할>)로 남는다. roles 단계가 저장된 값으로 다시 맞춘다(apply-active).
 # 특정 프로젝트를 알지 않는다. 로그 디렉터리 경로(~/.local/state/verifier/logs)만 로그를 남기는 쪽과의 약속이다.
 # 종료 코드: 0 준비 완료, 2 수동 작업 대기, 1 실패·미설정.
@@ -16,7 +16,7 @@ usage() {
 사용법:
   ./bootstrap.sh role add verifier [--ssh-key <공개키 파일>] [--colima-memory <GiB>] [--shared|--dedicated] [--dry-run]
                              역할 켜기. 처음에는 --ssh-key가 필요하다 (로그를 읽을 기기의 공개키)
-                             --shared: 작업 기기 겸용 (heavy 검증 자리 분리, 자동 시작 유지). --dedicated: 전용으로 되돌림 (기본)
+                             --shared: 작업 기기 겸용 (자동 시작 유지). --dedicated: 전용으로 되돌림 (기본)
   ./bootstrap.sh role status [verifier]
                              역할 상태 (0 준비 완료, 2 수동 작업 대기, 1 실패·꺼짐)
   ./bootstrap.sh role remove verifier [--dry-run]
@@ -50,7 +50,6 @@ paths() {
   LOG_DIR="$HOME/.local/state/verifier/logs"
   LOGS_SRC="$BOOTSTRAP_ROOT/scripts/verifier-logs.sh"
   LOGS_BIN="$HOME/.local/bin/verifier-logs"
-  HEAVY_BIN="$HOME/.local/bin/yw-heavy"
   SSH_DIR="$HOME/.ssh"
   AUTH_KEYS="$SSH_DIR/authorized_keys"
 }
@@ -212,7 +211,7 @@ verifier_health_warnings() {
 
   # pgrep의 1만 실행 없음이다. 조회 오류나 실행 중일 때는 남은 컨테이너라고 판정하지 않는다.
   r=0
-  pgrep -fl nightly-local-check >/dev/null 2>&1 || r=$?
+  pgrep -f nightly-local-check >/dev/null 2>&1 || r=$?
   [[ "$r" == 1 ]] || return 0
   has colima && colima --profile default status >/dev/null 2>&1 && has docker && has node || return 0
   names="$(DOCKER_CONTEXT='' DOCKER_HOST='' DOCKER_TLS_VERIFY='' DOCKER_CERT_PATH='' \
@@ -357,7 +356,7 @@ check_paths() {
 # dry-run은 상태 파일을 아직 바꾸지 않았으므로 바꾼 뒤의 역할을 넘긴다: agents <verifier|none>
 # 수동 작업 대기(2)로 끝난 대상은 AGENTS_PENDING에 남는다.
 # 공유 역할은 두 번째 인자로 --no-restart를 넘긴다. 재적용(자동 갱신의 apply-active 포함)이 실행 중인 Paseo 데몬·Chrome의
-# 바뀐 등록을 내렸다 올리지 않게 한다(감독 세션이 끊긴다). 그때는 대기(2)로 알리고 paseo·browser 단계의 확인에 맡긴다.
+# 바뀐 등록을 내렸다 올리지 않게 한다(실행 중 세션이 끊긴다). 그때는 대기(2)로 알리고 paseo·browser 단계의 확인에 맡긴다.
 agents() {
   local name r st=0 extra="${2:-}"
   [[ "$DRY_RUN" == 1 ]] && extra="$extra --dry-run --roles $1"
@@ -377,8 +376,8 @@ agents() {
 }
 
 shared_label() {
-  if [[ "$1" == 1 ]]; then printf 'heavy 공유: 다른 요청도 허용, round-robin이면 verifier-loop는 검증 자리'
-  else printf 'heavy 전용: verifier-loop만 허용'; fi
+  if [[ "$1" == 1 ]]; then printf 'verifier 공유: 자동 시작 유지'
+  else printf 'verifier 전용: 자동 시작 끄기'; fi
 }
 
 verifier_state() {
@@ -610,17 +609,6 @@ verifier_status() {
 
   shared="$(state_get shared)"
   s_ok "$(shared_label "$shared")"
-  # 검증 자리는 round-robin에서만 쓴다. 켠 모드는 ~/.config에 남아 재시동 뒤에도 유지된다.
-  if [[ "$shared" == 1 ]]; then
-    r="$("$HEAVY_BIN" capabilities 2>/dev/null)" || r=''
-    if [[ "$r" != *'"verifier-shared-slot"'* ]]; then
-      s_wait "heavy 설치본이 공유 역할을 모름 (설치 보류 또는 구버전: $(pretty "$HEAVY_BIN")) → 참여자가 끝난 뒤 ./bootstrap.sh --only heavy"
-    elif [[ "$r" == *'"mode":"round-robin"'* ]]; then
-      s_ok 'heavy 모드: round-robin (검증 자리 사용)'
-    else
-      s_wait "heavy 모드: round-robin 아님. 검증 자리를 쓰지 않아 동시 실행 안 함 → agents/heavy-queue.md 활성화 절차로 round-robin"
-    fi
-  fi
   for name in $VERIFIER_AGENTS; do
     r=0
     node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --check --only "$name" "$(device_flag)" >/dev/null 2>&1 || r=$?

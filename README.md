@@ -61,7 +61,6 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 | browser | Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser.md](agents/browser.md) |
 | orca | 사용자 스킬 연결, Orca CLI 연결, 데스크톱은 Tailscale 주소로 Remote Orca Server 자동 등록과 사용 통계 전송 끄기 | [agents/orca.md](agents/orca.md) |
 | paseo | 이미 Paseo가 설치된 기기만 유지 (새 기기에서는 건너뛰고 남은 Paseo 자동 시작만 정리). 사용자 스킬 연결, Paseo 데몬·프로필·플러그인·음성 키·Tailscale 연결 | [agents/paseo.md](agents/paseo.md) |
-| heavy | 공용 heavy 대기열 도구 `yw-heavy`를 `~/.local/bin`에 설치 (모든 기기) | [agents/heavy-queue.md](agents/heavy-queue.md) |
 | auth | GitHub 로그인, 데스크톱 자동 로그인, 남은 로그인 안내와 로그인할 앱 열기 | [development/git.md](development/git.md) |
 | autoupdate | 저장소 자동 갱신 등록 (로그인할 때와 10분마다) | 아래 "변경 전파" |
 | roles | 이 기기에 켠 역할만 저장된 값으로 다시 맞춤. 켠 역할이 없으면 아무것도 안 함 | 아래 "기기 역할" |
@@ -112,7 +111,7 @@ bootstrap으로 세팅한 모든 기기는 기본적으로 **작업 기기**다.
 1. 새 기기에서 Tailscale 앱과 Infisical에 로그인한다(`infisical login`). bootstrap이 데몬 비밀번호를 맞추고 Tailscale 주소를 열고 relay를 끈다.
 2. 그 기기의 serverId(`paseo daemon status`)와 work 값, Paseo에 보일 이름(선택)을 배치표 `HOST_WORK`에 한 줄 넣는다. 다음 자동 갱신(10분 이내)에 tailnet의 다른 기기들이 이 기기를 host로 등록하고, 이 기기도 배치표의 다른 기기를 등록한다. `paseo host ls`로 확인한다.
 
-다른 사람도 연결하는 공용 기기에는 다른 기기를 host로 등록하지 않고(공용 기기의 `paseo host ls`가 비어 있게) 감독도 돌리지 않는다. 배치표에서 그 기기의 work에 `공용`을 붙이면 자동 등록이 그 기기에서는 다른 기기를 등록하지 않는다. 다른 기기가 공용 기기를 등록하는 방향(감독 기기 → 공용 기기)만 남는다. 공용 기기에 연결한 사람은 그 기기에 등록된 기기까지 경유로 조작할 수 있기 때문이다([데몬 권한](agents/paseo.md#새-기기에서)). 공용 기기의 작업자는 감독에게 직접 보고하지 못하고 결과를 세션 응답에 남긴다.
+다른 사람도 연결하는 공용 기기에는 다른 기기를 host로 등록하지 않고(공용 기기의 `paseo host ls`가 비어 있게) 다른 기기가 공용 기기를 등록하는 방향만 남긴다. 배치표에서 그 기기의 work에 `공용`을 붙이면 자동 등록이 그 기기에서는 다른 기기를 등록하지 않는다. 공용 기기에 연결한 사람은 그 기기에 등록된 기기까지 경유로 조작할 수 있기 때문이다([데몬 권한](agents/paseo.md#새-기기에서)). 공용 기기의 작업 결과는 세션 응답에 남긴다.
 
 기기 이름·주소·키·비밀번호는 이 공개 저장소에 기록하지 않는다. 데몬 설치·시작과 host 등록은 별개다([Paseo](agents/paseo.md#새-기기에서)).
 
@@ -120,12 +119,9 @@ bootstrap으로 세팅한 모든 기기는 기본적으로 **작업 기기**다.
 
 무거운 검증을 맡는 기기. 다른 기기가 결과 로그만 읽어 간다.
 
-이 역할이 켜져 있으면 `yw-heavy acquire|run`은 감독자 식별자가 `verifier-loop`인 요청만 허용한다. 다른 요청은 사유가 있는 `YW_HEAVY_VERIFIER_OVERRIDE_REASON` 없이는 코드 4로 거절한다. 예외 사유는 실행 owner와 진단 로그에 남는다([공용 heavy 대기열](agents/heavy-queue.md#verifier-역할-기기)).
+이 역할이 켜지면 에이전트 Chrome·Paseo 데몬·Paseo 업그레이드 자동 시작을 끄고, 로그 디렉터리와 읽기 전용 SSH를 준비한다.
 
-작업 기기가 검증도 맡으면 `--shared`로 켠다. 상태 파일에 `shared=1`을 기록하고, 다시 적용할 때도 저장된 값을 쓴다. `--dedicated`로 전용으로 되돌린다. 공유 역할은 두 가지가 다르다.
-
-- heavy: 다른 요청도 거절하지 않고 일반 대기열에서 차례를 받는다. round-robin이면 `verifier-loop` 요청은 일반 대기열과 분리된 검증 자리 1개를 써서, 일반 작업 1개와 검증 1개가 동시에 돈다. 검증 holder의 nice는 10으로 올린다. compat이면 검증 자리 없이 함께 차례를 받는다. 켠 모드는 재시동 뒤에도 유지된다([공유 역할](agents/heavy-queue.md#공유-역할-role-add-verifier---shared)).
-- 자동 시작: 에이전트 Chrome, Paseo 데몬, Paseo 업그레이드를 끄지 않고 이 기기 종류의 원래 등록을 유지한다. 작업 기기의 에이전트가 이 기기에서 Paseo와 브라우저 작업을 계속 쓰기 때문이다. 재적용은 실행 중인 등록을 내렸다 올리지 않는다(감독 세션 보호). 내용이 바뀌었으면 수동 작업 대기로 알리고 paseo·browser 단계에 맡긴다.
+작업 기기가 검증도 맡으면 `--shared`로 켠다. 상태 파일에 `shared=1`을 기록하고, 다시 적용할 때도 저장된 값을 쓴다. `--dedicated`로 전용으로 되돌린다. 공유 역할은 에이전트 Chrome·Paseo 데몬·Paseo 업그레이드 자동 시작을 끄지 않고 이 기기 종류의 원래 등록을 유지한다. 재적용은 실행 중인 등록을 내렸다 올리지 않는다. 내용이 바뀌었으면 수동 작업 대기로 알리고 paseo·browser 단계에 맡긴다.
 
 메모리는 기존 `--colima-memory`로 정한다. VM은 작업과 검증이 같이 쓰므로 `max(지금 값, 6)` 이상을 준다. 선택지 없이 처음 켜면 기본 6 GiB로 줄일 수 있다. 검증 피크는 VM 약 6 GiB, 호스트 node 최대 약 6 GiB다. 제품 저장소의 검증은 VM CPU 4개를 요구하는데 role은 `cpu:`를 바꾸지 않으므로 직접 확인한다.
 
@@ -161,10 +157,10 @@ override 생성 직전에 상태 파일에 `clock_override=role`을 기록한다
 
 verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치는 제품 저장소 verifier runbook의 기기 이전 절을 따른다.
 
-`role status`는 **clock override·실행 중인 기본 guest의 drop-in·unit CapabilityBoundingSet**, **colima 자동 시작 설정**, **지금 Docker 응답**, **heavy 공유·전용**을 따로 보고한다. 공유 역할은 세 자동 시작이 등록돼 있는지와 heavy 모드가 round-robin인지(아니면 2), 전용 역할은 자동 시작이 꺼졌는지 확인한다. Docker는 현재 context·`DOCKER_HOST` 대신 기본 colima 소켓(`~/.colima/default/docker.sock`, `COLIMA_HOME` 반영)에 `docker info`로 확인한다. 종료 코드는 다음과 같다(실패 1이 대기 2보다 우선):
+`role status`는 **clock override·실행 중인 기본 guest의 drop-in·unit CapabilityBoundingSet**, **colima 자동 시작 설정**, **지금 Docker 응답**, **공유·전용**을 따로 보고한다. 공유 역할은 세 자동 시작이 등록돼 있는지, 전용 역할은 자동 시작이 꺼졌는지 확인한다. Docker는 현재 context·`DOCKER_HOST` 대신 기본 colima 소켓(`~/.colima/default/docker.sock`, `COLIMA_HOME` 반영)에 `docker info`로 확인한다. 종료 코드는 다음과 같다(실패 1이 대기 2보다 우선):
 
 - **0 준비 완료**: 자동 시작 등록·소유 기록, Docker 응답과 기존 역할 검사가 모두 정상이다. 인자 없는 `role status`는 켠 역할이 없어도 기존처럼 0이다.
-- **2 수동 작업 대기**: colima 인스턴스 설정이 없어 최초 준비가 필요하거나(등록 미시도 `pending` 포함), 원격 로그인이 꺼져 있거나, 실행 중인 에이전트의 등록 해제가 대기 중이거나, 공유 역할인데 heavy 모드가 round-robin이 아니다.
+- **2 수동 작업 대기**: colima 인스턴스 설정이 없어 최초 준비가 필요하거나(등록 미시도 `pending` 포함), 원격 로그인이 꺼져 있거나, 실행 중인 에이전트의 등록 해제가 대기 중이다.
 - **1 실패·꺼짐**: 명시한 역할이 꺼져 있거나, 서비스 조회 실패·미등록·소유 기록 누락, 인스턴스가 있는데 Docker 미응답(CLI 없음 포함), 기존 설정 어긋남이다. 등록만으로 실행 준비 완료라고 판정하지 않는다.
 
 사용자 작업:
@@ -190,7 +186,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 ## 새 기기 없이 시험하기
 
-설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs agents/skills/*/*.test.mjs`로 검사하고, Paseo API 키 스크립트는 `python3 -I scripts/paseo-api-key.test.py`로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 macOS에서 `test`를 실행한다. 병합 결과를 첫 번째 부모인 base 커밋과 비교해 기존 일반 파일 `agents/paseo.md`의 본문만 바뀌면 `node --test scripts/agent-skills.test.mjs`와 `git diff --check`를 실행한다. 다른 파일 변경, 추가·삭제·이름 변경·파일 모드 변경 등이 있으면 전체 테스트를 실행한다. 다만 `scripts/yw-heavy.test.mjs`(약 4분)는 그 테스트가 읽는 파일(`scripts/yw-heavy.sh`, `scripts/steps/66-heavy.sh`, yw-heavy fixture)이나 워크플로가 바뀐 PR에서만 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
+설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs`로 검사하고, Paseo API 키 스크립트는 `python3 -I scripts/paseo-api-key.test.py`로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 macOS에서 `test`를 실행한다. 병합 결과를 첫 번째 부모인 base 커밋과 비교해 기존 일반 파일 `agents/paseo.md`의 본문만 바뀌면 `node --test scripts/agent-skills.test.mjs`와 `git diff --check`를 실행한다. 다른 파일 변경, 추가·삭제·이름 변경·파일 모드 변경 등이 있으면 전체 테스트를 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
 
 전체 설치 검증에는 별도 Mac이나 macOS 가상 머신을 사용한다. `HOME`만 임시 경로로 바꾸는 방식은 외부 설치 프로그램의 시스템 변경까지 격리하지 못한다.
 
@@ -253,7 +249,6 @@ scripts/*.mjs         설정 병합·스킬 배치 (같은 이름의 *.test.mjs�
 scripts/update.sh     변경 전파 (./bootstrap.sh update)
 scripts/orca-serve.mjs  데스크톱 Remote Orca Server 자동 등록·텔레메트리 차단·검사 (orca 단계·doctor)
 scripts/paseo-upgrade.sh  데스크톱 Paseo 새 버전 올리기 (./bootstrap.sh paseo-upgrade, 기존 Paseo 기기)
-scripts/yw-heavy.sh   공용 heavy 대기열 도구 (heavy 단계가 ~/.local/bin/yw-heavy로 설치)
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
 scripts/ui-review-deliver.mjs  결정의 새 답을 물어본 Paseo 에이전트에게 알림 (Sites·검토함 서버가 실행)
 scripts/role.sh       기기 역할 (./bootstrap.sh role, roles 단계)

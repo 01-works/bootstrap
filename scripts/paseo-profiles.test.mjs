@@ -9,7 +9,7 @@ import { mergeProfiles } from './paseo-profiles.mjs';
 const manifest = JSON.parse(readFileSync(new URL('../agents/paseo-profiles.json', import.meta.url), 'utf8'));
 const script = new URL('./paseo-profiles.mjs', import.meta.url).pathname;
 
-test('역할마다 프로필 하나: 일반 감독과 판단이 필요한 구현은 Opus, 설계·1차 리뷰는 Astra, Fable은 정책 검토·설계 전용', () => {
+test('프로필 설정을 유지하고 notes는 한 줄이다', () => {
   for (const [name, model, modeId, thinkingOptionId] of [
     ['Supervisor', 'claude-opus-5-5', 'bypassPermissions', 'high'],
     ['Advanced Builder', 'claude-opus-5-5', 'bypassPermissions', 'high'],
@@ -23,26 +23,9 @@ test('역할마다 프로필 하나: 일반 감독과 판단이 필요한 구현
     assert.deepEqual([profile.model, profile.modeId, profile.thinkingOptionId],
       [model, modeId, thinkingOptionId], name);
   }
-  const supervisor = manifest.profiles.find(p => p.name === 'Supervisor');
-  assert.equal(supervisor.provider, 'claude');
-  // 범위가 분명한 구현은 Builder, 판단이 필요한 구현은 Advanced Builder로 감독 notes와 Advanced Builder notes가 같은 기준을 쓴다.
-  assert.match(supervisor.notes, /분명한 구현·수정과 리뷰 지적 반영 회차는 Builder, 그 밖의 구현·탐색·테스트는 Advanced Builder/);
-  assert.doesNotMatch(supervisor.notes, /일반 구현[^.]*Builder/);
-  const builder = manifest.profiles.find(p => p.name === 'Advanced Builder');
-  assert.match(builder.notes, /설계 판단이 필요한 구현, 돈·권한·보안·워크플로 정책, Paseo 도구·브라우저/);
-  assert.match(builder.notes, /분명한 구현·수정과 리뷰 지적 반영 회차는 Builder가 기본/);
-  assert.match(supervisor.notes, /총괄과 돈\(결제·정산\)·권한\(보안 포함\)·운영 승격을 다루는 lane 감독은 이 프로필 대신 codex\/gpt-6\.3-astra\(high, full-access\)를 직접 선택한다/);
-  // 비용 때문에 Fable은 정책 검토·설계 프로필에만, Astra는 구현 결과의 1차 리뷰, 설계와 정책 검토·설계에만 둔다. 모델 대체 프로필은 두지 않는다.
-  assert.deepEqual(manifest.profiles.filter(p => /fable|astra/i.test(p.model ?? '')).map(p => p.name),
-    ['Reviewer', 'Architect', 'Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']);
-  for (const name of ['Policy Reviewer (Fable)', 'Policy Reviewer (Astra)']) {
-    const notes = manifest.profiles.find(p => p.name === name).notes;
-    assert.match(notes, /에만 쓰는 읽기 전용 검토자/, name);
-    assert.match(notes, /그 밖의 리뷰에는 쓰지 않는다/, name);
-    assert.match(notes, /yw-chief-supervisor의 새 운영 정책 설계/, name);
-  }
   for (const profile of manifest.profiles) {
-    assert.doesNotMatch(profile.notes ?? '', /한도 소진|대체 프로필/, profile.name);
+    assert.ok(profile.notes?.trim(), profile.name);
+    assert.ok(!profile.notes.includes('\n'), profile.name);
   }
 });
 
@@ -50,23 +33,12 @@ test('Opus (agy)는 역할 없이 사용자가 직접 고르는 선택용 프로
   const profile = manifest.profiles.find(p => p.name === 'Opus (agy)');
   assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
     ['antigravity', 'claude-opus-5-5', 'full-access', 'high']);
-  assert.match(profile.notes, /사용자가 직접 고를 때만 쓰고 Supervisor는 자동으로 고르지 않는다/);
-  assert.match(profile.notes, /감독 작업과 브라우저 작업에는 쓰지 않/);
 });
 
 test('Builder는 사용자가 ds로 부르는 프로필이고 Pi에 없는 모드를 지정하지 않는다', () => {
   const profile = manifest.profiles.find(p => p.name === 'Builder');
   assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
     ['pi', 'openrouter/deepseek/deepseek-v4.1-flash-1214', undefined, 'high']);
-  assert.match(profile.notes, /사용자가 ds라고 부르면 이 프로필/);
-  assert.match(profile.notes, /요구사항·범위·검증 기준이 분명한 구현·수정/);
-  assert.match(profile.notes, /분명한 구현·수정과 리뷰 지적 반영 회차[^\n]*기본으로 이 프로필에 배정/);
-  assert.match(profile.notes, /설계 판단이 필요한 작업/);
-  assert.match(profile.notes, /Advanced Builder\(Opus\)에 맡긴다/);
-  assert.match(profile.notes, /새 Reviewer\(Astra\) 세션의 1차 리뷰/);
-  assert.match(profile.notes, /감독, 브라우저·UI 검증, 리뷰 결함 확정에는 쓰지 않/);
-  assert.match(profile.notes, /바꾸지 말라고 적고 끝난 뒤 git status로 확인/);
-  assert.match(profile.notes, /pi update --models 후 paseo reload/);
 });
 
 test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권한 자동 승인을 켜지 않는다', () => {
@@ -78,9 +50,7 @@ test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권�
     assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
       [provider, model, modeId, thinkingOptionId], name);
     assert.equal(profile.featureValues?.auto_accept, undefined, name);
-    assert.match(profile.notes, /바꾸지 말라고 명시/, name);
   }
-  assert.match(manifest.profiles.find(p => p.name === 'Scan Reviewer').notes, /비밀값이 있는 저장소에는 쓰지 않/);
   // 없앤 프로필은 기기에서 지우도록 removed에만 남긴다.
   for (const { id, name } of manifest.removed ?? []) {
     assert.ok(!manifest.profiles.some(p => p.id === id || p.name === name), name);

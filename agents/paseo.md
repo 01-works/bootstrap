@@ -12,16 +12,16 @@ AI 코딩 에이전트를 돌리는 데몬과 앱. 에이전트 관리는 [Orca]
 
 - `~/.paseo/`: 데몬 설정, 키, 에이전트 기록, 로그가 섞여 있어서 저장소에 넣지 않는다.
 - 예외적으로 공유할 프로필의 기본값만 [paseo-profiles.json](paseo-profiles.json)에 보관한다. `config.json` 전체를 복사하거나 링크하지 않는다.
-- 에이전트에 Paseo 도구를 제공하는 설정(`daemon.mcp.injectIntoAgents`, 앱의 Enable Paseo tools)은 `paseo` 단계가 켠다. Supervisor가 작업자를 만들 때 필요하다.
-- 머지된 워크스페이스 자동 아카이브(`daemon.autoArchiveAfterMerge`)는 `paseo` 단계가 끈다. 이전에 켜진 기기도 다음 `paseo` 단계(자동 갱신 포함)에서 꺼진다. 병합 뒤 워크스페이스는 수동으로 아카이브한다. 에이전트·workspace 정리 전에는 [archive 전 공통 안전 대조](skills/yw-supervisor/SKILL.md#archive-전-공통-안전-대조)를 따른다.
+- 에이전트에 Paseo 도구를 제공하는 설정(`daemon.mcp.injectIntoAgents`, 앱의 Enable Paseo tools)은 `paseo` 단계가 켠다.
+- 머지된 워크스페이스 자동 아카이브(`daemon.autoArchiveAfterMerge`)는 `paseo` 단계가 끈다. 이전에 켜진 기기도 다음 `paseo` 단계(자동 갱신 포함)에서 꺼진다. 병합 뒤 워크스페이스는 수동으로 아카이브한다.
 - 기본 스킬: Paseo가 `~/.claude/skills/paseo*`(Claude Code)와 `~/.agents/skills/paseo*`에 설치한다. 각 폴더의 `.paseo-managed-files.json`이 Paseo가 관리한다는 표시다. 저장소에 넣지 않는다. 데몬은 이미 설치된 스킬만 자동 갱신하고 처음 설치는 앱 설정(Orchestration skills)에서 해야 해서, `paseo` 단계가 하나도 없을 때만 데몬에 설치를 요청한다(`scripts/paseo-skills.mjs`). 앱의 내부 모듈을 쓰므로 Paseo 버전이 바뀌어 실패하면 앱 설정에서 설치한다. 앱에서 스킬을 하나도 고르지 않은 기기는 그대로 둔다. 앱의 제거(Uninstall)만 하면 다음 `paseo` 단계가 다시 설치하므로, 빼려면 선택을 비운다.
-- 사용자 스킬: [yw-supervisor](skills/yw-supervisor/SKILL.md), [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md), [yw-paseo-cleanup](skills/yw-paseo-cleanup/SKILL.md), [yw-workspace](skills/yw-workspace/SKILL.md)(workspace 기록·일정 CLI `ws`)은 이 저장소에서 관리한다. `paseo` 단계가 각 스킬의 같은 원본 폴더를 `~/.agents/skills/<스킬 이름>`과 `~/.claude/skills/<스킬 이름>`에 연결한다. `~/.codex/skills`에는 중복 설치하지 않는다. 다른 내용의 같은 이름 스킬이나 Codex 중복 경로가 있으면 덮어쓰지 않고 중단한다.
+- 사용자 스킬: [yw-paseo-cleanup](skills/yw-paseo-cleanup/SKILL.md), [yw-workspace](skills/yw-workspace/SKILL.md)(workspace 기록·일정 CLI `ws`)은 이 저장소에서 관리한다. `paseo` 단계가 각 스킬의 같은 원본 폴더를 `~/.agents/skills/<스킬 이름>`과 `~/.claude/skills/<스킬 이름>`에 연결한다. `~/.codex/skills`에는 중복 설치하지 않는다. 다른 내용의 같은 이름 스킬이나 Codex 중복 경로가 있으면 덮어쓰지 않고 중단한다.
 
 ## Antigravity (Gemini·Opus)
 
 Gemini 모델과 `Opus (agy)`는 Paseo 내장 Antigravity provider로 쓴다. `Brewfile`의 `cask "antigravity-cli"`가 `agy`를 설치하고, Paseo 설정은 따로 하지 않는다. 기기마다 사용자가 터미널에서 `agy`를 한 번 실행해 Google 계정으로 로그인한다. 확인은 `paseo provider diagnostic antigravity`(Ready)와 `agy models`. 모델 목록은 계정에 따라 다르다. 구독 쿼터는 Gemini 모델 묶음(Neon 등), Claude·GPT 묶음(Opus 5.5 등), Gemini 4 Argon이 따로 계산된다.
 
-Paseo 0.20.2는 설정된 MCP 서버를 agy에 전달한다. 2026-11-21 점검에서는 Paseo 도구와 이 저장소의 스킬이 보이지 않았고, Claude·Codex의 공통 지시와 `browser-use` 스킬도 적용되지 않았다. agy 프로필에는 감독·브라우저 작업을 맡기지 않고, 필요한 규칙은 지시문에 적는다.
+Paseo 0.20.2는 설정된 MCP 서버를 agy에 전달한다. 2026-11-21 점검에서는 Paseo 도구와 이 저장소의 스킬이 보이지 않았고, Claude·Codex의 공통 지시와 `browser-use` 스킬도 적용되지 않았다. agy 프로필에는 브라우저 작업을 맡기지 않고, 필요한 규칙은 지시문에 적는다.
 
 Gemini CLI(`gemini --acp`)를 ACP provider로 붙이는 방법은 쓰지 않는다. 2026-11-21 기준 개인 Google 계정 로그인이 "no longer supported for Gemini Code Assist for individuals"로 거부되고 Antigravity로 이전하라고 안내한다. 공식 문서: [Antigravity provider](https://paseo.sh/docs/supported-providers/antigravity.md).
 
@@ -68,50 +68,32 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 
 ## 프로필
 
-작업에 필요한 역할만 배정한다. 일반 lane 감독과 판단이 필요한 구현, 복잡한 분석은 Opus에 맡긴다. 범위가 분명한 구현·수정은 Builder에 맡긴다. 총괄과 돈·권한·승격 lane 감독, 주요 설계 결정, 구현 결과의 1차 리뷰는 Astra가 맡는다. 넓은 결함 후보 탐색은 Neon에 맡기고 결함은 코드와 실행 근거로 확인한다. [모델 선택 근거와 다시 볼 조건](model-selection.md)을 참고한다.
+작업에 필요한 역할의 프로필을 고른다. 프로필 설정의 원장은 [paseo-profiles.json](paseo-profiles.json)이고, 선택 근거는 [모델 선택 근거](model-selection.md)에 둔다.
 
-역할별 기본 프로필은 하나씩 둔다. 예외로 `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용 프로필이며 Supervisor는 자동으로 고르지 않는다. `Builder`(사용자가 ds라고 부른다)는 요구사항·범위·검증 기준이 분명한 구현·수정과 리뷰 지적 반영 회차(리뷰가 위치·조건·근거를 제시한 지적을 고치는 일, CI 실패 수정 포함)의 기본 배정이고 사용자의 명시적 배정이 우선한다. 범위가 모호하거나 설계 판단이 필요한 작업, 돈·권한·보안·워크플로 정책을 다루거나 Paseo 도구·브라우저가 필요한 작업은 Advanced Builder(Opus)가 맡는다. Builder 결과는 새 Reviewer(Astra) 세션의 1차 리뷰를 받는다. Policy Reviewer 프로필(비싼 Fable 5.2와 GPT-6.3 Astra)은 저장소와 관계없이 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경의 Policy Reviewer와 총괄 스킬의 새 운영 정책 설계에만 쓴다. 예: 이 저장소의 에이전트·모델 설정과 지시문·자동 갱신, 비공개 제품 저장소의 git 브랜치·머지·릴리스 규칙과 CI·배포 흐름, 권한·보안 설정. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정, 일상 감사에는 쓰지 않는다. 정책 변경은 작성 모델과 다른 계열의 Policy Reviewer 하나가 한 차례 검토하고, 총괄 스킬의 새 운영 정책 설계와 논쟁적인 지적에는 둘 다 쓴다. [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치)의 교차 모델 합의 구성은 그 스킬이 원장이다.
+역할별 기본 프로필은 하나씩 둔다. `Opus (agy)`는 역할 없이 사용자가 직접 고르는 선택용이다. `Builder`(사용자가 ds라고 부른다)는 요구사항·범위·검증 기준이 분명한 구현·수정과 리뷰 지적 반영 회차의 기본이고 사용자의 명시적 배정이 우선한다. 범위가 모호하거나 설계 판단이 필요한 작업, 돈·권한·보안·워크플로 정책을 다루거나 Paseo 도구·브라우저가 필요한 작업은 Advanced Builder가 맡는다. `Policy Reviewer` 프로필은 사람과 에이전트가 일하는 방식을 바꾸는 워크플로 정책 변경 검토에만 쓴다. 제품 기능 코드 리뷰, 운영 방식이 그대로인 설명·문구·오타 수정에는 쓰지 않는다.
 
 | 프로필 | 기본 모델 | 추론 | 모드 | 맡길 일 |
 |---|---|---|---|---|
-| Supervisor | Claude Opus 5.5 | high | bypassPermissions | 일반 lane 감독(UX 포함). 총괄과 돈·권한·승격 lane 감독은 아래처럼 Astra를 직접 선택 |
-| Advanced Builder | Claude Opus 5.5 | high | bypassPermissions | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안·워크플로 정책, Paseo 도구·브라우저가 필요한 구현·수정·테스트 |
+| Supervisor | Claude Opus 5.5 | high | bypassPermissions | 여러 작업의 우선순위·진행 관리 |
+| Advanced Builder | Claude Opus 5.5 | high | bypassPermissions | 범위가 모호하거나 설계 판단이 필요한 구현·탐색·테스트 |
 | Frontend Builder | Claude Opus 5.5 | high | bypassPermissions | 시각적 완성도가 중요한 UI 구현과 브라우저 검증 |
-| Reviewer | GPT-6.3 Astra | medium | auto-review + plan | 구현 결과의 1차 리뷰 |
+| Reviewer | GPT-6.3 Astra | medium | auto-review + plan | 구현 결과의 1차 코드 리뷰 |
 | Architect | GPT-6.3 Astra | xhigh | auto-review + plan | 주요 아키텍처 결정과 설계 |
-| Deep Reviewer | Claude Opus 5.5 | high | bypassPermissions | 복잡한 원인 분석·설계 대안 검토, 심층 리뷰와 돈·권한 경계, 중대 지적·근거 충돌 검토 |
-| Policy Reviewer (Fable) | Claude Fable 5.2 | high | bypassPermissions | GPT가 작성한 운영 정책 검토 |
-| Policy Reviewer (Astra) | GPT-6.3 Astra | xhigh | auto-review | Claude가 작성한 운영 정책 검토 |
-| Scan Reviewer | Gemini 4 Neon (Antigravity) | high | full-access | 넓은 코드 범위를 나눠 결함 후보 탐색 |
+| Deep Reviewer | Claude Opus 5.5 | high | bypassPermissions | 복잡한 원인 분석과 심층 리뷰 |
+| Policy Reviewer (Fable) | Claude Fable 5.2 | high | bypassPermissions | 워크플로 정책 변경 검토 |
+| Policy Reviewer (Astra) | GPT-6.3 Astra | xhigh | auto-review | 워크플로 정책 변경 검토 |
+| Scan Reviewer | Gemini 4 Neon (Antigravity) | high | full-access | 넓은 코드 범위의 결함 후보 탐색 |
 | Gemini Cross-check | Gemini 4 Neon (Antigravity) | high | full-access | 다른 계열에서 반례·누락 탐색 |
-| Opus (agy) | Claude Opus 5.5 (Antigravity) | high | full-access | 사용자가 직접 선택할 때만 사용 |
-| Builder | DeepSeek V4.1 Flash 1214 (OpenRouter, Pi) | high | 없음(권한 확인 없이 실행) | 요구사항·범위·검증 기준이 분명한 구현·수정과 리뷰 지적 반영 회차의 기본 배정. 구현 결과의 1차 리뷰는 Reviewer(Astra) |
+| Opus (agy) | Claude Opus 5.5 (Antigravity) | high | full-access | 사용자가 직접 고를 때만 사용 |
+| Builder | DeepSeek V4.1 Flash 1214 (OpenRouter, Pi) | high | 없음(권한 확인 없이 실행) | 요구사항·범위·검증 기준이 분명한 구현·수정 |
 
-- Supervisor는 화면·문구·동선을 판단하는 UX 감독을 포함한 일반 lane 감독이 쓴다. 총괄과 돈(결제·정산)·권한(보안 포함)·운영 승격을 다루는 lane 감독은 새 세션을 만들 때 GPT-6.3 Astra(`codex/gpt-6.3-astra`, high, `full-access`)를 직접 선택한다. UX 감독은 수정 작업을 Frontend Builder에 맡긴다. Supervisor는 여러 작업·프로젝트의 우선순위·의존성·할당·진행·검증·완료를 관리한다. 직접 구현하지 않고 수정·테스트·통합과 큰 탐색은 Paseo 작업자에게 맡긴다. 내장 서브에이전트는 짧은 읽기 전용 확인에만 쓴다.
-- 기본 흐름: 구현 담당자(Builder 또는 Advanced Builder) 구현 → 새 세션에서 독립 리뷰 → Supervisor가 결과 확인. 1차 리뷰는 구현 모델과 다른 계열인 Reviewer가 맡고, 복잡한 원인 분석·설계 대안 검토는 Deep Reviewer가 맡는다. 리뷰 좌석 수와 추가 리뷰는 [yw-supervisor의 진행과 검증](skills/yw-supervisor/SKILL.md#진행과-검증)을 따른다.
-- 같은 모델이 작성했더라도 독립 리뷰가 가능하다. 리뷰에는 요구사항·diff·관련 코드·검증 결과를 전달하고, 지적은 코드 근거·발생 조건·영향·재현 방법으로 검증한다.
-- 다른 계열 검토가 필요하면 작성 모델과 계열이 다른 리뷰 프로필에서 고른다.
-- Claude 프로필은 모두 권한 확인 없이 실행한다(`bypassPermissions`). Claude plan 모드는 ZeroSub 계정 폴더의 공유 plans 링크 때문에 plan 파일을 쓸 때마다 권한을 묻기 때문이다. Claude 리뷰 프로필의 읽기 전용은 지시문으로만 지켜진다. Codex 감독·구현은 `full-access`, Codex 리뷰·설계는 auto-review + plan을 쓴다. Policy Reviewer (Astra)는 plan을 끈다. 수정 금지 지시를 받은 검토가 plan을 마칠 때 뜨는 구현 승인이 통과된 뒤 파일을 고친 적이 있어서다. 그래서 Astra의 읽기 전용도 Claude 리뷰 프로필처럼 지시문으로만 지켜진다.
+- Claude 프로필은 모두 권한 확인 없이 실행한다(`bypassPermissions`). Claude plan 모드는 ZeroSub 계정 폴더의 공유 plans 링크 때문에 plan 파일을 쓸 때마다 권한을 묻기 때문이다. Claude 리뷰 프로필의 읽기 전용은 지시문으로만 지켜진다. Codex 리뷰·설계는 auto-review + plan을 쓴다. Policy Reviewer (Astra)는 plan을 끈다. 수정 금지 지시를 받은 검토가 plan을 마칠 때 뜨는 구현 승인이 통과된 뒤 파일을 고친 적이 있어서다.
 - 프로필 변경은 이후 선택에 적용된다. 이미 실행 중인 에이전트의 모델은 바뀌지 않는다.
-- Scan Reviewer·Gemini Cross-check는 결함 후보를 넓게 찾는 보조 리뷰다. 결함 확정은 Reviewer·Deep Reviewer가 근거를 확인해 한다. Scan Reviewer는 큰 코드를 범위별로 나눠 여러 세션을 동시에 띄우는 용도이고, 같은 모델의 Gemini Cross-check와 Gemini 쿼터를 나눠 쓴다. 모델별 선택 근거와 바꿀 때 다시 볼 조건은 [모델 선택 근거](model-selection.md).
-- Scan Reviewer·Gemini Cross-check는 읽기 전용이 강제되지 않는다. Antigravity는 권한 확인 없이만 실행된다. 지시문에 파일·git 상태를 바꾸지 말라고 명시하고 끝난 뒤 `git status`로 확인한다. Scan Reviewer는 비밀값이 있는 저장소에 쓰지 않는다.
+- Scan Reviewer·Gemini Cross-check는 Antigravity에서 권한 확인 없이만 실행된다. 지시문에 파일·git 상태를 바꾸지 말라고 명시하고 끝난 뒤 `git status`로 확인한다. Scan Reviewer는 비밀값이 있는 저장소에 쓰지 않는다.
 
 ### 사용량과 한도 대응
 
-사용자 지정을 우선한다. 사용량이 비어 있거나 잔여량이 0%로 보여도 Paseo에서 배정한 프로필로 실행한다. `list_profiles`나 CLI 조회만으로 소진을 단정하거나 보고하지 않는다. Claude·ChatGPT 구독 계정 전환은 ZeroSub에 맡긴다.
-
-실제로 한도·용량 오류로 막히면 [배정](skills/yw-supervisor/SKILL.md#배정)과 [이어받은 작업자 확인 절차](skills/yw-supervisor/SKILL.md#진행과-검증)에 따라 원 세션의 회복 여부와 같은 workspace의 후임을 먼저 확인한다. 후임이 있으면 마지막 담당을 확인해 중복 실행을 피한다. 대체할 때는 해당 작업만 옮기고 이유와 담당 ID를 기록한다.
-
-| 막힌 역할 | 대응 |
-|---|---|
-| Advanced Builder(Opus) | GPT-6.2 Sol(`codex/gpt-6.2-sol`, high, `full-access`)을 직접 선택하고 1차 리뷰는 독립된 새 Reviewer 세션에 맡긴다. |
-| Builder | 실행 실패(키·크레딧·모델 없음 포함)나 한도로 막히면 그 작업만 Advanced Builder(Opus)로 옮긴다. |
-| Reviewer(Astra) | Claude Opus 5.5를 직접 선택해 독립된 새 세션에 맡긴다. 다른 계열 리뷰 자리도 Gemini Cross-check는 결함 후보 탐색에만 보태고 확정은 그 Opus 세션이 하며, 대상 저장소가 다른 계열 리뷰를 필수로 요구하면 충족 전까지 완료 처리하지 않는다. |
-| lane 감독·총괄, 설계·UI 구현·심층 리뷰 | 진행 상태를 보존하고 원래 배정으로 재개한다. 다른 모델로 인계하려면 [예산·대체 결정](skills/yw-supervisor/SKILL.md#에스컬레이션-계약)을 따른다. |
-| 정책 검토·총괄 합의 | 필요한 상대 계열을 유지한다. 지정된 검토자가 없으면 [미합의로 남기거나 사용자 지정 구성을 쓴다](skills/yw-chief-supervisor/SKILL.md#독립-검토와-조치). |
-| Scan Reviewer·Gemini Cross-check | 선택 작업이면 독립적으로 진행 가능한 본 작업을 계속한다. 두 Gemini 프로필은 같은 쿼터를 쓰며 필수 검토가 남으면 완료 처리하지 않는다. |
-
-표에 없는 모델 대체나 유료 API 전환은 사용자 결정에 따른다. 계정·한도 전환 후 총괄이 여러 lane을 재개할 때는 같은 호스트·프로필에서 한 건이 성공한 뒤 나머지를 재개한다.
+사용자 지정을 우선한다. 사용량이 비어 있거나 잔여량이 0%로 보여도 Paseo에서 배정한 프로필로 실행한다. `list_profiles`나 CLI 조회만으로 소진을 단정하거나 보고하지 않는다. Claude·ChatGPT 구독 계정 전환은 ZeroSub에 맡긴다. 실제로 한도·용량 오류로 막히면 그 작업만 멈추고 사용자에게 알린다.
 
 ## 작업 배치
 
@@ -120,22 +102,21 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 | 작업 종류 | `work` 값 | 기준 |
 |---|---|---|
 | 외주(고객사 프로젝트) | `외주` | 모든 외주를 기기 한 대에 모은다. |
-| 비공개 제품 저장소 | 배치표의 제품 저장소 값 | 리소스를 가장 많이 쓰는 주력 SaaS. heavy(빌드·전체 테스트·push)는 이 값이 붙은 기기에서 하고, 검증 기기 제한은 해당 저장소 runbook을 따른다. |
+| 비공개 제품 저장소 | 배치표의 제품 저장소 값 | 리소스를 가장 많이 쓰는 주력 SaaS. 무거운 빌드·전체 테스트는 이 값이 붙은 기기에서 하고, 검증 기기 제한은 해당 저장소 runbook을 따른다. |
 | 그 밖의 내부 서비스·실험 | `실험` | 실험용 기기나 사람이 쓰는 기기에서 한다. |
 | 화면을 보며 확인하는 UI/UX | `ui` | 사용자가 직접 화면을 보는 메인 기기. 배치표의 저장소 값과 함께 붙인다. |
-| 검증 | `verifier` | `role add verifier`를 켠 기기([verifier](../README.md#verifier)). 전용 역할이면 heavy는 검증 루프만 하고, 공유 역할이면 함께 붙은 값의 작업도 받는다([공용 heavy 대기열](heavy-queue.md)). |
-| 급하지 않은 일만 | `후순위` | 다른 값과 함께 붙여, 그 기기는 급하지 않은 일(P3급)만 받는다. 급하거나 중요한 일(P0~P2, 병합 경로 push, 사용자가 기다리는 일)은 대기열 길이와 상관없이 `후순위`가 없는 기기에서 하고, 대기가 길어져도 이 기기로 옮기지 않는다. |
+| 검증 | `verifier` | `role add verifier`를 켠 기기([verifier](../README.md#verifier)). 전용 역할이면 검증 작업만 하고, 공유 역할이면 함께 붙은 값의 작업도 받는다. |
+| 급하지 않은 일만 | `후순위` | 다른 값과 함께 붙여, 그 기기는 급하지 않은 일(P3급)만 받는다. 급하거나 중요한 일(P0~P2, 병합 경로 push, 사용자가 기다리는 일)은 `후순위`가 없는 기기에서 한다. |
 
-- 기기 이름과 배치는 이 저장소에 쓰지 않는다. 배치표는 Infisical `bootstrap` 프로젝트 `prod` `/paseo-hosts`의 `HOST_WORK`(줄마다 `serverId work값 [이름]`, `#` 주석)에 두고, 자동 갱신이 각 감독 기기 데몬에 등록된 host 중 표에 있는 것의 Paseo metadata `work`를 맞춘다. 이름을 적은 기기는 등록 host의 라벨(Paseo에 보이는 기기 이름)도 모든 기기에서 그 이름으로 맞춘다. 이름은 공백 없이 한글·영숫자·`_`·`.`·`-` 64자 이하이고, 적지 않으면 라벨을 건드리지 않는다(처음 등록할 때의 그 Mac 이름). 값이 여러 개면 쉼표로 잇는다(예를 들어 제품 저장소 값이 `product`라면 `외주,product`는 두 작업이 그 기기의 [`yw-heavy` 대기열](heavy-queue.md)을 나눠 쓴다).
-- UI/UX 변경을 포함하거나 실제 화면 확인이 완료 조건인 작업은 같은 저장소의 `ui` 기기로 보낸다. 나머지는 `ui` 기기를 포함해 같은 저장소의 기기에 나눠 보낸다.
-- 화면 확인([UX 선진행](skills/yw-supervisor/SKILL.md#에스컬레이션-계약))과 [에스컬레이션 계약](skills/yw-supervisor/SKILL.md#에스컬레이션-계약)이 사용자에게 남긴 결정은 01 Sites에 올린다. 바뀐 화면은 `sites candidate add`로 새 화면을 올리고, 결정은 화면이 없어도 어느 저장소든 `sites decide`로 그 저장소의 Sites 프로젝트(없으면 공용 프로젝트)에 올린다. 화면 없는 결정은 `--basis`가 필요하다. 쓰는 법은 `sites --help`와 01 Sites README를 따른다. 고객 자료는 사용자가 허용한 범위만 올린다. `sites`는 Sites에 연결한 기기면 어디서나 실행한다. 연결이 없는 기기에서는 연결된 기기에 띄운 작업자에게 맡기고, 결정은 물어본 세션이 답을 받도록 `--asker <전체 agentId>@<serverId>`를 붙이게 한다. Sites를 쓸 수 없으면 그 사실을 사용자에게 알리고 영향받는 작업만 보류한다. 예전 검토함(`ui-review`, 비공개 제품 저장소의 `apps/ui-review`)에는 새로 올리지 않고, 이미 올린 결정·메모만 그곳에서 마저 처리한다.
-- 사용자가 답하면 Sites 서버(남은 결정은 검토함 서버)가 `scripts/ui-review-deliver.mjs`로 물어본 에이전트에게 알린다. 보내기 직전에 보관 여부를 확인해 보관된 에이전트에는 보내지 않는다.
-- 감독 자신의 기기(`list_hosts`의 `self`)에는 metadata가 없다. 사용자가 정한 그 기기의 `work` 값을 lane 기록에 남기고 후보에 넣으며, `serverId`를 생략해 띄운다.
-- 감독은 `list_hosts`의 등록 host 중 `metadata.work`에 해당 값이 있는 기기의 `serverId`로 작업자를 띄운다. 사용자가 지정한 기기가 우선하지만, heavy는 그 기기도 역할·저장소 runbook상 허용돼야 한다. 허용된 후보가 없으면 yw-supervisor의 실행 기기 보류 절차를 따른다.
+- 기기 이름과 배치는 이 저장소에 쓰지 않는다. 배치표는 Infisical `bootstrap` 프로젝트 `prod` `/paseo-hosts`의 `HOST_WORK`(줄마다 `serverId work값 [이름]`, `#` 주석)에 두고, 자동 갱신이 각 기기 데몬에 등록된 host 중 표에 있는 것의 Paseo metadata `work`를 맞춘다. 이름을 적은 기기는 등록 host의 라벨(Paseo에 보이는 기기 이름)도 모든 기기에서 그 이름으로 맞춘다. 이름은 공백 없이 한글·영숫자·`_`·`.`·`-` 64자 이하이고, 적지 않으면 라벨을 건드리지 않는다(처음 등록할 때의 그 Mac 이름). 값이 여러 개면 쉼표로 잇는다(예: `외주,product`).
+- UI/UX 변경을 포함하거나 실제 화면 확인이 완료 조건인 작업은 같은 저장소의 `ui` 기기에서 한다. 나머지는 `ui` 기기를 포함해 같은 저장소의 기기에 나눠 보낸다.
+- 화면 확인은 01 Sites에 올린다. 바뀐 화면은 `sites candidate add`로 새 화면을 올린다. 쓰는 법은 `sites --help`와 01 Sites README를 따른다. 고객 자료는 사용자가 허용한 범위만 올린다. `sites`는 Sites에 연결한 기기면 어디서나 실행한다. 연결이 없는 기기에서는 연결된 기기에 띄운 작업자에게 맡기고, 화면 확인은 물어본 세션이 답을 받도록 `--asker <전체 agentId>@<serverId>`를 붙이게 한다. Sites를 쓸 수 없으면 그 사실을 사용자에게 알리고 영향받는 작업만 보류한다. 예전 검토함(`ui-review`, 비공개 제품 저장소의 `apps/ui-review`)에는 새로 올리지 않고, 이미 올린 화면 확인·메모만 그곳에서 마저 처리한다.
+- 사용자가 화면 확인에 답하면 Sites 서버가 `scripts/ui-review-deliver.mjs`로 물어본 에이전트에게 알린다. 보내기 직전에 보관 여부를 확인해 보관된 에이전트에는 보내지 않는다.
+- 실행 기기는 `list_hosts`의 등록 host 중 `metadata.work`에 해당 값이 있는 기기의 `serverId`로 고른다. 사용자가 지정한 기기가 우선하고, 저장소 runbook의 제한도 확인한다. `list_hosts`의 `self`에는 metadata가 없으므로 그 기기의 `work` 값을 따로 확인하고 `serverId`를 생략해 띄운다.
 - 배치는 `HOST_WORK`를 고쳐 바꾼다. Infisical 로그인과 읽기 권한이 없는 기기는 건너뛴다. work 밖 metadata가 있는 host도 건너뛴다(Paseo가 metadata 전체를 바꿔 그 키를 되돌릴 수 있다. 조회와 쓰기 사이 경합은 수동 `host update`와 같다). 결과: `~/.local/state/bootstrap/update/host-work`.
 - 표에서 행을 지워도 work는 남는다. 원래 값이 있었으면 표에 되돌리고, 없었으면 그 host를 등록한 각 데몬에서 `paseo host update <등록 ID> --remove-meta work` 후 `paseo host inspect`로 확인한다. work 밖 metadata 때문에 자동 갱신이 건너뛴 host도 각 데몬에서 수동으로 맞춘다.
 
-예를 들어 감독 기기의 디스크가 부족하면, 새 worktree가 필요하거나 패키지 설치·전체 빌드를 하는 작업은 기존 배치 기준이 허용하고 디스크 여유가 있는 실행 호스트에 workspace를 만들고 그곳에 작업자를 띄운다. 기존 로컬 체크아웃에서 설치 없이 돌릴 수 있는 단일 테스트 등 가벼운 확인은 배치 기준이 허용하는 범위에서 로컬 작업자에게 맡긴다.
+디스크가 부족하면, 새 worktree가 필요하거나 패키지 설치·전체 빌드를 하는 작업은 기존 배치 기준이 허용하고 디스크 여유가 있는 실행 호스트에 workspace를 만들고 그곳에 작업자를 띄운다. 기존 로컬 체크아웃에서 설치 없이 돌릴 수 있는 단일 테스트 등 가벼운 확인은 배치 기준이 허용하는 범위에서 로컬 작업자에게 맡긴다.
 
 ## Tailscale 연결
 
@@ -155,20 +136,7 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 - 비밀번호 교체: Infisical 값을 바꾸면 각 기기가 다음 주기에 자기 데몬 비밀번호를 바꾸고, 예전 비밀번호로 저장된 host 등록(오류 상태)의 연결을 새 값으로 다시 쓴다. 휴대폰 앱은 직접 고친다.
 - Tailscale 주소는 기기마다 고정이라 바뀌지 않는다. 기기를 tailnet에서 지웠다 다시 넣어 주소가 바뀌면 다음 주기에 연결을 다시 쓴다.
 
-## 총괄 운영 스킬
-
-작업 대화에서 `yw-supervisor 스킬로 <목표와 완료 조건>을 총괄해줘`라고 요청한다.
-감독은 저장소 지침이 이 스킬을 지정한 저장소의 작업에 쓰고, 그 밖의 작업은 기본으로 감독 없이 작업 대화 하나로 진행한다.
-
-감독 복귀는 Better Paseo Tasks의 자식 카드 Open parent를 쓴다.
-
-lane 이름·`tasks.md`·감독 ID·인계·승인·종료는 [감독 계약](skills/yw-supervisor/SKILL.md#시작과-기록)을 따른다. 작업자·리뷰어는 코드 worktree의 `workspaceId`를 명시한다. 도구가 없으면 `./bootstrap.sh --only paseo` 후 새 에이전트를 연다.
-
-여러 감독 세션을 함께 감사할 때는 [yw-chief-supervisor](skills/yw-chief-supervisor/SKILL.md)를 쓴다.
-
-> yw-chief-supervisor 스킬로 여러 감독의 lane 현황과 규칙 준수를 감사해줘. 다른 모델 계열의 독립 검토자와 지적·조치에 합의하고, 소유 감독에게 전달한 조치와 내 결정이 필요한 항목을 보고해줘.
-
-총괄은 진행 중인 다른 lane을 인수·중단·정리하거나 작업자에게 직접 지시하지 않는다. 순찰·재개는 스킬 조건을 따르고 누적 사용자 목표의 완료를 교차 모델로 판정한 세션만 안전 대조 뒤 archive한다. `tasks.md`는 현재 상태, `log.md`는 경과이며 직접 배정한 작업의 소유 기록은 `-chief` 없는 폴더에 따로 둔다. local workspace archive 뒤에도 기록 폴더는 보존한다. 세부 발견·합의·정리·인계는 [총괄 스킬](skills/yw-chief-supervisor/SKILL.md)을 따른다.
+## Frontend Builder
 
 Frontend Builder는 새 화면·레이아웃·타이포그래피·모션처럼 시각적 선택이 중요한 작업에 사용한다. API 연결·상태 관리·확정된 디자인의 단순 수정, 보이는 결과를 바꾸지 않는 컴포넌트 교체·라이브러리 이전은 일반 구현 배정(Builder 또는 Advanced Builder)을 따른다. 시각 작업과 기능 작업은 나누는 것이 유익할 때만 분리하고, 한 작업자로 충분한 작은 작업을 억지로 쪼개지 않는다. 같은 파일을 동시에 수정하지 않도록 독립 worktree 또는 순차 작업으로 배정한다. 디자인 방향이 없으면 작업자가 기존 제품에서 근거를 찾거나 중요한 선택을 질문하게 하고, 불필요한 재디자인은 피한다. UI 완료 근거에는 실제 브라우저에서 확인한 렌더링·반응형·키보드 조작·주요 흐름이 포함되어야 한다.
 
@@ -176,16 +144,12 @@ Frontend Builder는 새 화면·레이아웃·타이포그래피·모션처럼 �
 
 ## 기기 정리 스킬
 
-이 기기에 쌓인 Paseo 세션·workspace·연결이 끊긴 worktree를 한 번에 정리할 때는 [yw-paseo-cleanup](skills/yw-paseo-cleanup/SKILL.md)을 쓴다.
+Paseo archive로 지워지지 않은 잔재(연결이 끊긴 worktree, 예전 Browser Use 이름 daemon)만 정리할 때는 [yw-paseo-cleanup](skills/yw-paseo-cleanup/SKILL.md)을 쓴다. 정상 종료된 세션·workspace는 Paseo archive로 정리한다.
 
-이 스킬 폴더와 이 절도 [감독 스킬의 변경 창구·교훈 포착 규칙](skills/yw-supervisor/SKILL.md)에 따라 총괄 감독 lane의 PR로 바꾸고, 교훈은 개별 `skill-lesson` 이슈로 접수한다.
+> yw-paseo-cleanup 스킬로 archive가 남긴 worktree와 예전 Browser Use daemon 잔재를 조사해줘. 지우기 전에 목록과 근거를 먼저 보여줘.
 
-> yw-paseo-cleanup 스킬로 이 기기의 Paseo 세션과 workspace를 정리해줘. 실행 중이거나 기다리는 건 남기고, 정리 계획을 먼저 보여줘.
-
-- 스킬 폴더의 `scan.mjs`가 저장 레코드·git·gh·감독 기록을 읽기만 해서 분류 초안을 만든다. 실행 기록은 `${XDG_STATE_HOME:-$HOME/.local/state}/yw-paseo-cleanup/<실행 ID>/`에 남는다.
-- status만으로 판단하지 않는다. closed는 끝남이 아니고, 질문·백그라운드·heartbeat를 기다리는 세션도 idle로 보인다. 완료 근거가 확인된 것만 정리 후보가 된다.
-- 배치 승인 후보와 항목별 결정을 나눈 계획을 먼저 보여 주고, 승인받은 범위만 실행한다. archive 안전 규칙은 [archive 전 공통 안전 대조](skills/yw-supervisor/SKILL.md#archive-전-공통-안전-대조)를 따른다.
-- 감독 lane은 그 감독이나 yw-chief-supervisor가 정리한다. 이 스킬은 lane 밖 잔재와, 명시적 완료 판정이 있고 지금 다른 감독·chief가 관리하지 않는 잔재만 다룬다.
+- 세션이 실행 중이거나 사용자 답·백그라운드·예약을 기다리면 남긴다.
+- 사용자가 승인한 항목만 지운다. 브랜치·stash·원격 브랜치·PR은 지우지 않는다.
 
 ## 설치와 갱신
 
@@ -229,7 +193,7 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 
 | 플러그인 | 설정 | 값 | 이유 |
 |---|---|---|---|
-| Better Paseo | `title-generation` | `afterFirstReply: true`, `customModel: true`, `provider: claude`, `model: claude-haiku-5-5`, `disableThinking: true`, `prompt`: 기본 프롬프트에서 언어 문장만 "한국어 대화면 한국어로"로 바꾼 것 | 이름 없이 시작한 대화의 제목을 첫 턴에 만든다. 이미 이름이 있는 대화(감독이 만든 작업자 등)는 바꾸지 않는다. 2026-11-17 실측(대화 4개, 미리보기)에서 Haiku 5.5(추론 off)가 GPT-6-Luna보다 빠르고(평균 4.3초 대 5.3초) 대화 전체 목표를 더 잘 잡았다. 플러그인은 UI 언어를 영어·중국어로만 판정해 한국어 앱을 영어로 보고 기본 프롬프트를 "영어 우선"으로 바꾼다(실측에서 전부 영어 제목). 프롬프트를 바꾸면 그 지시가 언어를 정하므로 한국어를 명시한다 |
+| Better Paseo | `title-generation` | `afterFirstReply: true`, `customModel: true`, `provider: claude`, `model: claude-haiku-5-5`, `disableThinking: true`, `prompt`: 기본 프롬프트에서 언어 문장만 "한국어 대화면 한국어로"로 바꾼 것 | 이름 없이 시작한 대화의 제목을 첫 턴에 만든다. 이미 이름이 있는 대화는 바꾸지 않는다. 2026-11-17 실측(대화 4개, 미리보기)에서 Haiku 5.5(추론 off)가 GPT-6-Luna보다 빠르고(평균 4.3초 대 5.3초) 대화 전체 목표를 더 잘 잡았다. 플러그인은 UI 언어를 영어·중국어로만 판정해 한국어 앱을 영어로 보고 기본 프롬프트를 "영어 우선"으로 바꾼다(실측에서 전부 영어 제목). 프롬프트를 바꾸면 그 지시가 언어를 정하므로 한국어를 명시한다 |
 
 - 목록의 소스에서 설치되어 실행 중인 플러그인만 맞춘다. 개발용 폴더 설치와 꺼진 플러그인은 건드리지 않는다. 데몬을 막 켰거나 방금 설치한 플러그인은 실행될 때까지 10초 기다리고, 그래도 실행 중이 아니면 동기화 기록을 남기지 않아 다음 실행에서 다시 맞춘다.
 - 앱의 플러그인 설정 화면과 같은 설정 RPC(`settings.<ID>.read`/`write`)를 Paseo 앱의 Node 런타임과 앱에 든 `@getpaseo/client`(`./node`)로 부른다(`scripts/paseo-plugins-settings-client.mjs`, 연결은 `scripts/paseo-app-connect.mjs`). 공개 CLI가 아니어서 Paseo 버전에 따라 깨질 수 있다. 실패하면 저장값을 다시 읽어 실패로 남기므로, 그때는 앱의 플러그인 설정에서 맞추고 스크립트를 고친다. PATH의 `paseo`가 앱 CLI가 아닌 기기(npm 설치)는 맞추지 못하고 알린다.
@@ -264,7 +228,7 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 - 하루에 한 번 Homebrew cask의 최신 버전과 그 GitHub 릴리스 공개 시각을 확인한다. 공개 시각은 `gh`에 로그인된 토큰으로 받고, 안 되면 로그인 없이 받는다(IP마다 시간당 60회라 같은 IP의 다른 도구와 나눠 쓰다 막힌다). 못 받으면 한 시간 뒤 다시 확인한다. 공개 뒤 36시간(공식 단계 배포 기간)이 지난 버전만 올린다. 이틀 사이에 핫픽스가 이어지는 경우가 있어서다.
 - 실행 중(running)인 에이전트가 있으면 올리지 않고 한 시간 뒤 다시 본다. 하루 넘게 못 올리면 한 번 알리고(`doctor`에도 대기로 표시), 한가할 때 터미널에서 `./bootstrap.sh paseo-upgrade --force`로 올린다. `--force`는 36시간 대기와 실행 중 에이전트 확인을 건너뛰고, 진행 중인 작업은 끊긴다.
 - `brew upgrade --cask paseo`는 cask 제거 단계에서 데몬을 멈춘다(`paseo daemon stop --force`). 자동 복구는 bootstrap 잠금을 얻을 때까지 쉬고, 업그레이드가 잠금을 가진 채 CLI로 데몬을 띄워 새 버전 응답을 확인한다. 실패하면 옛 버전으로라도 다시 띄우고 실패로 알린다.
-- 앱이 스스로 새 버전이 됐는데 데몬이 옛 버전이면 데몬만 멈췄다가 시작한다. `paseo daemon restart`는 supervisor를 바꾸지 않아 버전이 바뀌지 않는다 ([CLI 문서](https://paseo.sh/docs/cli.md)).
+- 앱이 스스로 새 버전이 됐는데 데몬이 옛 버전이면 데몬만 멈췄다가 시작한다. `paseo daemon restart`는 데몬 프로세스를 바꾸지 않아 버전이 바뀌지 않는다 ([CLI 문서](https://paseo.sh/docs/cli.md)).
 - 앱 화면이 켜져 있거나 앱을 Homebrew 밖에서 설치했으면 앱은 앱의 자동 업데이트에 맡기고 데몬 버전만 맞춘다.
 - Paseo 에이전트 안에서는 실행하지 않는다. 데몬을 멈추면 그 에이전트도 끝나기 때문이다. 미리 보기는 `--dry-run`. 기록은 `~/.local/state/bootstrap/paseo-upgrade/` (`upgrade.log`, `status`).
 - 끄기: `launchctl bootout gui/$(id -u)/local.bootstrap.paseo-upgrade` 후 `~/Library/LaunchAgents/local.bootstrap.paseo-upgrade.plist`를 지운다.
