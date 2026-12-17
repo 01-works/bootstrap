@@ -41,6 +41,7 @@ function fixture(t, { paseo = true } = {}) {
   writeFileSync(join(bin, 'scutil'), '#!/bin/sh\necho TestMac\n', { mode: 0o755 });
   // Paseo가 있는 기기를 흉내 낸다. 없는 기기는 Paseo 기기 연결 맞춤을 건너뛴다 (agents/orca.md).
   if (paseo) writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  else symlinkSync(process.execPath, join(bin, 'node'));
   // 에이전트 CLI 대역: update·upgrade 호출을 남긴다. opencode는 설치된 기기에서도 올리지 않는지 보려고 둔다. $MOCK/next-<이름>이 있으면 그 버전으로 올리고, $MOCK/exit-cli-<이름>의 코드로 끝난다.
   for (const name of ['claude', 'codex', 'opencode']) {
     writeFileSync(join(bin, name), `#!/bin/sh
@@ -157,7 +158,14 @@ test('Paseo가 없는 Orca 기기는 프로필 갱신을 실행하지 않고 수
   assert.equal(f.status().pending, '');
 });
 
-test('Paseo 단계가 도중에 CLI를 복구하면 이어서 프로필을 갱신한다', t => {
+test('Paseo 단계가 도중에 CLI를 복구하면 node와 paseo가 같은 PATH 디렉터리여도 이어서 프로필을 갱신한다', t => {
+  const same = mkdtempSync(join(tmpdir(), 'bootstrap-node-paseo-'));
+  t.after(() => rmSync(same, { recursive: true, force: true }));
+  symlinkSync(process.execPath, join(same, 'node'));
+  writeFileSync(join(same, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${same}:/usr/bin:/bin:/usr/sbin:/sbin`;
+  t.after(() => { process.env.PATH = oldPath; });
   const f = fixture(t, { paseo: false });
   assert.equal(f.update('--auto').status, 0);
   f.calls();
