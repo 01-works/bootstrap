@@ -442,7 +442,7 @@ main() {
     BOOTSTRAP_UNATTENDED="$AUTO" BOOTSTRAP_RESULTS="$results" bash "$BOOTSTRAP_ROOT/bootstrap.sh" --only "${only#,}" || true
   fi
   if contains paseo-profiles $steps; then
-    if has paseo; then
+    if has paseo || [[ -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
       step 'Paseo 기존 프로필을 저장소 값으로 갱신'
       st=0
       node "$BOOTSTRAP_ROOT/scripts/paseo-profiles.mjs" --update || st=$?

@@ -182,6 +182,29 @@ chmod 755 ${paseoPath}
   assert.equal(f.status().result, 'ok');
 });
 
+test('기존 Paseo 설정이 있고 CLI가 일시 장애면 실패로 남기고 복구 뒤 갱신한다', t => {
+  const f = fixture(t, { paseo: false });
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  const home = join(f.root, 'home');
+  mkdirSync(join(home, '.paseo'), { recursive: true });
+  writeFileSync(join(home, '.paseo/config.json'), '{}\n');
+  writeFileSync(join(f.mock, 'paseo-profiles-exit'), '1');
+  f.push({ 'agents/paseo-profiles.json': '[1]\n' });
+  let result = f.update('--auto');
+  assert.equal(result.status, 1, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1', 'paseo-profiles --update']);
+  assert.equal(f.status().result, 'failed');
+  assert.match(f.status().failed, /paseo-profiles/);
+  rmSync(join(f.mock, 'paseo-profiles-exit'));
+  writeFileSync(join(f.root, 'bin/paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  result = f.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo-profiles --update']);
+  assert.equal(f.status().result, 'ok');
+  assert.equal(f.status().failed, '');
+});
+
 test('처음에는 preflight를 뺀 전 단계, 이후에는 바뀐 파일에 해당하는 단계만 무인으로 실행한다', t => {
   const f = fixture(t);
   let result = f.update('--auto');
