@@ -20,6 +20,8 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
                                                task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
   ws style                                     보낼 문구(메일·슬랙·카톡)에 쓸 사용자 말투 안내(workspace 서버의 Hermes 파일)
+  ws credits [openai|anthropic] [--usable]     API 키 크레딧 현황 조회(--usable은 잔액 남은 계정만 많은 순)
+  ws credits-sync                              stdin의 API 크레딧 현황 JSON을 workspace(설정 › AI › 사용량)에 반영
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
   ws login <workspace 주소>                    사람이 기기마다 한 번(세션이 끝나면 다시) 브라우저로 로그인`;
@@ -114,6 +116,23 @@ function request(cmd, args) {
     case 'style':
       if (args.length) fail('ws style');
       return { op: 'style' };
+    case 'credits': {
+      const usage = 'ws credits [openai|anthropic] [--usable]';
+      let provider; let usable = false;
+      for (const a of args) {
+        if (a === '--usable') usable = true;
+        else if (!provider && /^(openai|anthropic)$/i.test(a)) provider = a.toLowerCase();
+        else fail(usage);
+      }
+      return { op: 'credits', ...(provider ? { provider } : {}), ...(usable ? { usable: true } : {}) };
+    }
+    case 'credits-sync': {
+      if (args.length) fail('ws credits-sync (stdin으로 JSON 전달)');
+      let snapshot;
+      try { snapshot = JSON.parse(readFileSync(0, 'utf8')); } catch { fail('stdin에서 유효한 JSON을 읽지 못했습니다.'); }
+      if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) fail('크레딧 현황 JSON 객체가 필요합니다.');
+      return { op: 'credits_sync', snapshot };
+    }
     case 'comment': {
       const usage = 'ws comment <할 일 번호> <내용 또는 ->';
       // `--body -` from task habits would be posted as text; a comment that only starts with dashes (`---`, `--x y`) is fine.
