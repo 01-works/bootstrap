@@ -31,6 +31,10 @@ fi
 # 새 기기는 Paseo 대신 Orca를 쓴다 (agents/orca.md). Paseo가 없으면 사용자 스킬 연결만 하고 Paseo 설정은 건너뛴다.
 if ! has paseo; then
   info 'Paseo 없음: Paseo 설정을 건너뜁니다 (에이전트 관리는 Orca, agents/orca.md)'
+  # Paseo를 지운 기기에 남은 자동 시작 등록은 내린다 (launch-agents.mjs가 Paseo CLI가 없으면 내림).
+  for name in paseo paseo-upgrade; do
+    node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only "$name" "$(device_flag)" $(no_restart_flag) || links=1
+  done
   exit "$links"
 fi
 desktop_settings=0
