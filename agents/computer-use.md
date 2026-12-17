@@ -1,20 +1,40 @@
 # 기기 GUI 작업 (Computer Use)
 
-CLI·API·MCP로 처리할 수 있으면 그것을 우선한다. 웹 작업은 [Browser Use](browser.md)를 쓴다. 그 밖의 네이티브 GUI는 아래 제품별 Computer Use를 쓴다.
+CLI·API·MCP로 처리할 수 있으면 그것을 우선한다. macOS 시스템 설정 작업(`pmset`, `defaults`, `networksetup`, `systemsetup` 등)도 GUI를 열기 전에 CLI 가능 여부부터 확인한다. 웹 작업은 [Browser Use](browser.md)를 쓴다. 그 밖의 네이티브 GUI는 `orca computer` CLI를 우선 쓰고, 쓸 수 없으면 아래 제품별 Computer Use를 쓴다.
 
 앱·CLI 설치는 bootstrap이 하지만, Computer Use 활성화·OS 권한·앱 접근 승인은 기기마다 직접 한다. bootstrap·doctor 통과가 GUI 작업 준비 완료를 뜻하지 않는다.
 
 ## 제품과 실행 환경
 
-공식 문서 기준 지원 조건이다(확인일 2026-10-19).
+공식 문서 및 로컬 CLI 기준 지원 조건이다(확인일 2026-12-17).
 
 | 제품 / 실행 환경 | 경로와 조건 | macOS 권한·승인 대상 |
 |---|---|---|
+| Orca CLI (`orca computer`) | 로컬·원격 페어링 서버(`--environment <이름>`) 모두 지원. 무인·에이전트 실행 기본 경로 | `Orca Computer Use`: 화면 기록·손쉬운 사용(`orca computer permissions --json`으로 확인) |
 | Claude Code / 대화형 CLI | macOS, Pro/Max, claude.ai 인증. 내장 `computer-use` MCP를 프로젝트별로 활성화. `-p` 비대화형은 지원하지 않음 ([공식](https://code.claude.com/docs/en/computer-use)) | CLI를 실행하는 터미널 앱: 화면 기록·손쉬운 사용 |
 | Claude 앱 / Cowork·데스크톱 Claude Code | 앱에서 Computer use 활성화, Pro/Max ([공식](https://support.claude.com/en/articles/14128542-let-claude-use-your-computer-in-cowork)) | Claude 앱이 요청하는 권한; 대상 앱 접근 승인은 별도 |
 | ChatGPT 앱 / Work·Codex | 지원 지역에서 Computer Use 플러그인 활성화 ([공식](https://learn.chatgpt.com/docs/computer-use)) | `Codex Computer Use`: 화면 기록·손쉬운 사용; 앱 접근 승인은 별도 |
 | Codex CLI / 터미널 | 공식 문서에 CLI 지원이 명시되어 있지 않음. 실제 노출된 도구로 확인 | 미확인 |
-| Paseo 작업자 | 지원이 확인되지 않음. 기본으로 배정하지 않고, 도구가 없으면 위의 대화형 CLI·앱 경로를 안내 | 실행 경로 확인 전 가정하지 않음 |
+| Paseo 작업자 | 내장 Computer Use 없음. Orca가 설치된 기기라면 `orca computer`를 쓰고, 없으면 위의 대화형 CLI·앱 경로를 안내 | 실행 경로 확인 전 가정하지 않음 |
+
+## Orca Computer Use (기본·빠른 실행)
+
+- **원격 실행 원칙**: 페어링된 원격 Orca 서버라면 로컬에서 `orca computer --environment <서버이름> ...`로 직접 호출하거나, 대상 기기 에이전트에 위임한다. 원격 터미널 `send-keys + sleep + capture`로 한 줄씩 중계하지 않는다(불가피할 때도 SSH 직접 실행이나 스크립트 일괄 실행을 쓴다).
+- **조회·대기**:
+  - `orca computer list-apps` / `list-windows --app <이름|bundle|pid:N>`
+  - `orca computer get-app-state --app <app> --session <id> [--query <텍스트> | --element-index <n>] [--no-screenshot]`
+  - `orca computer wait --app <app> (--text <텍스트> | --enabled <텍스트> | --window-title <텍스트>) [--timeout <ms>]`
+- **조작**:
+  - `orca computer click --app <app> (--element-index <n> | --x <x> --y <y>) [--click-count <n>] [--mouse-button <left|right|middle>] [--modifiers <chord>]`
+  - `orca computer set-value --app <app> --element-index <n> (--value <텍스트> | --value-stdin)`
+  - `orca computer press-key --app <app> --key <Return|Escape|Tab|Space|Up|Down|Left|Right|...>`
+  - 그 밖에 `type-text`, `paste-text`, `hotkey`, `scroll`, `drag`, `perform-secondary-action --element-index <n> --action <이름>`
+- **속도·턴 수 절약**:
+  - 접근성 트리만으로 충분하면 `--no-screenshot`과 `--query`/`--element-index`를 붙여 출력과 지연을 줄인다.
+  - 시각 확인이 필요할 때만 스크린샷을 찍고, `--screenshot-format jpeg --screenshot-scale 1 --screenshot-max-edge 1280`으로 크기를 줄인다.
+  - 화면 전환 대기는 임의 `sleep` 대신 `orca computer wait`를 쓴다.
+  - `--restore-window`는 대상 창을 앞으로 끌어와 사용자 화면을 가로채므로, 사람이 쓰는 기기에서는 먼저 알린다.
+- **접근성 실패 시 빠른 전환**: macOS `시스템 설정` 같은 SwiftUI UI에서 `set-value`가 `not settable`이거나 접근성 `click`이 `suspected noop`을 돌려주면 같은 시도를 반복하지 말고 바로 좌표 클릭(`--x --y`), `perform-secondary-action`, 또는 키보드(`Tab`·`Space`·방향키·`Return`)로 전환한다.
 
 ## 늘 켜두는 기기 (맥미니 등)
 
