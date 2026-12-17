@@ -109,9 +109,14 @@ function writeAtomic(file, content) {
 function inspectLaunchctl(run, uid) {
   const domain = `gui/${uid}`;
   const res = run('/bin/launchctl', ['print', `${domain}/${ORCA_SERVICE_LABEL}`], { encoding: 'utf8' });
+  const stdout = res.stdout || '';
   const loaded = !res.error && res.status === 0;
-  const running = loaded && /^\s*pid = \d+/m.test(res.stdout || '');
-  return { loaded, running };
+  const running = loaded && /^\s*pid = \d+/m.test(stdout);
+  const envBlock = loaded ? stdout.match(/(?:^|\n)[ \t]+environment = \{([\s\S]*?)\n[ \t]+\}/) : null;
+  const liveTelemetryDisabled = envBlock
+    ? new RegExp(`^\\s*${ORCA_TELEMETRY_KEY}\\s*=>\\s*1\\s*$`, 'm').test(envBlock[1])
+    : null;
+  return { loaded, running, liveTelemetryDisabled };
 }
 
 function reloadService(file, run, uid) {
@@ -167,11 +172,12 @@ export function apply({
   const file = plistPath({ home });
   const xml = readPlistXml(file, run);
   const parsed = xml ? parseServicePlist(xml) : null;
-  const { loaded, running } = inspectLaunchctl(run, uid);
+  const { loaded, running, liveTelemetryDisabled } = inspectLaunchctl(run, uid);
   const bindOk = parsed?.bind === network.ip && parsed?.pairingAddress === network.ip;
   const telemetryOk = parsed?.telemetryDisabled === true;
+  const liveTelemetryOk = liveTelemetryDisabled !== false;
 
-  if (parsed && bindOk && telemetryOk && loaded) {
+  if (parsed && bindOk && telemetryOk && loaded && running && liveTelemetryOk) {
     console.log(`Remote Orca Server 등록됨: ${ORCA_SERVICE_LABEL} (텔레메트리 끔)`);
     return 0;
   }
@@ -180,14 +186,17 @@ export function apply({
     if (!parsed) console.error(`Remote Orca Server 미등록: ${ORCA_SERVICE_LABEL}`);
     else if (!bindOk) console.error(`Remote Orca Server Tailscale 주소 불일치: ${ORCA_SERVICE_LABEL}`);
     else if (!telemetryOk) console.error(`Remote Orca Server 텔레메트리 차단 설정 누락: ${ORCA_SERVICE_LABEL}`);
-    else console.error(`Remote Orca Server 미로드: ${ORCA_SERVICE_LABEL}`);
+    else if (!loaded) console.error(`Remote Orca Server 미로드: ${ORCA_SERVICE_LABEL}`);
+    else if (!running) console.error(`Remote Orca Server 중단됨: ${ORCA_SERVICE_LABEL}`);
+    else console.error(`Remote Orca Server 텔레메트리 차단이 실행 중 서비스에 미반영: ${ORCA_SERVICE_LABEL}`);
     return 1;
   }
 
   const needsInstall = !parsed || !bindOk;
   const needsTelemetry = needsInstall || !telemetryOk;
+  const needsReload = needsInstall || needsTelemetry || !loaded || !running || !liveTelemetryOk;
 
-  if (loaded && running && noRestart && (needsInstall || needsTelemetry)) {
+  if (loaded && running && noRestart && (needsInstall || needsTelemetry || !liveTelemetryOk)) {
     console.error(`Remote Orca Server 설정이 바뀜: ${ORCA_SERVICE_LABEL}. 재등록 대기 → 터미널에서 ./bootstrap.sh --only orca`);
     return 2;
   }
@@ -196,7 +205,7 @@ export function apply({
     const actions = [];
     if (needsInstall) actions.push('Tailscale 주소로 서비스 등록');
     if (needsTelemetry) actions.push('텔레메트리 차단 설정');
-    if (!loaded || needsInstall || needsTelemetry) actions.push('LaunchAgent 로드');
+    if (needsReload) actions.push('LaunchAgent 로드');
     console.log(`[dry-run] Remote Orca Server (${ORCA_SERVICE_LABEL}): ${actions.join(', ')}`);
     return 0;
   }
@@ -232,10 +241,13 @@ export function apply({
     if (nextXml !== currentXml) {
       writeAtomic(file, nextXml);
       reloadService(file, run, uid);
-    } else if (!inspectLaunchctl(run, uid).loaded) {
-      reloadService(file, run, uid);
+    } else {
+      const after = inspectLaunchctl(run, uid);
+      if (!after.loaded || !after.running || after.liveTelemetryDisabled === false) {
+        reloadService(file, run, uid);
+      }
     }
-  } else if (!loaded) {
+  } else if (needsReload) {
     reloadService(file, run, uid);
   }
 

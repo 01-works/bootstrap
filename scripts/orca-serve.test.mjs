@@ -51,6 +51,7 @@ function fixture(t, { tsStatus = { status: 0, stdout: tsJson('Running') }, insta
   const calls = [];
   let loaded = false;
   let running = false;
+  let liveTelemetry = null;
   const file = plistPath({ home });
   const run = (cmd, args) => {
     calls.push([cmd, ...args]);
@@ -63,15 +64,27 @@ function fixture(t, { tsStatus = { status: 0, stdout: tsJson('Running') }, insta
       writeFileSync(file, samplePlist(ip), 'utf8');
       loaded = true;
       running = true;
+      liveTelemetry = false;
       return { status: 0, stdout: '', stderr: '' };
     }
     if (cmd === '/bin/launchctl') {
       if (args[0] === 'print') {
         if (!loaded) return { status: 113, stdout: '', stderr: 'not found' };
-        return { status: 0, stdout: running ? 'state = running\n\tpid = 4242\n' : 'state = not running\n', stderr: '' };
+        const envSection = liveTelemetry === null ? ''
+          : `\tenvironment = {\n\t\tPATH => /opt/homebrew/bin\n${liveTelemetry ? '\t\tORCA_TELEMETRY_DISABLED => 1\n' : ''}\t}\n`;
+        return {
+          status: 0,
+          stdout: `${running ? '\tstate = running\n\tpid = 4242\n' : '\tstate = not running\n'}${envSection}`,
+          stderr: '',
+        };
       }
-      if (args[0] === 'bootout') { loaded = false; running = false; return { status: 0, stdout: '', stderr: '' }; }
-      if (args[0] === 'bootstrap') { loaded = true; running = true; return { status: 0, stdout: '', stderr: '' }; }
+      if (args[0] === 'bootout') { loaded = false; running = false; liveTelemetry = null; return { status: 0, stdout: '', stderr: '' }; }
+      if (args[0] === 'bootstrap') {
+        loaded = true;
+        running = true;
+        liveTelemetry = existsSync(file) && parseServicePlist(readFileSync(file, 'utf8'))?.telemetryDisabled === true;
+        return { status: 0, stdout: '', stderr: '' };
+      }
     }
     throw new Error(`unexpected command: ${cmd} ${args.join(' ')}`);
   };
@@ -79,7 +92,7 @@ function fixture(t, { tsStatus = { status: 0, stdout: tsJson('Running') }, insta
     home,
     file,
     calls,
-    setLoaded: (v, r = v) => { loaded = v; running = r; },
+    setLoaded: (v, r = v, tFlag = null) => { loaded = v; running = r; liveTelemetry = tFlag; },
     options: { home, uid: 501, run, tailscaleCli: '/mock/tailscale', orcaCommand: 'orca' },
   };
 }
@@ -194,4 +207,28 @@ test('dry-run은 명령을 실행하거나 파일을 쓰지 않는다', t => {
 test('원격 첫 실행 시간 초과(ETIMEDOUT)는 수동 작업 대기(2)로 안내한다', t => {
   const f = fixture(t, { installResult: { error: { code: 'ETIMEDOUT' } } });
   assert.equal(apply({ ...f.options, laptop: false }), 2);
+});
+
+test('등록돼 있지만 중단된(running=false) 서비스는 실패로 감지하고 재로드로 복구한다', t => {
+  const f = fixture(t);
+  mkdirSync(dirname(f.file), { recursive: true });
+  writeFileSync(f.file, withTelemetryDisabled(samplePlist('100.64.1.20')), 'utf8');
+  f.setLoaded(true, false, true);
+
+  assert.equal(apply({ ...f.options, laptop: false, check: true }), 1);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  assert.ok(f.calls.some(c => c[0] === '/bin/launchctl' && c[1] === 'bootstrap'));
+  assert.equal(apply({ ...f.options, laptop: false, check: true }), 0);
+});
+
+test('디스크 plist에는 텔레메트리 차단이 있어도 실행 중 환경에 미반영이면 감지하고 재로드한다', t => {
+  const f = fixture(t);
+  mkdirSync(dirname(f.file), { recursive: true });
+  writeFileSync(f.file, withTelemetryDisabled(samplePlist('100.64.1.20')), 'utf8');
+  f.setLoaded(true, true, false);
+
+  assert.equal(apply({ ...f.options, laptop: false, check: true }), 1);
+  assert.equal(apply({ ...f.options, laptop: false, noRestart: true }), 2);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  assert.equal(apply({ ...f.options, laptop: false, check: true }), 0);
 });
