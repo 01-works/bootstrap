@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, rmSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { AGENT_CHROME_URL, LABELS, RISK_REVIEW_INTERVAL, riskReviewConfig, PASEO_CHECK_INTERVAL, PASEO_UPGRADE_INTERVAL, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist } from './launch-agents.mjs';
+import { AGENT_CHROME_URL, LABELS, RISK_REVIEW_INTERVAL, RISK_REVIEW_REPO, riskReviewConfig, PASEO_CHECK_INTERVAL, PASEO_UPGRADE_INTERVAL, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist } from './launch-agents.mjs';
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), 'bootstrap-launch-test-'));
@@ -273,7 +273,9 @@ test('위험 경로 리뷰는 설정 파일이 있는 기기에서만 등록하�
   mkdirSync(join(config, '..'), { recursive: true });
   writeFileSync(config, '{"repos":["o/r"]}');
   const def = definitions({ home: f.home, laptop: true, root: '/repo' })['risk-review'];
-  assert.deepEqual(def.args, ['/usr/bin/env', 'node', '/repo/scripts/risk-review.mjs', 'tick']);
+  assert.deepEqual(def.args.slice(0, 2), ['/bin/sh', '-c']);
+  assert.deepEqual(def.args.slice(3), ['risk-review', join(f.home, '.local/share/bootstrap/risk-review-src'), RISK_REVIEW_REPO], '이 checkout(/repo)이 아닌 전용 checkout');
+  assert.ok(!def.args.join(' ').includes('/repo'));
   assert.equal(def.startInterval, RISK_REVIEW_INTERVAL);
   assert.match(def.env.PATH, /\.local\/bin/);
   assert.match(def.env.PATH, /Library\/pnpm\/bin/, 'API 키 리뷰에 쓰는 pi(pnpm 전역 설치)');
@@ -299,4 +301,61 @@ test('Paseo가 없는 기기는 Paseo 자동 시작을 등록하지 않고, 남�
   assert.ok(existsSync(f.agentPath(LABELS.paseo)));
   assert.equal(apply({ ...options, laptop: false, only: 'paseo' }), 0);
   assert.ok(!existsSync(f.agentPath(LABELS.paseo)), 'Paseo를 지운 뒤에는 내림');
+});
+
+test('위험 경로 리뷰 실행 명령: 확인한 전용 clone을 origin/main으로 맞춰 실행하고, 실패하면 실행하지 않는다', t => {
+  const f = fixture(t);
+  const home = realpathSync(f.home);
+  const config = riskReviewConfig({ home });
+  mkdirSync(join(config, '..'), { recursive: true });
+  writeFileSync(config, '{"repos":["o/r"]}');
+  // 원격 대역: 기본 브랜치는 other, main에는 risk-review.mjs가 있다. 실행 명령의 git·node를 실제로 돌린다.
+  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { encoding: 'utf8' });
+  const origin = join(home, 'origin');
+  git('init', '--quiet', '-b', 'main', origin);
+  mkdirSync(join(origin, 'scripts'));
+  const commit = (branch, text) => {
+    git('-C', origin, 'checkout', '--quiet', '-B', branch);
+    writeFileSync(join(origin, 'scripts/risk-review.mjs'), `console.log(${JSON.stringify(text)}, process.argv[2]);\n`);
+    git('-C', origin, 'add', '.');
+    git('-C', origin, 'commit', '--quiet', '-m', text);
+  };
+  commit('main', 'v1');
+  commit('other', 'not main');
+  const [sh, c, script, name, dir] = definitions({ home, laptop: false })['risk-review'].args;
+  const runAt = (d, url = origin) => spawnSync(sh, [c, script, name, d, url], { encoding: 'utf8' });
+  const refused = (r, pattern) => { assert.equal(r.stdout, '', '실행하지 않음'); assert.notEqual(r.status, 0); assert.match(r.stderr, pattern); };
+
+  let r = runAt(dir);
+  assert.equal(r.stdout.trim(), 'v1 tick', `원격 기본 브랜치가 아닌 main을 실행: ${r.stderr}`);
+  commit('main', 'v2');
+  writeFileSync(join(dir, 'scripts/risk-review.mjs'), 'console.log("local edit")\n');
+  assert.equal(runAt(dir).stdout.trim(), 'v2 tick', 'origin/main을 따라가고 로컬 변경은 덮음');
+
+  writeFileSync(join(dir, '.git/index.lock'), '');
+  refused(runAt(dir), /origin\/main으로 맞추지 못함/);
+  rmSync(join(dir, '.git/index.lock'));
+  git('-C', dir, 'config', 'remote.origin.url', join(home, 'elsewhere'));
+  refused(runAt(dir), /origin이/);
+  git('-C', dir, 'config', 'remote.origin.url', origin);
+  git('-C', dir, 'config', '--add', 'remote.origin.url', join(home, 'elsewhere'));
+  refused(runAt(dir), /origin이/, 'URL이 여럿');
+  git('-C', dir, 'config', '--unset-all', 'remote.origin.url');
+  git('-C', dir, 'config', 'remote.origin.url', origin);
+  git('-C', dir, 'config', `url.${join(home, 'elsewhere')}.insteadOf`, origin);
+  refused(runAt(dir), /origin이/, 'insteadOf로 받는 주소가 바뀜');
+  git('-C', dir, 'config', '--remove-section', `url.${join(home, 'elsewhere')}`);
+  assert.equal(runAt(dir).stdout.trim(), 'v2 tick', '되돌리면 다시 실행');
+  renameSync(origin, `${origin}-gone`);
+  refused(runAt(dir), /origin\/main을 받지 못함/);
+  refused(runAt(join(home, 'fresh')), /전용 clone을 받지 못함/);
+  assert.equal(existsSync(join(home, 'fresh/scripts')), false);
+  renameSync(`${origin}-gone`, origin);
+
+  const link = join(home, 'link');
+  symlinkSync(dir, link);
+  refused(runAt(link), /심볼릭 링크/);
+  const linked = join(home, 'linked');
+  git('-C', origin, 'worktree', 'add', '--quiet', '--detach', linked, 'main');
+  refused(runAt(linked), /독립 저장소가 아님/);
 });
