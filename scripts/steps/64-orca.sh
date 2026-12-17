@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# 사용자 스킬 연결과 Orca 설정 (agents/orca.md).
+# Homebrew 밖에서 설치한 Orca 앱의 CLI를 연결하고, 늘 켜두는 기기(데스크톱)는 Remote Orca Server를 Tailscale 주소로 등록하며 사용 통계 전송을 끈다.
+# 기존 Paseo 설정(65-paseo.sh)은 건드리지 않는다.
+set -euo pipefail
+source "$BOOTSTRAP_ROOT/scripts/lib.sh"
+
+if ! has node; then
+  if [[ "$DRY_RUN" == 1 ]]; then
+    info '[dry-run] Node 설치 후 사용자 스킬 연결, Orca 설정'
+    exit 0
+  fi
+  die 'Node 없음. ./bootstrap.sh --only runtimes,orca 로 다시 실행하세요'
+fi
+
+# 스킬 연결이 실패해도(경로 충돌 등) Orca 설정은 계속하고, 끝에서 실패로 알린다.
+links=0
+node "$BOOTSTRAP_ROOT/scripts/agent-skills.mjs" || links=1
+
+# Homebrew 밖에서 설치한 앱은 CLI 연결이 없을 수 있다. 앱 안의 CLI를 ~/.local/bin(PATH에 있음)에 연결한다.
+orca_cli=/Applications/Orca.app/Contents/Resources/bin/orca
+orca_link="$HOME/.local/bin/orca"
+if ! has orca && [[ -x "$orca_cli" ]]; then
+  if [[ -e "$orca_link" && ! -L "$orca_link" ]]; then
+    warn "$(pretty "$orca_link")가 링크가 아닌 파일이라 그대로 둡니다"
+  else
+    run mkdir -p "$(dirname "$orca_link")"
+    run ln -sfn "$orca_cli" "$orca_link"
+    ok "Orca CLI 연결 ($(pretty "$orca_link"))"
+  fi
+fi
+
+if ! has orca; then
+  warn 'orca 없음 (Brewfile의 cask "stablyai/orca/orca" 확인)'
+  [[ "$DRY_RUN" == 1 && "$links" == 0 ]] && exit 0
+  exit 1
+fi
+
+serve=0
+# shellcheck disable=SC2046
+node "$BOOTSTRAP_ROOT/scripts/orca-serve.mjs" "$(device_flag)" $(no_restart_flag) || serve=$?
+
+st=0
+for s in "$links" "$serve"; do
+  [[ "$s" == 0 || "$s" == 2 ]] || exit 1
+  [[ "$s" == 0 ]] || st=2
+done
+exit "$st"

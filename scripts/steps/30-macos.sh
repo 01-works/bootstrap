@@ -36,6 +36,11 @@ set_default NSGlobalDomain com.apple.trackpad.scaling -float 1.5 "트랙패드 �
 set_default NSGlobalDomain com.apple.scrollwheel.scaling -float 1 "스크롤 속도 1 (재로그인 후 반영)"
 set_default com.apple.dock tilesize -int 42 "Dock 아이콘 크기 42"
 set_default com.apple.dock show-recents -bool false "Dock 최근 사용한 앱 숨기기"
+if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap/dock-autohide" ]]; then
+  set_default com.apple.dock autohide -bool true "Dock 자동 숨김 (dock-autohide)"
+elif ! has paseo; then
+  set_default com.apple.dock autohide -bool false "Dock 자동 숨김 끔"
+fi
 
 # 내장·외장 트랙패드 모두 세 손가락 드래그 사용. 다른 드래그 방식은 끈다.
 for domain in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothMultitouch.trackpad; do
@@ -49,7 +54,7 @@ done
 # (Dock에서 새로 띄우면 에이전트 전용 프로필이 아닌 창이 열린다).
 dock_apps=(/System/Applications/Apps.app "/Applications/Google Chrome.app")
 if is_laptop; then
-  dock_apps+=(/Applications/Claude.app /Applications/ChatGPT.app /Applications/Paseo.app)
+  dock_apps+=(/Applications/Claude.app /Applications/ChatGPT.app /Applications/Orca.app)
 fi
 dock_apps+=(/System/Applications/Utilities/Terminal.app "/System/Applications/System Settings.app")
 dock_tile() {  # dock_tile <경로> [directory]

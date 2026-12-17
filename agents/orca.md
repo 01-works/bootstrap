@@ -11,10 +11,15 @@
 - Claude Code: 쓰고 있는 설정 디렉터리(`CLAUDE_CONFIG_DIR`)의 `settings.json`에 훅과 `statusLine` (원본은 같은 곳의 `settings.json.bak`)
 - Codex: `hooks.json` 훅과 `config.toml`의 훅 신뢰 항목 (원본은 `config.toml.bak`)
 - Pi: `~/.pi/agent/extensions/orca-*.ts`
+- Hermes: `~/.hermes`가 있는 기기(workspace 서버 등)에서는 `~/.hermes/plugins/orca-status`를 넣는다. workspace의 `prep-worker`는 `~/.hermes/plugins`가 비어 있지 않으면 정책 위반으로 서류 준비를 멈추므로, 해당 기기에서는 `rm -rf ~/.hermes/plugins/orca-status && chmod 555 ~/.hermes/plugins`로 재설치를 막아 둔다(Orca는 재시작 시 `EACCES` 경고만 남기고 정상 동작한다).
 
 ## 서버 (늘 켜두는 기기)
 
 에이전트를 돌릴 기기는 Remote Orca Server로 둔다. 클라이언트(사람이 보는 기기)를 꺼도 서버의 에이전트는 계속 돈다. 원격 서버 기능은 베타다.
+
+`orca` 단계(`./bootstrap.sh --only orca`, `scripts/steps/64-orca.sh`·`scripts/orca-serve.mjs`)가 늘 켜두는 기기(데스크톱, 전용 `verifier` 포함)에서 아래 1~2단계를 자동으로 맞춘다. Tailscale에 아직 로그인하지 않았으면 수동 작업 대기로 남기고, Tailscale 로그인 후 `./bootstrap.sh --only orca`(또는 `./bootstrap.sh update`)를 실행하면 등록된다. 이미 같은 Tailscale 주소와 `ORCA_TELEMETRY_DISABLED=1`로 등록돼 있으면 실행 중인 세션을 끊지 않도록 건드리지 않으며, `doctor`도 같은 상태를 검사한다. 노트북은 클라이언트로 쓰므로 등록하지 않는다.
+
+수동으로 실행하거나 다시 등록할 때의 명령:
 
 1. 로그인할 때 자동으로 뜨는 서비스로 등록한다. 주소는 그 기기의 Tailscale IPv4(`tailscale ip -4`)다.
 
@@ -22,7 +27,7 @@
    orca serve service install --bind <Tailscale 주소> --pairing-address <Tailscale 주소>
    ```
 
-2. 사용 통계 전송을 끈다. 서비스는 앱 설정의 통계 스위치를 따르지 않으므로 LaunchAgent에 환경 변수를 넣고 다시 읽힌다. `service install`을 다시 실행하면 이 값이 지워지므로 그때마다 다시 넣는다.
+2. 사용 통계 전송을 끈다. 서비스는 앱 설정의 통계 스위치를 따르지 않으므로 LaunchAgent에 환경 변수를 넣고 다시 읽힌다. `service install`을 다시 실행하면 이 값이 지워지므로 그때마다 다시 넣는다(`orca` 단계는 자동으로 유지).
 
    ```sh
    P=~/Library/LaunchAgents/com.stablyai.orca.serve.plist
@@ -59,3 +64,12 @@
 
 - 원격 기기의 `launchd`·상태 수집은 이미 연결된 Remote Orca Server(홈 폴더가 `repo add --kind folder`로 등록되어 있어야 함)와 기존 읽기 전용 `verifier-logs` SSH를 사용한다.
 - 오류 자동 복구·Draft PR 제안이 필요하면 메인 기기에서 Orca bot(예: `Fleet Ops`)을 직접 만들어 연결한다(봇 설정은 저장소에 두지 않는다).
+
+## 개인 결정함 (Decisions)
+
+01 Sites는 외부 고객·팀용 웹사이트 기획·검수 도구로 중립성을 유지하고, 화면이 없는 개인·에이전트 운영 결정은 Orca Decisions(`decide` CLI + `local.decisions` 플러그인)로 분리한다.
+
+- **데몬**: 상시 켜두는 기기 1대에서 `local.orca.decisions`(`launchd`)로 띄운다. 로컬과 Tailscale(`100.64.0.0/10`) 접속만 허용하며, 같은 주소에서 모바일·브라우저용 미니 웹 UI도 제공한다.
+- **CLI 연결**: 다른 기기에서는 데몬의 `/decide.mjs`를 `~/.local/bin/decide`로 받고 `decide config --url http://<데몬 Tailscale 주소>:15280`으로 연결한다.
+- **결정 계약**: 에이전트는 `decide ask`로 올리고, 답변 알림이 오면 `decide show <id>`로 최신 답을 확인한 뒤 `decide ack <id> --answer <seq>`가 성공해야 진행한다(알림은 승인이 아니며 `ack` 이후에는 답을 바꿀 수 없다). 불필요해진 열린 결정은 `decide withdraw <id> --reason <사유>`로 거둔다.
+- **답변 알림**: 사람이 Orca 사이드바 **Decisions** 패널(또는 Tailscale 미니 웹)에서 답하면 데몬이 `orca agent send`(+ `--environment`)로 물어본 세션에 알린다.

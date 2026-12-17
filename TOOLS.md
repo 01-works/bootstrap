@@ -59,14 +59,17 @@ flowchart LR
     CODEX["Codex CLI<br/>터미널용"]
     PI["Pi<br/>OpenRouter DeepSeek"]
     AGY["Antigravity CLI (agy)<br/>Gemini 모델·Opus"]
-    PASEO["Paseo<br/>앱 · CLI · 스킬"]
+    ORCA["Orca<br/>앱 · CLI · Remote Server"]
+    PASEO["Paseo (기존 기기 유지)<br/>앱 · CLI · 스킬"]
   end
   CHATGPT -->|브라우저 · 컴퓨터 사용 도구| CODEX
-  CC --> PASEO
-  CODEX --> PASEO
+  CC --> ORCA
+  CODEX --> ORCA
   PNPM -->|전역 설치| PI
-  PI --> PASEO
-  AGY --> PASEO
+  PI --> ORCA
+  AGY --> ORCA
+  CC -.-> PASEO
+  CODEX -.-> PASEO
 
   subgraph sgBrowser["브라우저"]
     CHROME["Google Chrome<br/>개인, 요청 시"]
@@ -92,7 +95,7 @@ flowchart LR
 
   class BREW,CC,CODEX,PNPM script
   class CLT,NODE,NPM,VM,VERCEL,PI,BU bundled
-  class FNM,COLIMA,DOCKER,CLAUDEAPP,CHATGPT,PASEO,AGY,CF,GH,GL,TSAPP,CHROME,CHROMEBETA,UV brew
+  class FNM,COLIMA,DOCKER,CLAUDEAPP,CHATGPT,ORCA,PASEO,AGY,CF,GH,GL,TSAPP,CHROME,CHROMEBETA,UV brew
   class PP,NP,GIT,HOOK,LOCAL use
 ```
 

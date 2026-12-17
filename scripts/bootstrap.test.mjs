@@ -308,6 +308,29 @@ test('paseo 단계: 사용자 스킬 연결이 실패해도 나머지 작업을 
   assert.equal(dryRun.status, 1, 'Paseo CLI가 없는 미리보기도 스킬 충돌은 실패로 알린다');
 });
 
+test('orca 단계: 사용자 스킬 연결과 Remote Orca Server 설정을 실행하고 대기·실패를 전달한다', t => {
+  const { root, result } = mockStep(t, '64-orca.sh', [
+    'has() { [[ "$1" == node || "$1" == orca ]]; }',
+    'is_laptop() { return 1; }',
+    'node() { printf "%s %s\\n" "${1##*/}" "${*:2}" >>"$BOOTSTRAP_ROOT/calls"; [[ "$1" == *orca-serve.mjs ]] && return 2; return 0; }',
+  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
+  assert.deepEqual(calls, ['agent-skills.mjs ', 'orca-serve.mjs --desktop --no-restart']);
+
+  const missing = mockStep(t, '64-orca.sh', [
+    'has() { [[ "$1" == node ]]; }',
+    'node() { return 0; }',
+  ].join('\n')).result;
+  assert.equal(missing.status, 1, 'orca CLI가 없으면 실패');
+
+  const dryMissing = mockStep(t, '64-orca.sh', [
+    'has() { [[ "$1" == node ]]; }',
+    'node() { return 0; }',
+  ].join('\n'), { DRY_RUN: '1' }).result;
+  assert.equal(dryMissing.status, 0, 'dry-run에서 orca 설치 전은 스킬만 확인하고 통과');
+});
+
 test('heavy 단계: yw-heavy를 원자적으로 교체 설치하고, 예전 경로는 없을 때만 링크로 만든다', t => {
   const { root } = sandbox(t);
   const home = join(root, 'home'), compat = join(root, 'cc-yw-heavy.sh'), dst = join(home, '.local/bin/yw-heavy');

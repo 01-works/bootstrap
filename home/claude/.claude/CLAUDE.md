@@ -14,12 +14,12 @@
 | 이름 | 서비스 | 진입점 |
 |---|---|---|
 | ws | 회사 업무 앱 workspace(프로젝트·할 일·일정) | `yw-workspace` 스킬 |
-| sites | 01 Sites(사이트 기획·검수 편집기, 새 화면 확인, 결정·연동 시트) | `sites` CLI(`sites --help`), 그 저장소 README |
-| review | 사용자 결정·화면 확인. 지금은 01 Sites의 시트와 새 화면, 남은 항목만 예전 검토함 | `agents/paseo.md`의 작업 배치, `sites` CLI(남은 항목은 `ui-review`) |
+| sites | 01 Sites(웹사이트 기획·검수 편집기, 새 화면 확인, 사이트별 시트) | `sites` CLI(`sites --help`), 그 저장소 README |
+| review | 사용자 결정·화면 확인. 일반·운영 결정은 Orca Decisions(`decide`), 화면 확인은 01 Sites(`sites candidate add`), 남은 항목만 예전 검토함 | `agents/orca.md`, `decide --help`, `sites` CLI(남은 항목은 `ui-review`) |
 | media | 콘텐츠 제작 파이프라인 | 그 저장소 README |
 | 01sw, sw | 01 SOFTWARE 제품 | 그 저장소 AGENTS.md |
 
-- 그냥 "workspace"는 Paseo workspace다. 메모·할 일·일정 이야기면 ws로 본다. 갈리면 묻는다.
+- 그냥 "workspace"는 Orca(기존 기기는 Paseo) workspace다. 메모·할 일·일정 이야기면 ws로 본다. 갈리면 묻는다.
 - review는 "review에 올려·review에서 확인해"처럼 장소로 쓰면 위 표의 결정·화면 확인 장소이고, "review해·리뷰해"처럼 동사로 쓰면 코드 리뷰다. 갈리면 묻는다.
 
 ## Paseo

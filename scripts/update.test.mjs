@@ -224,6 +224,23 @@ test('새 사용자 스킬 원본이 오면 paseo 단계로 연결하고 내용 
   assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'chief skill v2\n');
 });
 
+test('orca 단계가 있으면 orca-serve·스킬 변경 시 orca 단계를 실행한다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.push({
+    'scripts/steps/64-orca.sh': '#!/usr/bin/env bash\nprintf "orca %s\\n" "${BOOTSTRAP_UNATTENDED:-0}" >>"$MOCK/calls"\nexit 0\n',
+    'scripts/orca-serve.mjs': '// v1\n',
+  });
+  let result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['orca 1']);
+  f.push({ 'agents/skills/yw-workspace/SKILL.md': 'ws skill\n' });
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['orca 1', 'paseo 1']);
+});
+
 test('수동 작업 대기는 자동으로 반복하지 않고, 터미널에서 실행하면 다시 실행한다', t => {
   const f = fixture(t);
   mkdirSync(join(f.root, 'config/bootstrap'), { recursive: true });

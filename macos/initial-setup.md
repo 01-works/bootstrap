@@ -21,7 +21,8 @@
 설치가 끝나면 로그인할 앱이 열린다. 다시 설치를 돌릴 필요는 없다.
 
 - [ ] 터미널에서 `claude`, `codex`를 한 번씩 실행해 로그인 (`vercel login`, `cloudflared tunnel login`은 쓸 때)
-- [ ] Claude 앱, ChatGPT 앱, Tailscale 앱 로그인. Tailscale은 설정에서 로그인 시 실행을 켠다
+- [ ] Claude 앱, ChatGPT 앱, Orca 앱, Tailscale 앱 로그인. Tailscale은 설정에서 로그인 시 실행을 켠다
+- [ ] Orca 계정 등록: `orca account add --agent claude|codex` (늘 켜두는 데스크톱은 Tailscale 로그인 후 `./bootstrap.sh --only orca`로 Remote Orca Server 등록 후 `orca pair`로 연결)
 - [ ] Chrome Beta(에이전트 전용 창)에는 직접 로그인하지 않는다. 본인 계정 로그인은 [개인 Chrome](../agents/browser.md#개인-chrome-사용)에서 한다. Dock 아이콘으로 새로 띄운 Chrome Beta는 전용 프로필이 아니니 열려 있는 창을 쓴다. 노트북에서 창이 없으면 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome`
 
 ## 4. 화면 설정
@@ -36,6 +37,6 @@
 
 - [ ] 원격 로그인·화면 공유 켜기: 시스템 설정 > 일반 > 공유. 외부에서는 Tailscale을 켠 기기에서 `vnc://<이 기기 Tailscale 이름>`으로 접속 ([원격 접속](system-settings.md#원격-접속))
 - [ ] Tailscale 관리 콘솔 Machines에서 이 기기 Disable key expiry. 그대로 두면 180일 뒤 밖에서 붙을 수 없다
-- [ ] Computer Use: Claude 앱 설정 > 이 컴퓨터에서 켜고, ChatGPT 앱 Plugins > Computer Use를 설치한다. 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Claude와 Codex Computer Use를 허용한다 ([Computer Use](../agents/computer-use.md))
+- [ ] Computer Use: Claude 앱 설정 > 이 컴퓨터에서 켜고, ChatGPT 앱 Plugins > Computer Use를 설치한다. 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Claude, Codex, Orca Computer Use를 허용한다 ([Computer Use](../agents/computer-use.md))
 
 doctor가 실패·수동 작업 대기 없이 끝나고 위 항목을 처리했으면 완료다. 막혔던 부분은 이 문서나 스크립트에 반영한다.

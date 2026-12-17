@@ -96,18 +96,11 @@ for src_root in "$BOOTSTRAP_ROOT"/home/*; do
   done < <(find "$src_root" \( -type f -o -type l \) ! -name .DS_Store | sort)
 done
 
-step "사용자 스킬과 Paseo 프로필·플러그인"
-# Paseo는 새 기기에 설치하지 않는다 (agents/orca.md). 설치된 기기만 Paseo 설정을 확인한다.
+step "사용자 스킬과 Orca·Paseo"
+# 에이전트 관리는 Orca(agents/orca.md). Paseo는 새 기기에 설치하지 않고, 설치된 기기만 Paseo 설정을 확인한다.
 paseo_installed=0
 has paseo && paseo_installed=1
 if has node; then
-  if [[ "$paseo_installed" == 1 && "$(uname -s)" == Darwin ]]; then
-    if node "$BOOTSTRAP_ROOT/scripts/paseo-desktop-settings.mjs" --check; then
-      pass "Paseo Desktop 종료 후 데몬 유지 설정 확인"
-    else
-      miss "Paseo Desktop 종료 후 데몬 유지 설정 확인 필요 (./bootstrap.sh --only paseo)"
-    fi
-  fi
   if node "$BOOTSTRAP_ROOT/scripts/agent-memory.mjs" --check; then
     pass "에이전트 로컬 메모리 꺼짐·Claude 자동 요약 창"
   else
@@ -116,7 +109,23 @@ if has node; then
   if node "$BOOTSTRAP_ROOT/scripts/agent-skills.mjs" --check; then
     pass "사용자 스킬"
   else
-    miss "사용자 스킬 연결 확인 필요 (./bootstrap.sh --only paseo)"
+    miss "사용자 스킬 연결 확인 필요 (./bootstrap.sh --only orca)"
+  fi
+  if ! is_laptop; then
+    orca_status=0
+    node "$BOOTSTRAP_ROOT/scripts/orca-serve.mjs" --check --desktop || orca_status=$?
+    case "$orca_status" in
+      0) pass "Remote Orca Server (Tailscale·텔레메트리 끔)" ;;
+      2) wait_for_user "Remote Orca Server 대기: Tailscale 로그인·연결 후 ./bootstrap.sh --only orca" ;;
+      *) miss "Remote Orca Server 확인 필요 (./bootstrap.sh --only orca, agents/orca.md)" ;;
+    esac
+  fi
+  if [[ "$paseo_installed" == 1 && "$(uname -s)" == Darwin ]]; then
+    if node "$BOOTSTRAP_ROOT/scripts/paseo-desktop-settings.mjs" --check; then
+      pass "Paseo Desktop 종료 후 데몬 유지 설정 확인"
+    else
+      miss "Paseo Desktop 종료 후 데몬 유지 설정 확인 필요 (./bootstrap.sh --only paseo)"
+    fi
   fi
   if [[ "$paseo_installed" == 0 ]]; then
     info "Paseo 없음: Paseo 확인을 건너뜁니다 (에이전트 관리는 Orca, agents/orca.md)"
@@ -311,7 +320,7 @@ printf '    - %s\n' \
 if ! is_laptop; then
   printf '    - %s\n' \
     'Computer Use: Claude 앱 설정 > 이 컴퓨터에서 켜고, ChatGPT 앱 Plugins > Computer Use 설치' \
-    '권한: 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Claude, Codex Computer Use 허용'
+    '권한: 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Claude, Codex, Orca Computer Use 허용'
 fi
 
 printf '\n통과 %d, 실패 %d, 수동 작업 대기 %d\n' "$passed" "$failed" "$pending"
