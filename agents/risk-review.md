@@ -1,6 +1,6 @@
 # 위험 경로 PR 리뷰 (risk-review)
 
-돈·권한·인증·외부 전송·migration처럼 실수가 비싼 경로를 바꾼 PR만 독립 리뷰를 받게 한다. 이 기기의 Codex가 구독 로그인(설정하면 API 크레딧 키 먼저)으로 읽기 전용 리뷰를 하고, 결과를 커밋 상태 `risk-review`와 PR 리뷰 코멘트로 남긴다. GitHub Actions를 쓰지 않는다. 배경은 [#309](https://github.com/01-works/bootstrap/issues/309).
+돈·권한·인증·외부 전송·migration처럼 실수가 비싼 경로를 바꾼 PR만 독립 리뷰를 받게 한다. 이 기기의 Codex가 구독 로그인으로(설정하면 그 전에 Pi가 OpenAI API 크레딧 키로) 읽기 전용 리뷰를 하고, 결과를 커밋 상태 `risk-review`와 PR 리뷰 코멘트로 남긴다. GitHub Actions를 쓰지 않는다. 배경은 [#309](https://github.com/01-works/bootstrap/issues/309).
 
 ## 동작
 
@@ -42,9 +42,9 @@ printf '{"repos": ["owner/name"]}\n' > ~/.config/bootstrap/risk-review.json
 node scripts/risk-review.mjs tick --dry-run   # 올리지 않고 판정만 본다
 ```
 
-설정에 `"credits": true`를 더하면 Codex와 Claude 예비가 Infisical `/ai`의 계정별 API 키(`GPT_API_KEY_<계정>`·`ANTHROPIC_API_KEY_<계정>`)를 계정 이름 순으로 먼저 쓴다. 인증·잔액·한도 오류나 결과 형식 오류면 다음 계정으로, 모두 실패하면 API 인증 환경 변수를 지운 구독 로그인으로 한 번 더 한다. 그 밖의 오류(시간 초과 등)는 거기서 멈춘다. PR 하나의 리뷰는 모두 합쳐 45분 안에서 끝낸다. 로그·리뷰 본문에는 키 값과 키 모양의 문자열을 지워서 남긴다.
+설정에 `"credits": true`를 더하면 Infisical `/ai`의 계정별 API 키(`GPT_API_KEY_<계정>`·`ANTHROPIC_API_KEY_<계정>`)를 계정 이름 순으로 먼저 쓴다. OpenAI 키는 Codex가 아니라 [Pi](../TOOLS.md)로 부른다. ChatGPT 구독의 월간 API 크레딧을 받는 조직의 키는 일반 API로는 되지만 Codex에서는 거절된다. Pi는 빈 임시 폴더에서 시작해 PR의 `.pi` 설정과 `AGENTS.md`를 읽지 않고, checkout은 경로로만 알려 준다. 도구는 `read`·`ls`만 연다(`grep`·`find`는 `rg`·`fd`가 필요한데 설치하지 않는다). 답은 전체가 JSON 객체 하나(또는 그것을 감싼 코드 울타리)이고 스키마에 맞을 때만 받는다. 키는 환경 변수로만 넘기고, Pi를 실행할 수 없으면(없음·옵션 불일치) 구독 Codex로 넘어간다. Claude 키는 Claude Code 예비가 쓴다. 인증·잔액·한도 오류나 결과 형식 오류면 다음 계정으로, 모두 실패하면 API 인증 환경 변수를 지운 구독 로그인으로 한 번 더 한다. 그 밖의 오류(시간 초과 등)는 거기서 멈춘다. PR 하나의 리뷰는 모두 합쳐 45분 안에서 끝낸다. 로그·리뷰 본문에는 키 값, 키 모양의 문자열, 개인키 블록을 지워서 남긴다. 리뷰 도구(Codex·Pi·Claude)가 checkout 밖 파일을 읽지 못하게 막는 격리는 아직 없다([#322](https://github.com/01-works/bootstrap/issues/322)).
 
-Claude 예비를 쓰려면 설정에 `"claude": {}`를 더한다. Claude Code 설정 폴더를 따로 쓰면 `"claude": {"configDir": "~/<CLAUDE_CONFIG_DIR>"}`로 알려 준다(LaunchAgent는 셸 환경 변수를 받지 않는다). 구독 로그인으로 돌 때는 `ANTHROPIC_API_KEY`·`ANTHROPIC_AUTH_TOKEN`·`OPENAI_API_KEY`·`CODEX_API_KEY`를 지운다. Claude 사용자 설정의 `apiKeyHelper`는 지우지 못하므로 리뷰 기기에는 두지 않는다. `--bare`는 API 키만 받아 키가 없을 때 구독으로 돌아가지 못하므로 쓰지 않는다.
+Claude 예비를 쓰려면 설정에 `"claude": {}`를 더한다. Claude Code 설정 폴더를 따로 쓰면 `"claude": {"configDir": "~/<CLAUDE_CONFIG_DIR>"}`로 알려 준다(LaunchAgent는 셸 환경 변수를 받지 않는다). 모든 시도에서 상속된 `ANTHROPIC_API_KEY`·`ANTHROPIC_AUTH_TOKEN`·`ANTHROPIC_BASE_URL`·`OPENAI_API_KEY`·`OPENAI_BASE_URL`·`CODEX_API_KEY`를 지운다(키는 다른 주소로 새지 않게, 구독은 구독 로그인으로만). Claude 사용자 설정의 `apiKeyHelper`는 지우지 못하므로 리뷰 기기에는 두지 않는다. `--bare`는 API 키만 받아 키가 없을 때 구독으로 돌아가지 못하므로 쓰지 않는다.
 
 끄려면 설정 파일을 지우고 `./bootstrap.sh --only autoupdate`를 다시 실행한다.
 

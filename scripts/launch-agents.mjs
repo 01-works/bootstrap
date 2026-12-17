@@ -112,13 +112,13 @@ export function definitions({ home, laptop, env = {}, root = REPO_ROOT, roles = 
       runAtLoad: true, keepAlive: false, processType: 'Background', startInterval: UPDATE_INTERVAL,
       log: join(updateState, 'update.log'), dirs: [updateState], env: stateEnv,
     },
-    // gh·git·codex·node를 찾을 PATH를 준다(scripts/lib.sh의 PATH와 같은 위치). Codex는 이 기기의 구독 로그인으로 돈다.
+    // gh·git·codex·pi·node를 찾을 PATH를 준다(scripts/lib.sh의 PATH와 같은 위치). Codex는 이 기기의 구독 로그인으로, Pi는 API 키로 돈다.
     'risk-review': existsSync(riskReviewConfig({ home, env })) ? {
       label: LABELS['risk-review'], args: ['/usr/bin/env', 'node', join(root, 'scripts/risk-review.mjs'), 'tick'],
       runAtLoad: true, keepAlive: false, processType: 'Background', startInterval: RISK_REVIEW_INTERVAL,
       log: join(riskState, 'risk-review.log'), dirs: [riskState],
       env: { ...env.XDG_CONFIG_HOME ? { XDG_CONFIG_HOME: env.XDG_CONFIG_HOME } : {}, ...stateEnv,
-        PATH: [join(home, '.local/share/fnm/aliases/default/bin'), join(home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].join(':') },
+        PATH: [join(home, '.local/share/fnm/aliases/default/bin'), join(home, '.local/bin'), join(home, 'Library/pnpm/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].join(':') },
     } : null,
   };
   for (const name of Object.keys(defs)) if (disabledBy(name, roles)) defs[name] = null;

@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, loadCreditSecrets, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
+import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, loadCreditSecrets, parseJsonReply, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
 
 test('glob: * stays inside a directory, ** crosses, trailing / means everything below', () => {
   assert.ok(globToRegExp('scripts/*.sh').test('scripts/a.sh'));
@@ -62,7 +62,7 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, ins
   const opts_ = [];
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
-    if (cmd === 'codex' || cmd === 'claude') runs.push({ cmd, env: opts.env });
+    if (cmd === 'codex' || cmd === 'pi' || cmd === 'claude') runs.push({ cmd, env: opts.env });
     if (cmd === 'infisical' && args[0] === 'profile') return ok('default\n');
     if (cmd === 'infisical' && args[0] === 'export') {
       return ok(JSON.stringify(accountKeys ?? [
@@ -100,6 +100,13 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, ins
     if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
     if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
     if (cmd === 'git') return ok('');
+    // API 키 시도는 Pi로 간다. 같은 codexScript 단계를 쓰되 결과는 stdout으로 돌려준다.
+    if (cmd === 'pi') {
+      const step = codexScript?.shift() ?? { status: 1, stderr: 'no more steps' };
+      if (step.check) step.check(opts);
+      const stdout = step.write ? JSON.stringify(step.write) : (step.writeRaw ?? '');
+      return { status: step.status ?? 0, stdout, stderr: step.stderr ?? '' };
+    }
     if (cmd === 'codex' && codexScript) {
       const step = codexScript.shift() ?? { status: 1, stderr: 'no more steps' };
       if (step.check) step.check(opts);
@@ -387,7 +394,7 @@ test('with credits on, the second key that succeeds ends the review there', () =
   const f = fixture({ prs: [pr(90, '9'.repeat(39) + '0')], files: { 90: ['secure/a'] }, credits: true, claude: {},
     codexScript: [{ status: 1, stderr: 'Quota exceeded' }, { write: { summary: 'ok', findings: [] } }] });
   assert.equal(f.go(), 0);
-  assert.deepEqual(f.runs.filter(o => o.cmd === 'codex').map(keyOf), ['sk-test-openai-hi-00000', 'sk-test-openai-y-000000']);
+  assert.deepEqual(f.runs.filter(o => o.cmd !== 'claude').map(keyOf), ['sk-test-openai-hi-00000', 'sk-test-openai-y-000000']);
   assert.equal(f.runs.filter(o => o.cmd === 'claude').length, 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
 });
@@ -410,21 +417,21 @@ test('a stale result from a failed attempt is never reused, and a malformed resu
       { write: { summary: 'real', findings: [{ severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' }] } }] });
   assert.equal(f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure'], '마지막(구독) 결과만 판정');
-  assert.equal(f.runs.filter(o => o.cmd === 'codex').map(keyOf).at(-1), 'login');
+  assert.equal(f.runs.filter(o => o.cmd !== 'claude').map(keyOf).at(-1), 'login');
 });
 
 test('the subscription attempt drops inherited API credentials, and each key attempt cleans its auth folder', () => {
   const homes = [];
   const check = opts => {
     for (const h of homes) assert.equal(existsSync(h), false, '앞 시도의 인증 폴더는 지워짐');
-    if (opts.env.OPENAI_API_KEY) homes.push(opts.env.CODEX_HOME);
+    if (opts.env.OPENAI_API_KEY) { assert.ok(existsSync(opts.env.PI_CODING_AGENT_DIR)); homes.push(opts.env.PI_CODING_AGENT_DIR); }
   };
   const f = fixture({ prs: [pr(93, '9'.repeat(39) + '3')], files: { 93: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: '401 Unauthorized', check }, { status: 1, stderr: 'insufficient_quota', check }, { check, write: { summary: 'ok', findings: [] } }] });
-  const parent = { CODEX_HOME: join(tmpdir(), 'parent-codex-home'), OPENAI_API_KEY: 'sk-parent-openai-0000', ANTHROPIC_API_KEY: 'sk-parent-anthropic-00', ANTHROPIC_AUTH_TOKEN: 'x', CODEX_API_KEY: 'y' }; // gitleaks:allow (가짜 시험 값)
+  const parent = { CODEX_HOME: join(tmpdir(), 'parent-codex-home'), OPENAI_API_KEY: 'sk-parent-openai-0000', ANTHROPIC_API_KEY: 'sk-parent-anthropic-00', ANTHROPIC_AUTH_TOKEN: 'x', CODEX_API_KEY: 'y', ANTHROPIC_BASE_URL: 'https://gw', OPENAI_BASE_URL: 'https://gw' }; // gitleaks:allow (가짜 시험 값)
   Object.assign(process.env, parent);
   try { const rc = f.go(); assert.equal(rc, 0, f.logs.join('\n')); } finally { for (const k of Object.keys(parent)) delete process.env[k]; }
-  const login = f.runs.filter(o => o.cmd === 'codex').at(-1).env;
+  const login = f.runs.filter(o => o.cmd !== 'claude').at(-1).env;
   for (const k of Object.keys(parent).filter(k => k !== 'CODEX_HOME')) assert.equal(k in login, false, k);
   assert.equal(homes.length, 2);
   for (const h of homes) assert.equal(existsSync(h), false);
@@ -434,7 +441,7 @@ test('an error that a different account would not fix stops the key loop', () =>
   const f = fixture({ prs: [pr(94, '9'.repeat(39) + '4')], files: { 94: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'spawnSync codex ETIMEDOUT' }] });
   assert.equal(f.go(), 1);
-  assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 1);
+  assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 1);
 });
 
 test('the per-PR time budget stops further attempts', () => {
@@ -442,7 +449,7 @@ test('the per-PR time budget stops further attempts', () => {
   const f = fixture({ prs: [pr(95, '9'.repeat(39) + '5')], files: { 95: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'Quota exceeded', check: () => { t += REVIEW_BUDGET_MS; } }] });
   assert.equal(f.go({ now: () => t }), 1);
-  assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 1);
+  assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 1);
 });
 
 test('with credits on, Claude falls back key by key with its real error, and three failed cycles settle as error', () => {
@@ -463,7 +470,7 @@ test('a quota error on a later line of the output still moves on to the next acc
   const f = fixture({ prs: [pr(97, '9'.repeat(39) + '7')], files: { 97: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'warning: something unrelated\n429 Quota exceeded' }, { write: { summary: 'ok', findings: [] } }] });
   assert.equal(f.go(), 0);
-  assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 2);
+  assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 2);
 });
 
 test('unparseable output counts as a result format error and moves on, for Codex and Claude', () => {
@@ -471,8 +478,8 @@ test('unparseable output counts as a result format error and moves on, for Codex
     codexScript: [{ status: 0, writeRaw: '{not json' }, { status: 0, writeRaw: '{' }, { status: 0, writeRaw: '' }],
     claudeScript: [{ status: 0, stdout: 'not json' }, { status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
   assert.equal(f.go(), 0);
-  assert.deepEqual(f.runs.map(o => o.cmd), ['codex', 'codex', 'codex', 'claude', 'claude']);
-  assert.ok(f.logs.some(m => m.includes('Codex HI 실패, 다음 계정') && m.includes('결과 형식')));
+  assert.deepEqual(f.runs.map(o => o.cmd), ['pi', 'pi', 'codex', 'claude', 'claude']);
+  assert.ok(f.logs.some(m => m.includes('OpenAI HI 실패, 다음 계정') && m.includes('결과 형식')));
   assert.ok(f.logs.some(m => m.includes('Claude CONTACT 실패, 다음 계정') && m.includes('결과 형식')));
 });
 
@@ -518,7 +525,7 @@ test('an unrelated failure whose output echoes the prompt is not retried on othe
   const f = fixture({ prs: [pr(103, '8'.repeat(39) + '3')], files: { 103: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: echoed }] });
   assert.equal(f.go(), 1);
-  assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 1);
+  assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 1);
 });
 
 test('authentication failed and rate-limit messages without a status fall back to the subscription', () => {
@@ -527,6 +534,95 @@ test('authentication failed and rate-limit messages without a status fall back t
       accountKeys: [{ key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' }],
       codexScript: [{ status: 1, stderr }, { write: { summary: 'ok', findings: [] } }] });
     assert.equal(f.go(), 0);
-    assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 2);
+    assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 2);
   }
+});
+
+test('API keys go to Pi with read-only tools and no project or user config; the subscription goes to Codex', () => {
+  const f = fixture({ prs: [pr(120, '7'.repeat(39) + '0')], files: { 120: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: 'You have no credits remaining. Add credits to continue using the API' },
+      { status: 1, stderr: 'OpenAI API error (401): invalid_api_key' }, { write: { summary: 'ok', findings: [] } }] });
+  assert.equal(f.go(), 0, f.logs.join('\n'));
+  const calls = f.calls.filter(c => c[0] === 'pi' || c[0] === 'codex');
+  assert.deepEqual(calls.map(c => c[0]), ['pi', 'pi', 'codex']);
+  for (const c of calls.slice(0, 2)) {
+    const a = c.slice(1);
+    assert.equal(a[a.indexOf('--tools') + 1], 'read,ls', 'rg·fd가 없는 기기에서도 동작하는 도구만');
+    for (const flag of ['--no-context-files', '--no-approve', '--no-extensions', '--no-skills', '--no-mcp', '--no-session']) assert.ok(a.includes(flag), flag);
+    assert.ok(!a.join(' ').includes('sk-test'), '키는 인자에 없음');
+  }
+  assert.deepEqual(f.runs.map(keyOf), ['sk-test-openai-hi-00000', 'sk-test-openai-y-000000', 'login']);
+});
+
+test('Pi replies are read from the JSON object in the text, and a malformed finding is a format error', () => {
+  assert.deepEqual(parseJsonReply('```json\n{"summary":"s","findings":[]}\n```'), { summary: 's', findings: [] });
+  assert.throws(() => parseJsonReply('no json here'));
+  const finding = { severity: 'P1', file: 'secure/a', line: 3, title: 't', detail: 'd' };
+  const f = fixture({ prs: [pr(121, '7'.repeat(39) + '1')], files: { 121: ['secure/a'] }, credits: true,
+    codexScript: [{ writeRaw: `Here you go:\n${JSON.stringify({ summary: 'x', findings: [{ ...finding, line: '3' }] })}` },
+      { writeRaw: `\`\`\`json\n${JSON.stringify({ summary: 'real', findings: [finding] })}\n\`\`\`` }] });
+  assert.equal(f.go(), 0);
+  assert.ok(f.logs.some(m => m.includes('OpenAI HI 실패, 다음 계정') && m.includes('결과 형식')));
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+  const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
+  assert.match(body, /Pi\(gpt-/);
+});
+
+test('Pi starts in an empty folder outside the checkout and is told the checkout path', () => {
+  const seen = [];
+  const check = opts => { seen.push({ cwd: opts.cwd, empty: readdirSync(opts.cwd).length === 0 }); };
+  const f = fixture({ prs: [pr(122, '7'.repeat(39) + '2')], files: { 122: ['secure/a'] }, credits: true,
+    codexScript: [{ check, write: { summary: 'ok', findings: [] } }] });
+  assert.equal(f.go(), 0, f.logs.join('\n'));
+  const call = f.calls.find(c => c[0] === 'pi');
+  const wt = f.calls.find(c => c[0] === 'git' && c.includes('worktree') && c.includes('add')).at(-2);
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0].empty, '빈 작업 폴더: PR의 .pi 설정을 읽거나 이름을 바꾸지 않음');
+  assert.ok(!seen[0].cwd.startsWith(wt), '작업 폴더는 checkout 밖');
+  assert.ok(call.at(-1).includes(`${wt} is a read-only checkout`), 'checkout 경로는 프롬프트로');
+  assert.equal(existsSync(seen[0].cwd), false, '끝나면 지움');
+});
+
+test('Pi replies that are not exactly one schema-conforming JSON object are format errors, never a pass', () => {
+  const p1 = { severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' };
+  const falsePasses = [
+    `${JSON.stringify({ summary: 'ok', findings: [] })}\nOn closer look there is a P1 in secure/a.`,
+    JSON.stringify([{ summary: 'ok', findings: [] }]),
+    JSON.stringify({ summary: 'ok', findings: [], error: 'review incomplete' }),
+    `{"summary":"ok","findings":[${JSON.stringify(p1)}],"findings":[]}`,
+  ];
+  for (const [i, raw] of falsePasses.entries()) {
+    const f = fixture({ prs: [pr(130 + i, '6'.repeat(39) + i)], files: { [130 + i]: ['secure/a'] }, credits: true,
+      accountKeys: [{ key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' }],
+      codexScript: [{ writeRaw: raw }, { status: 1, stderr: 'spawnSync codex ETIMEDOUT' }] });
+    for (let n = 0; n < MAX_ATTEMPTS; n++) f.go();
+    assert.ok(f.logs.some(m => m.includes('OpenAI HI 실패, 다음 계정') && m.includes('결과 형식')), raw);
+    assert.ok(!f.statuses().some(s => s.state === 'success'), raw);
+  }
+  assert.throws(() => parseJsonReply('{"a":1,"a":2}'), /중복 키/);
+  assert.deepEqual(parseJsonReply('{"summary":"quote \\"k\\": v","findings":[]}'), { summary: 'quote "k": v', findings: [] });
+});
+
+test('when Pi itself cannot run, the key loop goes straight to the Codex subscription; a timeout still stops', () => {
+  for (const stderr of ['spawnSync pi ENOENT', 'Error: Unknown option: --no-approve']) {
+    const f = fixture({ prs: [pr(140, '5'.repeat(40))], files: { 140: ['secure/a'] }, credits: true,
+      codexScript: [{ status: 1, stderr }, { write: { summary: 'ok', findings: [] } }] });
+    assert.equal(f.go(), 0, f.logs.join('\n'));
+    assert.deepEqual(f.runs.map(o => o.cmd), ['pi', 'codex'], '다음 키를 건너뛰고 구독으로');
+    assert.equal(keyOf(f.runs[1]), 'login');
+  }
+  const g = fixture({ prs: [pr(141, '5'.repeat(39) + '1')], files: { 141: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: 'spawnSync pi ETIMEDOUT' }] });
+  assert.equal(g.go(), 1);
+  assert.deepEqual(g.runs.map(o => o.cmd), ['pi']);
+});
+
+test('a private key block quoted by a reviewer never reaches the review body or logs', () => {
+  const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEfakefakefake\n-----END RSA PRIVATE KEY-----'; // gitleaks:allow (가짜 시험 값)
+  const f = fixture({ prs: [pr(142, '5'.repeat(39) + '2')], files: { 142: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: `Quota exceeded ${pem}` }, { write: { summary: `found ${pem}`, findings: [] } }] });
+  assert.equal(f.go(), 0);
+  const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
+  for (const text of [...f.logs, body]) assert.ok(!text.includes('MIIEfake'), text);
+  assert.equal(redact('a -----BEGIN PRIVATE KEY-----\nMIIcut'), 'a [redacted]', '잘린 블록도 끝까지'); // gitleaks:allow (가짜 시험 값)
 });

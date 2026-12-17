@@ -276,6 +276,7 @@ test('위험 경로 리뷰는 설정 파일이 있는 기기에서만 등록하�
   assert.deepEqual(def.args, ['/usr/bin/env', 'node', '/repo/scripts/risk-review.mjs', 'tick']);
   assert.equal(def.startInterval, RISK_REVIEW_INTERVAL);
   assert.match(def.env.PATH, /\.local\/bin/);
+  assert.match(def.env.PATH, /Library\/pnpm\/bin/, 'API 키 리뷰에 쓰는 pi(pnpm 전역 설치)');
   assert.equal(apply({ ...f.options, laptop: true, only: 'risk-review' }), 0);
   assert.ok(f.loaded.has(LABELS['risk-review']));
   rmSync(config);
