@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
+import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, loadCreditSecrets, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
 
 test('glob: * stays inside a directory, ** crosses, trailing / means everything below', () => {
   assert.ok(globToRegExp('scripts/*.sh').test('scripts/a.sh'));
@@ -44,13 +44,15 @@ test('review rules come from the AGENTS.md section only', () => {
 });
 
 // gh·git·codex를 흉내 낸다. 호출 기록을 남기고 PR별 파일 목록과 Codex 결과를 돌려준다.
-function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head, claude, claudeOut }) {
+function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head, claude, claudeOut, credits = false, codexScript = null, claudeScript = null, accountKeys = null }) {
   const home = mkdtempSync(join(tmpdir(), 'risk-review-'));
   const env = { XDG_CONFIG_HOME: join(home, 'c'), XDG_STATE_HOME: join(home, 's') };
   const p = paths({ home, env });
   mkdirSync(dirname(p.config), { recursive: true });
-  writeFileSync(p.config, JSON.stringify({ repos: ['o/r'], ...app ? { app } : {}, ...claude ? { claude } : {} }));
+  writeFileSync(p.config, JSON.stringify({ repos: ['o/r'], ...app ? { app } : {}, ...claude ? { claude } : {}, ...credits ? { credits } : {} }));
   const calls = [];
+  const runs = [];
+  const logs = [];
   const fail = { status: null };
   const open = { list: prs };
   let fetched;
@@ -60,6 +62,19 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, ins
   const opts_ = [];
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
+    if (cmd === 'codex' || cmd === 'claude') runs.push({ cmd, env: opts.env });
+    if (cmd === 'infisical' && args[0] === 'profile') return ok('default\n');
+    if (cmd === 'infisical' && args[0] === 'export') {
+      return ok(JSON.stringify(accountKeys ?? [
+        { key: 'GPT_API_KEY_Y', value: 'sk-test-openai-y-000000' }, { key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' },
+        { key: 'ANTHROPIC_API_KEY_CONTACT', value: 'sk-test-anthropic-contact' },
+      ]));
+    }
+    if (cmd === 'claude' && claudeScript) {
+      opts_.push(opts);
+      const step = claudeScript.shift() ?? { status: 1, stderr: 'no more steps' };
+      return { stdout: '', stderr: '', ...step, stdout: step.json ? JSON.stringify(step.json) : (step.stdout ?? '') };
+    }
     if (cmd === 'claude') { opts_.push(opts); return claudeOut === null ? { status: 1, stdout: '', stderr: 'limit' } : ok(JSON.stringify(claudeOut)); }
     const a = args.join(' ');
     if (cmd === 'curl') {
@@ -85,6 +100,13 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, ins
     if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
     if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
     if (cmd === 'git') return ok('');
+    if (cmd === 'codex' && codexScript) {
+      const step = codexScript.shift() ?? { status: 1, stderr: 'no more steps' };
+      if (step.check) step.check(opts);
+      if (step.write) writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify(step.write));
+      if (step.writeRaw !== undefined) writeFileSync(args[args.indexOf('-o') + 1], step.writeRaw);
+      return { status: step.status ?? 0, stdout: '', stderr: step.stderr ?? '' };
+    }
     if (cmd === 'codex') {
       if (codexFails) return { status: 1, stdout: '', stderr: 'usage limit' };
       writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify(codex));
@@ -95,9 +117,9 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, ins
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
   const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
-  return { p, calls, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+  return { p, calls, runs, logs, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
     setApp: a => writeFileSync(p.config, JSON.stringify({ repos: ['o/r'], app: a })),
-    go: (o = {}) => tick({ home, env, run, log: () => {}, ...o }) };
+    go: (o = {}) => tick({ home, env, run, log: m => logs.push(m), ...o }) };
 }
 const pr = (number, sha, extra = {}) => ({ number, draft: false, sha, ...extra });
 
@@ -337,4 +359,174 @@ test('when Codex fails, a configured Claude fallback reviews outside the checkou
   const h = fixture({ prs: [pr(82, '8'.repeat(39) + '2')], files: { 82: ['secure/a'] }, codexFails: true });
   h.go();
   assert.equal(h.count('claude'), 0, '설정이 없으면 예비를 쓰지 않음');
+});
+
+test('creditKeys picks /ai keys per provider in label order, drops duplicates and malformed values; a failed lookup logs no error text', () => {
+  const list = [
+    { key: 'GPT_API_KEY_Y', value: 'sk-test-openai-y-000000' }, { key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' },
+    { key: 'GPT_API_KEY_DUP', value: 'sk-test-openai-y-000000' }, { key: 'GPT_API_KEY_BAD', value: 'nope' },
+    { key: 'ANTHROPIC_API_KEY_CONTACT', value: 'sk-test-anthropic-contact' }, { key: 'OPENROUTER_API_KEY', value: 'sk-or-test-0000000000' },
+  ];
+  assert.deepEqual(creditKeys(list, 'openai').map(c => c.label), ['DUP', 'HI'], '이름 순, 같은 값은 한 번');
+  assert.deepEqual(creditKeys(list, 'anthropic').map(c => c.label), ['CONTACT']);
+  const exec = (cmd, args) => (args[0] === 'profile' ? 'default\n' : JSON.stringify(list));
+  assert.equal(loadCreditSecrets({ exec }).length, list.length);
+  const logs = [];
+  assert.deepEqual(loadCreditSecrets({ exec: () => { throw new Error('leak sk-test-should-not-appear'); }, log: m => logs.push(m) }), []);
+  assert.ok(logs.length && logs.every(m => !m.includes('sk-test')));
+});
+
+test('redact removes known secrets and secret-shaped strings', () => {
+  assert.equal(redact('a sk-test-123456789 b ghs_abcdefghijklmnopqrstuvwx c', []), 'a [redacted] b [redacted] c');
+  assert.equal(redact('token plainsecretvalue here', ['plainsecretvalue']), 'token [redacted] here');
+});
+
+const keyOf = o => o.env?.OPENAI_API_KEY || o.env?.ANTHROPIC_API_KEY || 'login';
+
+test('with credits on, the second key that succeeds ends the review there', () => {
+  const f = fixture({ prs: [pr(90, '9'.repeat(39) + '0')], files: { 90: ['secure/a'] }, credits: true, claude: {},
+    codexScript: [{ status: 1, stderr: 'Quota exceeded' }, { write: { summary: 'ok', findings: [] } }] });
+  assert.equal(f.go(), 0);
+  assert.deepEqual(f.runs.filter(o => o.cmd === 'codex').map(keyOf), ['sk-test-openai-hi-00000', 'sk-test-openai-y-000000']);
+  assert.equal(f.runs.filter(o => o.cmd === 'claude').length, 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
+});
+
+test('keys in errors and in model output never reach logs or the review body', () => {
+  const f = fixture({ prs: [pr(91, '9'.repeat(39) + '1')], files: { 91: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: 'Quota exceeded for key sk-test-openai-hi-00000' },
+      { status: 1, stderr: 'invalid api key sk-test-openai-y-000000' },
+      { write: { summary: 'leaked sk-test-openai-y-000000 and sk-live-abcdefghijkl', findings: [] } }] });
+  assert.equal(f.go(), 0);
+  const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
+  for (const text of [...f.logs, body]) assert.ok(!/sk-(test|live)/.test(text), text);
+  assert.ok(f.logs.some(m => m.includes('HI 실패, 다음 계정') && m.includes('[redacted]')));
+});
+
+test('a stale result from a failed attempt is never reused, and a malformed result moves on to the next attempt', () => {
+  const f = fixture({ prs: [pr(92, '9'.repeat(39) + '2')], files: { 92: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: 'Quota exceeded', write: { summary: 'stale pass', findings: [] } },
+      { status: 0 },
+      { write: { summary: 'real', findings: [{ severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' }] } }] });
+  assert.equal(f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure'], '마지막(구독) 결과만 판정');
+  assert.equal(f.runs.filter(o => o.cmd === 'codex').map(keyOf).at(-1), 'login');
+});
+
+test('the subscription attempt drops inherited API credentials, and each key attempt cleans its auth folder', () => {
+  const homes = [];
+  const check = opts => {
+    for (const h of homes) assert.equal(existsSync(h), false, '앞 시도의 인증 폴더는 지워짐');
+    if (opts.env.OPENAI_API_KEY) homes.push(opts.env.CODEX_HOME);
+  };
+  const f = fixture({ prs: [pr(93, '9'.repeat(39) + '3')], files: { 93: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: '401 Unauthorized', check }, { status: 1, stderr: 'insufficient_quota', check }, { check, write: { summary: 'ok', findings: [] } }] });
+  const parent = { CODEX_HOME: join(tmpdir(), 'parent-codex-home'), OPENAI_API_KEY: 'sk-parent-openai-0000', ANTHROPIC_API_KEY: 'sk-parent-anthropic-00', ANTHROPIC_AUTH_TOKEN: 'x', CODEX_API_KEY: 'y' }; // gitleaks:allow (가짜 시험 값)
+  Object.assign(process.env, parent);
+  try { const rc = f.go(); assert.equal(rc, 0, f.logs.join('\n')); } finally { for (const k of Object.keys(parent)) delete process.env[k]; }
+  const login = f.runs.filter(o => o.cmd === 'codex').at(-1).env;
+  for (const k of Object.keys(parent).filter(k => k !== 'CODEX_HOME')) assert.equal(k in login, false, k);
+  assert.equal(homes.length, 2);
+  for (const h of homes) assert.equal(existsSync(h), false);
+});
+
+test('an error that a different account would not fix stops the key loop', () => {
+  const f = fixture({ prs: [pr(94, '9'.repeat(39) + '4')], files: { 94: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: 'spawnSync codex ETIMEDOUT' }] });
+  assert.equal(f.go(), 1);
+  assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 1);
+});
+
+test('the per-PR time budget stops further attempts', () => {
+  let t = 0;
+  const f = fixture({ prs: [pr(95, '9'.repeat(39) + '5')], files: { 95: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: 'Quota exceeded', check: () => { t += REVIEW_BUDGET_MS; } }] });
+  assert.equal(f.go({ now: () => t }), 1);
+  assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 1);
+});
+
+test('with credits on, Claude falls back key by key with its real error, and three failed cycles settle as error', () => {
+  const sha = '9'.repeat(39) + '6';
+  const claudeFail = { status: 1, stderr: 'warning: connectors disabled', json: { is_error: true, subtype: 'success', api_error_status: 400, result: 'Credit balance is too low' } };
+  const step = () => ({ status: 1, stderr: 'Quota exceeded' });
+  const f = fixture({ prs: [pr(96, sha)], files: { 96: ['secure/a'] }, credits: true, claude: {},
+    codexScript: Array.from({ length: 9 }, step), claudeScript: Array.from({ length: 6 }, () => ({ ...claudeFail })) });
+  for (let i = 0; i < MAX_ATTEMPTS; i++) f.go();
+  assert.deepEqual(f.runs.filter(o => o.cmd === 'claude').slice(0, 2).map(o => o.env.ANTHROPIC_API_KEY ? 'key' : 'login'), ['key', 'login']);
+  assert.ok(f.logs.some(m => m.includes('Claude CONTACT 실패, 다음 계정') && m.includes('400') && m.includes('Credit balance is too low')));
+  assert.equal(f.state()[`o/r@main@${sha}`].result, 'error');
+  assert.ok(f.statuses().some(s => s.state === 'error'));
+  assert.ok(f.logs.every(m => !m.includes('sk-test')));
+});
+
+test('a quota error on a later line of the output still moves on to the next account', () => {
+  const f = fixture({ prs: [pr(97, '9'.repeat(39) + '7')], files: { 97: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: 'warning: something unrelated\n429 Quota exceeded' }, { write: { summary: 'ok', findings: [] } }] });
+  assert.equal(f.go(), 0);
+  assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 2);
+});
+
+test('unparseable output counts as a result format error and moves on, for Codex and Claude', () => {
+  const f = fixture({ prs: [pr(98, '9'.repeat(39) + '8')], files: { 98: ['secure/a'] }, credits: true, claude: {},
+    codexScript: [{ status: 0, writeRaw: '{not json' }, { status: 0, writeRaw: '{' }, { status: 0, writeRaw: '' }],
+    claudeScript: [{ status: 0, stdout: 'not json' }, { status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
+  assert.equal(f.go(), 0);
+  assert.deepEqual(f.runs.map(o => o.cmd), ['codex', 'codex', 'codex', 'claude', 'claude']);
+  assert.ok(f.logs.some(m => m.includes('Codex HI 실패, 다음 계정') && m.includes('결과 형식')));
+  assert.ok(f.logs.some(m => m.includes('Claude CONTACT 실패, 다음 계정') && m.includes('결과 형식')));
+});
+
+test('Infisical is read once per PR and not at all once the time budget is spent', () => {
+  const f = fixture({ prs: [pr(99, '9'.repeat(39) + '9')], files: { 99: ['secure/a'] }, credits: true, claude: {},
+    codexScript: [{ status: 1, stderr: 'Quota exceeded' }, { status: 1, stderr: 'Quota exceeded' }, { status: 1, stderr: 'Quota exceeded' }],
+    claudeScript: [{ status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
+  assert.equal(f.go(), 0);
+  assert.equal(f.calls.filter(c => c[0] === 'infisical' && c[1] === 'export').length, 1);
+  let t = 0;
+  const g = fixture({ prs: [pr(100, '8'.repeat(39) + '0')], files: { 100: ['secure/a'] }, credits: true, claude: {},
+    codexScript: [{ status: 1, stderr: 'spawnSync codex ETIMEDOUT', check: () => { t += REVIEW_BUDGET_MS; } }] });
+  assert.equal(g.go({ now: () => t }), 1);
+  assert.equal(g.calls.filter(c => c[0] === 'infisical' && c[1] === 'export').length, 1, 'Codex 때 한 번뿐, Claude 앞에서는 조회 안 함');
+  assert.equal(g.runs.filter(o => o.cmd === 'claude').length, 0);
+});
+
+test('a key cut at the length limit is masked before it is cut', () => {
+  const key = 'sk-test-anthropic-contact';
+  const f = fixture({ prs: [pr(101, '8'.repeat(39) + '1')], files: { 101: ['secure/a'] }, credits: true, claude: {},
+    codexScript: [{ status: 1, stderr: 'Quota exceeded' }, { status: 1, stderr: 'Quota exceeded' }, { status: 1, stderr: 'Quota exceeded' }],
+    claudeScript: [{ status: 1, json: { is_error: true, api_error_status: 401, result: `${'x'.repeat(190)} ${key}` } },
+      { status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
+  assert.equal(f.go(), 0);
+  for (const m of f.logs) assert.ok(!m.includes(key.slice(0, 9)), m);
+});
+
+test('Claude falls back on a status only in stderr or a balance message past 200 characters', () => {
+  const ok = { status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } };
+  const quota = () => ({ status: 1, stderr: 'Quota exceeded' });
+  const f = fixture({ prs: [pr(102, '8'.repeat(39) + '2')], files: { 102: ['secure/a'] }, credits: true, claude: {},
+    accountKeys: [{ key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' },
+      { key: 'ANTHROPIC_API_KEY_A', value: 'sk-test-anthropic-aaaaa' }, { key: 'ANTHROPIC_API_KEY_B', value: 'sk-test-anthropic-bbbbb' }],
+    codexScript: [quota(), quota()],
+    claudeScript: [{ status: 1, stderr: 'HTTP 429 Too Many Requests', json: { is_error: true, subtype: 'success', result: 'request failed' } },
+      { status: 1, json: { is_error: true, subtype: 'success', result: `${'x'.repeat(250)} Credit balance is too low` } }, ok] });
+  assert.equal(f.go(), 0);
+  assert.equal(f.runs.filter(o => o.cmd === 'claude').length, 3);
+});
+
+test('an unrelated failure whose output echoes the prompt is not retried on other accounts', () => {
+  const echoed = `getaddrinfo ENOTFOUND api.openai.com\nprompt: ${prompt({ diffPath: 'pr.diff', risky: ['secure/a'], rules: '' })}`;
+  const f = fixture({ prs: [pr(103, '8'.repeat(39) + '3')], files: { 103: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: echoed }] });
+  assert.equal(f.go(), 1);
+  assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 1);
+});
+
+test('authentication failed and rate-limit messages without a status fall back to the subscription', () => {
+  for (const [n, stderr] of [[4, 'API authentication failed'], [5, 'Rate-limit reached']]) {
+    const f = fixture({ prs: [pr(110 + n, '8'.repeat(39) + n)], files: { [110 + n]: ['secure/a'] }, credits: true,
+      accountKeys: [{ key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' }],
+      codexScript: [{ status: 1, stderr }, { write: { summary: 'ok', findings: [] } }] });
+    assert.equal(f.go(), 0);
+    assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 2);
+  }
 });
