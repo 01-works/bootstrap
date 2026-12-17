@@ -22,7 +22,9 @@ CLI·API·MCP로 처리할 수 있으면 그것을 우선한다. 웹 작업은 [
 
 - Claude 앱: 설정 > 이 컴퓨터에서 Computer use 켜기. 원격에서 Dispatch로 시킬 때 이 경로를 쓴다.
 - ChatGPT 앱: Plugins > Computer Use 설치·활성화.
-- 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Claude와 Codex Computer Use를 허용.
+- 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Claude와 Codex Computer Use, Orca 서버라면 `Orca Computer Use`를 허용(`orca computer permissions --json`으로 확인).
+
+무인으로 조작할 기기는 화면이 잠기면 안 된다. 잠긴 동안 `orca computer`는 `screen_locked`로 멈춘다. 디스플레이가 꺼지는 것은 괜찮다(꺼진 상태에서 동작 확인). 시스템 설정 > 잠금 화면 > "화면 보호기 시작 후 또는 디스플레이가 꺼진 후 암호 요구"를 "안 함"으로 둔다. 명령(`sysadminctl -screenLock off`)도 사용자 암호를 물어서 사람이 바꾼다. 사람이 직접 잠근 화면은 사람이 다시 풀어야 하고, 노트북은 덮개를 닫거나 배터리로 잠들면 멈춘다.
 
 Claude Code CLI의 Computer Use는 대화형 세션에서만 동작하고 프로젝트마다 `/mcp`로 켜며 세션마다 앱 접근을 승인해야 해서, Paseo 작업자 같은 무인 실행에는 쓰지 않는다.
 
