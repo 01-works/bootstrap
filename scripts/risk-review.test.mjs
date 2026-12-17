@@ -520,3 +520,13 @@ test('an unrelated failure whose output echoes the prompt is not retried on othe
   assert.equal(f.go(), 1);
   assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 1);
 });
+
+test('authentication failed and rate-limit messages without a status fall back to the subscription', () => {
+  for (const [n, stderr] of [[4, 'API authentication failed'], [5, 'Rate-limit reached']]) {
+    const f = fixture({ prs: [pr(110 + n, '8'.repeat(39) + n)], files: { [110 + n]: ['secure/a'] }, credits: true,
+      accountKeys: [{ key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' }],
+      codexScript: [{ status: 1, stderr }, { write: { summary: 'ok', findings: [] } }] });
+    assert.equal(f.go(), 0);
+    assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 2);
+  }
+});

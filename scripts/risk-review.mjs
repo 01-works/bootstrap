@@ -83,7 +83,7 @@ export function creditKeys(secrets, provider) {
 }
 
 // 계정을 바꾸면 나아질 수 있는 오류만 다음 시도로 넘어간다: HTTP 401·402·403·429, 인증·잔액·한도를 뜻하는 구체적 문구, 결과 형식 오류.
-const NEXT_ACCOUNT = /\b(?:401|402|403|429)\b|quota|credit balance|insufficient[_ ](?:quota|credit|balance|funds)|invalid[_ ](?:api[_ ]?key|x-api-key)|unauthori[sz]ed|authentication_error|rate[_ ]?limit|usage limit|결과 형식/i;
+const NEXT_ACCOUNT = /\b(?:401|402|403|429)\b|quota|credit balance|insufficient[_ ](?:quota|credit|balance|funds)|invalid[_ ](?:api[_ ]?key|x-api-key)|unauthori[sz]ed|authentication_error|authentication failed|rate[- _]?limit|usage limit|결과 형식/i;
 
 // 크레딧 키를 차례로 쓰고, 모두 넘어가면(또는 credits가 꺼져 있으면) API 인증을 지운 구독 로그인으로 한 번 더 한다.
 // run(credit)은 실행·파싱·검증을 마친 결과를 돌려준다. 남은 시간이 1분보다 적으면 계정 조회도, 다음 시도도 하지 않는다.
