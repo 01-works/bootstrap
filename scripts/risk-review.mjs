@@ -52,9 +52,9 @@ export function redact(text, secrets = []) {
   return out.replace(SECRET_PATTERN, '[redacted]');
 }
 
-// Infisical /ai에서 <접두사><계정> 키를 계정 이름 순으로 읽는다. 같은 값은 한 번만 쓴다. 값은 이 프로세스 안에서만 다룬다.
+// Infisical /ai의 비밀값 목록을 한 번 읽는다(PR마다 한 번, 두 제공자가 같이 쓴다). 값은 이 프로세스 안에서만 다룬다.
 // 잔액 집계(ws credits)는 실제로 쓸 수 있는지를 알려 주지 못하므로 쓰지 않고, 실패하면 다음 계정으로 넘어간다.
-export function creditKeys({ provider, exec, env = process.env, log = () => {} }) {
+export function loadCreditSecrets({ exec, env = process.env, log = () => {} }) {
   const baseEnv = { ...process.env, ...env };
   delete baseEnv.INFISICAL_TOKEN;
   try {
@@ -63,30 +63,37 @@ export function creditKeys({ provider, exec, env = process.env, log = () => {} }
     const secrets = JSON.parse(exec('infisical', ['export', '--profile', profile, '--domain', INFISICAL_DOMAIN,
       '--projectId', INFISICAL_PROJECT_ID, '--env', 'prod', '--path', '/ai', '--format', 'json', '--expand=false', '--silent'],
     { timeout: 20_000, env: baseEnv }));
-    const prefix = KEY_PREFIX[provider];
-    const seen = new Set();
-    return (Array.isArray(secrets) ? secrets : [])
-      .filter(x => typeof x?.key === 'string' && x.key.startsWith(prefix) && /^[A-Z0-9_]+$/.test(x.key.slice(prefix.length)))
-      .sort((a, b) => a.key.localeCompare(b.key))
-      .map(x => ({ label: x.key.slice(prefix.length), key: String(x.value ?? '').trim() }))
-      .filter(c => /^sk-[A-Za-z0-9_-]{10,}$/.test(c.key) && !seen.has(c.key) && seen.add(c.key));
+    return Array.isArray(secrets) ? secrets : [];
   } catch (e) {
     // 오류 문구에 값이 섞일 수 있어 종류만 남긴다.
-    log(`${provider} 크레딧 키 조회 건너뜀(${e.code || 'infisical 실패'})`);
+    log(`크레딧 키 조회 건너뜀(${e.code || 'infisical 실패'})`);
     return [];
   }
+}
+
+// <접두사><계정> 키를 계정 이름 순으로 고른다. 같은 값은 한 번만 쓴다.
+export function creditKeys(secrets, provider) {
+  const prefix = KEY_PREFIX[provider];
+  const seen = new Set();
+  return secrets
+    .filter(x => typeof x?.key === 'string' && x.key.startsWith(prefix) && /^[A-Z0-9_]+$/.test(x.key.slice(prefix.length)))
+    .sort((a, b) => a.key.localeCompare(b.key))
+    .map(x => ({ label: x.key.slice(prefix.length), key: String(x.value ?? '').trim() }))
+    .filter(c => /^sk-[A-Za-z0-9_-]{10,}$/.test(c.key) && !seen.has(c.key) && seen.add(c.key));
 }
 
 // 계정을 바꾸면 나아질 수 있는 오류(인증·잔액·한도)와 결과 형식 오류만 다음 시도로 넘어간다.
 const NEXT_ACCOUNT = /quota|credit balance|insufficient|billing|rate.?limit|usage limit|exceeded|unauthori[sz]ed|authenticat|invalid.{0,20}(api.?key|x-api-key)|permission|\b(401|402|403|429)\b|결과 형식/i;
 
 // 크레딧 키를 차례로 쓰고, 모두 넘어가면(또는 credits가 꺼져 있으면) API 인증을 지운 구독 로그인으로 한 번 더 한다.
-// run(credit)은 실행·파싱·검증을 마친 결과를 돌려준다. 남은 시간이 1분보다 적으면 더 시도하지 않는다.
-function withCredits({ credits, provider, who, exec, env, log, secrets, deadline, now, run }) {
-  const attempts = [...(credits ? creditKeys({ provider, exec, env, log }) : []), null];
+// run(credit)은 실행·파싱·검증을 마친 결과를 돌려준다. 남은 시간이 1분보다 적으면 계정 조회도, 다음 시도도 하지 않는다.
+function withCredits({ credits, provider, who, env, log, secrets, deadline, now, accounts, run }) {
+  const remaining = () => Math.min(LONG_TIMEOUT_MS, deadline - now());
+  if (remaining() < 60_000) throw new Error(`${who} 리뷰 시간 상한 도달`);
+  const attempts = [...(credits ? creditKeys(accounts(), provider) : []), null];
   let last;
   for (const credit of attempts) {
-    const timeout = Math.min(LONG_TIMEOUT_MS, deadline - now());
+    const timeout = remaining();
     if (timeout < 60_000) throw last || new Error(`${who} 리뷰 시간 상한 도달`);
     if (credit) secrets.add(credit.key);
     const authEnv = { ...process.env, ...env };
@@ -95,8 +102,10 @@ function withCredits({ credits, provider, who, exec, env, log, secrets, deadline
       if (credit) log(`${who} API 크레딧 사용 (${credit.label})`);
       return run({ credit, timeout, authEnv });
     } catch (e) {
-      last = new Error(redact(e.message, secrets).split('\n')[0].slice(0, 300));
-      if (!credit || !NEXT_ACCOUNT.test(last.message)) throw last;
+      // 판정은 줄이기 전의 전체 출력으로 하고, 남길 때만 가린 뒤 줄인다.
+      const full = redact([e.message, e.stdout].filter(Boolean).join('\n'), secrets);
+      last = new Error(redact(e.message, secrets).replace(/\s+/g, ' ').trim().slice(0, 300));
+      if (!credit || !NEXT_ACCOUNT.test(full)) throw last;
       log(`${who} ${credit.label} 실패, 다음 계정 ${last.message}`);
     }
   }
@@ -402,7 +411,9 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
     };
     const deadline = now() + REVIEW_BUDGET_MS;
     let attempt = 0;
-    const shared = { exec, env, log, secrets, deadline, now, credits };
+    let creditSecrets;
+    const accounts = () => (creditSecrets ??= loadCreditSecrets({ exec, env, log }));
+    const shared = { env, log, secrets, deadline, now, credits, accounts };
     try {
       return codex(() => withCredits({ ...shared, provider: 'openai', who: 'Codex', run: ({ credit, timeout, authEnv }) => {
         // 시도마다 결과 파일과 인증 폴더를 따로 두고, 끝나면 인증 폴더를 바로 지운다.
@@ -414,7 +425,9 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
             '--output-schema', join(tmp, 'schema.json'), '-o', out, prompt({ diffPath, risky, rules })],
           { timeout, env: credit ? { ...authEnv, CODEX_HOME: codexHome, OPENAI_API_KEY: credit.key } : authEnv });
           if (!existsSync(out)) throw new Error('Codex 결과 형식이 다름(결과 파일 없음)');
-          return valid(JSON.parse(readFileSync(out, 'utf8')), 'Codex');
+          let parsed;
+          try { parsed = JSON.parse(readFileSync(out, 'utf8')); } catch { throw new Error('Codex 결과 형식이 다름(JSON 아님)'); }
+          return valid(parsed, 'Codex');
         } finally {
           if (codexHome) rmSync(codexHome, { recursive: true, force: true });
         }
@@ -436,18 +449,25 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
           ...configDir ? { CLAUDE_CONFIG_DIR: configDir } : {},
           ...credit ? { ANTHROPIC_API_KEY: credit.key } : {},
         };
-        let res;
+        // 실패해도 실제 오류(api_error_status·result)는 stdout JSON에 있고 stderr에는 경고만 남기도 한다.
+        let raw;
+        let failed;
         try {
-          res = JSON.parse(exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
+          raw = exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
             '--model', 'opus', '--effort', EFFORT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--setting-sources', 'user', '--strict-mcp-config',
             '--disable-slash-commands', '--no-session-persistence', '--add-dir', wt, '--', prompt({ diffPath: join(cwd, 'pr.diff'), risky, rules, checkout: wt })],
-          { cwd, timeout, env: claudeEnv }));
+          { cwd, timeout, env: claudeEnv });
         } catch (e) {
-          // 실패해도 실제 오류(api_error_status·result)는 stdout JSON에 있고 stderr에는 경고만 남기도 한다.
-          try { res = JSON.parse(e.stdout); } catch { throw e; }
-          if (!res?.is_error) throw e;
+          failed = e;
+          raw = e.stdout;
         }
-        if (res.is_error) throw new Error(`Claude 실패 ${[res.api_error_status, res.subtype, String(res.result || '').slice(0, 200)].filter(Boolean).join(' ')}`);
+        let res;
+        try { res = JSON.parse(raw); } catch {
+          if (failed) throw failed;
+          throw new Error('Claude 결과 형식이 다름(JSON 아님)');
+        }
+        if (failed && !res?.is_error) throw failed;
+        if (res.is_error) throw new Error(`Claude 실패 ${[res.api_error_status, res.subtype, redact(String(res.result || ''), secrets).slice(0, 200)].filter(Boolean).join(' ')}`);
         return { ...valid(res.structured_output, 'Claude'), reviewer: 'Claude' };
       } }));
     }
