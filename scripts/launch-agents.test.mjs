@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { AGENT_CHROME_URL, LABELS, RISK_REVIEW_INTERVAL, riskReviewConfig, PASEO_CHECK_INTERVAL, PASEO_UPGRADE_INTERVAL, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist } from './launch-agents.mjs';
+import { AGENT_CHROME_URL, LABELS, RISK_REVIEW_INTERVAL, RISK_REVIEW_REPO, riskReviewConfig, PASEO_CHECK_INTERVAL, PASEO_UPGRADE_INTERVAL, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist } from './launch-agents.mjs';
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), 'bootstrap-launch-test-'));
@@ -273,7 +273,9 @@ test('위험 경로 리뷰는 설정 파일이 있는 기기에서만 등록하�
   mkdirSync(join(config, '..'), { recursive: true });
   writeFileSync(config, '{"repos":["o/r"]}');
   const def = definitions({ home: f.home, laptop: true, root: '/repo' })['risk-review'];
-  assert.deepEqual(def.args, ['/usr/bin/env', 'node', '/repo/scripts/risk-review.mjs', 'tick']);
+  assert.deepEqual(def.args.slice(0, 2), ['/bin/sh', '-c']);
+  assert.deepEqual(def.args.slice(3), ['risk-review', join(f.home, '.local/share/bootstrap/risk-review-src'), RISK_REVIEW_REPO], '이 checkout(/repo)이 아닌 전용 checkout');
+  assert.ok(!def.args.join(' ').includes('/repo'));
   assert.equal(def.startInterval, RISK_REVIEW_INTERVAL);
   assert.match(def.env.PATH, /\.local\/bin/);
   assert.match(def.env.PATH, /Library\/pnpm\/bin/, 'API 키 리뷰에 쓰는 pi(pnpm 전역 설치)');
@@ -299,4 +301,35 @@ test('Paseo가 없는 기기는 Paseo 자동 시작을 등록하지 않고, 남�
   assert.ok(existsSync(f.agentPath(LABELS.paseo)));
   assert.equal(apply({ ...options, laptop: false, only: 'paseo' }), 0);
   assert.ok(!existsSync(f.agentPath(LABELS.paseo)), 'Paseo를 지운 뒤에는 내림');
+});
+
+test('위험 경로 리뷰 실행 명령: 전용 checkout을 받아 origin/main으로 맞추고, 못 맞추면 이전 코드로 돈다', t => {
+  const f = fixture(t);
+  const config = riskReviewConfig({ home: f.home });
+  mkdirSync(join(config, '..'), { recursive: true });
+  writeFileSync(config, '{"repos":["o/r"]}');
+  // 원격 대역: main에 risk-review.mjs가 있는 저장소. 실행 명령의 git·node 호출을 실제로 돌린다.
+  const origin = join(f.home, 'origin');
+  const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
+  git('init', '--quiet', '-b', 'main', origin);
+  mkdirSync(join(origin, 'scripts'));
+  const commit = text => {
+    writeFileSync(join(origin, 'scripts/risk-review.mjs'), `console.log(${JSON.stringify(text)}, process.argv[2]);\n`);
+    git('-C', origin, 'add', '.');
+    git('-C', origin, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--quiet', '-m', text);
+  };
+  commit('v1');
+  const def = definitions({ home: f.home, laptop: false })['risk-review'];
+  const [sh, c, script, name, dir] = def.args;
+  const runIt = () => spawnSync(sh, [c, script, name, dir, origin], { encoding: 'utf8' });
+  let r = runIt();
+  assert.equal(r.stdout.trim(), 'v1 tick', r.stderr);
+  commit('v2');
+  writeFileSync(join(dir, 'scripts/risk-review.mjs'), 'console.log("local edit")\n');
+  r = runIt();
+  assert.equal(r.stdout.trim(), 'v2 tick', '다음 실행에서 origin/main을 따라가고 로컬 변경은 덮음');
+  rmSync(origin, { recursive: true, force: true });
+  r = runIt();
+  assert.equal(r.stdout.trim(), 'v2 tick', '받지 못하면 이전 코드로');
+  assert.match(r.stderr, /이전 코드로 진행/);
 });

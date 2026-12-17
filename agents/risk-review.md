@@ -4,7 +4,7 @@
 
 ## 동작
 
-LaunchAgent `local.bootstrap.risk-review`가 5분마다 `scripts/risk-review.mjs tick`을 실행한다.
+LaunchAgent `local.bootstrap.risk-review`가 5분마다 `scripts/risk-review.mjs tick`을 실행한다. 코드는 이 기기의 bootstrap checkout이 아니라 origin/main만 따라가는 전용 checkout(`~/.local/share/bootstrap/risk-review-src`)에서 읽는다. 작업용 checkout이 다른 브랜치에 있어도 리뷰 코드는 main 그대로다. 실행할 때마다 origin/main으로 맞추고(로컬 변경은 덮음), 받지 못하면 이전 코드로 돈다. 병합한 리뷰 코드는 다음 주기부터 쓰인다.
 
 1. 설정한 저장소의 열린 PR을 본다. 초안과 포크 PR은 건너뛴다(상태 없음).
 2. 병합 대상 브랜치의 `.github/risk-paths`를 읽는다. 없으면 그 저장소는 건너뛴다. PR이 목록을 고쳐 빠져나가지 못하게, 목록 파일 자체를 바꾼 PR도 위험 경로로 본다.
