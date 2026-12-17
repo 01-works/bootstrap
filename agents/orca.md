@@ -47,3 +47,15 @@
 - 결과 확인: `orca agent show`·`read`는 실패를 드러내지 않는다(응답 없이 `done`). `orca agent send`가 준 요청 ID로 `orca agent wait <id>`를 부르면 `outcome: "failure"`가 나온다. `agent launch`의 첫 요청은 요청 ID가 없어 `wait`로 확인할 수 없다.
 - 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model openrouter/<모델 id>`.
 - 채팅 에이전트는 30분 동안 쉬면 멈춘다(대화는 남는다).
+
+## 플러그인 (메인 작업 기기)
+
+- **Fleet Jobs** ([01-works/orca-fleet-jobs](https://github.com/01-works/orca-fleet-jobs)): 로컬과 연결된 원격 기기의 `verifier`·`local-merge-queue`·`bootstrap`·`launchd` 작업을 오른쪽 사이드바와 하단 상태바에서 한눈에 본다.
+- 메인 작업 기기에만 개별 설치한다(`bootstrap` 자동 배포 목록에 넣지 않으며 원격 서버에는 설치하지 않는다):
+
+  ```sh
+  orca plugin install 01-works/orca-fleet-jobs
+  ```
+
+- 원격 기기의 `launchd`·상태 수집은 이미 연결된 Remote Orca Server(홈 폴더가 `repo add --kind folder`로 등록되어 있어야 함)와 기존 읽기 전용 `verifier-logs` SSH를 사용한다.
+- 오류 자동 복구·Draft PR 제안이 필요하면 메인 기기에서 Orca bot(예: `Fleet Ops`)을 직접 만들어 연결한다(봇 설정은 저장소에 두지 않는다).
