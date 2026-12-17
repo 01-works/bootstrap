@@ -11,7 +11,7 @@ LaunchAgent `local.bootstrap.risk-review`가 5분마다 `scripts/risk-review.mjs
 3. 위험 경로를 건드리지 않았으면 바로 `success`(위험 경로 없음)를 올린다. 필수 체크로 두어도 다른 PR이 막히지 않는다.
 4. 건드렸으면 `pending`을 올리고, diff를 파일로 만든 뒤 PR head를 임시 worktree로 꺼내 `codex exec -s read-only`(모델 `gpt-6.3-astra`, 추론 effort `medium`, 출력 형식 고정)로 리뷰한다. 리뷰 규칙은 병합 대상 브랜치 `AGENTS.md`의 `## Code Review Rules` 절을 넣는다. PR이 바꾼 `AGENTS.md`가 지침이 되지 않게 Codex의 프로젝트 문서 읽기는 끈다.
 5. P0/P1 지적이 있으면 `failure`, 없으면 `success`. 지적 전체는 PR 리뷰 코멘트(COMMENT)로 남긴다. 새 커밋을 push하면 새 SHA를 다시 리뷰한다.
-6. 설정에 `"claude"`가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(`opus`, effort `medium`)가 구독 로그인으로 대신 리뷰한다. 작업 폴더를 checkout과 나란한 빈 폴더로 두고 checkout은 추가 폴더로만 열어 PR의 `CLAUDE.md`·`.claude/` 설정을 읽지 않고, 읽기 도구(Read·Grep·Glob)만 연다. 코멘트 끝에 리뷰한 도구가 적힌다. 01 SOFTWARE처럼 PR 작성자가 주로 Claude인 저장소에서는 같은 모델이 리뷰하는 셈이라 예비로만 쓴다.
+6. 설정에 `"claude"`가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(`opus`, effort `medium`)가 대신 리뷰한다. 작업 폴더를 checkout과 나란한 빈 폴더로 두고 checkout은 추가 폴더로만 열어 PR의 `CLAUDE.md`·`.claude/` 설정을 읽지 않고, 읽기 도구(Read·Grep·Glob)만 연다. 코멘트 끝에 리뷰한 도구가 적힌다. 01 SOFTWARE처럼 PR 작성자가 주로 Claude인 저장소에서는 같은 모델이 리뷰하는 셈이라 예비로만 쓴다.
 7. 리뷰 실패(둘 다 실패한 경우)는 다음 주기에 다시 시도하고, 3번 실패하면 `error`로 남긴다. GitHub 조회·게시 실패는 횟수를 세지 않고 다음 주기에 이어서 한다. 리뷰를 마치고 상태만 못 올렸으면 리뷰를 반복하지 않고 상태만 다시 올린다.
 8. 목록을 읽은 뒤 PR에 새 커밋이 push됐으면 그 SHA는 건너뛰고 다음 주기에 새 SHA를 본다.
 
@@ -42,7 +42,7 @@ printf '{"repos": ["owner/name"]}\n' > ~/.config/bootstrap/risk-review.json
 node scripts/risk-review.mjs tick --dry-run   # 올리지 않고 판정만 본다
 ```
 
-Claude 예비를 쓰려면 설정에 `"claude": {}`를 더한다. Claude Code 설정 폴더를 따로 쓰면 `"claude": {"configDir": "~/<CLAUDE_CONFIG_DIR>"}`로 알려 준다(LaunchAgent는 셸 환경 변수를 받지 않는다). `--bare`는 API 키만 받으므로 쓰지 않는다.
+Claude 예비를 쓰려면 설정에 `"claude": {}`를 더한다. Claude Code 설정 폴더를 따로 쓰면 `"claude": {"configDir": "~/<CLAUDE_CONFIG_DIR>"}`로 알려 준다(LaunchAgent는 셸 환경 변수를 받지 않는다). 인증은 Claude Code 기본 순서를 따른다. API 키(`ANTHROPIC_API_KEY`·`apiKeyHelper`)가 있으면 그것을, 없으면 구독 로그인을 쓴다. `--bare`는 API 키만 받아 키가 없을 때 구독으로 돌아가지 못하므로 쓰지 않는다.
 
 끄려면 설정 파일을 지우고 `./bootstrap.sh --only autoupdate`를 다시 실행한다.
 

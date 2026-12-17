@@ -4,7 +4,7 @@
 // 설정 파일(~/.config/bootstrap/risk-review.json, {"repos": ["owner/name"]})이 있는 기기에서만 LaunchAgent가 주기마다 tick을 실행한다.
 // 설정에 "app": {"id": <App ID>, "keyFile": "<비밀키 경로>"}가 있고 그 App이 저장소에 설치돼 있으면 상태와 코멘트를 App 이름으로 올린다.
 // 필수 체크를 그 App으로 한정하면 작성자 계정(gh 로그인)으로는 상태를 흉내 낼 수 없다. 설치되지 않은 저장소는 gh 로그인으로 올린다.
-// 설정에 "claude": {"configDir": "<CLAUDE_CONFIG_DIR, 생략 가능>"}가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(구독 로그인, 읽기 도구만)로 대신 리뷰한다.
+// 설정에 "claude": {"configDir": "<CLAUDE_CONFIG_DIR, 생략 가능>"}가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(API 키가 있으면 키, 없으면 구독 로그인, 읽기 도구만)로 대신 리뷰한다.
 // launchd는 같은 작업을 겹쳐 띄우지 않는다. 손으로는 --dry-run만 돌린다.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -335,7 +335,7 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, home, env,
     } catch (e) {
       if (!claude) throw e;
       log(`Codex 실패, Claude로 대신 리뷰 ${e.message}`);
-      // 예비: Claude Code 구독 로그인. --bare는 API 키만 받으므로 쓰지 않는다.
+      // 예비: Claude Code. API 키가 있으면 그것을, 없으면 구독 로그인을 쓴다(--bare는 API 키만 받으므로 쓰지 않는다).
       // 작업 폴더를 checkout과 나란한 빈 폴더(diff만 둠)로 두어 PR의 CLAUDE.md·.claude 설정을 읽지 않고, 읽기 도구만 연다.
       // checkout은 --add-dir로만 열고, 추가 폴더의 CLAUDE.md 읽기는 끈다.
       return codex(() => {
@@ -343,9 +343,7 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, home, env,
         const cwd = join(tmp, 'run');
         mkdirSync(cwd);
         writeFileSync(join(cwd, 'pr.diff'), readFileSync(diffPath));
-        // API 키가 있으면 구독 로그인보다 먼저 쓰여 종량 과금이 되므로 넘기지 않는다.
-        const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ...rest } = { ...process.env, ...env };
-        const claudeEnv = { ...rest, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '0', ...configDir ? { CLAUDE_CONFIG_DIR: configDir } : {} };
+        const claudeEnv = { ...process.env, ...env, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '0', ...configDir ? { CLAUDE_CONFIG_DIR: configDir } : {} };
         const out = JSON.parse(exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
           '--model', 'opus', '--effort', EFFORT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--setting-sources', 'user', '--strict-mcp-config',
           '--disable-slash-commands', '--no-session-persistence', '--add-dir', wt, '--', prompt({ diffPath: join(cwd, 'pr.diff'), risky, rules, checkout: wt })],
