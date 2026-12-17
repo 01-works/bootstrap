@@ -16,10 +16,21 @@ export const INVITE = { ...BASE, path: '/orca-invite', key: 'ORCA_INVITE' };
 export const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const PAIR_URL = /orca:\/\/pair\?[A-Za-z0-9._~%=&+/-]+/g;
 
-// "ws://100.x.y.z:6768" → "100.x.y.z"
+// "ws://100.x.y.z:6768" → "100.x.y.z". Tailscale IPv4 주소만 받는다(원격 터미널 명령에 그대로 들어간다).
 export function endpointHost(endpoint) {
-  try { return new URL(endpoint).hostname || null; } catch { return null; }
+  const m = /^wss?:\/\/(\d{1,3}(?:\.\d{1,3}){3}):\d+\/?$/.exec(String(endpoint ?? ''));
+  return m ? m[1] : null;
 }
+
+// 연결 링크의 code는 base64url JSON이고 서버 주소(endpoint)를 담는다. 링크가 가리키는 서버를 확인할 때 쓴다.
+export function codeEndpoint(url) {
+  try { return JSON.parse(Buffer.from(new URL(url).searchParams.get('code'), 'base64url').toString('utf8')).endpoint ?? null; }
+  catch { return null; }
+}
+
+// 링크 전체가 예상한 문자로만 되어 있고(잘리지 않음) 주어진 서버를 가리키는지.
+export const validCode = (code, endpoint) => typeof code === 'string' && lastPairingUrl(code) === code
+  && !!endpointHost(endpoint) && codeEndpoint(code) === endpoint;
 
 // 문자열에서 마지막 연결 링크를 고른다.
 export function lastPairingUrl(text) {
@@ -27,12 +38,12 @@ export function lastPairingUrl(text) {
   return found ? found.at(-1) : null;
 }
 
-// `orca pair --json` 출력이 찍힌 터미널 내용에서 마지막 pairingUrl 값을 꺼낸다. 입력한 명령에는 이 필드가 없으므로 출력만 걸린다.
-// 링크 문자 집합이 예상과 다르면(잘림) null을 돌려 틀린 코드를 저장하지 않는다.
-export function pairingUrlFromOutput(text) {
+// `orca pair --json` 출력이 찍힌 터미널 내용에서 그 서버를 가리키는 마지막 pairingUrl 값을 꺼낸다.
+// 입력한 명령에는 이 필드가 없으므로 출력만 걸리고, 잘렸거나 다른 서버를 가리키면 null이다.
+export function pairingUrlFromOutput(text, endpoint) {
   const values = [...String(text ?? '').matchAll(/"pairingUrl"\s*:\s*"([^"\s]+)"/g)].map(m => m[1]);
   const value = values.at(-1);
-  return value && lastPairingUrl(value) === value ? value : null;
+  return value && validCode(value, endpoint) ? value : null;
 }
 
 const strings = value => typeof value === 'string' ? [value]
@@ -47,7 +58,7 @@ export function parseInvite(text, now = Date.now()) {
   if (!Number.isFinite(created)) return { error: '만든 시각 없음' };
   if (now - created > MAX_AGE_MS) return { error: '만든 지 하루가 넘음. issue를 다시 실행하세요' };
   for (const s of invite.servers) {
-    if (typeof s?.name !== 'string' || !s.name.trim() || !endpointHost(s.endpoint) || !lastPairingUrl(s.code) || lastPairingUrl(s.code) !== s.code) {
+    if (typeof s?.name !== 'string' || !s.name.trim() || !validCode(s.code, s.endpoint)) {
       return { error: '서버 항목 형식 오류' };
     }
   }
@@ -66,13 +77,18 @@ export function planJoin(servers, saved, selfHost) {
 }
 
 const sh = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 60_000, ...options });
-const orcaBin = () => (sh('orca', ['--help']).error ? ORCA_CLI : 'orca');
+let orcaPath = null;
+const orcaBin = () => (orcaPath ??= sh('orca', ['--help']).error ? ORCA_CLI : 'orca');
 
-function orcaJson(args) {
+// 오류 문구에 입력값이 섞일 수 있어 오류 종류만 남긴다. 다만 터미널 생성 실패처럼 원인이 경로뿐인 문구는 그대로 둔다.
+function orcaJson(args, { message = false } = {}) {
   const r = sh(orcaBin(), [...args, '--json']);
   let body = null;
   try { body = JSON.parse(r.stdout); } catch {}
-  if (r.status !== 0 || !body?.ok) throw new Error(`orca ${args[0]} ${args[1] ?? ''} 실패: ${body?.error?.message ?? r.error?.code ?? r.status}`);
+  if (r.status !== 0 || !body?.ok) {
+    const why = (message && body?.error?.message) || body?.error?.code || r.error?.code || `종료 ${r.status}`;
+    throw new Error(`orca ${args[0]} ${args[1] ?? ''} 실패: ${why}`);
+  }
   return body.result;
 }
 
@@ -103,21 +119,18 @@ function writeInvite(value) {
   const dir = mkdtempSync(join(tmpdir(), 'orca-invite-'));
   const file = join(dir, 'invite.env');
   try {
-    writeFileSync(file, `${INVITE.key}='${value}'\n`, { mode: 0o600 });
-    const set = () => infisical(['secrets', 'set', '--file', file, '--path', INVITE.path]);
-    let r = set();
-    if (r.status !== 0) {
-      infisical(['secrets', 'folders', 'create', '--name', INVITE.path.slice(1), '--path', '/']);
-      r = set();
+    // 기기 이름에 따옴표가 있어도 .env 형식이 깨지지 않게 base64로 저장한다.
+    writeFileSync(file, `${INVITE.key}=${Buffer.from(value).toString('base64')}\n`, { mode: 0o600 });
+    if (infisical(['secrets', 'set', '--file', file, '--path', INVITE.path]).status !== 0) {
+      throw new Error(`Infisical 저장 실패 (${INVITE.path} 폴더가 있는지 확인)`);
     }
-    if (r.status !== 0) throw new Error('Infisical 저장 실패');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 function readInvite() {
   const r = infisical(['secrets', 'get', INVITE.key, '--path', INVITE.path, '--plain', '--expand=false', '--include-imports=false']);
   if (/backup/i.test(r.stderr ?? '')) throw new Error('Infisical 오프라인');
-  return r.status === 0 ? r.stdout.trim() : '';
+  return r.status === 0 && r.stdout.trim() ? Buffer.from(r.stdout.trim(), 'base64').toString('utf8') : '';
 }
 
 const deleteInvite = () => infisical(['secrets', 'delete', INVITE.key, '--path', INVITE.path, '--type', 'shared']).status === 0;
@@ -136,7 +149,7 @@ function remoteCode(env) {
   let lastError = '터미널을 열 workspace 없음';
   for (const w of worktrees) {
     try {
-      term = orcaJson(['terminal', 'create', ...scope, '--worktree', `id:${w.id}`, '--title', 'orca-invite', '--command', command]).terminal;
+      term = orcaJson(['terminal', 'create', ...scope, '--worktree', `id:${w.id}`, '--title', 'orca-invite', '--command', command], { message: true }).terminal;
       break;
     } catch (error) { lastError = error.message; }
   }
@@ -145,12 +158,15 @@ function remoteCode(env) {
     for (let i = 0; i < 30; i++) {
       sleep(1000);
       const read = orcaJson(['terminal', 'read', ...scope, '--terminal', term.handle]);
-      const code = pairingUrlFromOutput(strings(read).join('\n'));
+      const code = pairingUrlFromOutput(strings(read).join('\n'), env.endpoint);
       if (code) return code;
     }
     throw new Error('코드를 30초 안에 받지 못함');
   } finally {
-    sh(orcaBin(), ['terminal', 'close', ...scope, '--terminal', term.handle, '--tab', '--json']);
+    // 탭에 쓰지 않은 링크가 남으므로 닫지 못하면 알린다.
+    if (sh(orcaBin(), ['terminal', 'close', ...scope, '--terminal', term.handle, '--tab', '--json']).status !== 0) {
+      console.log(`${env.name}: 'orca-invite' 터미널 탭을 닫지 못함. 그 서버의 Orca에서 닫으세요`);
+    }
   }
 }
 
@@ -161,9 +177,10 @@ function issue() {
   const local = sh('/usr/sbin/scutil', ['--get', 'ComputerName']).stdout?.trim();
   if (ip) {
     try {
+      const endpoint = `ws://${ip}:6768`;
       const code = orcaJson(['pair', '--address', ip, '--rotate']).pairingUrl;
-      if (lastPairingUrl(code) !== code) throw new Error('코드 형식 오류');
-      servers.push({ name: local || 'local', endpoint: `ws://${ip}:6768`, code });
+      if (!validCode(code, endpoint)) throw new Error('코드 형식 오류');
+      servers.push({ name: local || 'local', endpoint, code });
     } catch (error) { failed.push(`${local} (${error.message})`); }
   }
   for (const env of savedEnvironments()) {
@@ -181,25 +198,26 @@ function issue() {
 function join_() {
   const text = readInvite();
   if (!text) throw new Error('받을 연결 코드 없음. 연결된 기기에서 issue를 먼저 실행하세요');
-  const { invite, error } = parseInvite(text);
-  if (error) {
-    deleteInvite();
-    throw new Error(`연결 코드 사용 안 함: ${error}`);
+  // 한 번 쓴 코드는 다시 못 쓰고, 실패한 서버는 issue부터 다시 하므로 어떤 경우에도 값을 지운다.
+  let status = 0;
+  try {
+    const { invite, error } = parseInvite(text);
+    if (error) throw new Error(`연결 코드 사용 안 함: ${error}`);
+    const plan = planJoin(invite.servers, savedEnvironments().map(e => e.endpoint), selfIp());
+    const failed = [];
+    for (const s of plan) {
+      if (s.skip) { console.log(`${s.name}: 건너뜀 (${s.skip})`); continue; }
+      try { orcaJson(['environment', 'add', '--name', s.name, '--pairing-code', s.code]); console.log(`${s.name}: 연결됨`); }
+      catch (e) { failed.push(s.name); console.log(`${s.name}: ${e.message}`); }
+    }
+    if (failed.length) { console.log('실패한 서버는 연결된 기기에서 issue를 다시 실행한 뒤 join'); status = 2; }
+  } finally {
+    if (!deleteInvite()) {
+      console.log(`Infisical ${INVITE.path}의 ${INVITE.key}를 지우지 못함. 직접 지우세요`);
+      status = 1;
+    }
   }
-  const plan = planJoin(invite.servers, savedEnvironments().map(e => e.endpoint), selfIp());
-  const failed = [];
-  for (const s of plan) {
-    if (s.skip) { console.log(`${s.name}: 건너뜀 (${s.skip})`); continue; }
-    const r = sh(orcaBin(), ['environment', 'add', '--name', s.name, '--pairing-code', s.code, '--json']);
-    let body = null;
-    try { body = JSON.parse(r.stdout); } catch {}
-    if (r.status === 0 && body?.ok) console.log(`${s.name}: 연결됨`);
-    else { failed.push(s.name); console.log(`${s.name}: 실패 (${body?.error?.message ?? r.error?.code ?? r.status})`); }
-  }
-  // 한 번 쓴 코드는 다시 못 쓰고, 실패한 서버는 issue를 다시 실행해야 하므로 결과와 관계없이 지운다.
-  if (!deleteInvite()) console.log('Infisical의 ORCA_INVITE를 지우지 못함. 직접 지우세요');
-  if (failed.length) { console.log(`실패한 서버는 연결된 기기에서 issue를 다시 실행한 뒤 join`); return 2; }
-  return 0;
+  return status;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
