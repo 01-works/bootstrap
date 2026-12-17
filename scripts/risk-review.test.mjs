@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
@@ -547,7 +547,7 @@ test('API keys go to Pi with read-only tools and no project or user config; the 
   assert.deepEqual(calls.map(c => c[0]), ['pi', 'pi', 'codex']);
   for (const c of calls.slice(0, 2)) {
     const a = c.slice(1);
-    assert.equal(a[a.indexOf('--tools') + 1], 'read,grep,find,ls');
+    assert.equal(a[a.indexOf('--tools') + 1], 'read,ls', 'rg·fd가 없는 기기에서도 동작하는 도구만');
     for (const flag of ['--no-context-files', '--no-approve', '--no-extensions', '--no-skills', '--no-mcp', '--no-session']) assert.ok(a.includes(flag), flag);
     assert.ok(!a.join(' ').includes('sk-test'), '키는 인자에 없음');
   }
@@ -566,4 +566,63 @@ test('Pi replies are read from the JSON object in the text, and a malformed find
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
   const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
   assert.match(body, /Pi\(gpt-/);
+});
+
+test('Pi starts in an empty folder outside the checkout and is told the checkout path', () => {
+  const seen = [];
+  const check = opts => { seen.push({ cwd: opts.cwd, empty: readdirSync(opts.cwd).length === 0 }); };
+  const f = fixture({ prs: [pr(122, '7'.repeat(39) + '2')], files: { 122: ['secure/a'] }, credits: true,
+    codexScript: [{ check, write: { summary: 'ok', findings: [] } }] });
+  assert.equal(f.go(), 0, f.logs.join('\n'));
+  const call = f.calls.find(c => c[0] === 'pi');
+  const wt = f.calls.find(c => c[0] === 'git' && c.includes('worktree') && c.includes('add')).at(-2);
+  assert.equal(seen.length, 1);
+  assert.ok(seen[0].empty, '빈 작업 폴더: PR의 .pi 설정을 읽거나 이름을 바꾸지 않음');
+  assert.ok(!seen[0].cwd.startsWith(wt), '작업 폴더는 checkout 밖');
+  assert.ok(call.at(-1).includes(`${wt} is a read-only checkout`), 'checkout 경로는 프롬프트로');
+  assert.equal(existsSync(seen[0].cwd), false, '끝나면 지움');
+});
+
+test('Pi replies that are not exactly one schema-conforming JSON object are format errors, never a pass', () => {
+  const p1 = { severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' };
+  const falsePasses = [
+    `${JSON.stringify({ summary: 'ok', findings: [] })}\nOn closer look there is a P1 in secure/a.`,
+    JSON.stringify([{ summary: 'ok', findings: [] }]),
+    JSON.stringify({ summary: 'ok', findings: [], error: 'review incomplete' }),
+    `{"summary":"ok","findings":[${JSON.stringify(p1)}],"findings":[]}`,
+  ];
+  for (const [i, raw] of falsePasses.entries()) {
+    const f = fixture({ prs: [pr(130 + i, '6'.repeat(39) + i)], files: { [130 + i]: ['secure/a'] }, credits: true,
+      accountKeys: [{ key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' }],
+      codexScript: [{ writeRaw: raw }, { status: 1, stderr: 'spawnSync codex ETIMEDOUT' }] });
+    for (let n = 0; n < MAX_ATTEMPTS; n++) f.go();
+    assert.ok(f.logs.some(m => m.includes('OpenAI HI 실패, 다음 계정') && m.includes('결과 형식')), raw);
+    assert.ok(!f.statuses().some(s => s.state === 'success'), raw);
+  }
+  assert.throws(() => parseJsonReply('{"a":1,"a":2}'), /중복 키/);
+  assert.deepEqual(parseJsonReply('{"summary":"quote \\"k\\": v","findings":[]}'), { summary: 'quote "k": v', findings: [] });
+});
+
+test('when Pi itself cannot run, the key loop goes straight to the Codex subscription; a timeout still stops', () => {
+  for (const stderr of ['spawnSync pi ENOENT', 'Error: Unknown option: --no-approve']) {
+    const f = fixture({ prs: [pr(140, '5'.repeat(40))], files: { 140: ['secure/a'] }, credits: true,
+      codexScript: [{ status: 1, stderr }, { write: { summary: 'ok', findings: [] } }] });
+    assert.equal(f.go(), 0, f.logs.join('\n'));
+    assert.deepEqual(f.runs.map(o => o.cmd), ['pi', 'codex'], '다음 키를 건너뛰고 구독으로');
+    assert.equal(keyOf(f.runs[1]), 'login');
+  }
+  const g = fixture({ prs: [pr(141, '5'.repeat(39) + '1')], files: { 141: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: 'spawnSync pi ETIMEDOUT' }] });
+  assert.equal(g.go(), 1);
+  assert.deepEqual(g.runs.map(o => o.cmd), ['pi']);
+});
+
+test('a private key block quoted by a reviewer never reaches the review body or logs', () => {
+  const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEfakefakefake\n-----END RSA PRIVATE KEY-----'; // gitleaks:allow (가짜 시험 값)
+  const f = fixture({ prs: [pr(142, '5'.repeat(39) + '2')], files: { 142: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: `Quota exceeded ${pem}` }, { write: { summary: `found ${pem}`, findings: [] } }] });
+  assert.equal(f.go(), 0);
+  const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
+  for (const text of [...f.logs, body]) assert.ok(!text.includes('MIIEfake'), text);
+  assert.equal(redact('a -----BEGIN PRIVATE KEY-----\nMIIcut'), 'a [redacted]', '잘린 블록도 끝까지'); // gitleaks:allow (가짜 시험 값)
 });

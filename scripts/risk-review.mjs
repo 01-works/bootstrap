@@ -47,10 +47,12 @@ const API_AUTH_ENV = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'ANT
 
 // 비밀값처럼 보이는 문자열과 이번 실행에서 읽은 키 값을 지운다. 로그·오류·리뷰 본문에 쓰기 직전에 거친다.
 const SECRET_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g;
+// 리뷰 도구가 checkout 밖의 비밀키 파일을 읽어 인용해도 게시되지 않게 개인키 블록을 통째로 지운다(잘린 블록은 끝까지).
+const PEM_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g;
 export function redact(text, secrets = []) {
   let out = String(text ?? '');
   for (const secret of secrets) if (secret) out = out.split(secret).join('[redacted]');
-  return out.replace(SECRET_PATTERN, '[redacted]');
+  return out.replace(PEM_BLOCK, '[redacted]').replace(SECRET_PATTERN, '[redacted]');
 }
 
 // Infisical /ai의 비밀값 목록을 한 번 읽는다(PR마다 한 번, 두 제공자가 같이 쓴다). 값은 이 프로세스 안에서만 다룬다.
@@ -93,7 +95,9 @@ function withCredits({ credits, provider, who, env, log, secrets, deadline, now,
   if (remaining() < 60_000) throw new Error(`${who} 리뷰 시간 상한 도달`);
   const attempts = [...(credits ? creditKeys(accounts(), provider) : []), null];
   let last;
+  let toSubscription = false;
   for (const credit of attempts) {
+    if (credit && toSubscription) continue;
     const timeout = remaining();
     if (timeout < 60_000) throw last || new Error(`${who} 리뷰 시간 상한 도달`);
     if (credit) secrets.add(credit.key);
@@ -106,6 +110,7 @@ function withCredits({ credits, provider, who, env, log, secrets, deadline, now,
       // 판정은 줄이기 전의 전체 정보(오류 문구, 상세, stdout)로 하고, 남길 때만 가린 뒤 줄인다.
       const full = redact([e.message, e.detail, e.stdout].filter(Boolean).join('\n'), secrets);
       last = new Error(redact(e.message, secrets).replace(/\s+/g, ' ').trim().slice(0, 300));
+      if (credit && e.toSubscription) { toSubscription = true; log(`${who} API 키 실행기를 쓸 수 없음, 구독 로그인으로 ${last.message}`); continue; }
       if (!credit || !NEXT_ACCOUNT.test(full)) throw last;
       log(`${who} ${credit.label} 실패, 다음 계정 ${last.message}`);
     }
@@ -169,10 +174,19 @@ export function reviewBody({ result, sha, risky }) {
   return lines.join('\n');
 }
 
-// Pi는 출력 스키마를 강제하지 못하므로 JSON 한 덩어리만 답하게 하고, 앞뒤 코드 울타리나 설명은 떼고 읽는다.
+// Pi는 출력 스키마를 강제하지 못한다. 답 전체가 JSON 객체 하나이거나 그것을 감싼 코드 울타리 하나일 때만 받고,
+// 중복 키(뒤 값이 앞 값을 덮음)도 거절한다. 형식은 review()의 valid가 스키마대로 검사한다.
 export function parseJsonReply(text) {
-  const t = String(text ?? '');
-  return JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
+  const t = String(text ?? '').trim();
+  const body = (t.match(/^```(?:json)?\n([\s\S]*)\n```$/)?.[1] ?? t).trim();
+  if (!body.startsWith('{')) throw new Error('JSON 객체가 아님');
+  const parsed = JSON.parse(body);
+  // 문자열 토큰을 앞에서부터 읽으면 값 안의 따옴표는 이스케이프돼 있으므로, 콜론이 붙은 것이 키다.
+  const keyTokens = [...body.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)].filter(m => m[1]).length;
+  const keys = v => Array.isArray(v) ? v.reduce((n, x) => n + keys(x), 0)
+    : v && typeof v === 'object' ? Object.values(v).reduce((n, x) => n + keys(x), Object.keys(v).length) : 0;
+  if (keyTokens !== keys(parsed)) throw new Error('중복 키');
+  return parsed;
 }
 
 export function prompt({ diffPath, risky, rules, checkout }) {
@@ -412,10 +426,12 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
     git(mirror, ['worktree', 'add', '--quiet', '--detach', wt, sha], { timeout: LONG_TIMEOUT_MS });
     writeFileSync(join(tmp, 'schema.json'), JSON.stringify(SCHEMA));
     const codex = (fn) => { try { return fn(); } catch (e) { e.codex = true; throw e; } };
-    const finding = f => f && ['P0', 'P1', 'P2', 'P3'].includes(f.severity) && typeof f.file === 'string' && Number.isInteger(f.line)
-      && typeof f.title === 'string' && typeof f.detail === 'string';
+    // SCHEMA와 같게: 필수 필드와 타입, 그 밖의 필드 없음(additionalProperties: false).
+    const only = (o, names) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every(k => names.includes(k));
+    const finding = f => only(f, ['severity', 'file', 'line', 'title', 'detail']) && ['P0', 'P1', 'P2', 'P3'].includes(f.severity)
+      && typeof f.file === 'string' && Number.isInteger(f.line) && typeof f.title === 'string' && typeof f.detail === 'string';
     const valid = (result, who) => {
-      if (!result || typeof result.summary !== 'string' || !Array.isArray(result.findings) || !result.findings.every(finding)) throw new Error(`${who} 결과 형식이 다름`);
+      if (!only(result, ['summary', 'findings']) || typeof result.summary !== 'string' || !Array.isArray(result.findings) || !result.findings.every(finding)) throw new Error(`${who} 결과 형식이 다름`);
       return result;
     };
     const deadline = now() + REVIEW_BUDGET_MS;
@@ -426,18 +442,28 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
     try {
       return codex(() => withCredits({ ...shared, provider: 'openai', who: 'OpenAI', run: ({ credit, timeout, authEnv }) => {
         if (credit) {
-          // API 키: Pi(읽기 도구만, 사용자·프로젝트 설정과 AGENTS.md를 읽지 않음). 설정 폴더는 시도마다 따로 두고 끝나면 지운다.
+          // API 키: Pi. 설정 폴더와 작업 폴더를 시도마다 빈 임시 폴더로 두어 사용자·PR의 .pi 설정과 AGENTS.md를 읽거나 바꾸지 않고,
+          // checkout은 경로로만 알려 준다. 도구는 read·ls만 연다(grep·find는 rg·fd가 필요한데 bootstrap은 설치하지 않고 --offline이라 받지도 못한다).
           const agentDir = mkdtempSync(join(tmp, 'pi-agent-'));
+          const cwd = mkdtempSync(join(tmp, 'pi-run-'));
           try {
-            const raw = exec('pi', ['-p', '--provider', 'openai', '--model', MODEL, '--thinking', EFFORT, '--tools', 'read,grep,find,ls',
-              '--no-session', '--no-extensions', '--no-skills', '--no-mcp', '--no-context-files', '--no-prompt-templates', '--no-themes', '--no-approve', '--offline',
-              '--', `${prompt({ diffPath, risky, rules })}\n\nReply with only one JSON object matching this JSON Schema:\n${JSON.stringify(SCHEMA)}`],
-            { cwd: wt, timeout, env: { ...authEnv, OPENAI_API_KEY: credit.key, PI_CODING_AGENT_DIR: agentDir } });
+            let raw;
+            try {
+              raw = exec('pi', ['-p', '--provider', 'openai', '--model', MODEL, '--thinking', EFFORT, '--tools', 'read,ls',
+                '--no-session', '--no-extensions', '--no-skills', '--no-mcp', '--no-context-files', '--no-prompt-templates', '--no-themes', '--no-approve', '--offline',
+                '--', `${prompt({ diffPath, risky, rules, checkout: wt })}\n\nReply with only one JSON object matching this JSON Schema:\n${JSON.stringify(SCHEMA)}`],
+              { cwd, timeout, env: { ...authEnv, OPENAI_API_KEY: credit.key, PI_CODING_AGENT_DIR: agentDir } });
+            } catch (e) {
+              // Pi가 없거나 옵션이 맞지 않으면 키를 바꿔도 소용없으니 구독 Codex로 넘어간다.
+              if (/^pi [^:]*: (?:spawnSync pi ENOENT|Error: Unknown option)/.test(e.message)) e.toSubscription = true;
+              throw e;
+            }
             let parsed;
             try { parsed = parseJsonReply(raw); } catch { throw new Error('Pi 결과 형식이 다름(JSON 아님)'); }
             return { ...valid(parsed, 'Pi'), reviewer: `Pi(${MODEL})` };
           } finally {
             rmSync(agentDir, { recursive: true, force: true });
+            rmSync(cwd, { recursive: true, force: true });
           }
         }
         // 구독 로그인: Codex 읽기 전용 샌드박스. 시도마다 결과 파일을 따로 둔다.
