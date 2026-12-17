@@ -59,7 +59,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 | runtimes | Node(fnm) 기본 버전, pnpm, Vercel CLI | [development/node.md](development/node.md) |
 | agents | Claude Code, Codex CLI, Sites CLI(`sites`) 설치 | [agents/](agents/README.md) |
 | browser | Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser.md](agents/browser.md) |
-| orca | 사용자 스킬 연결, Orca CLI 연결, 데스크톱은 Tailscale 주소로 Remote Orca Server 자동 등록과 사용 통계 전송 끄기 | [agents/orca.md](agents/orca.md) |
+| orca | 사용자 스킬 연결, Orca orchestration 스킬 설치, Orca CLI 연결, 데스크톱은 Tailscale 주소로 Remote Orca Server 자동 등록과 사용 통계 전송 끄기 | [agents/orca.md](agents/orca.md) |
 | paseo | 이미 Paseo가 설치된 기기만 유지 (새 기기에서는 건너뛰고 남은 Paseo 자동 시작만 정리). 사용자 스킬 연결, Paseo 데몬·프로필·플러그인·음성 키·Tailscale 연결 | [agents/paseo.md](agents/paseo.md) |
 | auth | GitHub 로그인, 데스크톱 자동 로그인, 남은 로그인 안내와 로그인할 앱 열기 | [development/git.md](development/git.md) |
 | autoupdate | 저장소 자동 갱신 등록 (로그인할 때와 10분마다) | 아래 "변경 전파" |
@@ -200,7 +200,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 - 같은 내용을 두 도구가 쓰는 파일은 저장소 안에서 링크한다. Codex `AGENTS.md`와 Pi `~/.pi/agent/AGENTS.md`는 Claude Code `CLAUDE.md`를 가리킨다.
 - Paseo 프로필은 `paseo` 단계에서 별도로 병합한다. 설정이 없으면 같은 단계가 앱 없이 첫 설정부터 한다([새 기기에서](agents/paseo.md#새-기기에서)). 기존 프로필 갱신은 [Paseo 문서](agents/paseo.md#설치와-갱신) 참고.
 - [음성 키](agents/paseo.md#음성-키)는 Infisical 로그인이 준비된 기기에서 `paseo` 단계와 자동 갱신이 Infisical `services` 프로젝트의 `prod` 환경 `/ai`에 있는 키에 맞춘다. Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필은 만들지 않고(내장 provider의 인증은 해당 CLI가 관리), 예전 bootstrap이 만든 API provider·프로필은 같은 실행이 지운다.
-- 직접 만든 스킬은 `agents/skills/`에서 관리한다. `orca` 단계(및 기존 `paseo` 단계)가 Claude(`~/.claude/skills`)·Codex(`~/.agents/skills`) 검색 경로에 같은 원본을 연결한다. 도구가 관리하는 기본 스킬과 구분해 `yw-` 접두사를 사용한다. 같은 이름의 다른 스킬이 있으면 덮어쓰지 않고 멈춘다.
+- 직접 만든 스킬은 `agents/skills/`에서 관리한다. `orca` 단계(및 기존 `paseo` 단계)가 Claude(`~/.claude/skills`)·Codex(`~/.agents/skills`) 검색 경로에 같은 원본을 연결한다. 도구가 관리하는 기본 스킬과 구분해 `yw-` 접두사를 사용한다. 같은 이름의 다른 스킬이 있으면 덮어쓰지 않고 멈춘다. Orca의 `orchestration` 스킬은 같은 단계가 `orca skills install --skill orchestration`으로 설치하며, 이미 있는 다른 스킬은 `--force` 없이 보존한다.
 - 기존 파일은 `~/.local/state/bootstrap/backup/<시각>-<번호>/`로 옮긴 뒤 연결한다. 되돌리려면 링크(`~/.zshrc` 등)를 지우고 백업 폴더의 파일을 제자리로 옮긴다.
 - 기기마다 다른 설정은 `~/.zshrc.local`, `~/.gitconfig.local`에 둔다. 저장소에 넣지 않는다.
 - API 키 같은 비밀값은 `~/.zsh_secrets`에 `export`로 두고 권한은 600으로 한다. `.zshrc`가 있으면 읽는다. 저장소에는 넣지 않고, 커밋 전에 gitleaks가 한 번 더 검사한다. 새 기기에서 필요한 값은 [Infisical 변수 찾기](#infisical-변수-찾기)를 보고 복사한다.

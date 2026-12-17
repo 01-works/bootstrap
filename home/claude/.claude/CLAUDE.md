@@ -23,7 +23,7 @@
 
 ## Orca
 
-- `orca orchestration`으로 워커를 띄울 때 역할별 `--agent`·`--model`·`--effort`와 구현·리뷰 흐름은 `agents/orca.md`의 역할표를 따른다.
+- `orca orchestration`으로 워커를 배정하기 전에 `orca skills get orchestration`을 읽고 따르며, 역할별 `--agent`·`--model`·`--effort`와 구현·리뷰 흐름은 `agents/orca.md`의 역할표를 우선한다.
 
 ## Paseo
 

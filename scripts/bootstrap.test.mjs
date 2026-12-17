@@ -66,9 +66,10 @@ test('어디서나 쓰는 bootstrap 링크(상대·연쇄·폴더 링크, 공백
 // 원본 단계는 그대로 실행하고 외부 명령만 셸 함수로 대체한다.
 function mockStep(t, name, mocks, env = {}) {
   const { root } = sandbox(t);
+  mkdirSync(join(root, 'home'));
   writeFileSync(join(root, 'scripts/lib.sh'), readFileSync(join(root, 'scripts/lib.sh'), 'utf8') + '\n' + mocks);
   const rerun = () => spawnSync('/bin/bash', [join(repo, 'scripts/steps', name)], {
-    env: { ...process.env, BOOTSTRAP_ROOT: root, DRY_RUN: '0', ASSUME_YES: '0', XDG_STATE_HOME: join(root, 'state'), ...env }, encoding: 'utf8'
+    env: { ...process.env, BOOTSTRAP_ROOT: root, HOME: join(root, 'home'), DRY_RUN: '0', ASSUME_YES: '0', XDG_STATE_HOME: join(root, 'state'), ...env }, encoding: 'utf8'
   });
   return { root, result: rerun(), rerun };
 }
@@ -308,15 +309,28 @@ test('paseo 단계: 사용자 스킬 연결이 실패해도 나머지 작업을 
   assert.equal(dryRun.status, 1, 'Paseo CLI가 없는 미리보기도 스킬 충돌은 실패로 알린다');
 });
 
-test('orca 단계: 사용자 스킬 연결과 Remote Orca Server 설정을 실행하고 대기·실패를 전달한다', t => {
-  const { root, result } = mockStep(t, '64-orca.sh', [
+test('orca 단계: 사용자 스킬·orchestration 스킬 설치와 Remote Orca Server 설정을 실행하고 대기·실패를 전달한다', t => {
+  const { root, result, rerun } = mockStep(t, '64-orca.sh', [
     'has() { [[ "$1" == node || "$1" == orca ]]; }',
     'is_laptop() { return 1; }',
     'node() { printf "%s %s\\n" "${1##*/}" "${*:2}" >>"$BOOTSTRAP_ROOT/calls"; [[ "$1" == *orca-serve.mjs ]] && return 2; return 0; }',
+    'orca() { printf "orca %s\\n" "$*" >>"$BOOTSTRAP_ROOT/calls"; return 0; }',
   ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' });
   assert.equal(result.status, 2, result.stdout + result.stderr);
   const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
-  assert.deepEqual(calls, ['agent-skills.mjs ', 'orca-serve.mjs --desktop --no-restart']);
+  assert.deepEqual(calls, ['agent-skills.mjs ', 'orca skills install --skill orchestration', 'orca-serve.mjs --desktop --no-restart']);
+  assert.ok(!calls.some(line => line.includes('--force')), '강제 덮어쓰지 않는다');
+  assert.equal(rerun().status, 2);
+  const repeated = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
+  assert.deepEqual(repeated, [...calls, ...calls], '반복 실행에서도 같은 명령으로 설치를 확인한다');
+
+  const skillFailure = mockStep(t, '64-orca.sh', [
+    'has() { [[ "$1" == node || "$1" == orca ]]; }',
+    'is_laptop() { return 1; }',
+    'node() { return 0; }',
+    'orca() { return 1; }',
+  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' }).result;
+  assert.equal(skillFailure.status, 1, '스킬 설치 실패를 전달');
 
   const missing = mockStep(t, '64-orca.sh', [
     'has() { [[ "$1" == node ]]; }',
@@ -329,6 +343,15 @@ test('orca 단계: 사용자 스킬 연결과 Remote Orca Server 설정을 실�
     'node() { return 0; }',
   ].join('\n'), { DRY_RUN: '1' }).result;
   assert.equal(dryMissing.status, 0, 'dry-run에서 orca 설치 전은 스킬만 확인하고 통과');
+
+  const dryRun = mockStep(t, '64-orca.sh', [
+    'has() { [[ "$1" == node || "$1" == orca ]]; }',
+    'is_laptop() { return 1; }',
+    'node() { return 0; }',
+    'orca() { return 99; }',
+  ].join('\n'), { DRY_RUN: '1' }).result;
+  assert.equal(dryRun.status, 0, dryRun.stdout + dryRun.stderr);
+  assert.match(dryRun.stdout, /\[dry-run\] orca skills install --skill orchestration/);
 });
 
 test('role 명령은 scripts/role.sh로 넘기고, roles 단계는 켠 역할이 없으면 아무것도 하지 않는다', t => {
