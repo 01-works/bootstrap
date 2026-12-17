@@ -121,6 +121,30 @@ test('Pi가 없던 기기는 갱신 전까지 기존 Builder 이름을 유지한
   assert.equal(profiles.find(p => p.name === 'Builder').provider, 'pi');
 });
 
+test('관리 ID가 없는 Claude Builder도 기존 Pi 프로필과 함께 이전한다', () => {
+  const existing = [
+    { id: 'legacy-id', name: 'Builder', provider: 'claude', icon: 'hammer' },
+    { id: 'bootstrap-deepseek-pi', name: 'DeepSeek (Pi)', provider: 'pi', color: 'green' },
+  ];
+  const pending = mergeProfiles(existing, manifest);
+  assert.deepEqual(pending.profiles.slice(0, 2), existing);
+  assert.deepEqual(pending.drift, ['Advanced Builder', 'Builder']);
+  const { profiles } = mergeProfiles(pending.profiles, manifest, true);
+  assert.deepEqual(profiles.slice(0, 2), [
+    { ...manifest.profiles.find(p => p.name === 'Advanced Builder'), id: 'legacy-id', icon: 'hammer' },
+    { ...manifest.profiles.find(p => p.name === 'Builder'), color: 'green' },
+  ]);
+  assert.equal(profiles.length, manifest.profiles.length);
+  assert.deepEqual(mergeProfiles(profiles, manifest, true).changes, []);
+
+  // 이전할 자리가 이미 있거나 Claude 이외의 Builder는 임의로 바꾸지 않는다.
+  assert.throws(() => mergeProfiles([...existing,
+    { id: 'bootstrap-builder', name: 'Advanced Builder', provider: 'claude' },
+  ], manifest, true), /모호합니다: Advanced Builder/);
+  assert.throws(() => mergeProfiles([{ ...existing[0], provider: 'codex' }, existing[1]],
+    manifest, true), /모호합니다: Builder/);
+});
+
 test('기존 개인 설정 유지, 누락 추가, 반복 실행 시 중복 없음', () => {
   const existing = [{ id: 'user-id', name: 'Builder', provider: 'claude', model: 'custom' },
     { id: 'personal', name: 'Personal', provider: 'codex' }];

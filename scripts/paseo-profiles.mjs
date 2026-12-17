@@ -36,10 +36,18 @@ export function mergeProfiles(existing, manifest, update = false) {
   const drift = [];
   // 다른 역할이 이전 이름을 이어받아도 저장소가 관리하는 ID는 원래 역할을 따른다.
   const managedIds = new Set(manifest.profiles.map(p => p.id));
+  // 이름으로 관리하던 Claude Builder와 이전 Pi 프로필이 함께 설치된 설정도 두 ID를 유지한다.
+  const renamingPiBuilder = manifest.profiles.some(p => p.id === 'bootstrap-deepseek-pi' && p.name === 'Builder') &&
+    manifest.profiles.some(p => p.id === 'bootstrap-builder' && p.name === 'Advanced Builder') &&
+    profiles.some(p => p.id === 'bootstrap-deepseek-pi' && p.name === 'DeepSeek (Pi)' && p.provider === 'pi');
+  const legacyBuilder = renamingPiBuilder && profiles.find(p =>
+    !managedIds.has(p.id) && p.name === 'Builder' && p.provider === 'claude');
   for (const wanted of manifest.profiles) {
-    const matches = profiles.filter(profile => managedIds.has(profile.id)
-      ? profile.id === wanted.id
-      : profile.name === wanted.name || manifest.renames?.[profile.name] === wanted.name);
+    const matches = profiles.filter(profile => {
+      if (managedIds.has(profile.id)) return profile.id === wanted.id;
+      if (profile === legacyBuilder) return wanted.id === 'bootstrap-builder';
+      return profile.name === wanted.name || manifest.renames?.[profile.name] === wanted.name;
+    });
     if (matches.length > 1) throw new Error(`프로필 매칭이 모호합니다: ${wanted.name}`);
     const current = matches[0];
     if (!current) {
