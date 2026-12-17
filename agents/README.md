@@ -4,11 +4,11 @@
 
 | 도구 | 역할 | 설치 | 저장소에 있는 설정 | 로그인 |
 |---|---|---|---|---|
-| [Claude Code](claude-code.md) | 터미널·Paseo 코딩 작업 | 공식 설치 스크립트 (`agents` 단계) | `CLAUDE.md` (링크), `settings.json` (초기값, 없을 때만 복사) | `claude` 실행 |
+| [Claude Code](claude-code.md) | 터미널·Orca 코딩 작업 | 공식 설치 스크립트 (`agents` 단계) | `CLAUDE.md` (링크), `settings.json` (초기값, 없을 때만 복사) | `claude` 실행 |
 | Claude 앱 | Cowork·데스크톱 Claude Code | `cask "claude"` | | 앱에서 |
-| [Codex CLI](codex.md) | 터미널·Paseo 코딩 작업 | 공식 설치 스크립트 (`agents` 단계) | `AGENTS.md` (링크), `config.toml` (seed) | `codex` 실행 |
+| [Codex CLI](codex.md) | 터미널·Orca 코딩 작업 | 공식 설치 스크립트 (`agents` 단계) | `AGENTS.md` (링크), `config.toml` (seed) | `codex` 실행 |
 | ChatGPT 앱 (Codex 앱) | Work·Codex | `cask "chatgpt"` | | 앱에서 |
-| [Orca](orca.md) | 여러 기기의 에이전트·workspace 관리 (Remote Orca Server) | `cask "stablyai/orca/orca"` | 없음 (서버·계정·bot은 기기에서 설정) | 계정마다 `orca account add` |
+| [Orca](orca.md) | 여러 기기의 에이전트·workspace 관리 (Remote Orca Server) | `cask "stablyai/orca/orca"`, 데스크톱 서비스·텔레메트리 차단은 `orca` 단계 | 사용자 스킬 (`orca` 단계가 Claude·Codex에 링크). 서버 등록·계정·bot은 기기에서 관리 | 계정마다 `orca account add` |
 | [Paseo](paseo.md) | 작업자·workspace 조율. 새 기기에는 설치하지 않고 이미 설치된 기기만 유지 | 예전 `cask "paseo"` | 프로필·도구 설정 (병합), 기본 플러그인 (목록 버전으로 맞춤), `yw-supervisor`·`yw-chief-supervisor`·`yw-paseo-cleanup`·`yw-workspace` 스킬 (Claude·Codex에 링크) | 앱에서. 데스크톱은 `paseo-upgrade`가 한 시간마다 확인(최신 버전 조회는 하루 한 번) ([새 버전](paseo.md#paseo-새-버전)) |
 | [위험 경로 PR 리뷰](risk-review.md) | 돈·권한 등 위험 경로를 바꾼 PR만 이 기기의 Codex로 읽기 전용 리뷰하고 커밋 상태 `risk-review`로 남김 | 설정 파일이 있는 기기 한 대 (`autoupdate` 단계, LaunchAgent) | 원본 `scripts/risk-review.mjs` | `gh`·`codex` |
 | [공용 heavy 대기열](heavy-queue.md) | 무거운 명령을 기기의 실행 자리 수 안에서 실행 (감독 세션·worktree 공용) | `yw-heavy` (`heavy` 단계, `~/.local/bin`) | 원본 `scripts/yw-heavy.sh` | |
@@ -19,7 +19,7 @@
 ## ChatGPT 앱과 Codex
 
 - **앱**: Codex 데스크톱 앱은 2026-07부터 ChatGPT 앱에 합쳐졌다. ChatGPT 앱 하나만 설치하면 된다.
-- **터미널용 Codex CLI는 따로 설치한다.** ChatGPT 앱 안에도 `codex` 실행 파일이 있지만 앱 내부용이라 터미널에서 쓸 수 없다. 공식 문서도 CLI 설치를 따로 안내한다. 터미널에서 `codex`를 쓰거나 Paseo가 Codex를 돌릴 때는 이 CLI가 필요하다.
+- **터미널용 Codex CLI는 따로 설치한다.** ChatGPT 앱 안에도 `codex` 실행 파일이 있지만 앱 내부용이라 터미널에서 쓸 수 없다. 공식 문서도 CLI 설치를 따로 안내한다. 터미널에서 `codex`를 쓰거나 Orca·Paseo가 Codex를 돌릴 때는 이 CLI가 필요하다.
 
 ## 메모리
 

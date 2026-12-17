@@ -53,14 +53,16 @@ steps_for_paths() {
   while IFS= read -r path; do
     case "$path" in
       home/*) out="$out dotfiles" ;;
-      agents/skills/*) out="$out paseo" ;;
+      agents/skills/*) out="$out orca paseo" ;;
       agents/paseo-profiles.json) out="$out paseo paseo-profiles" ;;
       agents/paseo-plugins.json) out="$out paseo" ;;
       Brewfile) out="$out homebrew" ;;
       bootstrap.sh | scripts/lib.sh) out="$out $(auto_steps)" ;;
       scripts/launch-agents.mjs) out="$out browser paseo autoupdate" ;;
-      scripts/skill-paths.mjs) out="$out browser paseo" ;;
-      scripts/paseo-desktop-settings.mjs | scripts/paseo-daemon-ensure.sh | scripts/agent-skills.mjs | scripts/paseo-profiles.mjs | scripts/paseo-plugins.mjs | scripts/paseo-skills.mjs | scripts/paseo-skills-client.mjs | scripts/paseo-plugins-settings-client.mjs | scripts/paseo-app-connect.mjs | scripts/paseo-tailnet.mjs | scripts/paseo-tailnet-client.mjs | scripts/paseo-host-work.mjs) out="$out paseo" ;;
+      scripts/skill-paths.mjs) out="$out browser orca paseo" ;;
+      scripts/orca-serve.mjs) out="$out orca" ;;
+      scripts/agent-skills.mjs) out="$out orca paseo" ;;
+      scripts/paseo-desktop-settings.mjs | scripts/paseo-daemon-ensure.sh | scripts/paseo-profiles.mjs | scripts/paseo-plugins.mjs | scripts/paseo-skills.mjs | scripts/paseo-skills-client.mjs | scripts/paseo-plugins-settings-client.mjs | scripts/paseo-app-connect.mjs | scripts/paseo-tailnet.mjs | scripts/paseo-tailnet-client.mjs | scripts/paseo-host-work.mjs) out="$out paseo" ;;
       scripts/paseo-api-key.py) out="$out paseo" ;;
       scripts/browser-use-setup.mjs) out="$out browser" ;;
       scripts/agent-memory.mjs) out="$out agents" ;;

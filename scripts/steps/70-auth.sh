@@ -42,20 +42,28 @@ fi
 
 # 직접 해야 하는 로그인을 마지막에 한 번에 보여 준다.
 printf '\n    남은 로그인:\n'
+if has paseo; then
+  printf '      %s\n' \
+    'orca            계정마다 orca account add --agent claude|codex (데스크톱은 Tailscale 로그인 후 ./bootstrap.sh --only orca → orca pair)' \
+    'infisical       infisical login 후 ./bootstrap.sh --only paseo (Paseo Tailscale 연결·음성 키)'
+else
+  printf '      %s\n' \
+    'orca            계정마다 orca account add --agent claude|codex (데스크톱은 Tailscale 로그인 후 ./bootstrap.sh --only orca → orca pair)' \
+    'infisical       infisical login (비밀값·API 키 조회)'
+fi
 printf '      %s\n' \
-  'infisical       infisical login 후 ./bootstrap.sh --only paseo (Paseo Tailscale 연결·음성 키)' \
   'claude          터미널에서 처음 실행하면 로그인 안내' \
   'codex           터미널에서 처음 실행하면 "Sign in with ChatGPT"' \
-  'agy             터미널에서 처음 실행하면 Google 로그인 (Antigravity 프로필)' \
+  'agy             터미널에서 처음 실행하면 Google 로그인 (Antigravity 에이전트)' \
   'vercel          vercel login' \
   'cloudflared     고정 이름 터널을 쓸 때 cloudflared tunnel login' \
-  'Claude·ChatGPT 앱, Tailscale 앱'
+  'Claude·ChatGPT·Orca 앱, Tailscale 앱'
 
 # 처음 한 번만 로그인할 앱을 열어 준다. 에이전트 Chrome은 전용 프로필로 띄워야 하므로 LaunchAgent로 시작한다.
 # 자동 갱신 중에는 갑자기 앱을 띄우지 않는다.
 marker="$BOOTSTRAP_STATE/login-apps-opened"
 if [[ "$DRY_RUN" != 1 && ! -e "$marker" ]] && ! unattended; then
-  for app in Claude ChatGPT Tailscale; do open -a "$app" 2>/dev/null || true; done
+  for app in Claude ChatGPT Orca Tailscale; do open -a "$app" 2>/dev/null || true; done
   launchctl kickstart "gui/$(id -u)/local.bootstrap.agent-chrome" 2>/dev/null || true
   mkdir -p "$BOOTSTRAP_STATE" && touch "$marker"
   info '로그인할 앱을 열었습니다. Chrome Beta의 에이전트 전용 창에는 직접 로그인하지 마세요'
