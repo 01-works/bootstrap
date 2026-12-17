@@ -26,14 +26,25 @@ export const PASEO_UPGRADE_INTERVAL = 3600;
 export const RISK_REVIEW_INTERVAL = 300;
 // 위험 경로 리뷰를 켜는 설정 파일. 이 파일이 있는 기기 한 대에서만 돈다 (agents/risk-review.md).
 export const riskReviewConfig = ({ home, env = {} }) => riskReviewPaths({ home, env }).config;
-// 위험 경로 리뷰는 이 저장소 checkout이 아니라 origin/main만 따라가는 전용 checkout에서 돈다.
+// 위험 경로 리뷰는 이 저장소 checkout이 아니라 origin/main만 따라가는 전용 clone에서 돈다.
 // 이 checkout은 작업하느라 다른 브랜치에 있을 수 있어, 그러면 리뷰 코드가 그 브랜치 것으로 바뀐다.
-// 주기마다 origin/main으로 맞춘 뒤 실행하고, 맞추지 못하면 이전 코드로 돈다. 없으면 처음 실행할 때 받는다.
+// 주기마다 전용 clone을 확인하고 origin/main으로 맞춘 뒤 실행한다. 받거나 맞추거나 확인하지 못하면 실행하지 않는다
+// (이전 코드가 필수 체크를 게시하지 않게). Git 설정은 update.sh와 같게 비대화형·저속 중단으로, 받기는 2분 안에 끝낸다.
 export const RISK_REVIEW_REPO = 'https://github.com/01-works/bootstrap.git';
-const RISK_REVIEW_RUN = '[ -d "$1/.git" ] || git clone --quiet "$2" "$1"; '
-  + 'git -C "$1" fetch --quiet origin main && git -C "$1" checkout --quiet --force --detach FETCH_HEAD '
-  + '|| echo "risk-review: 전용 checkout을 origin/main으로 맞추지 못함, 이전 코드로 진행" >&2; '
-  + 'exec node "$1/scripts/risk-review.mjs" tick';
+const RISK_REVIEW_RUN = [
+  'd="$1" url="$2"',
+  'export GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30',
+  'stop() { echo "risk-review: $1, 이번 주기는 실행하지 않음" >&2; exit 1; }',
+  "limit() { perl -e 'alarm shift; exec @ARGV or exit 127' 120 \"$@\"; }",
+  '[ -e "$d" ] || [ -L "$d" ] || limit git clone --quiet --no-checkout "$url" "$d" || stop "전용 clone을 받지 못함"',
+  '[ ! -L "$d" ] && [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$d" ] || stop "전용 clone 경로가 심볼릭 링크이거나 기대한 경로가 아님 ($d)"',
+  '[ -d "$d/.git" ] && [ ! -L "$d/.git" ] || stop "전용 clone이 독립 저장소가 아님(linked worktree 등)"',
+  '[ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$d" ] || stop "전용 clone의 저장소 최상위가 다름"',
+  '[ "$(git -C "$d" config --get remote.origin.url)" = "$url" ] || stop "전용 clone의 origin이 $url 이 아님"',
+  'limit git -C "$d" fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main || stop "origin/main을 받지 못함"',
+  'git -C "$d" checkout --quiet --force --detach refs/remotes/origin/main || stop "origin/main으로 맞추지 못함"',
+  'exec node "$d/scripts/risk-review.mjs" tick',
+].join('\n');
 // 역할별로 끄는 자동 시작. verifier 기기는 검증만 하므로 에이전트 Chrome과 Paseo 데몬을 띄우지 않는다.
 // 업그레이드도 끈다: 새 버전을 올린 뒤 데몬을 띄우기 때문이다 (scripts/paseo-upgrade.sh).
 export const ROLE_DISABLED = { verifier: ['agent-chrome', 'paseo', 'paseo-upgrade'] };

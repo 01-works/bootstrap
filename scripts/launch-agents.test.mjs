@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, rmSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -303,33 +303,51 @@ test('Paseo가 없는 기기는 Paseo 자동 시작을 등록하지 않고, 남�
   assert.ok(!existsSync(f.agentPath(LABELS.paseo)), 'Paseo를 지운 뒤에는 내림');
 });
 
-test('위험 경로 리뷰 실행 명령: 전용 checkout을 받아 origin/main으로 맞추고, 못 맞추면 이전 코드로 돈다', t => {
+test('위험 경로 리뷰 실행 명령: 확인한 전용 clone을 origin/main으로 맞춰 실행하고, 실패하면 실행하지 않는다', t => {
   const f = fixture(t);
-  const config = riskReviewConfig({ home: f.home });
+  const home = realpathSync(f.home);
+  const config = riskReviewConfig({ home });
   mkdirSync(join(config, '..'), { recursive: true });
   writeFileSync(config, '{"repos":["o/r"]}');
-  // 원격 대역: main에 risk-review.mjs가 있는 저장소. 실행 명령의 git·node 호출을 실제로 돌린다.
-  const origin = join(f.home, 'origin');
-  const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
+  // 원격 대역: 기본 브랜치는 other, main에는 risk-review.mjs가 있다. 실행 명령의 git·node를 실제로 돌린다.
+  const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { encoding: 'utf8' });
+  const origin = join(home, 'origin');
   git('init', '--quiet', '-b', 'main', origin);
   mkdirSync(join(origin, 'scripts'));
-  const commit = text => {
+  const commit = (branch, text) => {
+    git('-C', origin, 'checkout', '--quiet', '-B', branch);
     writeFileSync(join(origin, 'scripts/risk-review.mjs'), `console.log(${JSON.stringify(text)}, process.argv[2]);\n`);
     git('-C', origin, 'add', '.');
-    git('-C', origin, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '--quiet', '-m', text);
+    git('-C', origin, 'commit', '--quiet', '-m', text);
   };
-  commit('v1');
-  const def = definitions({ home: f.home, laptop: false })['risk-review'];
-  const [sh, c, script, name, dir] = def.args;
-  const runIt = () => spawnSync(sh, [c, script, name, dir, origin], { encoding: 'utf8' });
-  let r = runIt();
-  assert.equal(r.stdout.trim(), 'v1 tick', r.stderr);
-  commit('v2');
+  commit('main', 'v1');
+  commit('other', 'not main');
+  const [sh, c, script, name, dir] = definitions({ home, laptop: false })['risk-review'].args;
+  const runAt = (d, url = origin) => spawnSync(sh, [c, script, name, d, url], { encoding: 'utf8' });
+  const refused = (r, pattern) => { assert.equal(r.stdout, '', '실행하지 않음'); assert.notEqual(r.status, 0); assert.match(r.stderr, pattern); };
+
+  let r = runAt(dir);
+  assert.equal(r.stdout.trim(), 'v1 tick', `원격 기본 브랜치가 아닌 main을 실행: ${r.stderr}`);
+  commit('main', 'v2');
   writeFileSync(join(dir, 'scripts/risk-review.mjs'), 'console.log("local edit")\n');
-  r = runIt();
-  assert.equal(r.stdout.trim(), 'v2 tick', '다음 실행에서 origin/main을 따라가고 로컬 변경은 덮음');
-  rmSync(origin, { recursive: true, force: true });
-  r = runIt();
-  assert.equal(r.stdout.trim(), 'v2 tick', '받지 못하면 이전 코드로');
-  assert.match(r.stderr, /이전 코드로 진행/);
+  assert.equal(runAt(dir).stdout.trim(), 'v2 tick', 'origin/main을 따라가고 로컬 변경은 덮음');
+
+  writeFileSync(join(dir, '.git/index.lock'), '');
+  refused(runAt(dir), /origin\/main으로 맞추지 못함/);
+  rmSync(join(dir, '.git/index.lock'));
+  git('-C', dir, 'config', 'remote.origin.url', join(home, 'elsewhere'));
+  refused(runAt(dir), /origin이/);
+  git('-C', dir, 'config', 'remote.origin.url', origin);
+  renameSync(origin, `${origin}-gone`);
+  refused(runAt(dir), /origin\/main을 받지 못함/);
+  refused(runAt(join(home, 'fresh')), /전용 clone을 받지 못함/);
+  assert.equal(existsSync(join(home, 'fresh/scripts')), false);
+  renameSync(`${origin}-gone`, origin);
+
+  const link = join(home, 'link');
+  symlinkSync(dir, link);
+  refused(runAt(link), /심볼릭 링크/);
+  const linked = join(home, 'linked');
+  git('-C', origin, 'worktree', 'add', '--quiet', '--detach', linked, 'main');
+  refused(runAt(linked), /독립 저장소가 아님/);
 });
