@@ -22,6 +22,10 @@
 - 그냥 "workspace"는 Orca(기존 기기는 Paseo) workspace다. 메모·할 일·일정 이야기면 ws로 본다. 갈리면 묻는다.
 - review는 "review에 올려·review에서 확인해"처럼 장소로 쓰면 위 표의 결정·화면 확인 장소이고, "review해·리뷰해"처럼 동사로 쓰면 코드 리뷰다. 갈리면 묻는다.
 
+## Orca
+
+- `orca orchestration`으로 워커를 띄울 때 역할별 `--agent`·`--model`·`--effort`와 구현·리뷰 흐름은 `agents/orca.md`의 역할표를 따른다.
+
 ## Paseo
 
 - 새 workspace에는 관련 저장소의 `projectId`를 넘긴다. 저장소 밖 임시·스냅샷 폴더도 같다. 빠뜨리면 그 경로가 새 프로젝트로 등록된다.

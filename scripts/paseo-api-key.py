@@ -18,6 +18,23 @@ INFISICAL_PROJECT_ID = "7cc30bec-94ce-45b0-b1c7-e1613de839fd"
 API_SECRET = re.compile(r'(ANTHROPIC|GPT)_API_KEY_([A-Z0-9]+)')
 API_KEY = re.compile(r'sk-[A-Za-z0-9_-]+')
 OPENROUTER_SECRET = 'OPENROUTER_API_KEY'
+DEEPSEEK_SECRET = 'DEEPSEEK_API_KEY'
+PI_PROVIDERS = {
+    'openrouter': {
+        'label': 'OpenRouter',
+        'secret': OPENROUTER_SECRET,
+        'env': 'OPENROUTER_API_KEY',
+        'pattern': re.compile(r'sk-or-[A-Za-z0-9_-]+'),
+        'doc': 'agents/paseo.md의 OpenRouter 가져오기',
+    },
+    'deepseek': {
+        'label': 'DeepSeek',
+        'secret': DEEPSEEK_SECRET,
+        'env': 'DEEPSEEK_API_KEY',
+        'pattern': API_KEY,
+        'doc': 'agents/orca.md의 DeepSeek 가져오기',
+    },
+}
 # Paseo 음성(받아쓰기·음성 모드)에 쓰는 키(앞에서부터)와 첫 설정값. 모델·목소리는 Paseo 기본값을 쓴다.
 VOICE_SECRETS = ('GPT_API_KEY_KDNHYK', 'GPT_API_KEY_OFFICE', 'GPT_API_KEY_K')
 VOICE_FEATURES = {'dictation': {'stt': {'language': 'ko'}},
@@ -162,30 +179,32 @@ def pi_auth(pi_dir):
     return original, auth
 
 
-def pi_store_openrouter(pi, pi_dir, original, auth, key):
-    """pi auth login --api-key는 대화형 터미널을 요구한다. 다른 provider 값은 두고 openrouter만 더해 원자적으로 바꾼다."""
+def pi_store_provider(pi, pi_dir, original, auth, provider, key):
+    """pi auth login --api-key는 대화형 터미널을 요구한다. 다른 provider 값은 두고 지정한 provider만 더해 원자적으로 바꾼다."""
+    spec = PI_PROVIDERS[provider]
     pi_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    auth = auth | {'openrouter': {'type': 'api_key', 'key': key}}
+    auth = auth | {provider: {'type': 'api_key', 'key': key}}
     path, data = pi_dir / 'auth.json', (json.dumps(auth, indent=2) + '\n').encode()
     replace_file(path, original, data)
     # 확인이 성공하지 않으면(실패·시간 초과·실행 불가·중단) 다음 실행이 이미 있다고 건너뛰지 않게 되돌린다.
     ready = False
     try:
-        # pi auth check는 키가 로컬에 있는지만 보고 OpenRouter에서 유효한지는 확인하지 않는다.
-        # 환경변수 OPENROUTER_API_KEY가 있으면 auth.json과 관계없이 ready가 되므로 빼고 확인한다.
-        env = {k: v for k, v in os.environ.items() if k != 'OPENROUTER_API_KEY'}
-        ready = subprocess.run([pi, 'auth', 'check', '--provider', 'openrouter'], cwd='/', stdin=subprocess.DEVNULL, env=env,
+        # pi auth check는 키가 로컬에 있는지만 보고 원격에서 유효한지는 확인하지 않는다.
+        # 환경변수 키가 있으면 auth.json과 관계없이 ready가 되므로 빼고 확인한다.
+        env = {k: v for k, v in os.environ.items() if k != spec['env']}
+        ready = subprocess.run([pi, 'auth', 'check', '--provider', provider], cwd='/', stdin=subprocess.DEVNULL, env=env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30).returncode == 0
     except (subprocess.TimeoutExpired, OSError):
         pass
     except BaseException:
         # 중단은 그대로 전파하되, 되돌린 결과는 알린다.
-        print(pi_restore_message('Pi OpenRouter 키 확인(pi auth check)이 중단됐습니다.',
-                                 restore_pi_auth(path, original, data), path), file=sys.stderr)
+        print(pi_restore_message(f'Pi {spec["label"]} 키 확인(pi auth check)이 중단됐습니다.',
+                                 restore_pi_auth(path, original, data), path, provider), file=sys.stderr)
         raise
     if not ready:
-        raise ValueError(pi_restore_message('Pi에 넣은 OpenRouter 키를 pi auth check --provider openrouter로 확인하지 못했습니다.',
-                                            restore_pi_auth(path, original, data), path))
+        raise ValueError(pi_restore_message(
+            f'Pi에 넣은 {spec["label"]} 키를 pi auth check --provider {provider}로 확인하지 못했습니다.',
+            restore_pi_auth(path, original, data), path, provider))
 
 
 def restore_pi_auth(path, original, data):
@@ -205,42 +224,44 @@ def restore_pi_auth(path, original, data):
     return 'restored'
 
 
-def pi_restore_message(cause, result, path):
+def pi_restore_message(cause, result, path, provider='openrouter'):
     if result == 'restored':
         return f'{cause} auth.json을 원래대로 되돌렸습니다.'
     if result == 'changed':
-        return f'{cause} 그사이 auth.json이 바뀌어 되돌리지 않았습니다. pi auth check --provider openrouter로 확인하세요.'
+        return f'{cause} 그사이 auth.json이 바뀌어 되돌리지 않았습니다. pi auth check --provider {provider}로 확인하세요.'
     return (f'{cause} 권한·파일 접근 오류로 auth.json을 되돌리지 못했습니다. 확인되지 않은 키가 남아 있을 수 있습니다. '
-            f'{path}의 권한과 openrouter 항목을 확인한 뒤 필요하면 삭제하세요.')
+            f'{path}의 권한과 {provider} 항목을 확인한 뒤 필요하면 삭제하세요.')
 
 
-def openrouter_key():
+def pi_provider_key(provider):
+    spec = PI_PROVIDERS[provider]
     infisical = shutil.which('infisical')
     if not infisical:
-        raise ValueError('OpenRouter 키를 가져오려면 Infisical CLI가 필요합니다.')
+        raise ValueError(f'{spec["label"]} 키를 가져오려면 Infisical CLI가 필요합니다.')
     profile = infisical_profile(infisical)
     if not profile:
         raise ValueError('Infisical 로그인 프로필이 없습니다. infisical login을 실행하세요.')
     env = os.environ.copy()
     env.pop('INFISICAL_TOKEN', None)
-    key = infisical_secret(infisical, profile, OPENROUTER_SECRET, env)
-    if not re.fullmatch(r'sk-or-[A-Za-z0-9_-]+', key):
-        raise ValueError('OpenRouter 키를 가져오지 못했습니다. Infisical 로그인과 접근 권한을 확인하세요.')
+    key = infisical_secret(infisical, profile, spec['secret'], env)
+    if not spec['pattern'].fullmatch(key):
+        raise ValueError(f'{spec["label"]} 키를 가져오지 못했습니다. Infisical 로그인과 접근 권한을 확인하세요.')
     return key
 
 
-def import_openrouter():
-    """Infisical의 OpenRouter 키를 Pi auth.json(PI_CODING_AGENT_DIR, 기본 ~/.pi/agent)에 넣는다.
-    넣었으면 True, 이미 openrouter가 있으면 건너뛰고 False."""
+def import_pi_provider(provider):
+    """Infisical의 API 키를 Pi auth.json(PI_CODING_AGENT_DIR, 기본 ~/.pi/agent)에 넣는다.
+    넣었으면 True, 이미 해당 provider가 있으면 건너뛰고 False."""
+    spec = PI_PROVIDERS[provider]
     pi = shutil.which('pi')
     if not pi:
-        raise ValueError('Pi 없음: Pi를 설치한 뒤 다시 실행하세요(agents/paseo.md의 OpenRouter 가져오기).')
+        raise ValueError(f'Pi 없음: Pi를 설치한 뒤 다시 실행하세요({spec["doc"]}).')
     pi_dir = pi_agent_dir()
     original, auth = pi_auth(pi_dir)
-    if 'openrouter' in auth:
+    if provider in auth:
         return False
     try:
-        pi_store_openrouter(pi, pi_dir, original, auth, openrouter_key())
+        pi_store_provider(pi, pi_dir, original, auth, provider, pi_provider_key(provider))
     except subprocess.TimeoutExpired:
         raise ValueError('Infisical 요청 시간이 초과됐습니다. 다시 실행하세요.') from None
     return True
@@ -346,16 +367,19 @@ def main():
     mode.add_argument('--infisical', action='store_true',
                       help='예전 Paseo API provider·프로필 정리, Infisical 키로 음성 키 맞춤')
     mode.add_argument('--openrouter', action='store_true', help='Infisical의 OpenRouter 키를 이 기기의 Pi에 등록(Paseo 설정은 바꾸지 않음)')
+    mode.add_argument('--deepseek', action='store_true', help='Infisical의 DeepSeek 키를 이 기기의 Pi에 등록(Paseo 설정은 바꾸지 않음)')
     parser.add_argument('--if-ready', action='store_true', help='Infisical 인증·프로젝트 접근이 준비된 경우에만 키를 읽는다(정리는 항상)')
     parser.add_argument('--home', type=Path, default=Path(os.environ.get('PASEO_HOME') or '~/.paseo'), help='로컬 Paseo home')
     parser.add_argument('--no-reload', action='store_true', help='파일만 저장하고 데몬 반영은 생략')
     args = parser.parse_args()
     if args.if_ready and not args.infisical:
         parser.error('--if-ready는 --infisical과 함께 사용하세요.')
-    if args.openrouter:
-        # Pi auth.json만 바꾼다. Paseo 설정은 바꾸지 않으므로 reload하지 않는다(Pi provider는 기본으로 켜져 있다).
-        print('OpenRouter 키를 Pi에 등록했습니다.' if import_openrouter() else
-              'Pi에 OpenRouter가 이미 있어 등록을 건너뜁니다. 키를 바꾸려면 pi auth logout openrouter 후 다시 실행하세요.')
+    pi_provider = 'openrouter' if args.openrouter else ('deepseek' if args.deepseek else None)
+    if pi_provider:
+        # Pi auth.json만 바꾼다. Paseo 설정은 바꾸지 않으므로 reload하지 않는다.
+        label = PI_PROVIDERS[pi_provider]['label']
+        print(f'{label} 키를 Pi에 등록했습니다.' if import_pi_provider(pi_provider) else
+              f'Pi에 {label}가 이미 있어 등록을 건너뜁니다. 키를 바꾸려면 pi auth logout {pi_provider} 후 다시 실행하세요.')
         return 0
     config_path = (args.home.expanduser() / 'config.json').resolve(strict=True)
     original = config_path.read_bytes()
