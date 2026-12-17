@@ -343,10 +343,13 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, home, env,
         const cwd = join(tmp, 'run');
         mkdirSync(cwd);
         writeFileSync(join(cwd, 'pr.diff'), readFileSync(diffPath));
+        // API 키가 있으면 구독 로그인보다 먼저 쓰여 종량 과금이 되므로 넘기지 않는다.
+        const { ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ...rest } = { ...process.env, ...env };
+        const claudeEnv = { ...rest, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '0', ...configDir ? { CLAUDE_CONFIG_DIR: configDir } : {} };
         const out = JSON.parse(exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
           '--model', 'opus', '--effort', EFFORT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--setting-sources', 'user', '--strict-mcp-config',
           '--disable-slash-commands', '--no-session-persistence', '--add-dir', wt, '--', prompt({ diffPath: join(cwd, 'pr.diff'), risky, rules, checkout: wt })],
-        { cwd, timeout: LONG_TIMEOUT_MS, env: { ...process.env, ...env, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '0', ...configDir ? { CLAUDE_CONFIG_DIR: configDir } : {} } }));
+        { cwd, timeout: LONG_TIMEOUT_MS, env: claudeEnv }));
         if (out.is_error) throw new Error(`Claude 실패 ${out.subtype || ''}`);
         return { ...valid(out.structured_output, 'Claude'), reviewer: 'Claude' };
       });

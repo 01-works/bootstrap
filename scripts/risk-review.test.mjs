@@ -316,6 +316,7 @@ test('a not-risky verdict is re-judged when the risk list changes, including leg
 
 test('when Codex fails, a configured Claude fallback reviews outside the checkout with read-only tools', () => {
   const finding = { severity: 'P1', file: 'secure/a', line: 3, title: 'leak', detail: 'token printed' };
+  process.env.ANTHROPIC_API_KEY = 'sk-test';
   const f = fixture({ prs: [pr(80, '8'.repeat(39) + '0')], files: { 80: ['secure/a'] }, codexFails: true,
     claude: { configDir: '~/.claude-x' }, claudeOut: { is_error: false, structured_output: { summary: 's', findings: [finding] } } });
   assert.equal(f.go(), 0);
@@ -327,6 +328,8 @@ test('when Codex fails, a configured Claude fallback reviews outside the checkou
   const cwd = f.opts[0].cwd;
   assert.ok(!cwd.startsWith(wt) && !wt.startsWith(cwd), 'checkout과 나란한 폴더에서 실행');
   assert.equal(f.opts[0].env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, '0');
+  assert.equal('ANTHROPIC_API_KEY' in f.opts[0].env, false, '구독 로그인만');
+  delete process.env.ANTHROPIC_API_KEY;
   assert.ok(c.at(-1).includes(join(cwd, 'pr.diff')), 'diff는 작업 폴더에 복사');
   assert.ok(f.opts[0].env.CLAUDE_CONFIG_DIR.endsWith('/.claude-x') && !f.opts[0].env.CLAUDE_CONFIG_DIR.startsWith('~'));
   const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
