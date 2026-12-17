@@ -11,6 +11,7 @@
 - Claude Code: 쓰고 있는 설정 디렉터리(`CLAUDE_CONFIG_DIR`)의 `settings.json`에 훅과 `statusLine` (원본은 같은 곳의 `settings.json.bak`)
 - Codex: `hooks.json` 훅과 `config.toml`의 훅 신뢰 항목 (원본은 `config.toml.bak`)
 - Pi: `~/.pi/agent/extensions/orca-*.ts`
+- Hermes: `~/.hermes`가 있는 기기(workspace 서버 등)에서는 `~/.hermes/plugins/orca-status`를 넣는다. workspace의 `prep-worker`는 `~/.hermes/plugins`가 비어 있지 않으면 정책 위반으로 서류 준비를 멈추므로, 해당 기기에서는 `rm -rf ~/.hermes/plugins/orca-status && chmod 555 ~/.hermes/plugins`로 재설치를 막아 둔다(Orca는 재시작 시 `EACCES` 경고만 남기고 정상 동작한다).
 
 ## 서버 (늘 켜두는 기기)
 
