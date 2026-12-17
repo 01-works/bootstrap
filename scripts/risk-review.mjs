@@ -82,8 +82,8 @@ export function creditKeys(secrets, provider) {
     .filter(c => /^sk-[A-Za-z0-9_-]{10,}$/.test(c.key) && !seen.has(c.key) && seen.add(c.key));
 }
 
-// 계정을 바꾸면 나아질 수 있는 오류(인증·잔액·한도)와 결과 형식 오류만 다음 시도로 넘어간다.
-const NEXT_ACCOUNT = /quota|credit balance|insufficient|billing|rate.?limit|usage limit|exceeded|unauthori[sz]ed|authenticat|invalid.{0,20}(api.?key|x-api-key)|permission|\b(401|402|403|429)\b|결과 형식/i;
+// 계정을 바꾸면 나아질 수 있는 오류만 다음 시도로 넘어간다: HTTP 401·402·403·429, 인증·잔액·한도를 뜻하는 구체적 문구, 결과 형식 오류.
+const NEXT_ACCOUNT = /\b(?:401|402|403|429)\b|quota|credit balance|insufficient[_ ](?:quota|credit|balance|funds)|invalid[_ ](?:api[_ ]?key|x-api-key)|unauthori[sz]ed|authentication_error|rate[_ ]?limit|usage limit|결과 형식/i;
 
 // 크레딧 키를 차례로 쓰고, 모두 넘어가면(또는 credits가 꺼져 있으면) API 인증을 지운 구독 로그인으로 한 번 더 한다.
 // run(credit)은 실행·파싱·검증을 마친 결과를 돌려준다. 남은 시간이 1분보다 적으면 계정 조회도, 다음 시도도 하지 않는다.
@@ -102,8 +102,8 @@ function withCredits({ credits, provider, who, env, log, secrets, deadline, now,
       if (credit) log(`${who} API 크레딧 사용 (${credit.label})`);
       return run({ credit, timeout, authEnv });
     } catch (e) {
-      // 판정은 줄이기 전의 전체 출력으로 하고, 남길 때만 가린 뒤 줄인다.
-      const full = redact([e.message, e.stdout].filter(Boolean).join('\n'), secrets);
+      // 판정은 줄이기 전의 전체 정보(오류 문구, 상세, stdout)로 하고, 남길 때만 가린 뒤 줄인다.
+      const full = redact([e.message, e.detail, e.stdout].filter(Boolean).join('\n'), secrets);
       last = new Error(redact(e.message, secrets).replace(/\s+/g, ' ').trim().slice(0, 300));
       if (!credit || !NEXT_ACCOUNT.test(full)) throw last;
       log(`${who} ${credit.label} 실패, 다음 계정 ${last.message}`);
@@ -467,7 +467,11 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
           throw new Error('Claude 결과 형식이 다름(JSON 아님)');
         }
         if (failed && !res?.is_error) throw failed;
-        if (res.is_error) throw new Error(`Claude 실패 ${[res.api_error_status, res.subtype, redact(String(res.result || ''), secrets).slice(0, 200)].filter(Boolean).join(' ')}`);
+        if (res.is_error) {
+          const err = new Error(`Claude 실패 ${[res.api_error_status, res.subtype, redact(String(res.result || ''), secrets).slice(0, 200)].filter(Boolean).join(' ')}`);
+          err.detail = [failed?.message, res.api_error_status, res.result].filter(x => x != null && x !== '').join('\n');
+          throw err;
+        }
         return { ...valid(res.structured_output, 'Claude'), reviewer: 'Claude' };
       } }));
     }

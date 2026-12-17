@@ -499,3 +499,24 @@ test('a key cut at the length limit is masked before it is cut', () => {
   assert.equal(f.go(), 0);
   for (const m of f.logs) assert.ok(!m.includes(key.slice(0, 9)), m);
 });
+
+test('Claude falls back on a status only in stderr or a balance message past 200 characters', () => {
+  const ok = { status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } };
+  const quota = () => ({ status: 1, stderr: 'Quota exceeded' });
+  const f = fixture({ prs: [pr(102, '8'.repeat(39) + '2')], files: { 102: ['secure/a'] }, credits: true, claude: {},
+    accountKeys: [{ key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' },
+      { key: 'ANTHROPIC_API_KEY_A', value: 'sk-test-anthropic-aaaaa' }, { key: 'ANTHROPIC_API_KEY_B', value: 'sk-test-anthropic-bbbbb' }],
+    codexScript: [quota(), quota()],
+    claudeScript: [{ status: 1, stderr: 'HTTP 429 Too Many Requests', json: { is_error: true, subtype: 'success', result: 'request failed' } },
+      { status: 1, json: { is_error: true, subtype: 'success', result: `${'x'.repeat(250)} Credit balance is too low` } }, ok] });
+  assert.equal(f.go(), 0);
+  assert.equal(f.runs.filter(o => o.cmd === 'claude').length, 3);
+});
+
+test('an unrelated failure whose output echoes the prompt is not retried on other accounts', () => {
+  const echoed = `getaddrinfo ENOTFOUND api.openai.com\nprompt: ${prompt({ diffPath: 'pr.diff', risky: ['secure/a'], rules: '' })}`;
+  const f = fixture({ prs: [pr(103, '8'.repeat(39) + '3')], files: { 103: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: echoed }] });
+  assert.equal(f.go(), 1);
+  assert.equal(f.runs.filter(o => o.cmd === 'codex').length, 1);
+});
