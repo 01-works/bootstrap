@@ -83,7 +83,7 @@ ordered() {
   local name out=''
   for name in $(all_steps); do
     if contains "$name" "$@"; then out="$out $name"; fi
-    if [[ "$name" == paseo ]] && contains paseo-profiles "$@" && has paseo; then out="$out paseo-profiles"; fi
+    if [[ "$name" == paseo ]] && contains paseo-profiles "$@"; then out="$out paseo-profiles"; fi
   done
   printf '%s' "${out# }"
 }
@@ -442,9 +442,14 @@ main() {
     BOOTSTRAP_UNATTENDED="$AUTO" BOOTSTRAP_RESULTS="$results" bash "$BOOTSTRAP_ROOT/bootstrap.sh" --only "${only#,}" || true
   fi
   if contains paseo-profiles $steps; then
-    step 'Paseo 기존 프로필을 저장소 값으로 갱신'
-    st=0
-    node "$BOOTSTRAP_ROOT/scripts/paseo-profiles.mjs" --update || st=$?
+    if has paseo; then
+      step 'Paseo 기존 프로필을 저장소 값으로 갱신'
+      st=0
+      node "$BOOTSTRAP_ROOT/scripts/paseo-profiles.mjs" --update || st=$?
+    else
+      info 'Paseo 없음: Paseo 프로필 갱신을 건너뜁니다 (에이전트 관리는 Orca, agents/orca.md)'
+      st=0
+    fi
     printf 'paseo-profiles %s\n' "$st" >>"$results"
   fi
 

@@ -149,13 +149,29 @@ test('Paseo가 없는 Orca 기기는 프로필 갱신을 실행하지 않고 수
   f.push({ 'agents/paseo-profiles.json': '[1]\n' });
   const dry = f.update('--dry-run');
   assert.equal(dry.status, 0, output(dry));
-  assert.match(dry.stdout, /\[dry-run\] 실행할 단계: paseo$/m);
-  assert.doesNotMatch(dry.stdout, /\[dry-run\] 실행할 단계: [^\n]*paseo-profiles/);
+  assert.match(dry.stdout, /\[dry-run\] 실행할 단계: paseo paseo-profiles$/m);
   const result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.calls(), ['paseo 1']);
   assert.equal(f.status().result, 'ok');
   assert.equal(f.status().pending, '');
+});
+
+test('Paseo 단계가 도중에 CLI를 복구하면 이어서 프로필을 갱신한다', t => {
+  const f = fixture(t, { paseo: false });
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  const paseoPath = JSON.stringify(join(f.root, 'bin/paseo'));
+  const step = `#!/usr/bin/env bash
+printf '%s %s\\n' paseo "\${BOOTSTRAP_UNATTENDED:-0}" >> "$MOCK/calls"
+printf '%s\\n' '#!/bin/sh' 'exit 0' > ${paseoPath}
+chmod 755 ${paseoPath}
+`;
+  f.push({ 'agents/paseo-profiles.json': '[1]\n', 'scripts/steps/65-paseo.sh': step });
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1', 'paseo-profiles --update']);
+  assert.equal(f.status().result, 'ok');
 });
 
 test('처음에는 preflight를 뺀 전 단계, 이후에는 바뀐 파일에 해당하는 단계만 무인으로 실행한다', t => {
