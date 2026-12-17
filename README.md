@@ -202,7 +202,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 - 기존 Claude Code `settings.json` 링크는 자동 갱신·일반 설치·기본 `--only dotfiles`에서 교체하지 않고 수동 작업 대기(pending)로 남긴다. 다른 단계와 갱신은 계속한다. 기존 기기는 Claude Code를 모두 종료하고 새로 실행하지 않는 동안 `./bootstrap.sh --only dotfiles --migrate-claude-settings`를 한 번 실행해야 한다. 명령은 `claude` 프로세스가 있거나 프로세스 조회에 실패하면 거부한다. 같은 디렉터리의 임시 파일에 현재 내용을 복사하고 아래 백업 경로에 보존한 뒤 링크와 내용을 재확인해 교체하며, 전환 후 내용도 검증한다. 전환 후 `./bootstrap.sh update`로 남은 pending을 정리한다. 전환 전에는 링크를 통한 설정 저장 때문에 갱신 보류가 다시 생길 수 있고, 같은 저장소 파일의 원격 값 변경도 기존 링크에 반영된다. 백업을 로컬 파일에 복사하면 내용을 복구할 수 있다 ([상세·실행 조건·롤백](agents/claude-code.md#설정)).
 - 같은 내용을 두 도구가 쓰는 파일은 저장소 안에서 링크한다. Codex `AGENTS.md`와 Pi `~/.pi/agent/AGENTS.md`는 Claude Code `CLAUDE.md`를 가리킨다.
 - Paseo 프로필은 `paseo` 단계에서 별도로 병합한다. 설정이 없으면 같은 단계가 앱 없이 첫 설정부터 한다([새 기기에서](agents/paseo.md#새-기기에서)). 기존 프로필 갱신은 [Paseo 문서](agents/paseo.md#설치와-갱신) 참고.
-- [음성 키](agents/paseo.md#음성-키)는 Infisical 로그인이 준비된 기기에서 `paseo` 단계와 자동 갱신이 Infisical `default` 프로젝트의 `prod` 환경 `/ai`에 있는 키에 맞춘다. Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필은 만들지 않고(내장 provider의 인증은 해당 CLI가 관리), 예전 bootstrap이 만든 API provider·프로필은 같은 실행이 지운다.
+- [음성 키](agents/paseo.md#음성-키)는 Infisical 로그인이 준비된 기기에서 `paseo` 단계와 자동 갱신이 Infisical `services` 프로젝트의 `prod` 환경 `/ai`에 있는 키에 맞춘다. Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필은 만들지 않고(내장 provider의 인증은 해당 CLI가 관리), 예전 bootstrap이 만든 API provider·프로필은 같은 실행이 지운다.
 - 직접 만든 스킬은 `agents/skills/`에서 관리한다. `paseo` 단계가 Claude(`~/.claude/skills`)·Codex(`~/.agents/skills`) 검색 경로에 같은 원본을 연결한다. 도구가 관리하는 기본 스킬과 구분해 `yw-` 접두사를 사용한다. 같은 이름의 다른 스킬이 있으면 덮어쓰지 않고 멈춘다.
 - 기존 파일은 `~/.local/state/bootstrap/backup/<시각>-<번호>/`로 옮긴 뒤 연결한다. 되돌리려면 링크(`~/.zshrc` 등)를 지우고 백업 폴더의 파일을 제자리로 옮긴다.
 - 기기마다 다른 설정은 `~/.zshrc.local`, `~/.gitconfig.local`에 둔다. 저장소에 넣지 않는다.
@@ -213,7 +213,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 두 프로젝트 모두 환경은 `prod`다. 변수 이름이나 서비스 이름으로 이 표를 검색한다. `*`는 계정이나 기기별 접미사를 뜻한다.
 
-**`default` · 서비스 연동과 AI**
+**`services` · 서비스 연동과 AI**
 
 | 경로 | 변수 | 용도 |
 |---|---|---|
@@ -231,7 +231,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 | 경로 | 변수 | 용도 |
 |---|---|---|
-| `/openrouter` | `OPENROUTER_API_KEY` | 기기 설정용으로 별도 보관. Pi가 읽는 `default`의 `/ai` 키와 값이 다르다. |
+| `/openrouter` | `OPENROUTER_API_KEY` | 기기 설정용으로 별도 보관. Pi가 읽는 `services`의 `/ai` 키와 값이 다르다. |
 | `/paseo-hosts` | `HOST_WORK`, `PASEO_HOST_*`, `PASEO_DAEMON_PASSWORD` | [기기 배치](agents/paseo.md#작업-배치)와 [데몬 연결](agents/paseo.md#tailscale-연결) |
 | `/paseo-hosts` | `SITES_CLI_ENROLLMENT` | 01 Sites 개인 Mac 등록용 override |
 | `/slack` | `HERMES_SLACK_BOT_TOKEN` | Hermes의 Slack 봇 |

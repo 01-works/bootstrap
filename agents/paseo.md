@@ -33,7 +33,7 @@ Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `
 
 OpenRouter 모델은 공유 프로필 `Builder`로 Paseo 내장 Pi provider에서 쓴다. 쓸 기기만 연결하고, Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
 
-**OpenRouter 가져오기**는 [Infisical](../README.md#infisical-변수-찾기) `default` 프로젝트 `prod` 환경 `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다. Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다).
+**OpenRouter 가져오기**는 [Infisical](../README.md#infisical-변수-찾기) `services` 프로젝트 `prod` 환경 `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다. Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다).
 
 > 이 Mac에 OpenRouter 가져와 줘.
 
@@ -58,7 +58,7 @@ OpenRouter 모델은 공유 프로필 `Builder`로 Paseo 내장 Pi provider에�
 
 ## 음성 키
 
-bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI가 있고 로그인과 프로젝트 접근이 확인되면 Infisical `default` 프로젝트 `prod` 환경 `/ai`의 GPT 키로 Paseo 음성 키를 맞춘다. 준비되지 않은 기기는 건너뛴다. `sk-`로 시작하지 않는 값은 없는 키로 본다. 처음 연결할 Mac에서는 `infisical login` 뒤 `./bootstrap.sh --only paseo`를 실행하고, 바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
+bootstrap의 `paseo` 단계와 자동 갱신(10분마다)은 Infisical CLI가 있고 로그인과 프로젝트 접근이 확인되면 Infisical `services` 프로젝트 `prod` 환경 `/ai`의 GPT 키로 Paseo 음성 키를 맞춘다. 준비되지 않은 기기는 건너뛴다. `sk-`로 시작하지 않는 값은 없는 키로 본다. 처음 연결할 Mac에서는 `infisical login` 뒤 `./bootstrap.sh --only paseo`를 실행하고, 바로 맞추려면 `python3 scripts/paseo-api-key.py --infisical`을 실행한다.
 
 Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provider·프로필을 만들지 않는다. 내장 provider(Pi 등)의 인증은 해당 CLI에서 관리한다. 같은 실행이 예전 bootstrap이 만든 것을 Infisical 준비와 관계없이 지운다. 대상은 Paseo home의 실행 파일과 Infisical 키 이름으로 실행하는 provider, 그 provider를 쓰는 프로필, 선택용 프로필(ID `local-api-<provider>`), 다른 provider가 쓰지 않게 된 그 실행 파일이다. 예전 수동 입력으로 키를 넣은 provider는 사용자가 만든 것과 구별할 수 없어 선택용 프로필만 지운다. 필요 없으면 Paseo 앱 Settings → 호스트 → Providers에서 지운다. 내장 provider와 ZeroSub 계정은 건드리지 않는다.
 
