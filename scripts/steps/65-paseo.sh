@@ -16,10 +16,6 @@ fi
 # 스킬 연결이 실패해도(경로 충돌 등) 데몬 등록·프로필·플러그인 작업은 계속하고, 끝에서 실패로 알린다.
 links=0
 node "$BOOTSTRAP_ROOT/scripts/agent-skills.mjs" || links=1
-desktop_settings=0
-if [[ "$(uname -s)" == Darwin ]]; then
-  node "$BOOTSTRAP_ROOT/scripts/paseo-desktop-settings.mjs" || desktop_settings=1
-fi
 # Homebrew 밖에서 설치한 앱은 CLI 연결이 없을 수 있다. 앱 안의 CLI를 ~/.local/bin(PATH에 있음)에 연결한다.
 paseo_cli=/Applications/Paseo.app/Contents/Resources/bin/paseo
 paseo_link="$HOME/.local/bin/paseo"
@@ -32,10 +28,14 @@ if ! has paseo && [[ -x "$paseo_cli" ]]; then
     ok "Paseo CLI 연결 ($(pretty "$paseo_link"))"
   fi
 fi
+# 새 기기는 Paseo 대신 Orca를 쓴다 (agents/orca.md). Paseo가 없으면 사용자 스킬 연결만 하고 Paseo 설정은 건너뛴다.
 if ! has paseo; then
-  warn 'paseo 없음 (Brewfile의 cask "paseo" 확인)'
-  [[ "$DRY_RUN" == 1 && "$links" == 0 && "$desktop_settings" == 0 ]] && exit 0
-  exit 1
+  info 'Paseo 없음: Paseo 설정을 건너뜁니다 (에이전트 관리는 Orca, agents/orca.md)'
+  exit "$links"
+fi
+desktop_settings=0
+if [[ "$(uname -s)" == Darwin ]]; then
+  node "$BOOTSTRAP_ROOT/scripts/paseo-desktop-settings.mjs" || desktop_settings=1
 fi
 
 # 첫 설정: 앱의 첫 실행 화면 대신 공식 CLI로 설정을 만들고 데몬을 띄운다.

@@ -12,6 +12,8 @@ import { paths as riskReviewPaths } from './risk-review.mjs';
 export const AGENT_CHROME_PORT = 9333;
 export const AGENT_CHROME_URL = `http://127.0.0.1:${AGENT_CHROME_PORT}`;
 export const CHROME_BETA = '/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta';
+// Paseo는 새 기기에 설치하지 않는다 (agents/orca.md). 이 CLI가 없으면 Paseo 자동 시작을 등록하지 않고 내린다.
+export const PASEO_CLI = '/Applications/Paseo.app/Contents/Resources/bin/paseo';
 export const LABELS = { 'agent-chrome': 'local.bootstrap.agent-chrome', paseo: 'local.bootstrap.paseo',
   'paseo-upgrade': 'local.bootstrap.paseo-upgrade', update: 'local.bootstrap.update', 'risk-review': 'local.bootstrap.risk-review' };
 // 자동 갱신 주기(초). 잠들어 있던 기기는 깨어나면 놓친 주기를 한 번 실행한다.
@@ -226,7 +228,7 @@ function removeAgent(label, role, { home, check, dryRun, run, uid }) {
 // 결과: 0 완료, 1 실패, 2 수동 작업 대기(noRestart, 역할이 끈 등록이 실행 중). 실패가 대기보다 우선한다.
 // roles: 켠 역할을 상태 파일 대신 정한다. role.sh의 dry-run이 상태 파일을 바꾸기 전에 바꾼 뒤의 결과를 미리 보여 줄 때 쓴다.
 export function apply({ home = homedir(), env = process.env, laptop, only, check = false, dryRun = false, noRestart = false,
-  run = spawnSync, uid = process.getuid(), chromeBinary = CHROME_BETA, roles: forcedRoles } = {}) {
+  run = spawnSync, uid = process.getuid(), chromeBinary = CHROME_BETA, paseoBinary = PASEO_CLI, roles: forcedRoles } = {}) {
   if (typeof laptop !== 'boolean') throw new Error('--laptop 또는 --desktop이 필요합니다');
   for (const role of forcedRoles || []) if (!(role in ROLE_DISABLED)) throw new Error(`알 수 없는 역할: ${role}`);
   const roles = forcedRoles || activeRoles({ home, env });
@@ -237,7 +239,8 @@ export function apply({ home = homedir(), env = process.env, laptop, only, check
     if (!(name in defs)) throw new Error(`알 수 없는 대상: ${name}`);
     const def = defs[name];
     // 역할이 끈 등록과 설정을 지운 위험 경로 리뷰는 내린다.
-    const role = disabledBy(name, roles) || (name === 'risk-review' && !def ? '위험 경로 리뷰(설정 없음)' : null);
+    const role = disabledBy(name, roles) || (name === 'risk-review' && !def ? '위험 경로 리뷰(설정 없음)' : null)
+      || (def && (name === 'paseo' || name === 'paseo-upgrade') && !existsSync(paseoBinary) ? 'Paseo 없음(Orca 사용)' : null);
     if (role) {
       const result = removeAgent(LABELS[name], role, { home, check, dryRun, run, uid });
       if (result === 2) pending = true;

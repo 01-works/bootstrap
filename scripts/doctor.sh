@@ -49,7 +49,7 @@ else
 fi
 
 step "명령어"
-for cmd in git gh gitleaks fnm node pnpm colima docker paseo; do
+for cmd in git gh gitleaks fnm node pnpm colima docker orca; do
   if has "$cmd"; then pass "$cmd"; else miss "$cmd 없음"; fi
 done
 for cmd in claude codex uv; do
@@ -97,8 +97,11 @@ for src_root in "$BOOTSTRAP_ROOT"/home/*; do
 done
 
 step "사용자 스킬과 Paseo 프로필·플러그인"
+# Paseo는 새 기기에 설치하지 않는다 (agents/orca.md). 설치된 기기만 Paseo 설정을 확인한다.
+paseo_installed=0
+has paseo && paseo_installed=1
 if has node; then
-  if [[ "$(uname -s)" == Darwin ]]; then
+  if [[ "$paseo_installed" == 1 && "$(uname -s)" == Darwin ]]; then
     if node "$BOOTSTRAP_ROOT/scripts/paseo-desktop-settings.mjs" --check; then
       pass "Paseo Desktop 종료 후 데몬 유지 설정 확인"
     else
@@ -115,14 +118,16 @@ if has node; then
   else
     miss "사용자 스킬 연결 확인 필요 (./bootstrap.sh --only paseo)"
   fi
-  if [[ ! -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
+  if [[ "$paseo_installed" == 0 ]]; then
+    info "Paseo 없음: Paseo 확인을 건너뜁니다 (에이전트 관리는 Orca, agents/orca.md)"
+  elif [[ ! -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
     wait_for_user 'Paseo 첫 설정 필요: ./bootstrap.sh --only paseo'
   elif node "$BOOTSTRAP_ROOT/scripts/paseo-profiles.mjs" --check; then
     pass "Paseo 프로필·도구 설정"
   else
     warn "Paseo 프로필·도구 설정 확인 필요 (agents/paseo.md 참고). 기기별 변경은 유지됩니다"
   fi
-  if [[ -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
+  if [[ "$paseo_installed" == 1 && -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
     if node "$BOOTSTRAP_ROOT/scripts/paseo-plugins.mjs" --check; then
       pass "Paseo 기본 플러그인"
     else
@@ -134,7 +139,9 @@ if has node; then
       warn "Paseo 기본 스킬 설치 필요 (./bootstrap.sh --only paseo)"
     fi
   fi
-  if [[ "$agents_off" == 1 ]]; then
+  if [[ "$paseo_installed" == 0 ]]; then
+    :
+  elif [[ "$agents_off" == 1 ]]; then
     verifier_off paseo 'Paseo 데몬'
     verifier_off paseo-upgrade 'Paseo 새 버전 확인'
   elif ! is_laptop; then

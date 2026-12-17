@@ -1,10 +1,10 @@
 # Paseo
 
-AI 코딩 에이전트를 돌리는 데몬과 앱.
+AI 코딩 에이전트를 돌리는 데몬과 앱. 에이전트 관리는 [Orca](orca.md)로 옮긴다. 새 기기에는 설치하지 않고(`Brewfile`에서 뺐다), 이미 설치된 기기는 아래 설정을 유지한다. Paseo가 없는 기기에서 `paseo` 단계는 사용자 스킬 연결만 한다.
 
 ## 설치
 
-`Brewfile`의 `cask "paseo"`. 앱은 `/Applications/Paseo.app`, CLI는 Apple Silicon의 `/opt/homebrew/bin/paseo`, Intel의 `/usr/local/bin/paseo`에 링크된다. 데몬은 앱 안에 들어 있고, 앱과 별개로 실행된다. 앱은 데몬에 붙어서 보는 화면이다. 앱을 Homebrew 밖에서 설치한 기기(직접 받은 경우)는 이 링크가 없을 수 있어, `paseo` 단계가 `paseo` 명령이 없으면 앱 안의 CLI를 `~/.local/bin/paseo`에 연결한다.
+예전 `Brewfile`의 `cask "paseo"`(새 기기에는 설치하지 않는다). 앱은 `/Applications/Paseo.app`, CLI는 Apple Silicon의 `/opt/homebrew/bin/paseo`, Intel의 `/usr/local/bin/paseo`에 링크된다. 데몬은 앱 안에 들어 있고, 앱과 별개로 실행된다. 앱은 데몬에 붙어서 보는 화면이다. 앱을 Homebrew 밖에서 설치한 기기(직접 받은 경우)는 이 링크가 없을 수 있어, `paseo` 단계가 `paseo` 명령이 없으면 앱 안의 CLI를 `~/.local/bin/paseo`에 연결한다.
 
 앱 없이 서버에서 CLI와 데몬만 쓸 때는 공식 문서의 npm 패키지(`@getpaseo/cli`)를 쓴다 ([공식 문서](https://paseo.sh/docs)).
 

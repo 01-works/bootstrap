@@ -5,6 +5,12 @@
 set -euo pipefail
 brewfile="${1:?사용법: brew-outside-casks.sh <Brewfile>}"
 casks="$(sed -n 's/^cask "\([^"]*\)".*/\1/p' "$brewfile")"
+# 아직 추가하지 않은 tap의 cask(user/tap/name)는 조회하면 전체가 실패한다. 설치 전이라 판단할 수도 없으므로 뺀다.
+taps="$(brew tap 2>/dev/null)" || taps=''
+casks="$(while read -r cask; do
+  [[ "$cask" != */*/* ]] || grep -qxF "${cask%/*}" <<<"$taps" || continue
+  printf '%s\n' "$cask"
+done <<<"$casks")"
 [[ -n "$casks" ]] || exit 0
 # shellcheck disable=SC2086
 json="$(brew info --cask --json=v2 $casks 2>/dev/null)" || exit 0
