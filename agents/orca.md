@@ -48,3 +48,12 @@
 - 결과 확인: `orca agent show`·`read`는 실패를 드러내지 않는다(응답 없이 `done`). `orca agent send`가 준 요청 ID로 `orca agent wait <id>`를 부르면 `outcome: "failure"`가 나온다. `agent launch`의 첫 요청은 요청 ID가 없어 `wait`로 확인할 수 없다.
 - 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model openrouter/<모델 id>`.
 - 채팅 에이전트는 30분 동안 쉬면 멈춘다(대화는 남는다).
+
+## 개인 결정함 (Decisions)
+
+01 Sites는 외부 고객·팀용 웹사이트 기획·검수 도구로 중립성을 유지하고, 화면이 없는 개인·에이전트 운영 결정은 Orca Decisions(`decide` CLI + `local.decisions` 플러그인)로 분리한다.
+
+- **데몬**: 상시 켜두는 기기 1대에서 `local.orca.decisions`(`launchd`)로 띄운다. 로컬과 Tailscale(`100.64.0.0/10`) 접속만 허용하며, 같은 주소에서 모바일·브라우저용 미니 웹 UI도 제공한다.
+- **CLI 연결**: 다른 기기에서는 데몬의 `/decide.mjs`를 `~/.local/bin/decide`로 받고 `decide config --url http://<데몬 Tailscale 주소>:15280`으로 연결한다.
+- **결정 계약**: 에이전트는 `decide ask`로 올리고, 답변 알림이 오면 `decide show <id>`로 최신 답을 확인한 뒤 `decide ack <id> --answer <seq>`가 성공해야 진행한다(알림은 승인이 아니며 `ack` 이후에는 답을 바꿀 수 없다). 불필요해진 열린 결정은 `decide withdraw <id> --reason <사유>`로 거둔다.
+- **답변 알림**: 사람이 Orca 사이드바 **Decisions** 패널(또는 Tailscale 미니 웹)에서 답하면 데몬이 `orca agent send`(+ `--environment`)로 물어본 세션에 알린다.
