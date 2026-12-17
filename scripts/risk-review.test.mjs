@@ -324,7 +324,10 @@ test('when Codex fails, a configured Claude fallback reviews outside the checkou
   assert.equal(c[c.indexOf('--tools') + 1], 'Read,Grep,Glob');
   assert.ok(c.includes('--setting-sources') && !c.includes('--bare'), '구독 로그인, 사용자 설정만');
   const wt = c[c.indexOf('--add-dir') + 1];
-  assert.ok(!f.opts[0].cwd.startsWith(wt) && wt.startsWith(f.opts[0].cwd), 'checkout 밖에서 실행');
+  const cwd = f.opts[0].cwd;
+  assert.ok(!cwd.startsWith(wt) && !wt.startsWith(cwd), 'checkout과 나란한 폴더에서 실행');
+  assert.equal(f.opts[0].env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD, '0');
+  assert.ok(c.at(-1).includes(join(cwd, 'pr.diff')), 'diff는 작업 폴더에 복사');
   assert.ok(f.opts[0].env.CLAUDE_CONFIG_DIR.endsWith('/.claude-x') && !f.opts[0].env.CLAUDE_CONFIG_DIR.startsWith('~'));
   const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
   assert.ok(body.includes('이 기기의 Claude 읽기 전용 리뷰'));

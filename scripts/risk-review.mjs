@@ -336,13 +336,17 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, home, env,
       if (!claude) throw e;
       log(`Codex 실패, Claude로 대신 리뷰 ${e.message}`);
       // 예비: Claude Code 구독 로그인. --bare는 API 키만 받으므로 쓰지 않는다.
-      // 작업 폴더를 checkout 밖(tmp)에 두어 PR의 CLAUDE.md·.claude 설정을 읽지 않고, 읽기 도구만 연다.
-      const configDir = claude.configDir && claude.configDir.replace(/^~(?=\/)/, home);
+      // 작업 폴더를 checkout과 나란한 빈 폴더(diff만 둠)로 두어 PR의 CLAUDE.md·.claude 설정을 읽지 않고, 읽기 도구만 연다.
+      // checkout은 --add-dir로만 열고, 추가 폴더의 CLAUDE.md 읽기는 끈다.
       return codex(() => {
+        const configDir = typeof claude.configDir === 'string' ? claude.configDir.replace(/^~(?=\/)/, home) : null;
+        const cwd = join(tmp, 'run');
+        mkdirSync(cwd);
+        writeFileSync(join(cwd, 'pr.diff'), readFileSync(diffPath));
         const out = JSON.parse(exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
           '--model', 'opus', '--effort', EFFORT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--setting-sources', 'user', '--strict-mcp-config',
-          '--disable-slash-commands', '--no-session-persistence', '--add-dir', wt, '--', prompt({ diffPath, risky, rules, checkout: wt })],
-        { cwd: tmp, timeout: LONG_TIMEOUT_MS, env: { ...process.env, ...env, ...configDir ? { CLAUDE_CONFIG_DIR: configDir } : {} } }));
+          '--disable-slash-commands', '--no-session-persistence', '--add-dir', wt, '--', prompt({ diffPath: join(cwd, 'pr.diff'), risky, rules, checkout: wt })],
+        { cwd, timeout: LONG_TIMEOUT_MS, env: { ...process.env, ...env, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '0', ...configDir ? { CLAUDE_CONFIG_DIR: configDir } : {} } }));
         if (out.is_error) throw new Error(`Claude 실패 ${out.subtype || ''}`);
         return { ...valid(out.structured_output, 'Claude'), reviewer: 'Claude' };
       });

@@ -11,7 +11,7 @@ LaunchAgent `local.bootstrap.risk-review`가 5분마다 `scripts/risk-review.mjs
 3. 위험 경로를 건드리지 않았으면 바로 `success`(위험 경로 없음)를 올린다. 필수 체크로 두어도 다른 PR이 막히지 않는다.
 4. 건드렸으면 `pending`을 올리고, diff를 파일로 만든 뒤 PR head를 임시 worktree로 꺼내 `codex exec -s read-only`(모델 `gpt-6.3-astra`, 추론 effort `medium`, 출력 형식 고정)로 리뷰한다. 리뷰 규칙은 병합 대상 브랜치 `AGENTS.md`의 `## Code Review Rules` 절을 넣는다. PR이 바꾼 `AGENTS.md`가 지침이 되지 않게 Codex의 프로젝트 문서 읽기는 끈다.
 5. P0/P1 지적이 있으면 `failure`, 없으면 `success`. 지적 전체는 PR 리뷰 코멘트(COMMENT)로 남긴다. 새 커밋을 push하면 새 SHA를 다시 리뷰한다.
-6. 설정에 `"claude"`가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(`opus`, effort `medium`)가 구독 로그인으로 대신 리뷰한다. 작업 폴더를 checkout 밖에 두어 PR의 `CLAUDE.md`·`.claude/` 설정을 읽지 않고, 읽기 도구(Read·Grep·Glob)만 연다. 코멘트 끝에 리뷰한 도구가 적힌다. 01 SOFTWARE처럼 PR 작성자가 주로 Claude인 저장소에서는 같은 모델이 리뷰하는 셈이라 예비로만 쓴다.
+6. 설정에 `"claude"`가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(`opus`, effort `medium`)가 구독 로그인으로 대신 리뷰한다. 작업 폴더를 checkout과 나란한 빈 폴더로 두고 checkout은 추가 폴더로만 열어 PR의 `CLAUDE.md`·`.claude/` 설정을 읽지 않고, 읽기 도구(Read·Grep·Glob)만 연다. 코멘트 끝에 리뷰한 도구가 적힌다. 01 SOFTWARE처럼 PR 작성자가 주로 Claude인 저장소에서는 같은 모델이 리뷰하는 셈이라 예비로만 쓴다.
 7. 리뷰 실패(둘 다 실패한 경우)는 다음 주기에 다시 시도하고, 3번 실패하면 `error`로 남긴다. GitHub 조회·게시 실패는 횟수를 세지 않고 다음 주기에 이어서 한다. 리뷰를 마치고 상태만 못 올렸으면 리뷰를 반복하지 않고 상태만 다시 올린다.
 8. 목록을 읽은 뒤 PR에 새 커밋이 push됐으면 그 SHA는 건너뛰고 다음 주기에 새 SHA를 본다.
 
