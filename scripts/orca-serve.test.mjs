@@ -52,6 +52,8 @@ function fixture(t, { tsStatus = { status: 0, stdout: tsJson('Running') }, insta
   let loaded = false;
   let running = false;
   let liveTelemetry = null;
+  let liveBind = null;
+  let bootoutDelay = 0;
   const file = plistPath({ home });
   const run = (cmd, args) => {
     calls.push([cmd, ...args]);
@@ -65,24 +67,36 @@ function fixture(t, { tsStatus = { status: 0, stdout: tsJson('Running') }, insta
       loaded = true;
       running = true;
       liveTelemetry = false;
+      liveBind = ip;
       return { status: 0, stdout: '', stderr: '' };
     }
     if (cmd === '/bin/launchctl') {
       if (args[0] === 'print') {
+        if (bootoutDelay > 0) {
+          bootoutDelay--;
+          if (bootoutDelay === 0) { loaded = false; running = false; liveTelemetry = null; liveBind = null; }
+        }
         if (!loaded) return { status: 113, stdout: '', stderr: 'not found' };
+        const argsSection = liveBind === null ? ''
+          : `\targuments = {\n\t\t/opt/homebrew/bin/orca\n\t\tserve\n\t\t--bind\n\t\t${liveBind}\n\t\t--pairing-address\n\t\t${liveBind}\n\t}\n`;
         const envSection = liveTelemetry === null ? ''
           : `\tenvironment = {\n\t\tPATH => /opt/homebrew/bin\n${liveTelemetry ? '\t\tORCA_TELEMETRY_DISABLED => 1\n' : ''}\t}\n`;
         return {
           status: 0,
-          stdout: `${running ? '\tstate = running\n\tpid = 4242\n' : '\tstate = not running\n'}${envSection}`,
+          stdout: `${running ? '\tstate = running\n\tpid = 4242\n' : '\tstate = not running\n'}${argsSection}${envSection}`,
           stderr: '',
         };
       }
-      if (args[0] === 'bootout') { loaded = false; running = false; liveTelemetry = null; return { status: 0, stdout: '', stderr: '' }; }
+      if (args[0] === 'bootout') {
+        if (bootoutDelay === 0) { loaded = false; running = false; liveTelemetry = null; liveBind = null; }
+        return { status: 0, stdout: '', stderr: '' };
+      }
       if (args[0] === 'bootstrap') {
+        const parsed = existsSync(file) ? parseServicePlist(readFileSync(file, 'utf8')) : null;
         loaded = true;
         running = true;
-        liveTelemetry = existsSync(file) && parseServicePlist(readFileSync(file, 'utf8'))?.telemetryDisabled === true;
+        liveTelemetry = parsed?.telemetryDisabled === true;
+        liveBind = parsed?.bind ?? null;
         return { status: 0, stdout: '', stderr: '' };
       }
     }
@@ -92,8 +106,9 @@ function fixture(t, { tsStatus = { status: 0, stdout: tsJson('Running') }, insta
     home,
     file,
     calls,
-    setLoaded: (v, r = v, tFlag = null) => { loaded = v; running = r; liveTelemetry = tFlag; },
-    options: { home, uid: 501, run, tailscaleCli: '/mock/tailscale', orcaCommand: 'orca' },
+    setLoaded: (v, r = v, tFlag = null, bind = null) => { loaded = v; running = r; liveTelemetry = tFlag; liveBind = bind; },
+    setBootoutDelay: n => { bootoutDelay = n; },
+    options: { home, uid: 501, run, tailscaleCli: '/mock/tailscale', orcaCommand: 'orca', wait: () => {} },
   };
 }
 
@@ -225,10 +240,33 @@ test('디스크 plist에는 텔레메트리 차단이 있어도 실행 중 환�
   const f = fixture(t);
   mkdirSync(dirname(f.file), { recursive: true });
   writeFileSync(f.file, withTelemetryDisabled(samplePlist('100.64.1.20')), 'utf8');
-  f.setLoaded(true, true, false);
+  f.setLoaded(true, true, false, '100.64.1.20');
 
   assert.equal(apply({ ...f.options, laptop: false, check: true }), 1);
   assert.equal(apply({ ...f.options, laptop: false, noRestart: true }), 2);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  assert.equal(apply({ ...f.options, laptop: false, check: true }), 0);
+});
+
+test('디스크 plist와 달리 실행 중 서비스의 --bind 주소가 예전 값이면 감지하고 재로드한다', t => {
+  const f = fixture(t);
+  mkdirSync(dirname(f.file), { recursive: true });
+  writeFileSync(f.file, withTelemetryDisabled(samplePlist('100.64.1.20')), 'utf8');
+  f.setLoaded(true, true, true, '0.0.0.0');
+
+  assert.equal(apply({ ...f.options, laptop: false, check: true }), 1);
+  assert.equal(apply({ ...f.options, laptop: false, noRestart: true }), 2);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  assert.equal(apply({ ...f.options, laptop: false, check: true }), 0);
+});
+
+test('launchctl bootout이 비동기로 잠시 남아 있어도 해제까지 기다린 뒤 bootstrap한다', t => {
+  const f = fixture(t);
+  mkdirSync(dirname(f.file), { recursive: true });
+  writeFileSync(f.file, samplePlist('100.64.1.20'), 'utf8');
+  f.setLoaded(true, true, false, '100.64.1.20');
+  f.setBootoutDelay(3);
+
   assert.equal(apply({ ...f.options, laptop: false }), 0);
   assert.equal(apply({ ...f.options, laptop: false, check: true }), 0);
 });
