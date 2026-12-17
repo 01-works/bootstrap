@@ -2,7 +2,7 @@
 // 저장소에서 없앤 스킬을 설치기가 만들던 정확한 이름·대상 링크만 정리하고, 사용자 스킬·다른 링크는 건드리지 않는다.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, symlinkSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { physical, present, skillDestinations } from './skill-paths.mjs';
 
@@ -38,18 +38,23 @@ function main() {
       missing.push({ src, dst });
     }
   }
-  // 없앤 스킬 이름으로 설치기가 만든 링크만 그 이름의 원본을 가리킬 때 정리한다.
+  // 없앤 스킬 이름으로 설치기가 만든 절대 링크만 정리한다. 상대 링크·개인 별칭은 보존한다.
   const stale = [];
+  const seenStale = new Set();
   for (const name of RETIRED) {
     if (existsSync(join(sourceRoot, name))) continue;
     const src = join(sourceRoot, name);
-    for (const dst of skillDestinations(name, { home: targetHome, env: process.env })) {
+    for (const dst of skillDestinations(name, { home: targetHome, env: process.env, legacyCheck: false })) {
+      const key = join(physical(dirname(dst)), basename(dst));
+      if (seenStale.has(key)) continue;
+      seenStale.add(key);
       if (!present(dst) || !lstatSync(dst).isSymbolicLink()) continue;
-      if (samePath(resolve(dirname(dst), readlinkSync(dst)), src)) stale.push({ dst, src });
+      if (readlinkSync(dst) === src) stale.push({ dst, src });
     }
   }
   if (!missing.length && !stale.length) { console.log('사용자 스킬 연결이 저장소와 일치합니다.'); return; }
   for (const { dst, src } of stale) {
+    if (!present(dst)) continue;
     console.log(`${check ? '정리 필요' : dryRun ? '[dry-run] 정리' : '정리'}: ${dst} → ${src}`);
     if (check || dryRun) continue;
     unlinkSync(dst);

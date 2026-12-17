@@ -43,15 +43,15 @@
 
 | 프로필 | 모델 | 근거 | 약점과 대응 |
 |---|---|---|---|
-| Advanced Builder | Claude Opus 5.5 | 사용자 결정(2026-12-14), 범위는 [사용량 이동](#builder-사용량-이동-2026-12-15)에 따라 판단이 필요한 구현으로 줄였다(2026-12-15). Claude 구독 한도는 남고 GPT 한도가 부족해, 위임이 가장 많은 역할(2026-11-22~25 원격 3대 위임 세션 95개 중 60개, 세션 수 기준)을 GPT 사용량 밖으로 옮긴다. 2026-11-26~12-14에는 같은 이유를 반대로 적용해 GPT-6.2 Sol이었다 | 12월 14일 배정 결정 당시 구현 능력은 자체 비교로 재지 않았다. Frontend Builder·Deep Reviewer와 Claude 구독 한도를 나눠 쓴다 |
-| Builder | DeepSeek V4.1 Flash 1214 (OpenRouter, Pi) | 사용자 결정(2026-12-15). 요구사항·범위·검증 기준이 분명한 구현·수정과 리뷰 지적 반영 회차의 기본 배정이다. [구현 비교](#구현-비교-2026-12-15), [사용량 이동](#builder-사용량-이동-2026-12-15) | 실제 구현 표본이 적고 2026-11-23 비교에서 코드를 잘못 읽은 적이 있다. 유료 API라 OpenRouter 크레딧이 떨어지면 막힌 작업만 Advanced Builder로 옮긴다 |
+| Advanced Builder | Claude Opus 5.5 | 사용자 결정(2026-12-14), 범위는 [사용량 이동](#builder-사용량-이동-2026-12-15)에 따라 판단이 필요한 구현으로 줄였다(2026-12-15). Claude 구독 한도는 남고 GPT 한도가 부족해, 위임이 가장 많은 역할(2026-11-22~25 원격 3대 위임 세션 95개 중 60개, 세션 수 기준)을 GPT 사용량 밖으로 옮겼다. 2026-11-26~12-14에는 같은 이유를 반대로 적용해 GPT-6.2 Sol이었다 | 12월 14일 배정 결정 당시 구현 능력은 자체 비교로 재지 않았다. Claude 구독 한도를 나눠 쓴다 |
+| Builder | DeepSeek V4.1 Flash 1214 (Pi) | 사용자 결정(2026-12-15). 요구사항·범위·검증 기준이 분명한 구현·수정과 리뷰 지적 반영 회차의 기본 배정이다. 현행 Orca Builder는 DeepSeek 공식 API Pi(`deepseek/deepseek-flash`)를 쓰고, Paseo 프로필은 OpenRouter 경유 Pi 모델 ID다. [구현 비교](#구현-비교-2026-12-15), [사용량 이동](#builder-사용량-이동-2026-12-15) | 실제 구현 표본이 적고 2026-11-23 비교에서 코드를 잘못 읽은 적이 있다 |
 | Frontend Builder | Claude Opus 5.5 | WebDev Arena 디자인 부문 1위(2026-11-11 기준) | Arena는 사용자 투표라 실제 화면은 브라우저로 검증한다 |
-| Reviewer | GPT-6.3 Astra | 구현 모델과 다른 계열로 구현 결과의 1차 리뷰를 맡는다. GPT 한도를 아끼려고 큰 변경도 medium을 쓴다(2026-12-14) | 리뷰 품질·작업당 비용은 다른 모델과 직접 비교하지 않았다 |
-| Architect | GPT-6.3 Astra | 주요 설계 결정은 Astra가 맡고 복잡한 원인 분석과 대안 검토는 Opus가 맡는다(2026-12-13) | 설계 품질은 자체 비교로 재지 않았다. Reviewer와 Codex 쿼터를 나눠 쓴다. 고위험 설계는 Deep Reviewer(Opus)가 다른 계열로 검토한다 |
-| Deep Reviewer | Claude Opus 5.5 | 에이전트 코딩 최상위권이고, 자체 비교에서 지적이 적고 근거를 따져 후보를 걸러 냈다 | 확정 정밀도는 재지 않았다. Opus 결과에 다른 계열 검토가 필요하면 Reviewer(Astra)가 맡는다 |
-| Policy Reviewer (Fable / Astra) | Claude Fable 5.2 / GPT-6.3 Astra | Fable은 에이전트 코딩, Astra는 과학·전문 업무에서 앞선다 | 작업당 비용이 Fable이 약 6배라 Policy Reviewer 프로필은 정책 변경 검토에만 쓴다 |
+| Reviewer | GPT-6.3 Astra | 코드 리뷰에서 결함을 찾는 데 쓴다. GPT 한도를 아끼려고 큰 변경도 medium을 쓴다(2026-12-14) | 리뷰 품질·작업당 비용은 다른 모델과 직접 비교하지 않았다 |
+| Architect | GPT-6.3 Astra | 주요 설계 결정에 쓴다(2026-12-13) | 설계 품질은 자체 비교로 재지 않았다. Codex 쿼터를 나눠 쓴다 |
+| Deep Reviewer | Claude Opus 5.5 | 에이전트 코딩 최상위권이고, 자체 비교에서 지적이 적고 근거를 따져 후보를 걸러 냈다 | 확정 정밀도는 재지 않았다 |
+| Policy Reviewer (Fable / Astra) | Claude Fable 5.2 / GPT-6.3 Astra | Fable은 에이전트 코딩, Astra는 과학·전문 업무에서 앞선다 | 작업당 비용이 Fable이 약 6배다 |
 | Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | Gemini Cross-check와 같은 쿼터를 나눠 쓴다. 결과는 후보로만 쓴다 |
-| Gemini Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다 | Gemini 쿼터가 작다. 심각도를 높게 잡고 기존 결정을 새 발견처럼 내므로 코드 리뷰의 결함 후보는 Reviewer·Deep Reviewer가 반박 검증한다 |
+| Gemini Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다 | Gemini 쿼터가 작다. 심각도를 높게 잡고 기존 결정을 새 발견처럼 내는 경향이 있다 |
 
 ## 쓰지 않는 모델·용도
 
@@ -62,10 +62,7 @@
 
 ## 다시 볼 조건
 
-- GPT 한도에 여유가 생기거나 Claude 한도로 Advanced Builder가 막히면 모델을 다시 비교한다.
-- Builder에 배정한 작업의 리뷰 왕복이나 재작업이 Advanced Builder 배정보다 많아지면 배정을 되돌린다.
-- Reviewer(Astra medium)의 1차 리뷰, 특히 큰 변경에서 누락이 늘면 추론 강도를 다시 비교한다.
-- Architect(Astra)로 Codex 한도 막힘이나 설계 재작업이 눈에 띄게 늘면 설계 모델을 다시 비교한다.
+- 모델 품질이나 한도 때문에 선택을 다시 볼 때는 [자체 비교](#자체-비교-2026-11-23)와 [구현 비교](#구현-비교-2026-12-15)를 같은 조건으로 다시 측정한다.
 - Scan Reviewer와 Gemini Cross-check를 함께 쓰다가 Gemini 쿼터에 자주 막히면 스캔 모델을 다시 비교한다.
 
 ## 출처

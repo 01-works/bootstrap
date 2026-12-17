@@ -17,17 +17,18 @@ exit "$(cat "$MOCK/exit-${name}" 2>/dev/null || echo 0)"
 const STEPS = ['00-preflight', '20-homebrew', '35-power', '40-dotfiles', '65-paseo', '80-autoupdate'];
 
 // 원격 저장소, 다른 기기(seed), 이 기기(work). 실제 update.sh·bootstrap.sh·lib.sh에 대역 단계를 붙인다.
-function fixture(t) {
+function fixture(t, { paseo = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'bootstrap-update-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const remote = join(root, 'remote.git'), seed = join(root, 'seed'), work = join(root, 'work');
   const mock = join(root, 'mock'), bin = join(root, 'bin'), state = join(root, 'state/bootstrap/update');
   for (const dir of [seed, mock, bin]) mkdirSync(dir, { recursive: true });
+  const basePath = paseo ? process.env.PATH : process.env.PATH.split(':').filter(dir => !existsSync(join(dir, 'paseo'))).join(':');
   const env = { ...process.env, ...gitEnv, HOME: join(root, 'home'), XDG_STATE_HOME: join(root, 'state'),
-    XDG_CONFIG_HOME: join(root, 'config'), PATH: `${bin}:${process.env.PATH}`, MOCK: mock, DRY_RUN: '0', ASSUME_YES: '0',
+    XDG_CONFIG_HOME: join(root, 'config'), PATH: `${bin}:${basePath}`, MOCK: mock, DRY_RUN: '0', ASSUME_YES: '0',
     // lib.sh가 Homebrew 경로를 대역보다 앞에 넣지 않게 한다. Homebrew에 설치된 실제 CLI를 부르면 안 된다.
     BOOTSTRAP_BREW_PREFIX: join(root, 'no-brew'), BOOTSTRAP_CLI_UPDATE_TIMEOUT: '3' };
-  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME']) delete env[key];
+  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete env[key];
   const git = (cwd, ...args) => {
     const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
@@ -39,7 +40,7 @@ function fixture(t) {
   writeFileSync(join(bin, 'ps'), '#!/bin/sh\nprintf \'%s\\n\' codex\n', { mode: 0o755 });
   writeFileSync(join(bin, 'scutil'), '#!/bin/sh\necho TestMac\n', { mode: 0o755 });
   // Paseo가 있는 기기를 흉내 낸다. 없는 기기는 Paseo 기기 연결 맞춤을 건너뛴다 (agents/orca.md).
-  writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  if (paseo) writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   // 에이전트 CLI 대역: update·upgrade 호출을 남긴다. opencode는 설치된 기기에서도 올리지 않는지 보려고 둔다. $MOCK/next-<이름>이 있으면 그 버전으로 올리고, $MOCK/exit-cli-<이름>의 코드로 끝난다.
   for (const name of ['claude', 'codex', 'opencode']) {
     writeFileSync(join(bin, name), `#!/bin/sh
@@ -85,8 +86,9 @@ esac
     'scripts/paseo-api-key.py': "import os, sys\nmock = os.environ['MOCK']\n" +
       "open(mock + '/api-keys', 'a').write('run ' + ' '.join(sys.argv[1:]) + '\\n')\n" +
       "os.path.exists(mock + '/api-keys-out') and sys.stdout.write(open(mock + '/api-keys-out').read())\n",
-    'scripts/paseo-profiles.mjs': "import { appendFileSync } from 'node:fs';\n" +
-      "appendFileSync(process.env.MOCK + '/calls', `paseo-profiles ${process.argv.slice(2).join(' ')}\\n`);\n",
+    'scripts/paseo-profiles.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
+      "appendFileSync(process.env.MOCK + '/calls', `paseo-profiles ${process.argv.slice(2).join(' ')}\\n`);\n" +
+      "if (existsSync(process.env.MOCK + '/paseo-profiles-exit')) process.exit(Number(readFileSync(process.env.MOCK + '/paseo-profiles-exit', 'utf8')) || 1);\n",
     'README.md': 'readme\n', 'Brewfile': 'brew "git"\n', 'home/zsh/.zshrc': '# zsh\n', 'agents/paseo-profiles.json': '[]\n',
     ...Object.fromEntries(STEPS.map(file => [`scripts/steps/${file}.sh`, mockStep(file.replace(/^\d+-/, ''))])),
   });
@@ -137,6 +139,23 @@ test('bootstrap 갱신에서는 플러그인 새 버전을 조회하지 않는�
   assert.equal(f.update().status, 0);
   assert.equal(existsSync(calls), false);
   assert.equal(f.applied(), f.head());
+});
+
+test('Paseo가 없는 Orca 기기는 프로필 갱신을 실행하지 않고 수동 대기로 남기지 않는다', t => {
+  const f = fixture(t, { paseo: false });
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  writeFileSync(join(f.mock, 'paseo-profiles-exit'), '2');
+  f.push({ 'agents/paseo-profiles.json': '[1]\n' });
+  const dry = f.update('--dry-run');
+  assert.equal(dry.status, 0, output(dry));
+  assert.match(dry.stdout, /\[dry-run\] 실행할 단계: paseo$/m);
+  assert.doesNotMatch(dry.stdout, /\[dry-run\] 실행할 단계: [^\n]*paseo-profiles/);
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1']);
+  assert.equal(f.status().result, 'ok');
+  assert.equal(f.status().pending, '');
 });
 
 test('처음에는 preflight를 뺀 전 단계, 이후에는 바뀐 파일에 해당하는 단계만 무인으로 실행한다', t => {
@@ -283,8 +302,8 @@ test('스킬 삭제 갱신은 기존 설치 링크만 정리하고 사용자 스
   mkdirSync(claude, { recursive: true });
   mkdirSync(personal);
   writeFileSync(join(personal, 'SKILL.md'), 'personal');
-  symlinkSync(join(f.work, 'agents/skills/yw-supervisor'), join(agents, 'yw-supervisor'), 'dir');
-  symlinkSync(join(f.work, 'agents/skills/yw-chief-supervisor'), join(claude, 'yw-chief-supervisor'), 'dir');
+  symlinkSync(realpathSync(join(f.work, 'agents/skills/yw-supervisor')), join(agents, 'yw-supervisor'), 'dir');
+  symlinkSync(realpathSync(join(f.work, 'agents/skills/yw-chief-supervisor')), join(claude, 'yw-chief-supervisor'), 'dir');
   symlinkSync(personal, join(agents, 'my-skill'), 'dir');
   symlinkSync(join(f.work, 'agents/skills/yw-supervisor'), join(agents, 'my-alias'), 'dir');
   mkdirSync(join(claude, 'my-file'));
@@ -880,7 +899,7 @@ test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, �
   const env = { ...process.env, ...gitEnv, HOME: join(f.root, 'home'), XDG_STATE_HOME: join(f.root, 'state'),
     XDG_CONFIG_HOME: join(f.root, 'config'), PATH: `${join(f.root, 'bin')}:${process.env.PATH}`, MOCK: f.mock,
     DRY_RUN: '0', ASSUME_YES: '0', BOOTSTRAP_BREW_PREFIX: join(f.root, 'no-brew'), BOOTSTRAP_UPDATE_REEXEC: '1' };
-  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME']) delete env[key];
+  for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete env[key];
   f.git(f.work, 'merge', '-q', '--ff-only', '@{u}');
   result = spawnSync('/bin/bash', [join(f.work, 'scripts/update.sh'), '--auto'], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, output(result));

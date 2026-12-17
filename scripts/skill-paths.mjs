@@ -19,12 +19,12 @@ export function physical(path) {
 }
 
 // 설치할 경로 목록. 두 경로가 같은 실제 위치면 한 번만 돌려준다.
-export function skillDestinations(name, { home, env = {} }) {
+export function skillDestinations(name, { home, env = {}, legacyCheck = true }) {
   const codex = join(home, '.agents/skills', name);
   const claude = join(env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'skills', name);
   const legacy = join(env.CODEX_HOME || join(home, '.codex'), 'skills', name);
   const destinations = [...new Map([codex, claude].map(path => [physical(path), path])).values()];
-  if (present(legacy) && !destinations.some(path => physical(path) === physical(legacy))) {
+  if (legacyCheck && present(legacy) && !destinations.some(path => physical(path) === physical(legacy))) {
     throw new Error(`Codex 이전 경로에 같은 스킬이 있습니다: ${legacy}. ~/.agents/skills와 중복으로 보이므로 확인 후 옮기거나 지우세요. 기존 항목은 유지했습니다.`);
   }
   return destinations;

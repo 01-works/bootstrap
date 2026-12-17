@@ -83,7 +83,7 @@ ordered() {
   local name out=''
   for name in $(all_steps); do
     if contains "$name" "$@"; then out="$out $name"; fi
-    if [[ "$name" == paseo ]] && contains paseo-profiles "$@"; then out="$out paseo-profiles"; fi
+    if [[ "$name" == paseo ]] && contains paseo-profiles "$@" && has paseo; then out="$out paseo-profiles"; fi
   done
   printf '%s' "${out# }"
 }

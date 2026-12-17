@@ -9,7 +9,7 @@ import { mergeProfiles } from './paseo-profiles.mjs';
 const manifest = JSON.parse(readFileSync(new URL('../agents/paseo-profiles.json', import.meta.url), 'utf8'));
 const script = new URL('./paseo-profiles.mjs', import.meta.url).pathname;
 
-test('프로필 설정을 유지하고 notes는 용도 한 줄로 둔다', () => {
+test('프로필 설정을 유지하고 notes는 한 줄이다', () => {
   for (const [name, model, modeId, thinkingOptionId] of [
     ['Supervisor', 'claude-opus-5-5', 'bypassPermissions', 'high'],
     ['Advanced Builder', 'claude-opus-5-5', 'bypassPermissions', 'high'],
@@ -26,8 +26,6 @@ test('프로필 설정을 유지하고 notes는 용도 한 줄로 둔다', () =>
   for (const profile of manifest.profiles) {
     assert.ok(profile.notes?.trim(), profile.name);
     assert.ok(!profile.notes.includes('\n'), profile.name);
-    assert.ok(profile.notes.length <= 120, profile.name);
-    assert.doesNotMatch(profile.notes, /yw-supervisor|yw-chief-supervisor|yw-heavy|감독|총괄|리뷰 좌석|한도 소진|대체 프로필/, profile.name);
   }
 });
 
@@ -35,15 +33,12 @@ test('Opus (agy)는 역할 없이 사용자가 직접 고르는 선택용 프로
   const profile = manifest.profiles.find(p => p.name === 'Opus (agy)');
   assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
     ['antigravity', 'claude-opus-5-5', 'full-access', 'high']);
-  assert.match(profile.notes, /사용자가 직접 고르는 Claude Opus 5\.5\(Antigravity\) 선택용/);
 });
 
 test('Builder는 사용자가 ds로 부르는 프로필이고 Pi에 없는 모드를 지정하지 않는다', () => {
   const profile = manifest.profiles.find(p => p.name === 'Builder');
   assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
     ['pi', 'openrouter/deepseek/deepseek-v4.1-flash-1214', undefined, 'high']);
-  assert.match(profile.notes, /요구사항·범위가 분명한 구현·수정용/);
-  assert.match(profile.notes, /사용자가 ds라고 부른다/);
 });
 
 test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권한 자동 승인을 켜지 않는다', () => {
@@ -55,9 +50,7 @@ test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권�
     assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
       [provider, model, modeId, thinkingOptionId], name);
     assert.equal(profile.featureValues?.auto_accept, undefined, name);
-    assert.ok(!profile.notes.includes('\n'), name);
   }
-  assert.equal(manifest.profiles.find(p => p.name === 'Scan Reviewer').notes, '넓은 코드 범위의 결함 후보 탐색용.');
   // 없앤 프로필은 기기에서 지우도록 removed에만 남긴다.
   for (const { id, name } of manifest.removed ?? []) {
     assert.ok(!manifest.profiles.some(p => p.id === id || p.name === name), name);

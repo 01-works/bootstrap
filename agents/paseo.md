@@ -93,7 +93,7 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 
 ### 사용량과 한도 대응
 
-사용자 지정을 우선한다. 사용량이 비어 있거나 잔여량이 0%로 보여도 Paseo에서 배정한 프로필로 실행한다. `list_profiles`나 CLI 조회만으로 소진을 단정하거나 보고하지 않는다. Claude·ChatGPT 구독 계정 전환은 ZeroSub에 맡긴다. 실제로 한도·용량 오류로 막히면 그 작업만 멈추고 사용자에게 알린다. 모델 대체나 유료 API 전환은 사용자 결정에 따른다.
+사용자 지정을 우선한다. 사용량이 비어 있거나 잔여량이 0%로 보여도 Paseo에서 배정한 프로필로 실행한다. `list_profiles`나 CLI 조회만으로 소진을 단정하거나 보고하지 않는다. Claude·ChatGPT 구독 계정 전환은 ZeroSub에 맡긴다. 실제로 한도·용량 오류로 막히면 그 작업만 멈추고 사용자에게 알린다.
 
 ## 작업 배치
 
@@ -110,8 +110,8 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 
 - 기기 이름과 배치는 이 저장소에 쓰지 않는다. 배치표는 Infisical `bootstrap` 프로젝트 `prod` `/paseo-hosts`의 `HOST_WORK`(줄마다 `serverId work값 [이름]`, `#` 주석)에 두고, 자동 갱신이 각 기기 데몬에 등록된 host 중 표에 있는 것의 Paseo metadata `work`를 맞춘다. 이름을 적은 기기는 등록 host의 라벨(Paseo에 보이는 기기 이름)도 모든 기기에서 그 이름으로 맞춘다. 이름은 공백 없이 한글·영숫자·`_`·`.`·`-` 64자 이하이고, 적지 않으면 라벨을 건드리지 않는다(처음 등록할 때의 그 Mac 이름). 값이 여러 개면 쉼표로 잇는다(예: `외주,product`).
 - UI/UX 변경을 포함하거나 실제 화면 확인이 완료 조건인 작업은 같은 저장소의 `ui` 기기에서 한다. 나머지는 `ui` 기기를 포함해 같은 저장소의 기기에 나눠 보낸다.
-- 화면 확인과 사용자에게 남긴 결정은 01 Sites에 올린다. 바뀐 화면은 `sites candidate add`로 새 화면을 올리고, 결정은 화면이 없어도 어느 저장소든 `sites decide`로 그 저장소의 Sites 프로젝트(없으면 공용 프로젝트)에 올린다. 화면 없는 결정은 `--basis`가 필요하다. 쓰는 법은 `sites --help`와 01 Sites README를 따른다. 고객 자료는 사용자가 허용한 범위만 올린다. `sites`는 Sites에 연결한 기기면 어디서나 실행한다. 연결이 없는 기기에서는 연결된 기기에 띄운 작업자에게 맡기고, 결정은 물어본 세션이 답을 받도록 `--asker <전체 agentId>@<serverId>`를 붙이게 한다. Sites를 쓸 수 없으면 그 사실을 사용자에게 알리고 영향받는 작업만 보류한다. 예전 검토함(`ui-review`, 비공개 제품 저장소의 `apps/ui-review`)에는 새로 올리지 않고, 이미 올린 결정·메모만 그곳에서 마저 처리한다.
-- 사용자가 답하면 Sites 서버(남은 결정은 검토함 서버)가 `scripts/ui-review-deliver.mjs`로 물어본 에이전트에게 알린다. 보내기 직전에 보관 여부를 확인해 보관된 에이전트에는 보내지 않는다.
+- 화면 확인은 01 Sites에 올린다. 바뀐 화면은 `sites candidate add`로 새 화면을 올린다. 쓰는 법은 `sites --help`와 01 Sites README를 따른다. 고객 자료는 사용자가 허용한 범위만 올린다. `sites`는 Sites에 연결한 기기면 어디서나 실행한다. 연결이 없는 기기에서는 연결된 기기에 띄운 작업자에게 맡기고, 화면 확인은 물어본 세션이 답을 받도록 `--asker <전체 agentId>@<serverId>`를 붙이게 한다. Sites를 쓸 수 없으면 그 사실을 사용자에게 알리고 영향받는 작업만 보류한다. 예전 검토함(`ui-review`, 비공개 제품 저장소의 `apps/ui-review`)에는 새로 올리지 않고, 이미 올린 화면 확인·메모만 그곳에서 마저 처리한다.
+- 사용자가 화면 확인에 답하면 Sites 서버가 `scripts/ui-review-deliver.mjs`로 물어본 에이전트에게 알린다. 보내기 직전에 보관 여부를 확인해 보관된 에이전트에는 보내지 않는다.
 - 실행 기기는 `list_hosts`의 등록 host 중 `metadata.work`에 해당 값이 있는 기기의 `serverId`로 고른다. 사용자가 지정한 기기가 우선하고, 저장소 runbook의 제한도 확인한다. `list_hosts`의 `self`에는 metadata가 없으므로 그 기기의 `work` 값을 따로 확인하고 `serverId`를 생략해 띄운다.
 - 배치는 `HOST_WORK`를 고쳐 바꾼다. Infisical 로그인과 읽기 권한이 없는 기기는 건너뛴다. work 밖 metadata가 있는 host도 건너뛴다(Paseo가 metadata 전체를 바꿔 그 키를 되돌릴 수 있다. 조회와 쓰기 사이 경합은 수동 `host update`와 같다). 결과: `~/.local/state/bootstrap/update/host-work`.
 - 표에서 행을 지워도 work는 남는다. 원래 값이 있었으면 표에 되돌리고, 없었으면 그 host를 등록한 각 데몬에서 `paseo host update <등록 ID> --remove-meta work` 후 `paseo host inspect`로 확인한다. work 밖 metadata 때문에 자동 갱신이 건너뛴 host도 각 데몬에서 수동으로 맞춘다.

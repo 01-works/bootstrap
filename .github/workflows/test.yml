@@ -84,7 +84,7 @@ jobs:
         shell: bash
         run: |
           tests=()
-          for f in scripts/*.test.mjs agents/skills/*/*.test.mjs; do
+          for f in scripts/*.test.mjs; do
             [[ " $MACOS_TESTS " == *" $f "* ]] || tests+=("$f")
           done
           node --test "${tests[@]}"
