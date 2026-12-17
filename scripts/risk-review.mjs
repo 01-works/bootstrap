@@ -4,7 +4,8 @@
 // 설정 파일(~/.config/bootstrap/risk-review.json, {"repos": ["owner/name"]})이 있는 기기에서만 LaunchAgent가 주기마다 tick을 실행한다.
 // 설정에 "app": {"id": <App ID>, "keyFile": "<비밀키 경로>"}가 있고 그 App이 저장소에 설치돼 있으면 상태와 코멘트를 App 이름으로 올린다.
 // 필수 체크를 그 App으로 한정하면 작성자 계정(gh 로그인)으로는 상태를 흉내 낼 수 없다. 설치되지 않은 저장소는 gh 로그인으로 올린다.
-// 설정에 "claude": {"configDir": "<CLAUDE_CONFIG_DIR, 생략 가능>"}가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(API 키가 있으면 키, 없으면 구독 로그인, 읽기 도구만)로 대신 리뷰한다.
+// 설정에 "claude": {"configDir": "<CLAUDE_CONFIG_DIR, 생략 가능>"}가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(읽기 도구만)로 대신 리뷰한다.
+// 설정에 "credits": true가 있으면 두 도구 모두 Infisical /ai의 계정별 API 키를 먼저 차례로 쓰고, 모두 실패하면 구독 로그인으로 한다.
 // launchd는 같은 작업을 겹쳐 띄우지 않는다. 손으로는 --dry-run만 돌린다.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -21,6 +22,8 @@ const EFFORT = 'medium';
 export const MAX_ATTEMPTS = 3;
 const TIMEOUT_MS = 5 * 60 * 1000;
 const LONG_TIMEOUT_MS = 30 * 60 * 1000;
+// PR 하나의 리뷰(키 순회와 Codex·Claude 전부)에 쓰는 시간 상한.
+export const REVIEW_BUDGET_MS = 45 * 60 * 1000;
 const TOKEN_REFRESH_MS = 50 * 60 * 1000;
 const BLOCKING = new Set(['P0', 'P1']);
 
@@ -34,6 +37,71 @@ export const SCHEMA = {
         line: { type: 'integer' }, title: { type: 'string' }, detail: { type: 'string' } } } },
   },
 };
+
+const INFISICAL_DOMAIN = 'https://app.infisical.com/api';
+const INFISICAL_PROJECT_ID = '7cc30bec-94ce-45b0-b1c7-e1613de839fd';
+const KEY_PREFIX = { openai: 'GPT_API_KEY_', anthropic: 'ANTHROPIC_API_KEY_' };
+// 구독 로그인으로 돌릴 때 지우는 API 인증 환경 변수. Claude 사용자 설정의 apiKeyHelper는 지울 수 없다.
+const API_AUTH_ENV = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+
+// 비밀값처럼 보이는 문자열과 이번 실행에서 읽은 키 값을 지운다. 로그·오류·리뷰 본문에 쓰기 직전에 거친다.
+const SECRET_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g;
+export function redact(text, secrets = []) {
+  let out = String(text ?? '');
+  for (const secret of secrets) if (secret) out = out.split(secret).join('[redacted]');
+  return out.replace(SECRET_PATTERN, '[redacted]');
+}
+
+// Infisical /ai에서 <접두사><계정> 키를 계정 이름 순으로 읽는다. 같은 값은 한 번만 쓴다. 값은 이 프로세스 안에서만 다룬다.
+// 잔액 집계(ws credits)는 실제로 쓸 수 있는지를 알려 주지 못하므로 쓰지 않고, 실패하면 다음 계정으로 넘어간다.
+export function creditKeys({ provider, exec, env = process.env, log = () => {} }) {
+  const baseEnv = { ...process.env, ...env };
+  delete baseEnv.INFISICAL_TOKEN;
+  try {
+    const profile = exec('infisical', ['profile', 'current', '--plain', '--silent'], { timeout: 10_000, env: baseEnv }).trim();
+    if (!profile || profile.includes('\n')) return [];
+    const secrets = JSON.parse(exec('infisical', ['export', '--profile', profile, '--domain', INFISICAL_DOMAIN,
+      '--projectId', INFISICAL_PROJECT_ID, '--env', 'prod', '--path', '/ai', '--format', 'json', '--expand=false', '--silent'],
+    { timeout: 20_000, env: baseEnv }));
+    const prefix = KEY_PREFIX[provider];
+    const seen = new Set();
+    return (Array.isArray(secrets) ? secrets : [])
+      .filter(x => typeof x?.key === 'string' && x.key.startsWith(prefix) && /^[A-Z0-9_]+$/.test(x.key.slice(prefix.length)))
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map(x => ({ label: x.key.slice(prefix.length), key: String(x.value ?? '').trim() }))
+      .filter(c => /^sk-[A-Za-z0-9_-]{10,}$/.test(c.key) && !seen.has(c.key) && seen.add(c.key));
+  } catch (e) {
+    // 오류 문구에 값이 섞일 수 있어 종류만 남긴다.
+    log(`${provider} 크레딧 키 조회 건너뜀(${e.code || 'infisical 실패'})`);
+    return [];
+  }
+}
+
+// 계정을 바꾸면 나아질 수 있는 오류(인증·잔액·한도)와 결과 형식 오류만 다음 시도로 넘어간다.
+const NEXT_ACCOUNT = /quota|credit balance|insufficient|billing|rate.?limit|usage limit|exceeded|unauthori[sz]ed|authenticat|invalid.{0,20}(api.?key|x-api-key)|permission|\b(401|402|403|429)\b|결과 형식/i;
+
+// 크레딧 키를 차례로 쓰고, 모두 넘어가면(또는 credits가 꺼져 있으면) API 인증을 지운 구독 로그인으로 한 번 더 한다.
+// run(credit)은 실행·파싱·검증을 마친 결과를 돌려준다. 남은 시간이 1분보다 적으면 더 시도하지 않는다.
+function withCredits({ credits, provider, who, exec, env, log, secrets, deadline, now, run }) {
+  const attempts = [...(credits ? creditKeys({ provider, exec, env, log }) : []), null];
+  let last;
+  for (const credit of attempts) {
+    const timeout = Math.min(LONG_TIMEOUT_MS, deadline - now());
+    if (timeout < 60_000) throw last || new Error(`${who} 리뷰 시간 상한 도달`);
+    if (credit) secrets.add(credit.key);
+    const authEnv = { ...process.env, ...env };
+    for (const name of API_AUTH_ENV) delete authEnv[name];
+    try {
+      if (credit) log(`${who} API 크레딧 사용 (${credit.label})`);
+      return run({ credit, timeout, authEnv });
+    } catch (e) {
+      last = new Error(redact(e.message, secrets).split('\n')[0].slice(0, 300));
+      if (!credit || !NEXT_ACCOUNT.test(last.message)) throw last;
+      log(`${who} ${credit.label} 실패, 다음 계정 ${last.message}`);
+    }
+  }
+  throw last;
+}
 
 export function paths({ home = homedir(), env = process.env } = {}) {
   const state = join(env.XDG_STATE_HOME || join(home, '.local/state'), 'bootstrap/risk-review');
@@ -106,7 +174,11 @@ export function prompt({ diffPath, risky, rules, checkout }) {
 function makeRunner(run) {
   const exec = (cmd, args, opts = {}) => {
     const r = run(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT_MS, ...opts });
-    if (r.error || r.status !== 0) throw new Error(`${cmd} ${args.slice(0, 3).join(' ')}: ${r.error?.message || (r.stderr || '').trim() || `exit ${r.status}`}`);
+    if (r.error || r.status !== 0) {
+      const e = new Error(`${cmd} ${args.slice(0, 3).join(' ')}: ${r.error?.message || (r.stderr || '').trim() || `exit ${r.status}`}`);
+      e.stdout = r.stdout;
+      throw e;
+    }
     return r.stdout;
   };
   return { exec, gh: (args, opts) => exec('gh', args, opts), git: (dir, args, opts) => exec('git', ['-C', dir, ...args], opts) };
@@ -153,6 +225,9 @@ function mirrorOf({ repo, mirrors, gh, git }) {
 }
 
 export function tick({ home = homedir(), env = process.env, run = spawnSync, dryRun = false, now = Date.now, log = console.log } = {}) {
+  const secrets = new Set();
+  const rawLog = log;
+  log = m => rawLog(redact(m, secrets));
   const p = paths({ home, env });
   const config = readJson(p.config, null);
   if (!config || !Array.isArray(config.repos)) { log(`설정 없음: ${p.config}`); return 1; }
@@ -271,7 +346,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
             const rules = reviewRules(fromBase(pr.base, 'AGENTS.md'));
             let result;
             try {
-              result = review({ mirror, base, sha, risky, rules, exec, git, claude: config.claude, home, env, log: m => log(`${tag}: ${m}`) });
+              result = review({ mirror, base, sha, risky, rules, exec, git, claude: config.claude, credits: config.credits === true, secrets, now, home, env, log: m => log(`${tag}: ${m}`) });
             } catch (e) {
               // 리뷰 도구 실패(Codex와 예비 Claude, 한도 포함)만 시도 횟수로 센다. GitHub·git·네트워크 실패는 다음 주기에 그대로 다시 한다.
               if (!e.codex) throw e;
@@ -287,7 +362,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
             if (result) {
               const block = blocking(result.findings).length;
               const url = JSON.parse(post(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
-                '-f', 'event=COMMENT', '-f', `body=${reviewBody({ result, sha, risky })}`])).html_url;
+                '-f', 'event=COMMENT', '-f', `body=${redact(reviewBody({ result, sha, risky }), secrets)}`])).html_url;
               entry = { result: block ? 'block' : 'pass', block, total: result.findings.length, url };
             }
           }
@@ -311,7 +386,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
 // PR head를 임시 worktree로 꺼내 Codex를 읽기 전용으로 돌린다. diff는 샌드박스 밖에서 만들어 파일로 넘긴다
 // (blob 없이 받은 저장소라 샌드박스 안에서는 base 쪽 내용을 받아 오지 못한다).
 // PR이 바꾼 AGENTS.md가 리뷰 지침이 되지 않게 프로젝트 문서 읽기를 끄고, 규칙은 병합 대상 브랜치에서 넣는다.
-function review({ mirror, base, sha, risky, rules, exec, git, claude, home, env, log }) {
+function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = false, secrets = new Set(), now = Date.now, home, env, log }) {
   const tmp = mkdtempSync(join(mirror, '..', '.review-'));
   const wt = join(tmp, 'wt');
   try {
@@ -325,32 +400,56 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, home, env,
       if (!result || typeof result.summary !== 'string' || !Array.isArray(result.findings)) throw new Error(`${who} 결과 형식이 다름`);
       return result;
     };
+    const deadline = now() + REVIEW_BUDGET_MS;
+    let attempt = 0;
+    const shared = { exec, env, log, secrets, deadline, now, credits };
     try {
-      return codex(() => {
-        exec('codex', ['exec', '-s', 'read-only', '--ephemeral', '-m', MODEL, '-c', 'project_doc_max_bytes=0', '-c', `model_reasoning_effort=${EFFORT}`, '-C', wt,
-          '--output-schema', join(tmp, 'schema.json'), '-o', join(tmp, 'out.json'), prompt({ diffPath, risky, rules })],
-        { timeout: LONG_TIMEOUT_MS });
-        return valid(JSON.parse(readFileSync(join(tmp, 'out.json'), 'utf8')), 'Codex');
-      });
+      return codex(() => withCredits({ ...shared, provider: 'openai', who: 'Codex', run: ({ credit, timeout, authEnv }) => {
+        // 시도마다 결과 파일과 인증 폴더를 따로 두고, 끝나면 인증 폴더를 바로 지운다.
+        const out = join(tmp, `out-${++attempt}.json`);
+        const codexHome = credit ? mkdtempSync(join(tmp, 'codex-home-')) : null;
+        try {
+          if (credit) writeFileSync(join(codexHome, 'auth.json'), `${JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: credit.key })}\n`, { mode: 0o600 });
+          exec('codex', ['exec', '-s', 'read-only', '--ephemeral', '-m', MODEL, '-c', 'project_doc_max_bytes=0', '-c', `model_reasoning_effort=${EFFORT}`, '-C', wt,
+            '--output-schema', join(tmp, 'schema.json'), '-o', out, prompt({ diffPath, risky, rules })],
+          { timeout, env: credit ? { ...authEnv, CODEX_HOME: codexHome, OPENAI_API_KEY: credit.key } : authEnv });
+          if (!existsSync(out)) throw new Error('Codex 결과 형식이 다름(결과 파일 없음)');
+          return valid(JSON.parse(readFileSync(out, 'utf8')), 'Codex');
+        } finally {
+          if (codexHome) rmSync(codexHome, { recursive: true, force: true });
+        }
+      } }));
     } catch (e) {
       if (!claude) throw e;
       log(`Codex 실패, Claude로 대신 리뷰 ${e.message}`);
-      // 예비: Claude Code. API 키가 있으면 그것을, 없으면 구독 로그인을 쓴다(--bare는 API 키만 받으므로 쓰지 않는다).
+      // 예비: Claude Code(--bare는 API 키만 받으므로 쓰지 않는다).
       // 작업 폴더를 checkout과 나란한 빈 폴더(diff만 둠)로 두어 PR의 CLAUDE.md·.claude 설정을 읽지 않고, 읽기 도구만 연다.
       // checkout은 --add-dir로만 열고, 추가 폴더의 CLAUDE.md 읽기는 끈다.
-      return codex(() => {
-        const configDir = typeof claude.configDir === 'string' ? claude.configDir.replace(/^~(?=\/)/, home) : null;
-        const cwd = join(tmp, 'run');
-        mkdirSync(cwd);
-        writeFileSync(join(cwd, 'pr.diff'), readFileSync(diffPath));
-        const claudeEnv = { ...process.env, ...env, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '0', ...configDir ? { CLAUDE_CONFIG_DIR: configDir } : {} };
-        const out = JSON.parse(exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
-          '--model', 'opus', '--effort', EFFORT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--setting-sources', 'user', '--strict-mcp-config',
-          '--disable-slash-commands', '--no-session-persistence', '--add-dir', wt, '--', prompt({ diffPath: join(cwd, 'pr.diff'), risky, rules, checkout: wt })],
-        { cwd, timeout: LONG_TIMEOUT_MS, env: claudeEnv }));
-        if (out.is_error) throw new Error(`Claude 실패 ${out.subtype || ''}`);
-        return { ...valid(out.structured_output, 'Claude'), reviewer: 'Claude' };
-      });
+      const configDir = typeof claude.configDir === 'string' ? claude.configDir.replace(/^~(?=\/)/, home) : null;
+      const cwd = join(tmp, 'run');
+      mkdirSync(cwd);
+      writeFileSync(join(cwd, 'pr.diff'), readFileSync(diffPath));
+      return codex(() => withCredits({ ...shared, provider: 'anthropic', who: 'Claude', run: ({ credit, timeout, authEnv }) => {
+        const claudeEnv = {
+          ...authEnv,
+          CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '0',
+          ...configDir ? { CLAUDE_CONFIG_DIR: configDir } : {},
+          ...credit ? { ANTHROPIC_API_KEY: credit.key } : {},
+        };
+        let res;
+        try {
+          res = JSON.parse(exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
+            '--model', 'opus', '--effort', EFFORT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--setting-sources', 'user', '--strict-mcp-config',
+            '--disable-slash-commands', '--no-session-persistence', '--add-dir', wt, '--', prompt({ diffPath: join(cwd, 'pr.diff'), risky, rules, checkout: wt })],
+          { cwd, timeout, env: claudeEnv }));
+        } catch (e) {
+          // 실패해도 실제 오류(api_error_status·result)는 stdout JSON에 있고 stderr에는 경고만 남기도 한다.
+          try { res = JSON.parse(e.stdout); } catch { throw e; }
+          if (!res?.is_error) throw e;
+        }
+        if (res.is_error) throw new Error(`Claude 실패 ${[res.api_error_status, res.subtype, String(res.result || '').slice(0, 200)].filter(Boolean).join(' ')}`);
+        return { ...valid(res.structured_output, 'Claude'), reviewer: 'Claude' };
+      } }));
     }
   } finally {
     try { git(mirror, ['worktree', 'remove', '--force', wt]); } catch { /* 아래에서 정리 */ }

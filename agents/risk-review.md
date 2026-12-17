@@ -1,6 +1,6 @@
 # 위험 경로 PR 리뷰 (risk-review)
 
-돈·권한·인증·외부 전송·migration처럼 실수가 비싼 경로를 바꾼 PR만 독립 리뷰를 받게 한다. 이 기기의 Codex가 구독 로그인으로 읽기 전용 리뷰를 하고, 결과를 커밋 상태 `risk-review`와 PR 리뷰 코멘트로 남긴다. GitHub Actions·API 키를 쓰지 않는다. 배경은 [#309](https://github.com/01-works/bootstrap/issues/309).
+돈·권한·인증·외부 전송·migration처럼 실수가 비싼 경로를 바꾼 PR만 독립 리뷰를 받게 한다. 이 기기의 Codex가 구독 로그인(설정하면 API 크레딧 키 먼저)으로 읽기 전용 리뷰를 하고, 결과를 커밋 상태 `risk-review`와 PR 리뷰 코멘트로 남긴다. GitHub Actions를 쓰지 않는다. 배경은 [#309](https://github.com/01-works/bootstrap/issues/309).
 
 ## 동작
 
@@ -42,7 +42,9 @@ printf '{"repos": ["owner/name"]}\n' > ~/.config/bootstrap/risk-review.json
 node scripts/risk-review.mjs tick --dry-run   # 올리지 않고 판정만 본다
 ```
 
-Claude 예비를 쓰려면 설정에 `"claude": {}`를 더한다. Claude Code 설정 폴더를 따로 쓰면 `"claude": {"configDir": "~/<CLAUDE_CONFIG_DIR>"}`로 알려 준다(LaunchAgent는 셸 환경 변수를 받지 않는다). 인증은 Claude Code 기본 순서를 따른다. API 키(`ANTHROPIC_API_KEY`·`apiKeyHelper`)가 있으면 그것을, 없으면 구독 로그인을 쓴다. `--bare`는 API 키만 받아 키가 없을 때 구독으로 돌아가지 못하므로 쓰지 않는다.
+설정에 `"credits": true`를 더하면 Codex와 Claude 예비가 Infisical `/ai`의 계정별 API 키(`GPT_API_KEY_<계정>`·`ANTHROPIC_API_KEY_<계정>`)를 계정 이름 순으로 먼저 쓴다. 인증·잔액·한도 오류나 결과 형식 오류면 다음 계정으로, 모두 실패하면 API 인증 환경 변수를 지운 구독 로그인으로 한 번 더 한다. 그 밖의 오류(시간 초과 등)는 거기서 멈춘다. PR 하나의 리뷰는 모두 합쳐 45분 안에서 끝낸다. 로그·리뷰 본문에는 키 값과 키 모양의 문자열을 지워서 남긴다.
+
+Claude 예비를 쓰려면 설정에 `"claude": {}`를 더한다. Claude Code 설정 폴더를 따로 쓰면 `"claude": {"configDir": "~/<CLAUDE_CONFIG_DIR>"}`로 알려 준다(LaunchAgent는 셸 환경 변수를 받지 않는다). 구독 로그인으로 돌 때는 `ANTHROPIC_API_KEY`·`ANTHROPIC_AUTH_TOKEN`·`OPENAI_API_KEY`·`CODEX_API_KEY`를 지운다. Claude 사용자 설정의 `apiKeyHelper`는 지우지 못하므로 리뷰 기기에는 두지 않는다. `--bare`는 API 키만 받아 키가 없을 때 구독으로 돌아가지 못하므로 쓰지 않는다.
 
 끄려면 설정 파일을 지우고 `./bootstrap.sh --only autoupdate`를 다시 실행한다.
 
