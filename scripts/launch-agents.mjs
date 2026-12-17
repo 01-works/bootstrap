@@ -40,7 +40,8 @@ const RISK_REVIEW_RUN = [
   '[ ! -L "$d" ] && [ "$(cd "$d" 2>/dev/null && pwd -P)" = "$d" ] || stop "전용 clone 경로가 심볼릭 링크이거나 기대한 경로가 아님 ($d)"',
   '[ -d "$d/.git" ] && [ ! -L "$d/.git" ] || stop "전용 clone이 독립 저장소가 아님(linked worktree 등)"',
   '[ "$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" = "$d" ] || stop "전용 clone의 저장소 최상위가 다름"',
-  '[ "$(git -C "$d" config --get remote.origin.url)" = "$url" ] || stop "전용 clone의 origin이 $url 이 아님"',
+  // URL이 하나뿐이고, insteadOf 등을 거친 실제 받기 주소도 그 URL이어야 한다.
+  '[ "$(git -C "$d" config --get-all remote.origin.url)" = "$url" ] && [ "$(git -C "$d" ls-remote --get-url origin)" = "$url" ] || stop "전용 clone의 origin이 $url 이 아님"',
   'limit git -C "$d" fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main || stop "origin/main을 받지 못함"',
   'git -C "$d" checkout --quiet --force --detach refs/remotes/origin/main || stop "origin/main으로 맞추지 못함"',
   'exec node "$d/scripts/risk-review.mjs" tick',

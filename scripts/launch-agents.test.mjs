@@ -338,6 +338,14 @@ test('위험 경로 리뷰 실행 명령: 확인한 전용 clone을 origin/main�
   git('-C', dir, 'config', 'remote.origin.url', join(home, 'elsewhere'));
   refused(runAt(dir), /origin이/);
   git('-C', dir, 'config', 'remote.origin.url', origin);
+  git('-C', dir, 'config', '--add', 'remote.origin.url', join(home, 'elsewhere'));
+  refused(runAt(dir), /origin이/, 'URL이 여럿');
+  git('-C', dir, 'config', '--unset-all', 'remote.origin.url');
+  git('-C', dir, 'config', 'remote.origin.url', origin);
+  git('-C', dir, 'config', `url.${join(home, 'elsewhere')}.insteadOf`, origin);
+  refused(runAt(dir), /origin이/, 'insteadOf로 받는 주소가 바뀜');
+  git('-C', dir, 'config', '--remove-section', `url.${join(home, 'elsewhere')}`);
+  assert.equal(runAt(dir).stdout.trim(), 'v2 tick', '되돌리면 다시 실행');
   renameSync(origin, `${origin}-gone`);
   refused(runAt(dir), /origin\/main을 받지 못함/);
   refused(runAt(join(home, 'fresh')), /전용 clone을 받지 못함/);
