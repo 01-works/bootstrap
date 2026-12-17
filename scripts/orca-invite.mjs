@@ -4,7 +4,7 @@
 //   join:  새 클라이언트에서 실행. ORCA_INVITE를 읽어 아직 없는 서버만 `orca environment add`로 저장하고, 다 되면 값을 지운다.
 // 연결 코드는 한 번만 쓰이고 서버마다 쓰지 않은 코드는 하나만 유지된다(--rotate가 이전 것을 폐기). 코드는 출력·기록에 남기지 않는다.
 // `orca environment add`가 코드를 명령 인자로만 받으므로 join 중 잠깐 같은 사용자의 프로세스 목록에 보인다.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -220,7 +220,8 @@ function join_() {
   return status;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+// /tmp처럼 링크를 거친 경로로 실행해도 알아보게 실제 경로로 비교한다.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const action = process.argv[2];
   try {
     if (action === 'issue') process.exitCode = issue();
