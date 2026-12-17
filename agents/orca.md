@@ -40,12 +40,41 @@
 
 - Orca는 기기마다 계정을 따로 저장한다. Claude·Codex 계정은 Orca를 쓸 기기(서버 포함)에서 `orca account add --agent claude|codex`로 로그인한다(브라우저 로그인은 사람). 등록하지 않으면 그 기기의 기본 로그인을 쓴다. Paseo의 [ZeroSub](paseo.md#플러그인) 계정은 가져올 수 없다.
 - 설정 → AI 공급자 계정 → 계정 자동 전환(베타)을 켠다. 사용 통계는 앱의 설정 → 개인정보 및 텔레메트리에서 끈다(서버는 위 2단계). 나머지 설정은 Orca 기본값을 쓴다. 오른쪽 위 기기 선택기로 서버마다 켠다. 공식 문서는 Codex만 적지만 Claude도 동작한다: 한도에 걸린 대화가 다음 계정으로 넘어가 "Continue where you left off" 메시지와 함께 이어진다.
-- 역할별 모델·권한은 기기에서 Orca bot으로 직접 만든다. 저장소에는 두지 않는다.
+- 상주 운영·조율 역할(예: `Fleet Ops`, `Release Ops`, 필요 시 코디네이터 봇 1개)만 기기에서 Orca bot으로 직접 만든다(봇 설정은 저장소에 두지 않는다). 실행 역할(구현·프론트엔드·리뷰·설계)은 봇으로 만들지 않고 아래 역할표를 기준으로 `orca orchestration worker-start` 일회성 워커로 띄운다.
+
+## 역할별 모델과 워크플로우
+
+별도 프로필 없이 `orca orchestration` 워커에 `--agent`·`--model`·`--effort`를 넘겨 역할별로 실행한다. 전체 추론 강도는 `medium`~`high` 위주로 두고, `deepseek/deepseek-flash`는 `off`·`low`·`high`·`max` 4단계(`medium` 없음)이므로 기본 `high`(단순 수정 `low`)를 쓴다.
+
+| 역할 | `--agent` | `--model` | `--effort` | 맡길 일 |
+|---|---|---|---|---|
+| 코디네이터 (감독) | `claude` | `claude-opus-5-5` | `medium` | 작업 분해, `orca orchestration` 워커 배정, 리뷰·병합 판단 |
+| Builder (기본 구현·수정) | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`)* | 범위가 분명한 로직·API·테스트 구현, 리뷰 지적 반영, CI 수정 |
+| Frontend Builder | `claude` | `claude-opus-5-5` | `medium` | 시각 완성도가 중요한 UI 구현과 Orca 내장 브라우저(`orca tab`·`snapshot`) 검증 |
+| Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안, 통합 |
+| Logic Reviewer (1차) | `codex` | `gpt-6.3-astra` | `medium` *(경미 시 `low`)* | 매 회차 새 읽기 전용 세션으로 독립 1차 로직·회귀 리뷰 |
+| Architect / Deep Review | `codex` / `claude` | `gpt-6.3-astra` / `claude-opus-5-5` | `high` | 주요 설계 결정, 중대 지적·돈/권한 경계 심층 리뷰 |
+
+- **일반 작업:** `Builder(pi/deepseek-flash)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Builder` 지적 반영 → PR
+- **UI 포함 작업:** `Frontend Builder(claude/opus-5-5, medium)` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 로직 리뷰 → 수정 → PR
+- **코디네이터 봇(선택):** 작업 접수 창구로 상주 봇 1개를 둘 때는 `claude` / `claude-opus-5-5` / `medium`으로 만들고, `SOUL.md`에 직접 구현·리뷰하지 않고 이 역할표대로 `orca orchestration` 워커를 띄우도록 적는다.
+
+### DeepSeek 가져오기 (Pi)
+
+`Builder`를 쓸 기기에서 Pi를 설치([TOOLS.md](../TOOLS.md))하고 Infisical `services` 프로젝트 `prod` 환경 `/ai`의 `DEEPSEEK_API_KEY`를 `~/.pi/agent/auth.json`(권한 600)에 등록한다.
+
+```sh
+python3 scripts/paseo-api-key.py --deepseek
+pi update --models
+```
+
+- Pi CLI 기본 모델을 `deepseek/deepseek-flash`로 두려면 `~/.pi/agent/settings.json`에 `{"defaultProvider": "deepseek", "defaultModel": "deepseek-flash", "defaultThinkingLevel": "high"}`를 넣는다.
+- 확인: `pi auth check --provider deepseek`, `orca agent models --agent pi`에 `deepseek/deepseek-flash`가 있는지.
 
 ## 에이전트에서 쓸 때 주의
 
 - 결과 확인: `orca agent show`·`read`는 실패를 드러내지 않는다(응답 없이 `done`). `orca agent send`가 준 요청 ID로 `orca agent wait <id>`를 부르면 `outcome: "failure"`가 나온다. `agent launch`의 첫 요청은 요청 ID가 없어 `wait`로 확인할 수 없다.
-- 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model openrouter/<모델 id>`.
+- 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model deepseek/deepseek-flash`(OpenRouter 모델은 `--model openrouter/<모델 id>`).
 - 채팅 에이전트는 30분 동안 쉬면 멈춘다(대화는 남는다).
 
 ## 플러그인 (메인 작업 기기)

@@ -218,6 +218,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 | 경로 | 변수 | 용도 |
 |---|---|---|
 | `/ai` | `GPT_API_KEY_*`, `ANTHROPIC_API_KEY_*` | 일반 API 호출, [Paseo 음성](agents/paseo.md#음성-키)은 GPT 키 사용. GPT 키는 Codex에서 거절되는 계정이 있어 Pi 등 일반 API로 부른다([risk-review](agents/risk-review.md)) |
+| `/ai` | `DEEPSEEK_API_KEY` | [Pi에 DeepSeek 등록](agents/orca.md#deepseek-가져오기-pi) |
 | `/ai` | `OPENROUTER_API_KEY` | [Pi에 OpenRouter 등록](agents/paseo.md#openrouter-모델-pi) |
 | `/ai` | `ELEVENLABS_API_KEY`, `FAL_AI_API_KEY`, `FIRECRAWL_API_KEY`, `FIREWORKS_API_KEY`, `TRIPO_API_KEY` | 각 서비스 API |
 | `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*` | 계정별 사용량 조회 |

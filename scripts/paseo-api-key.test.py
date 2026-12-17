@@ -452,6 +452,48 @@ class ApiKeyTests(unittest.TestCase):
                 else:
                     self.assertEqual(self.pi_file(), after)
 
+    def deepseek(self, **kwargs):
+        return self.run_script(args=('--deepseek',), **({'secret': 'sk-fixture-deepseek-key'} | kwargs))
+
+    def test_deepseek_registers_pi_only_and_keeps_paseo_config(self):
+        self.pi_dir.mkdir()
+        other = {'openrouter': {'type': 'api_key', 'key': 'other-fixture'}}
+        self.pi_auth.write_text(json.dumps(other))
+        config = self.path.read_bytes()
+        with patch.dict(api_key.os.environ, {'DEEPSEEK_API_KEY': 'sk-env-fixture'}):
+            result, run = self.deepseek()
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(self.pi_auth.read_text()), other | {'deepseek': {'type': 'api_key', 'key': 'sk-fixture-deepseek-key'}})
+        self.assertEqual(self.pi_auth.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.path.read_bytes(), config)
+        commands = [c.args[0] for c in run.call_args_list]
+        self.assertNotIn('sk-fixture-deepseek', repr(commands))
+        self.assertFalse(any(c[1] == 'reload' for c in commands))
+        lookup = next(c for c in run.call_args_list if c.args[0][1:3] == ['secrets', 'get'])
+        self.assertEqual(lookup.args[0][3], 'DEEPSEEK_API_KEY')
+        check = next(c for c in run.call_args_list if c.args[0] == ['/fake/pi', 'auth', 'check', '--provider', 'deepseek'])
+        self.assertNotIn('DEEPSEEK_API_KEY', check.kwargs['env'])
+        self.assertIn('DeepSeek 키를 Pi에 등록했습니다', self.output)
+
+    def test_deepseek_already_in_pi_skips_infisical(self):
+        self.pi_dir.mkdir()
+        self.pi_auth.write_text('{"deepseek": {"type": "api_key", "key": "existing"}}')
+        before = self.pi_auth.read_bytes()
+        result, run = self.deepseek()
+        self.assertEqual(result, 0)
+        self.assertFalse(any(c.args[0][1:3] == ['secrets', 'get'] for c in run.call_args_list))
+        self.assertEqual(self.pi_auth.read_bytes(), before)
+        self.assertIn('pi auth logout deepseek', self.output)
+
+    def test_deepseek_key_failure_and_check_failure_leave_pi_untouched(self):
+        for error in ({'lookup_code': 1}, {'secret': 'not-a-key'}, {'missing': ('infisical',)}):
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, 'Infisical'):
+                self.deepseek(**error)
+            self.assertFalse(self.pi_auth.exists())
+        with self.assertRaisesRegex(ValueError, '되돌렸습니다'):
+            self.deepseek(pi_check=1)
+        self.assertFalse(self.pi_auth.exists())
+
 
 if __name__ == '__main__':
     unittest.main()
