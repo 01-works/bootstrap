@@ -166,8 +166,8 @@ function listPlugins(home) {
 }
 
 // Paseo가 관리형 설치마다 만드는 폴더 이름(UUID, 예전 git 설치는 앞에 커밋 12자리). 어느 홈이든 plugins/<id>/<설치 ID>에 둔다.
-const installId = '(?:[0-9a-f]{12}-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
-const managedLayout = new RegExp(`/plugins/[^/]+/${installId}(?:/|$)`, 'i');
+const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const managedLayout = new RegExp(`/plugins/[^/]+/(?:[0-9a-f]{12}-)?${uuid}(?:/|$)`, 'i');
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 
 // Paseo 설치 기록(plugins/sources.json의 항목)과 설치 경로가 서로 맞을 때만 소스를 돌려준다. 어긋나면 던진다.
@@ -181,19 +181,16 @@ function recordedIdentity(home, id, plugin, record) {
     if (managedLayout.test(path) || managedLayout.test(real) || inside(managed, path) || (existsSync(managed) && inside(realpathSync(managed), real))) throw new Error('unrecorded');
     return { kind: 'directory', path };
   }
-  // <홈>/plugins/<id>/<설치 ID>/checkout/<플러그인 경로> 또는 .../node_modules/<패키지>
-  const [version, kind, ...rest] = relative(join(managed, id), path).split(sep);
-  if (!new RegExp(`^${installId}$`).test(version)) throw new Error('layout');
-  // 링크를 푼 설치 폴더가 실제 관리 루트 아래 같은 ID·설치 ID여야 한다. 비교 기준까지 링크를 따라가면 다른 설치를 이 기록으로 오인한다.
-  const installRoot = join(realpathSync(managed), id, version);
-  if (realpathSync(join(managed, id, version)) !== installRoot || !inside(installRoot, real)) throw new Error('containment');
+  // <홈>/plugins/<id>/<설치 ID>/checkout/<플러그인 경로> 또는 .../node_modules/<패키지>/<플러그인 경로>
+  const git = (record.kind ?? 'git') === 'git' && typeof record.remote === 'string';
+  if (!git && record.kind !== 'npm') throw new Error('record');
+  const layout = git ? `^(?:[0-9a-f]{12}-)?${uuid}/checkout(?:/(.+))?$` : `^${uuid}/node_modules/(?:@[^/]+/)?[^@/][^/]*(?:/|$)`;
+  const match = new RegExp(layout).exec(relative(join(managed, id), path));
+  // 실제 경로는 실제 관리 루트 아래 그 구조 그대로여야 한다. 중간 어디든 링크로 다른 곳을 가리키면 기록과 다른 설치일 수 있다.
+  if (!match || real !== join(realpathSync(managed), relative(managed, path))) throw new Error('layout');
   const { registry } = record;
   if (registry !== undefined && typeof registry?.id !== 'string') throw new Error('registry');
-  if (record.kind === 'npm' && kind === 'node_modules' && rest.length) return { kind: 'npm', registry };
-  if ((record.kind ?? 'git') === 'git' && kind === 'checkout' && typeof record.remote === 'string') {
-    return { kind: 'git', registry, remote: record.remote, pluginPath: rest.join('/') || '.' };
-  }
-  throw new Error('record');
+  return git ? { kind: 'git', registry, remote: record.remote, pluginPath: match[1] ?? '.' } : { kind: 'npm', registry };
 }
 
 // 데몬의 plugin.list는 플러그인마다 git rev-parse를 공용 git 대기열에 넣어, 대기열이 밀리면 CLI 제한(60초)을 넘긴다.
