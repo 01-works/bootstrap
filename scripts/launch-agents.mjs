@@ -2,7 +2,7 @@
 // (설정 파일이 있는 기기) 위험 경로 PR 리뷰.
 // plist에는 이 기기의 절대 경로가 들어가므로 저장소에 두지 않고 여기서 만든다.
 // 기기 역할(scripts/role.sh)이 끈 등록은 만들지 않고, 있으면 내린다.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -113,6 +113,12 @@ function isLegacyPaseoPlist({ home, env, path, current }) {
 const samePath = (a, b) => {
   const canonical = value => { try { return realpathSync(value); } catch { return resolve(value); } };
   return canonical(a) === canonical(b);
+};
+
+const jobLoadedPathMatches = (job, path) => {
+  if (!job || job.status !== 0) return false;
+  const match = (job.stdout || '').match(/^\s*path = (.+?)\s*$/m);
+  return !!match && samePath(match[1], path);
 };
 
 // launchctl print 성공만으로 유휴라고 보지 않는다. 명시적으로 원본 경로의 not running 상태이고 PID가 없을 때만 유휴다.
@@ -226,12 +232,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
   const domain = `gui/${uid}`;
   const inspect = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' });
   const loaded = () => inspect().status === 0;
-  const loadedFromPath = () => {
-    const job = inspect();
-    if (job.status !== 0) return false;
-    const match = (job.stdout || '').match(/^\s*path = (.+?)\s*$/m);
-    return !!match && samePath(match[1], path);
-  };
+  const loadedFromPath = () => jobLoadedPathMatches(inspect(), path);
   if (current === want && loadedFromPath()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
   if (check) {
     console.error(`자동 시작 ${current === null ? '없음' : current === want ? '미등록' : '내용 다름'}: ${def.label}`);
@@ -264,11 +265,27 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
   const staged = replaceLoaded && current !== null && current !== want && def.label === LABELS.paseo;
   let temp = null;
   if (staged) {
-    temp = `${path}.tmp.${process.pid}`;
-    try { writeFileSync(temp, want); } catch (error) {
-      rmSync(temp, { force: true });
+    const staging = `${path}.tmp.${process.pid}`;
+    let fd;
+    try {
+      fd = openSync(staging, 'wx');
+    } catch (error) {
       throw new Error(`plist 쓰기 준비 실패: ${def.label} ${error.message}`);
     }
+    try {
+      writeFileSync(fd, want);
+    } catch (error) {
+      try { closeSync(fd); } catch {}
+      rmSync(staging, { force: true });
+      throw new Error(`plist 쓰기 준비 실패: ${def.label} ${error.message}`);
+    }
+    try {
+      closeSync(fd);
+    } catch (error) {
+      rmSync(staging, { force: true });
+      throw new Error(`plist 쓰기 준비 실패: ${def.label} ${error.message}`);
+    }
+    temp = staging;
   }
   let bootoutAttempted = false;
   let bootedOut = false;
@@ -303,6 +320,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
     if (temp) rmSync(temp, { force: true });
     if (bootoutAttempted && (bootedOut || !loaded())) {
       let restored = false;
+      let wroteOld = false;
       try {
         if (loaded()) {
           if (def.label === LABELS.paseo) {
@@ -313,10 +331,16 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
           if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
         }
         writeFileSync(path, current);
+        wroteOld = true;
         const out = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
         restored = !out.error && out.status === 0 && loadedFromPath() && readFileSync(path, 'utf8') === current;
       } catch (restoreError) {
         console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
+      }
+      if (!restored && wroteOld && def.label === LABELS.paseo && staged) {
+        try { writeFileSync(path, want); } catch (resetError) {
+          console.error(`자동 시작 복구 실패 후 새 plist 유지 오류: ${def.label} ${resetError.message}`);
+        }
       }
       console.error(`자동 시작 ${restored ? '이전 등록 복구됨' : '이전 등록 복구 실패'}: ${def.label}`);
     }
@@ -364,9 +388,13 @@ export function paseoReloadPending({ home = homedir(), env = process.env, laptop
   const path = join(home, 'Library/LaunchAgents', `${defs.paseo.label}.plist`);
   if (paseoFileState(path) !== 'file') return false;
   const current = readFileSync(path, 'utf8');
-  if (current === plist(defs.paseo) || !isLegacyPaseoPlist({ home, env, path, current })) return false;
-  // 재확인 대상인지만 본다. 실제 교체는 ensureAgent가 경로·명시적 not running·PID 없음까지 확인한다.
-  return run('/bin/launchctl', ['print', `gui/${uid}/${defs.paseo.label}`], { encoding: 'utf8' }).status === 0;
+  const want = plist(defs.paseo);
+  if (current !== want && !isLegacyPaseoPlist({ home, env, path, current })) return false;
+  const job = run('/bin/launchctl', ['print', `gui/${uid}/${defs.paseo.label}`], { encoding: 'utf8' });
+  // 이미 원하는 등록으로 바뀐 경우 실제 로드 경로까지 확인해야 대기가 해소될 수 있다.
+  if (current === want) return jobLoadedPathMatches(job, path);
+  // legacy 교체 재확인 대상인지만 본다. 실제 교체는 ensureAgent가 경로·명시적 not running·PID 없음까지 확인한다.
+  return job.status === 0;
 }
 
 // 결과: 0 완료, 1 실패, 2 수동 작업 대기(noRestart, 역할이 끈 등록이 실행 중). 실패가 대기보다 우선한다.

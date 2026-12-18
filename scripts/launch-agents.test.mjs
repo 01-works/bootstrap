@@ -450,8 +450,12 @@ test('Paseo 자동 재등록 대기 판별은 legacy 일반 파일의 등록된 
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
   const path = f.agentPath(LABELS.paseo);
-  writeFileSync(path, legacyPaseoPlist(f.home));
   const options = { ...f.options, laptop: false };
+  assert.equal(paseoReloadPending(options), true, '이미 원하는 등록이 정상 로드됨');
+  f.printOverride(LABELS.paseo, `gui/501/${LABELS.paseo} = {\n\tpath = /tmp/other.plist\n\tstate = not running\n}\n`);
+  assert.equal(paseoReloadPending(options), false, '원하는 등록이지만 로드 경로가 다름');
+  f.printOverride(LABELS.paseo, null);
+  writeFileSync(path, legacyPaseoPlist(f.home));
   assert.equal(paseoReloadPending(options), true);
   writeFileSync(path, legacyPaseoPlist(f.home) + '\n');
   assert.equal(paseoReloadPending(options), false, '사용자 수정본');
@@ -523,6 +527,21 @@ test('자동 갱신 Paseo 교체는 끊어진 링크와 쓰기 준비 실패를 
   assert.equal(readonly.loaded.has(LABELS.paseo), true);
   assert.equal(readFileSync(readonly.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(readonly.home));
 
+  // 미리 존재하는 staging 심볼릭 링크 대상을 자르거나 링크를 plist로 설치하지 않는다.
+  const staged = fixture(t);
+  assert.equal(apply({ ...staged.options, laptop: false }), 0);
+  writeFileSync(staged.agentPath(LABELS.paseo), legacyPaseoPlist(staged.home));
+  const staging = `${staged.agentPath(LABELS.paseo)}.tmp.${process.pid}`;
+  const victim = join(staged.home, 'victim.txt');
+  writeFileSync(victim, 'keep');
+  symlinkSync(victim, staging);
+  staged.calls.length = 0;
+  assert.throws(() => apply({ ...staged.options, laptop: false, only: 'paseo', noRestart: true }), /plist 쓰기 준비 실패/);
+  assert.equal(readFileSync(victim, 'utf8'), 'keep');
+  assert.ok(lstatSync(staging).isSymbolicLink());
+  assert.ok(!staged.calls.includes('bootout'));
+  assert.equal(readFileSync(staged.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(staged.home));
+
   // bootout 뒤 새 등록 실패: 옛 plist와 등록을 복구하고 검증한 뒤 실패로 끝낸다.
   const failed = fixture(t);
   assert.equal(apply({ ...failed.options, laptop: false }), 0);
@@ -559,6 +578,23 @@ test('자동 갱신 Paseo 교체는 끊어진 링크와 쓰기 준비 실패를 
   assert.equal(silent.loaded.has(LABELS.paseo), true);
 });
 
+
+test('새 등록과 복구 등록이 모두 실패해도 다음 자동 재시도가 정상 등록으로 복구한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.calls.length = 0;
+  f.failBootstrap(2);
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 실패/);
+  const want = plist(definitions({ home: f.home, laptop: false, env: {} }).paseo);
+  assert.equal(readFileSync(path, 'utf8'), want, '복구 실패 뒤 새 plist를 남겨 재시도 가능');
+  assert.equal(f.loaded.has(LABELS.paseo), false);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(readFileSync(path, 'utf8'), want);
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 1, '재시도에서 추가 bootout 없음');
+});
 
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
