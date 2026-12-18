@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -426,4 +426,159 @@ test('ws help에 새 명령·옵션·링크 안내가 있다', async (t) => {
   const help = await runWs(['help'], { home });
   assert.equal(help.code, 0, help.stderr);
   for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url']) assert.ok(help.stdout.includes(word), word);
+});
+
+const creditAccount = (over = {}) => ({
+  secretName: 'GPT_ADMIN_KEY_X', provider: 'OpenAI', label: 'X', since: '2026-01-01',
+  budgetUsd: 200, usedUsd: 285.255, remainingUsd: 0, status: '소진 추정', error: null, ...over,
+});
+const creditSnapshot = (over = {}) => ({ checkedAt: '2026-12-18T00:00:00Z', accounts: [creditAccount()], ...over });
+
+test('credits-sync: 온전한 현황을 그대로 보내고 시간 초과는 저장 여부를 알린다', async (t) => {
+  let hang = false;
+  const { url, requests } = await withServer(t, (req, res) => { if (!hang) json(res, { ok: true, data: { count: 1 } }); });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const snapshot = creditSnapshot({ accounts: [creditAccount(), creditAccount({
+    secretName: 'ANTHROPIC_ADMIN_KEY_X', provider: 'Anthropic', budgetUsd: 0.3, usedUsd: 0.1, remainingUsd: 0.2, status: 'OK' })] });
+  const sent = await runWs(['credits-sync'], { home, input: JSON.stringify(snapshot) });
+  assert.equal(sent.code, 0, sent.stderr);
+  assert.equal(sent.stdout, '{"checkedAt":"2026-12-18T00:00:00Z","count":2}\n');
+  assert.deepEqual(requests.map((r) => r.body), [{ op: 'credits_sync', snapshot }]);
+  assert.equal((await runWs(['credits-sync', 'x'], { home, input: JSON.stringify(snapshot) })).code, 1);
+  assert.equal(requests.length, 1);
+
+  hang = true;
+  const slow = await runWs(['credits-sync'], { home, input: JSON.stringify(snapshot), env: { WS_HTTP_TIMEOUT_MS: '120' } });
+  assert.equal(slow.code, 1);
+  assert.match(slow.stderr, /저장됐을 수 있으니/);
+});
+
+test('credits-sync: 허용하지 않은 필드·값·실패 계정은 보내지 않고 입력을 되풀이하지 않는다', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  const key = ['sk', 'admin', 'fixture-secret-0001'].join('-');
+  const account = (over) => creditSnapshot({ accounts: [creditAccount(), creditAccount({ secretName: 'GPT_ADMIN_KEY_Y', label: 'Y', ...over })] });
+  const { error: _error, ...noError } = creditAccount();
+  const cases = {
+    '빈 입력': '', '깨진 JSON': `{"${key}`, null: null, 배열: [], '빈 객체': {}, '빈 목록': creditSnapshot({ accounts: [] }),
+    '목록 아님': creditSnapshot({ accounts: { 0: creditAccount() } }), '계정이 문자열': creditSnapshot({ accounts: [key] }),
+    '계정이 null': creditSnapshot({ accounts: [null] }), '계정 중첩': creditSnapshot({ accounts: [[creditAccount()]] }),
+    '최상위 임의 필드': creditSnapshot({ key }), '계정 임의 필드': account({ key }), '빠진 필드': creditSnapshot({ accounts: [noError] }),
+    '__proto__ 필드': JSON.stringify(creditSnapshot()).replace('{', `{"__proto__":{"key":"${key}"},`),
+    '이름에 키': account({ secretName: key }), '이름 중첩': account({ secretName: ['GPT_ADMIN_KEY_Y'] }),
+    '라벨에 키': account({ label: key }), '라벨 중첩': account({ label: { key } }), '제공사 불일치': account({ provider: 'Anthropic' }),
+    '시작일에 키': account({ since: key }), '없는 날짜': account({ since: '2026-02-30' }), '시작일 중첩': account({ since: ['2026-01-01'] }),
+    '상태에 키': account({ status: key }), '상태 중첩': account({ status: ['OK'] }),
+    '조회 시각에 키': creditSnapshot({ checkedAt: key }), '조회 시각 형식': creditSnapshot({ checkedAt: '2026-12-18' }),
+    '조회 시각 중첩': creditSnapshot({ checkedAt: ['2026-12-18T00:00:00Z'] }),
+    '금액 문자열': account({ budgetUsd: '200' }), '금액 음수': account({ usedUsd: -1, remainingUsd: 200 }), '금액 중첩': account({ budgetUsd: [200] }),
+    '한도 1센트 초과': account({ usedUsd: 1000000000.01 }), '기준액 한도 초과': account({ budgetUsd: 1000000000.01, usedUsd: 0.01, remainingUsd: 1e9 }),
+    '5e13': account({ usedUsd: 5e13 }), '유한하지만 큰 금액': account({ usedUsd: 1e307 }),
+    '계정 101개': creditSnapshot({ accounts: Array.from({ length: 101 }, (_, i) => creditAccount({ secretName: `GPT_ADMIN_KEY_${i}`, label: String(i) })) }),
+    '무한대 금액': JSON.stringify(creditSnapshot()).replace('285.255', '1e999'), '잔액 불일치': account({ remainingUsd: 200 }),
+    '1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.01 }), '1센트 작은 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 379.99 }),
+    '0.1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.001 }),
+    '실패한 계정': account({ error: '조회 실패' }), '오류에 키': account({ error: key }), '빈 오류': account({ error: '' }),
+    '사용액 없음': account({ usedUsd: null }), '모든 계정 실패': creditSnapshot({ accounts: [creditAccount({ usedUsd: null, error: 'x' })] }),
+    '같은 계정 두 번': creditSnapshot({ accounts: [creditAccount(), creditAccount()] }),
+  };
+  await Promise.all(Object.entries(cases).map(async ([name, value]) => {
+    const got = await runWs(['credits-sync'], { home, input: typeof value === 'string' ? value : JSON.stringify(value) });
+    assert.equal(got.code, 1, name);
+    assert.match(got.stderr, /보내지 않았습니다/, name);
+    assert.ok(!`${got.stdout}${got.stderr}`.includes('fixture-secret'), name);
+  }));
+  assert.equal(requests.length, 0);
+});
+
+test('credits-sync: 소수 금액의 부동소수점 오차는 받는다', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  // api-credits.py가 십진수로 계산해 보내는 값(JS의 뺄셈과 마지막 자리가 다를 수 있다).
+  const amounts = [[400, 20, 380], [0.3, 0.1, 0.2], [300, 285.255, 14.745], [200, 0.0000123, 199.9999877], [1.1, 1, 0.1],
+    [999999999.99, 0.07, 999999999.92], [999999999.99, 123456789.123456, 876543210.866544], [200, 200.004, 0], [200, 199.995, 0.005],
+    [1e9, 999999999.99, 0.01], [1e9, 0.01, 999999999.99], [1e9, 0, 1e9], [0, 1e9, 0]];
+  while (amounts.length < 100) amounts.push([1e9, 0.01, 999999999.99]); // the largest number of accounts
+  const accounts = amounts.map(([budgetUsd, usedUsd, remainingUsd], i) => creditAccount({
+    secretName: `GPT_ADMIN_KEY_${i}`, label: String(i), budgetUsd, usedUsd, remainingUsd }));
+  assert.ok(amounts.some(([b, u, r]) => b > u && b - u !== r));
+  const sent = await runWs(['credits-sync'], { home, input: JSON.stringify(creditSnapshot({ accounts })) });
+  assert.equal(sent.code, 0, sent.stderr);
+  assert.deepEqual(requests[0].body.snapshot.accounts, accounts);
+
+  // The limit is judged on the double that is sent: this text reads as exactly 1e9, the next double is refused.
+  const top = JSON.stringify(creditSnapshot());
+  assert.equal((await runWs(['credits-sync'], { home, input: top.replace('285.255', '1000000000.0000000001') })).code, 0);
+  assert.equal(requests.at(-1).body.snapshot.accounts[0].usedUsd, 1e9);
+  assert.equal((await runWs(['credits-sync'], { home, input: top.replace('285.255', '1000000000.0000002') })).code, 1);
+  assert.equal(requests.length, 2);
+});
+
+test('credits-sync: HTTP 200과 ok:true만 성공이고, 서버 문구를 옮기거나 다시 보내지 않는다', async (t) => {
+  let reply;
+  const { url, requests } = await withServer(t, (req, res) => {
+    if (!reply) return res.destroy();
+    res.writeHead(reply[0], { 'content-type': 'application/json' });
+    res.end(typeof reply[1] === 'string' ? reply[1] : JSON.stringify(reply[1]));
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const leak = 'server-echo-0001';
+  const input = JSON.stringify(creditSnapshot());
+  const replies = [[422, { ok: true, data: { leak } }], [422, { ok: false, message: leak }], [200, { ok: false, message: leak }],
+    [200, { ok: leak }], [200, leak], [200, 'null'], [201, { ok: true }], [403, leak], [500, { ok: true }], [503, leak], null];
+  for (reply of replies) {
+    const before = requests.length;
+    const got = await runWs(['credits-sync'], { home, input });
+    assert.equal(got.code, 1, JSON.stringify(reply));
+    assert.equal(got.stdout, '');
+    assert.match(got.stderr, /^ws: (크레딧 현황이 저장됐는지 확인하지 못했습니다\(HTTP \d+\)|연결하지 못했습니다\. 저장됐을 수 있습니다)\.\n$/);
+    assert.equal(requests.length, before + 1, '한 번만 보낸다');
+  }
+  for (const status of [302, 401]) {
+    reply = [status, { ok: true, message: leak }];
+    const got = await runWs(['credits-sync'], { home, input });
+    assert.equal(got.code, 2);
+    assert.ok(!`${got.stdout}${got.stderr}`.includes(leak));
+  }
+  reply = [200, { ok: true, data: { leak, count: leak } }];
+  const ok = await runWs(['credits-sync'], { home, input });
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(ok.stdout, '{"checkedAt":"2026-12-18T00:00:00Z","count":1}\n');
+
+  writeFileSync(join(home, 'bin/cloudflared'), `#!/bin/sh\nprintf '${leak}\\n${leak}'\n`); // a token fetch refuses and quotes
+  const bad = await runWs(['credits-sync'], { home, input });
+  assert.equal(bad.code, 1);
+  assert.ok(!bad.stderr.includes(leak), bad.stderr);
+});
+
+test('다른 명령은 서버 message와 상태 코드 처리를 그대로 둔다', async (t) => {
+  let reply;
+  const { url } = await withServer(t, (req, res) => { res.writeHead(reply[0]); res.end(JSON.stringify(reply[1])); });
+  const home = makeHome(t);
+  setUrl(home, url);
+  reply = [422, { ok: false, message: '서버 안내' }];
+  const refused = await runWs(['note', '1', '메모'], { home });
+  assert.deepEqual([refused.code, refused.stderr], [1, 'ws: 서버 안내\n']);
+  reply = [422, { ok: true, data: { id: 1 } }];
+  const kept = await runWs(['note', '1', '메모'], { home });
+  assert.deepEqual([kept.code, kept.stdout], [0, '{"id":1}\n']);
+});
+
+test('credits-sync: cloudflared에 다른 토큰을 넘기지 않고, 다른 명령의 환경은 그대로 둔다', async (t) => {
+  const { url } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  writeFileSync(join(home, 'bin/cloudflared'), '#!/bin/sh\nenv > "$HOME/child-env"\nprintf test-token\n');
+  const env = { GH_TOKEN: 'planted', OPENAI_API_KEY: 'planted', HTTPS_PROXY: 'planted' };
+  const sent = await runWs(['credits-sync'], { home, env, input: JSON.stringify(creditSnapshot()) });
+  assert.equal(sent.code, 0, sent.stderr);
+  const seen = readFileSync(join(home, 'child-env'), 'utf8');
+  assert.ok(seen.includes(`HOME=${home}`));
+  assert.ok(!seen.includes('planted'), seen);
+  assert.equal((await runWs(['search', 'x'], { home, env })).code, 0);
+  assert.match(readFileSync(join(home, 'child-env'), 'utf8'), /HTTPS_PROXY=planted/);
 });

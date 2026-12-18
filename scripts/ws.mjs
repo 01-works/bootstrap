@@ -23,6 +23,7 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
                                                task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
   ws style                                     보낼 문구(메일·슬랙·카톡)에 쓸 사용자 말투 안내(workspace 서버의 Hermes 파일)
+  ws credits-sync                              stdin의 API 크레딧 현황 JSON을 workspace(설정 › AI › 사용량)에 반영(scripts/api-credits.py가 씀)
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON(파이프면 들여쓰기 없는 한 줄, 터미널이면 보기 좋게). 레코드 번호가 있는 결과에는
 workspace 웹 링크(web_url)가 붙는다. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
@@ -36,7 +37,7 @@ const envMs = (name, fallback) => {
 };
 const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
-const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment']);
+const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment', 'credits_sync']);
 const TASK_STATUSES = ['todo', 'doing', 'done', 'canceled'];
 const TASK_FILTERS = ['open', 'all', ...TASK_STATUSES];
 const URL_MODULE = { project: 'projects', task: 'tasks', contract: 'contracts', notice: 'notices', org: 'orgs' };
@@ -88,6 +89,30 @@ function bodyOf(v, usage) {
   const text = v === '-' ? readFileSync(0, 'utf8') : v;
   if (!text.trim()) fail(`내용이 비었습니다. ${usage}`);
   return text;
+}
+// credits-sync: the server replaces the whole snapshot, so only a complete one goes out. Every field is checked by name
+// and value, so nothing but an account name ([A-Z0-9_]) is free text and a pasted key cannot travel in it.
+const hasOnly = (v, names) => !!v && typeof v === 'object' && !Array.isArray(v)
+  && Object.keys(v).length === names.length && names.every((name) => Object.hasOwn(v, name));
+const isStamp = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v)
+  && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v.replace('Z', '.000Z');
+// At most 1e9 USD an account and 100 accounts (MAX_ACCOUNTS in the server's ai-credits.ts): every amount and total, up to
+// 1e11, then keeps its cents as a double. The limit applies to the double that is sent, so 1000000000.0000000001 is 1e9
+// and passes. scripts/api-credits.py has the same limits.
+const isUsd = (v) => typeof v === 'number' && v >= 0 && v <= 1e9;
+function isCreditAccount(a) {
+  if (!hasOnly(a, ['secretName', 'provider', 'label', 'since', 'budgetUsd', 'usedUsd', 'remainingUsd', 'status', 'error'])) return false;
+  const [, tag, label] = (typeof a.secretName === 'string' && /^(GPT|ANTHROPIC)_ADMIN_KEY_([A-Z0-9_]{1,60})$/.exec(a.secretName)) || [];
+  return !!tag && a.provider === (tag === 'GPT' ? 'OpenAI' : 'Anthropic') && a.label === label
+    && typeof a.since === 'string' && isStamp(`${a.since}T00:00:00Z`)
+    && [a.budgetUsd, a.usedUsd, a.remainingUsd].every(isUsd)
+    && Math.abs(a.remainingUsd - Math.max(0, a.budgetUsd - a.usedUsd)) < 1e-6 // float error only, never a cent
+    && ['OK', '잔액 적음', '소진 추정'].includes(a.status) && a.error === null;
+}
+function isCreditsSnapshot(s) {
+  return hasOnly(s, ['checkedAt', 'accounts']) && isStamp(s.checkedAt)
+    && Array.isArray(s.accounts) && s.accounts.length > 0 && s.accounts.length <= 100 && s.accounts.every(isCreditAccount)
+    && new Set(s.accounts.map((a) => a.secretName)).size === s.accounts.length;
 }
 function request(cmd, args) {
   switch (cmd) {
@@ -154,6 +179,13 @@ function request(cmd, args) {
     case 'style':
       if (args.length) fail('ws style');
       return { op: 'style' };
+    case 'credits-sync': {
+      if (args.length) fail('ws credits-sync (JSON은 stdin으로)');
+      let snapshot;
+      try { snapshot = JSON.parse(readFileSync(0, 'utf8')); } catch { /* reported below */ }
+      if (!isCreditsSnapshot(snapshot)) fail('크레딧 현황이 허용된 형식이 아니거나 조회에 실패한 계정이 있어 보내지 않았습니다.'); // never echoes the input
+      return { op: 'credits_sync', snapshot };
+    }
     case 'comment': {
       const usage = 'ws comment <할 일 번호> <내용 또는 ->';
       // `--body -` from task habits would be posted as text; a comment that only starts with dashes (`---`, `--x y`) is fine.
@@ -168,8 +200,8 @@ function request(cmd, args) {
   }
 }
 
-function token(url) {
-  const r = spawnSync('cloudflared', ['access', 'token', `-app=${url}`], { encoding: 'utf8', timeout: TOKEN_TIMEOUT });
+function token(url, env) {
+  const r = spawnSync('cloudflared', ['access', 'token', `-app=${url}`], { encoding: 'utf8', timeout: TOKEN_TIMEOUT, env });
   if (r.error?.code === 'ENOENT') fail(`cloudflared가 없습니다(brew install cloudflared). ${LOGIN}`, 2);
   if (r.error?.code === 'ETIMEDOUT') fail('cloudflared access token 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.');
   if (r.error) fail(`cloudflared를 실행하지 못했습니다(${r.error.code ?? r.error.message}).`);
@@ -254,11 +286,15 @@ const [cmd, ...rest] = process.argv.slice(2);
 const workOnly = cmd === 'schedule' && rest.includes('--work');
 const body = request(cmd, rest);
 const url = base();
+// credits-sync may be run from a shell that holds other tokens: cloudflared gets only what it needs.
+const childEnv = body.op === 'credits_sync'
+  ? Object.fromEntries(['HOME', 'PATH', 'USER', 'LOGNAME', 'TMPDIR'].filter((k) => k in process.env).map((k) => [k, process.env[k]]))
+  : process.env;
 let res; let text;
 try {
   res = await fetch(`${url}/api/cli`, {
     method: 'POST', redirect: 'manual',
-    headers: { 'cf-access-token': token(url), 'content-type': 'application/json', 'x-workspace-cli': '1' },
+    headers: { 'cf-access-token': token(url, childEnv), 'content-type': 'application/json', 'x-workspace-cli': '1' },
     body: JSON.stringify(body), signal: AbortSignal.timeout(HTTP_TIMEOUT),
   });
   // Access answers an ended session with a redirect to its login page, the app with 401.
@@ -269,9 +305,18 @@ try {
     if (WRITE_OPS.has(body.op)) fail('응답이 시간 초과되었습니다. 저장됐을 수 있으니 조회 후 재시도하세요.');
     fail('응답 시간이 초과되었습니다.');
   }
+  // fetch quotes a malformed token in its message.
+  if (body.op === 'credits_sync') fail('연결하지 못했습니다. 저장됐을 수 있습니다.');
   fail(`연결하지 못했습니다: ${e.cause?.code ?? e.message}`);
 }
 let out;
+if (body.op === 'credits_sync') {
+  // Only HTTP 200 with ok:true is a save. Nothing the server wrote is printed, and nothing is sent again.
+  try { out = JSON.parse(text); } catch { /* reported below */ }
+  if (res.status !== 200 || out?.ok !== true) fail(`크레딧 현황이 저장됐는지 확인하지 못했습니다(HTTP ${res.status}).`);
+  process.stdout.write(`${JSON.stringify({ checkedAt: body.snapshot.checkedAt, count: body.snapshot.accounts.length })}\n`);
+  process.exit(0);
+}
 try { out = JSON.parse(text); } catch { fail(res.status === 403 ? '이 계정은 workspace 관리자가 아닙니다(403).' : `응답을 읽지 못했습니다(${res.status}).`); }
 if (!out?.ok) fail(out?.message ?? `실패했습니다(${res.status}).`);
 process.stdout.write(`${JSON.stringify(decorate(url, body, out.data, workOnly), null, process.stdout.isTTY ? 2 : 0)}\n`);
