@@ -295,7 +295,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       !env.PASEO_AGENT_ID && hasPaseoMigrationMarker({ home, env, path });
     const autoLegacy = legacy && autoMigratePaseo && !env.PASEO_AGENT_ID;
     const paseoJob = def.label === LABELS.paseo ? inspectPaseoJob(job, path) : null;
-    const canAutoReplace = autoMigratePaseo && !env.PASEO_AGENT_ID && paseoJob?.idle && (legacy || current === null);
+    const canAutoReplace = autoMigratePaseo && !env.PASEO_AGENT_ID && paseoJob?.idle && legacy;
     if (replaceLoaded && (paseoStarting || (noRestart && !canAutoReplace))) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
@@ -323,6 +323,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   }
   let bootoutAttempted = false;
   let bootedOut = false;
+  let markerStarted = false;
   let diskExpected = current;
   try {
     if (replaceLoaded) {
@@ -341,6 +342,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       }
       if (def.label === LABELS.paseo && autoMigratePaseo && !env.PASEO_AGENT_ID && legacy) {
         writePaseoMigrationMarker({ home, env, path });
+        markerStarted = true;
       }
       bootoutAttempted = true;
       const result = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
@@ -373,7 +375,9 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       let restored = false;
       const externalEdit = current !== null &&
         (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== diskExpected);
-      if (externalEdit) {
+      if (current === null) {
+        console.error(`자동 시작 복구 보류: ${def.label} 이전 plist 없음`);
+      } else if (externalEdit) {
         console.error(`자동 시작 복구 보류: ${def.label} plist가 외부에서 변경됨`);
       } else {
         let wroteOld = false;
@@ -439,6 +443,13 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
         }
       }
       console.error(`자동 시작 ${restored ? '이전 등록 복구됨' : '이전 등록 복구 실패'}: ${def.label}`);
+    }
+    if (markerStarted && def.label === LABELS.paseo) {
+      let legacyUnloadedOnDisk = false;
+      try {
+        legacyUnloadedOnDisk = !loaded() && current !== null && paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === current;
+      } catch {}
+      if (!legacyUnloadedOnDisk) clearPaseoMigrationMarker({ home, env, path });
     }
     throw error;
   }

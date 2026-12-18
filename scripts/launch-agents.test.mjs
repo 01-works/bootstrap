@@ -833,17 +833,56 @@ test('복구 bootstrap이 오류를 돌려줘도 이전 등록이 로드되면 �
   assert.equal(f.calls.filter(call => call === 'bootout').length, 2, '다음 재시도가 실제 교체');
 });
 
-test('plist가 없어도 같은 레이블의 옛 작업이 로드돼 있으면 내렸다가 새 등록을 올린다', t => {
+test('plist가 없고 같은 레이블의 옛 작업이 로드돼 있으면 자동 교체하지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
   const path = f.agentPath(LABELS.paseo);
   rmSync(path);
   f.calls.length = 0;
-  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.ok(f.calls.every(call => call === 'print'));
+  assert.equal(existsSync(path), false, '파일을 만들지 않음');
+  assert.equal(f.loaded.has(LABELS.paseo), true, '로드된 작업 유지');
+});
+
+test('plist가 없는 수동 교체에서 새 등록이 실패해도 null plist를 쓰지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  rmSync(path);
+  f.calls.length = 0;
+  f.failBootstrap(1);
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo' }), /launchctl bootstrap 실패/);
   assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
-  assert.equal(f.calls.includes('bootout'), true);
-  assert.equal(f.calls.includes('bootstrap'), true);
+  f.failBootstrap(0);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
   assert.equal(f.loaded.has(LABELS.paseo), true);
+});
+
+test('실패한 마이그레이션 표시는 옛 등록이 남거나 복구되면 정리해 의도적 해제를 덮지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  f.calls.length = 0;
+  f.failBootout(true);
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootout 실패/);
+  assert.equal(existsSync(marker), false, 'bootout 실패 뒤 표시 정리');
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  // 사용자가 의도적으로 내린 등록은 같은 표시 없이 다시 올리지 않는다.
+  f.loaded.delete(LABELS.paseo);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.equal(f.loaded.has(LABELS.paseo), false);
+
+  const restored = fixture(t);
+  assert.equal(apply({ ...restored.options, laptop: false }), 0);
+  const restoredPath = restored.agentPath(LABELS.paseo);
+  writeFileSync(restoredPath, legacyPaseoPlist(restored.home));
+  restored.failBootstrap(1);
+  assert.throws(() => apply({ ...restored.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 실패/);
+  assert.equal(existsSync(join(restored.home, '.local/state/bootstrap/paseo-migration')), false, '복구 성공 뒤 표시 정리');
+  assert.equal(restored.loaded.has(LABELS.paseo), true);
 });
 
 test('중단된 legacy 마이그레이션 표시가 있으면 다음 자동 실행이 새 등록으로 복구한다', t => {
