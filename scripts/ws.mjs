@@ -96,7 +96,9 @@ const hasOnly = (v, names) => !!v && typeof v === 'object' && !Array.isArray(v)
   && Object.keys(v).length === names.length && names.every((name) => Object.hasOwn(v, name));
 const isStamp = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v)
   && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v.replace('Z', '.000Z');
-const isUsd = (v) => typeof v === 'number' && v >= 0 && v <= Number.MAX_SAFE_INTEGER / 100; // the server rounds v * 100
+// At most 1e9 USD an account and 100 accounts (the server's own limit): every amount and total, up to 1e11, then keeps
+// its cents as a double. scripts/api-credits.py has the same limits.
+const isUsd = (v) => typeof v === 'number' && v >= 0 && v <= 1e9;
 function isCreditAccount(a) {
   if (!hasOnly(a, ['secretName', 'provider', 'label', 'since', 'budgetUsd', 'usedUsd', 'remainingUsd', 'status', 'error'])) return false;
   const [, tag, label] = (typeof a.secretName === 'string' && /^(GPT|ANTHROPIC)_ADMIN_KEY_([A-Z0-9_]{1,60})$/.exec(a.secretName)) || [];
@@ -108,7 +110,7 @@ function isCreditAccount(a) {
 }
 function isCreditsSnapshot(s) {
   return hasOnly(s, ['checkedAt', 'accounts']) && isStamp(s.checkedAt)
-    && Array.isArray(s.accounts) && s.accounts.length > 0 && s.accounts.every(isCreditAccount)
+    && Array.isArray(s.accounts) && s.accounts.length > 0 && s.accounts.length <= 100 && s.accounts.every(isCreditAccount)
     && new Set(s.accounts.map((a) => a.secretName)).size === s.accounts.length;
 }
 function request(cmd, args) {

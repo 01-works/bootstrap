@@ -474,7 +474,10 @@ test('credits-sync: 허용하지 않은 필드·값·실패 계정은 보내지 
     '조회 시각에 키': creditSnapshot({ checkedAt: key }), '조회 시각 형식': creditSnapshot({ checkedAt: '2026-12-18' }),
     '조회 시각 중첩': creditSnapshot({ checkedAt: ['2026-12-18T00:00:00Z'] }),
     '금액 문자열': account({ budgetUsd: '200' }), '금액 음수': account({ usedUsd: -1, remainingUsd: 200 }), '금액 중첩': account({ budgetUsd: [200] }),
-    '센트로 못 세는 금액': account({ usedUsd: 1e307 }), '무한대 금액': JSON.stringify(creditSnapshot()).replace('285.255', '1e999'), '잔액 불일치': account({ remainingUsd: 200 }),
+    '한도 1센트 초과': account({ usedUsd: 1000000000.01 }), '기준액 한도 초과': account({ budgetUsd: 1000000000.01, usedUsd: 0.01, remainingUsd: 1e9 }),
+    '5e13': account({ usedUsd: 5e13 }), '유한하지만 큰 금액': account({ usedUsd: 1e307 }),
+    '계정 101개': creditSnapshot({ accounts: Array.from({ length: 101 }, (_, i) => creditAccount({ secretName: `GPT_ADMIN_KEY_${i}`, label: String(i) })) }),
+    '무한대 금액': JSON.stringify(creditSnapshot()).replace('285.255', '1e999'), '잔액 불일치': account({ remainingUsd: 200 }),
     '1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.01 }), '1센트 작은 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 379.99 }),
     '0.1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.001 }),
     '실패한 계정': account({ error: '조회 실패' }), '오류에 키': account({ error: key }), '빈 오류': account({ error: '' }),
@@ -496,7 +499,9 @@ test('credits-sync: 소수 금액의 부동소수점 오차는 받는다', async
   setUrl(home, url);
   // api-credits.py가 십진수로 계산해 보내는 값(JS의 뺄셈과 마지막 자리가 다를 수 있다).
   const amounts = [[400, 20, 380], [0.3, 0.1, 0.2], [300, 285.255, 14.745], [200, 0.0000123, 199.9999877], [1.1, 1, 0.1],
-    [999999999.99, 0.07, 999999999.92], [999999999.99, 123456789.123456, 876543210.866544], [200, 200.004, 0], [200, 199.995, 0.005]];
+    [999999999.99, 0.07, 999999999.92], [999999999.99, 123456789.123456, 876543210.866544], [200, 200.004, 0], [200, 199.995, 0.005],
+    [1e9, 999999999.99, 0.01], [1e9, 0.01, 999999999.99], [1e9, 0, 1e9], [0, 1e9, 0]];
+  while (amounts.length < 100) amounts.push([1e9, 0.01, 999999999.99]); // the largest number of accounts
   const accounts = amounts.map(([budgetUsd, usedUsd, remainingUsd], i) => creditAccount({
     secretName: `GPT_ADMIN_KEY_${i}`, label: String(i), budgetUsd, usedUsd, remainingUsd }));
   assert.ok(amounts.some(([b, u, r]) => b > u && b - u !== r));

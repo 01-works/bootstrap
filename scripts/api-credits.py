@@ -13,7 +13,7 @@ push하려면 모든 계정의 기준액과 시작일이 CREDIT_META에 있어�
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 import fcntl
 import http.client
 import json
@@ -49,7 +49,10 @@ PROVIDERS = {
     "ANTHROPIC": ("Anthropic", re.compile(r"sk-ant-admin[A-Za-z0-9_-]{10,}")),
 }
 NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
-MAX_USD = Decimal(2**53 - 1) / 100  # workspace(JS)가 센트 단위까지 정확히 다루는 최대 금액
+# 금액은 workspace(JS)에서 배정밀도 실수로 바뀐다. 계정마다 10억 달러, 계정 100개(서버 한도)로 막으면 전체 합계도
+# 1000억 달러 이하라 1센트 차이가 항상 구분된다(약 8.8조 달러까지 간격 0.001 미만). ws.mjs credits-sync도 같은 한도를 쓴다.
+MAX_USD = 10**9
+MAX_ACCOUNTS = 100
 MAX_PAGES = 60
 PUSH_TIMEOUT = 60  # ws.mjs의 토큰(15초)과 HTTP(30초) 제한보다 길게
 CHILD_ENV = ("HOME", "PATH", "USER", "LOGNAME", "TMPDIR")
@@ -131,6 +134,8 @@ def accounts_of(secrets):
                          "budget": Decimal(budget), "since": since, "defaulted": not {"budget", "since"} <= set(entry)})
     if not accounts:
         raise SyncError(f"Infisical {INFISICAL_PATH}에 Admin Key가 없습니다.")
+    if len(accounts) > MAX_ACCOUNTS:
+        raise SyncError(f"계정이 {MAX_ACCOUNTS}개를 넘습니다.")
     missing = set(meta) - {account["name"] for account in accounts}
     if missing:
         names = ", ".join(sorted(name if ADMIN_SECRET.fullmatch(name) else "(이름 형식이 틀린 항목)" for name in missing))
@@ -150,14 +155,14 @@ def http_get_json(url, headers):
     for last in (False, True):
         try:
             with opener.open(urllib.request.Request(url, headers=headers), timeout=30) as response:
-                return json.loads(response.read())
+                return json.loads(response.read(), parse_float=Decimal)  # 소수를 float로 바꾸지 않고 원문 그대로
         except urllib.error.HTTPError as error:
             raise AccountError(f"조회 거절 (HTTP {error.code})") from None
         except (OSError, http.client.HTTPException):  # 연결 실패·시간 초과는 한 번만 다시
             if last:
                 raise AccountError("네트워크 오류 또는 시간 초과") from None
             time.sleep(2)
-        except ValueError:
+        except (ValueError, ArithmeticError):
             raise AccountError("응답 형식 오류") from None
 
 
@@ -179,9 +184,13 @@ def amount_of(tag, item):
     if tag == "GPT" and value is None:
         return Decimal(0)
     # Decimal은 1_2, 공백, 다른 문자 체계의 숫자, NaN도 받으므로 표기를 먼저 본다.
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)) or not NUMBER.fullmatch(str(value)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)) or not NUMBER.fullmatch(str(value)):
         raise ValueError
-    return Decimal(str(value)) / unit
+    usd = Decimal(str(value)) / unit
+    # 한 줄도 한도 안이어야 100자리 합계가 정확하다. 큰 값끼리 상쇄되면 작은 금액이 사라진다.
+    if abs(usd) > MAX_USD:
+        raise AccountError("금액이 한도를 넘음")
+    return usd
 
 
 def next_page_of(data):
@@ -211,13 +220,14 @@ def cost_of(tag, key, since):
         try:
             for bucket in list_of(data["data"]):
                 for item in list_of(bucket["results"]):
-                    total += amount_of(tag, item)
-                    if abs(total) > MAX_USD:
-                        raise ValueError
-            if total < 0:
-                raise ValueError
+                    with localcontext(Context(prec=100)):  # 더하는 순서에 따라 끝자리가 달라지지 않게
+                        total += amount_of(tag, item)
             page = next_page_of(data)
-            if page is None:
+            if page is None:  # 조정 줄은 음수일 수 있어 중간 합계가 아니라 마지막 합계로 판단한다.
+                if total < 0:
+                    raise AccountError("사용액 합계가 음수")
+                if total > MAX_USD:
+                    raise AccountError("금액이 한도를 넘음")
                 return total
             if page in seen:  # 같은 페이지를 다시 더하지 않는다.
                 raise ValueError
