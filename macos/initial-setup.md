@@ -23,7 +23,7 @@
 - [ ] 터미널에서 `claude`, `codex`를 한 번씩 실행해 로그인 (`vercel login`, `cloudflared tunnel login`은 쓸 때)
 - [ ] Claude 앱, ChatGPT 앱, Orca 앱, Tailscale 앱 로그인. Tailscale은 설정에서 로그인 시 실행을 켠다
 - [ ] Orca 계정 등록: `orca account add --agent claude|codex` (늘 켜두는 데스크톱은 Tailscale 로그인 후 `./bootstrap.sh --only orca`로 Remote Orca Server 등록 후 `orca pair`로 연결)
-- [ ] 에이전트에게 로그인 작업을 맡길 기기면 Orca 내장 브라우저에 [인증 프로필](../agents/browser.md#기기-준비-사용자)을 만들고 로그인한다
+- [ ] 에이전트에게 로그인 작업을 맡길 기기면 Orca 내장 브라우저에 [인증 프로필](../agents/browser.md#기기-준비-사용자)을 만들어 로그인하고 `Default`를 정리한다(쿠키 삭제만으로는 로그인이 남을 수 있다)
 - [ ] Chrome Beta(예비 에이전트 전용 창)에는 직접 로그인하지 않는다. Dock 아이콘으로 새로 띄운 Chrome Beta는 전용 프로필이 아니니 열려 있는 창을 쓴다. 노트북에서 창이 없으면 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome`
 
 ## 4. 화면 설정

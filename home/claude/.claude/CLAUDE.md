@@ -37,8 +37,8 @@
 
 `agents/` 경로는 이 지침 파일의 실제 링크 대상이 속한 bootstrap 저장소 기준이다. 찾지 못하면 추측하지 않는다.
 
-- 브라우저 작업은 Orca 내장 브라우저(`orca tab`·`goto`·`snapshot`)가 기본이다. 작업 전 `agents/browser.md`와 `orca skills get orca-cli --reference references/browser.md`를 읽고 따른다. 로컬 지침이 우선한다.
-- 탭을 열 때 프로필을 항상 명시한다. 사용자 계정 작업은 지시받은 계정의 기기별 인증 프로필(`auth-<계정 메일>`)에서만 하고, 로그인·MFA·본인 확인은 그 탭을 띄워 사용자에게 넘긴다.
-- `browser-use` 스킬과 개인 Chrome 연결은 예비다. `agents/browser.md`가 정한 예외에만 `agents/browser-use.md`를 읽고 쓴다.
+- 브라우저 작업 전에는 `agents/browser.md`를 읽고 따른다. 로컬 지침이 공식 스킬보다 우선한다.
+- Orca가 있는 기기는 내장 브라우저(`orca tab`·`goto`·`snapshot`)가 기본이다. `orca skills get orca-cli --reference references/browser.md`도 읽고, 탭을 열 때 프로필을 항상 명시한다. 사용자 계정 작업은 지시받은 계정의 기기별 인증 프로필(`auth-<계정 메일>`)에서만 하고, 로그인·MFA·본인 확인은 그 탭을 띄워 사용자에게 넘긴다.
+- Orca가 없는 기기와 `agents/browser.md`가 정한 예외에서는 `agents/browser-use.md`와 공식 `browser-use` 스킬을 읽고 쓴다. 개인 Chrome은 사용자가 쓰라고 한 작업에만 연결한다.
 - 네이티브 GUI 작업 전에는 `agents/computer-use.md`를 읽고 따른다.
 - Chrome Allow·macOS 권한·앱 접근 승인 등 도구 자신의 권한을 GUI로 대신 승인하지 않는다.

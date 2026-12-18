@@ -11,7 +11,7 @@
 
 ### 탭 owner
 
-공유 daemon은 `BH_OWNER`별로 탭·current tab을 기억한다. 모든 호출에 작업별로 같은 고유 값을 쓴다. Paseo는 `"$PASEO_AGENT_ID"`, 동시 하위 작업은 부모가 지정한 `"$PASEO_AGENT_ID-<접미사>"`, 그 외는 세션별 고유 이름이다.
+공유 daemon은 `BH_OWNER`별로 탭·current tab을 기억한다. 모든 호출에 작업별로 같은 고유 값을 쓴다. Paseo는 `"$PASEO_AGENT_ID"`, 동시 하위 작업은 부모가 지정한 `"$PASEO_AGENT_ID-<접미사>"`, 그 외는 세션별 고유 이름이다. 아래 예시의 `<세션 고유 이름>`은 실행 전에 실제 값(예: `fix-login-a1b2`)으로 바꾸고, 같은 작업의 모든 호출에 그대로 쓴다.
 
 생략 시 부모 탭 오조작, Paseo Claude 경고·닫기·반납 거부가 생긴다. 타 owner는 URL·제목이 숨겨지며 전환·닫기·활성화가 막힌다(`tab-taken`).
 
@@ -23,7 +23,7 @@
 - 첫 페이지와 추가 페이지는 포커스를 뺏지 않는 별도 창으로 열고 target ID를 기록한다. 뒤쪽 탭은 hidden이라 플래그와 무관하게 `requestAnimationFrame`·지연 렌더링이 멈출 수 있다.
 
   ```sh
-  BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
+  BH_OWNER="${PASEO_AGENT_ID:-<세션 고유 이름>}" browser-use <<'PY'
   tid = cdp("Target.createTarget", url="about:blank", newWindow=True, background=True)["targetId"]
   switch_tab(tid)
   goto_url("https://example.com"); wait_for_load()
@@ -52,7 +52,7 @@
 
   ```sh
   lsof -nP -iTCP -sTCP:LISTEN -Fcn | awk '/^c/{c=substr($0,2)} /^n/ && c=="Google Chrome"{sub(/^n/,""); print}'   # 예: 127.0.0.1:9222
-  BU_CDP_URL= BU_CDP_WS=ws://127.0.0.1:9222/devtools/browser BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
+  BU_CDP_URL= BU_CDP_WS=ws://127.0.0.1:9222/devtools/browser BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 BH_OWNER="${PASEO_AGENT_ID:-<세션 고유 이름>}" browser-use <<'PY'
   print(page_info())
   PY
   ```
