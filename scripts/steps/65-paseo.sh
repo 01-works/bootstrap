@@ -100,4 +100,14 @@ for s in "$links" "$desktop_settings" "$autostart" "$upgrade" "$profiles" "$plug
   [[ "$s" == 0 || "$s" == 2 ]] || exit 1
   [[ "$s" == 0 ]] || st=2
 done
+# 자동 갱신이 등록 작업만 다음 주기에 재확인할 수 있게, 대기 사유가 Paseo 자동 시작 등록 하나뿐일 때만 표시한다.
+if [[ -n "${BOOTSTRAP_RESULTS:-}" && "$DRY_RUN" != 1 ]]; then
+  marker="$BOOTSTRAP_RESULTS.paseo-launch"
+  if [[ "$autostart" == 2 && "$links" == 0 && "$desktop_settings" == 0 && "$upgrade" == 0 &&
+    "$profiles" == 0 && "$plugins" == 0 && "$skills" == 0 && "$api_keys" == 0 && "$tailnet" == 0 ]]; then
+    : >"$marker"
+  else
+    rm -f "$marker"
+  fi
+fi
 exit "$st"

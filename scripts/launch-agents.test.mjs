@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, lstatSync, statSync, rmSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, lstatSync, statSync, rmSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -25,18 +25,28 @@ function fixture(t) {
   const running = new Set();
   const calls = [];
   let bootoutFails = false;
+  let bootstrapFails = 0;
   let bootstrapNoLoad = false;
+  const printOverrides = new Map();
   const run = (cmd, args) => {
     assert.equal(cmd, '/bin/launchctl');
     calls.push(args[0]);
     const label = args[1].split('/').pop();
-    if (args[0] === 'print') return { status: loaded.has(label) ? 0 : 113, stdout: running.has(label) ? `${label} = {\n\tstate = running\n\tpid = 4242\n}\n` : '' };
+    if (args[0] === 'print') {
+      if (!loaded.has(label)) return { status: 113, stdout: '' };
+      if (printOverrides.has(label)) return { status: 0, stdout: printOverrides.get(label) };
+      const plistPath = join(home, 'Library/LaunchAgents', `${label}.plist`);
+      const state = running.has(label) ? '\tstate = running\n\tpid = 4242\n' : '\tstate = not running\n';
+      return { status: 0, stdout: `gui/501/${label} = {\n\tpath = ${plistPath}\n${state}}\n` };
+    }
     if (args[0] === 'bootstrap') {
+      if (bootstrapFails > 0) { bootstrapFails -= 1; return { status: 5, stderr: 'Bootstrap failed: 5: Input/output error' }; }
       if (bootstrapNoLoad) return { status: 0 };
       loaded.add(args[2].split('/').pop().replace(/\.plist$/, '')); return { status: 0 };
     }
     if (args[0] === 'bootout') {
       if (bootoutFails === 'stuck') return { status: 0 };
+      if (bootoutFails === 'unloaded-error') { loaded.delete(label); running.delete(label); return { status: 5, stderr: 'Boot-out failed after unload' }; }
       if (bootoutFails) return { status: 5, stderr: 'Boot-out failed: 5: Input/output error' };
       loaded.delete(label); running.delete(label); return { status: 0 };
     }
@@ -48,7 +58,9 @@ function fixture(t) {
   const roleFile = join(home, '.config/bootstrap/roles/verifier');
   const setRole = on => on ? (mkdirSync(join(roleFile, '..'), { recursive: true }), writeFileSync(roleFile, 'colima_memory=6\n'))
     : rmSync(roleFile, { force: true });
-  return { home, options, calls, loaded, running, agentPath, setRole, failBootout: on => { bootoutFails = on; }, bootstrapNoLoad: on => { bootstrapNoLoad = on; } };
+  return { home, options, calls, loaded, running, agentPath, setRole, failBootout: on => { bootoutFails = on; },
+    failBootstrap: n => { bootstrapFails = typeof n === 'number' ? n : n ? 1 : 0; }, bootstrapNoLoad: on => { bootstrapNoLoad = on; },
+    printOverride: (label, text) => text === null ? printOverrides.delete(label) : printOverrides.set(label, text) };
 }
 
 test('기기 종류별 정의: 데스크톱은 로그인 시 시작, 노트북은 Chrome만 필요할 때', () => {
@@ -447,14 +459,96 @@ test('Paseo 자동 재등록 대기 판별은 legacy 일반 파일의 등록된 
   assert.equal(paseoReloadPending(options), false, '역할로 끈 기기');
 });
 
-test('Paseo 자동 등록 갱신이 실제로 올라오지 않으면 성공으로 처리하지 않고 기존 재시도로 다시 시도한다', t => {
-  const f = fixture(t);
-  assert.equal(apply({ ...f.options, laptop: false }), 0);
-  const path = f.agentPath(LABELS.paseo);
-  writeFileSync(path, legacyPaseoPlist(f.home));
-  f.bootstrapNoLoad(true);
-  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/);
-  f.bootstrapNoLoad(false);
-  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
-  assert.equal(f.loaded.has(LABELS.paseo), true);
+test('자동 갱신 Paseo 교체는 print가 경로·명시적 not running·PID 없음을 증명할 때만 허용한다', t => {
+  const start = () => {
+    const f = fixture(t);
+    assert.equal(apply({ ...f.options, laptop: false }), 0);
+    writeFileSync(f.agentPath(LABELS.paseo), legacyPaseoPlist(f.home));
+    f.calls.length = 0;
+    return f;
+  };
+  const pathLine = f => `path = ${f.agentPath(LABELS.paseo)}`;
+  const cases = [
+    ['빈 출력', () => ''],
+    ['다른 경로', f => `gui/501/${LABELS.paseo} = {\n\tpath = /tmp/other.plist\n\tstate = not running\n}\n`],
+    ['경로 없음', () => `gui/501/${LABELS.paseo} = {\n\tstate = not running\n}\n`],
+    ['상태 없음', f => `gui/501/${LABELS.paseo} = {\n\t${pathLine(f)}\n}\n`],
+    ['running', f => `gui/501/${LABELS.paseo} = {\n\t${pathLine(f)}\n\tstate = running\n\tpid = 4242\n}\n`],
+    ['running PID 없음', f => `gui/501/${LABELS.paseo} = {\n\t${pathLine(f)}\n\tstate = running\n}\n`],
+    ['not running PID 있음', f => `gui/501/${LABELS.paseo} = {\n\t${pathLine(f)}\n\tstate = not running\n\tpid = 4242\n}\n`],
+    ['알 수 없는 상태', f => `gui/501/${LABELS.paseo} = {\n\t${pathLine(f)}\n\tstate = waiting\n}\n`],
+  ];
+  for (const [name, output] of cases) {
+    const f = start();
+    f.printOverride(LABELS.paseo, output(f));
+    assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 2, name);
+    assert.ok(f.calls.every(call => call === 'print'), `${name}: launchctl 변경 없음`);
+    assert.equal(readFileSync(f.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(f.home), `${name}: plist 유지`);
+  }
+  const f = start();
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0, '경로·not running·PID 없음이면 교체');
+});
+
+test('자동 갱신 Paseo 교체는 끊어진 링크와 쓰기 준비 실패를 보호하고 실패 시 이전 등록을 복구한다', t => {
+  // 끊어진 링크: 내용도 등록도 건드리지 않는다.
+  const dangling = fixture(t);
+  assert.equal(apply({ ...dangling.options, laptop: false }), 0);
+  rmSync(dangling.agentPath(LABELS.paseo));
+  symlinkSync(join(dangling.home, 'missing-target.plist'), dangling.agentPath(LABELS.paseo));
+  dangling.calls.length = 0;
+  assert.equal(apply({ ...dangling.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.ok(lstatSync(dangling.agentPath(LABELS.paseo)).isSymbolicLink());
+  assert.equal(existsSync(join(dangling.home, 'missing-target.plist')), false);
+  assert.ok(dangling.calls.every(call => call === 'print'));
+
+  // 쓰기 준비 실패: bootout 전에 실패해 기존 등록을 유지한다.
+  const readonly = fixture(t);
+  assert.equal(apply({ ...readonly.options, laptop: false }), 0);
+  writeFileSync(readonly.agentPath(LABELS.paseo), legacyPaseoPlist(readonly.home));
+  const dir = join(readonly.home, 'Library/LaunchAgents');
+  readonly.calls.length = 0;
+  try {
+    chmodSync(dir, 0o555);
+    assert.throws(() => apply({ ...readonly.options, laptop: false, only: 'paseo', noRestart: true }), /plist 쓰기 준비 실패/);
+  } finally {
+    chmodSync(dir, 0o755);
+  }
+  assert.ok(!readonly.calls.includes('bootout'));
+  assert.equal(readonly.loaded.has(LABELS.paseo), true);
+  assert.equal(readFileSync(readonly.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(readonly.home));
+
+  // bootout 뒤 새 등록 실패: 옛 plist와 등록을 복구하고 검증한 뒤 실패로 끝낸다.
+  const failed = fixture(t);
+  assert.equal(apply({ ...failed.options, laptop: false }), 0);
+  writeFileSync(failed.agentPath(LABELS.paseo), legacyPaseoPlist(failed.home));
+  failed.calls.length = 0;
+  failed.failBootstrap(1);
+  assert.throws(() => apply({ ...failed.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(failed.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(failed.home), '옛 plist 복구');
+  assert.equal(failed.loaded.has(LABELS.paseo), true, '옛 등록 복구 검증');
+  assert.deepEqual(failed.calls.filter(call => call !== 'print'), ['bootout', 'bootstrap', 'bootstrap']);
+
+  // 기존 재시도로 다시 시도하면 새 등록으로 올라온다.
+  assert.equal(apply({ ...failed.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(readFileSync(failed.agentPath(LABELS.paseo), 'utf8'), plist(definitions({ home: failed.home, laptop: false, env: {} }).paseo));
+
+  // bootout이 오류를 돌려줬지만 실제로는 내려진 경우에도 옛 등록 복구를 검증한다.
+  const unloaded = fixture(t);
+  assert.equal(apply({ ...unloaded.options, laptop: false }), 0);
+  writeFileSync(unloaded.agentPath(LABELS.paseo), legacyPaseoPlist(unloaded.home));
+  unloaded.calls.length = 0;
+  unloaded.failBootout('unloaded-error');
+  assert.throws(() => apply({ ...unloaded.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootout 실패/);
+  assert.equal(readFileSync(unloaded.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(unloaded.home));
+  assert.equal(unloaded.loaded.has(LABELS.paseo), true, '옛 등록 복구 검증');
+
+  // bootstrap이 성공을 돌려줘도 실제 등록이 없으면 성공으로 처리하지 않는다.
+  const silent = fixture(t);
+  assert.equal(apply({ ...silent.options, laptop: false }), 0);
+  silent.loaded.delete(LABELS.paseo);
+  silent.bootstrapNoLoad(true);
+  assert.throws(() => apply({ ...silent.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/);
+  silent.bootstrapNoLoad(false);
+  assert.equal(apply({ ...silent.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(silent.loaded.has(LABELS.paseo), true);
 });
