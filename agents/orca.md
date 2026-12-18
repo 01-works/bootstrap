@@ -99,13 +99,21 @@ pi update --models
 - 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model deepseek/deepseek-flash`(OpenRouter 모델은 `--model openrouter/<모델 id>`).
 - 채팅 에이전트는 30분 동안 쉬면 멈춘다(대화는 남는다).
 
-## 플러그인 (메인 작업 기기)
+## 플러그인
 
 - **Fleet Jobs** ([01-works/orca-fleet-jobs](https://github.com/01-works/orca-fleet-jobs)): 로컬과 연결된 원격 기기의 `verifier`·`local-merge-queue`·`bootstrap`·`launchd` 작업을 오른쪽 사이드바와 하단 상태바에서 한눈에 본다.
-- 메인 작업 기기에만 개별 설치한다(`bootstrap` 자동 배포 목록에 넣지 않으며 원격 서버에는 설치하지 않는다):
+- **Fleet Monitor** ([mswdev/orca-fleet-monitor](https://github.com/mswdev/orca-fleet-monitor), Orca Community Plugins 카탈로그 `mswdev.fleet-monitor`): 로컬과 페어링된 원격 Orca 서버의 CPU·메모리(Apple Silicon P/E 코어별 부하·실 RAM·스왑·메모리 압력·온도·프로세스)를 오른쪽 사이드바와 하단 상태바에서 실시간 확인한다(SSH 불필요, 읽기 전용).
+- 두 플러그인 모두 `bootstrap` 자동 배포 목록에 넣지 않고 개별 설치한다. Fleet Monitor는 `trusted-worker` 코드 실행 플러그인이라 첫 실행 시 권한을 확인한 뒤 `--approve`로 승인한다. 메인 작업 기기에 설치한다:
 
   ```sh
   orca plugin install 01-works/orca-fleet-jobs
+  orca plugin install mswdev.fleet-monitor
+  ```
+
+- Fleet Jobs는 메인 작업 기기에만 설치한다(원격 서버 미설치). Fleet Monitor는 전체 상세 지표가 필요할 때 페어링된 원격 서버에 선택적으로 설치한다:
+
+  ```sh
+  orca plugin install mswdev.fleet-monitor --environment '<서버 이름>'
   ```
 
 - 원격 기기의 `launchd`·상태 수집은 이미 연결된 Remote Orca Server(홈 폴더가 `repo add --kind folder`로 등록되어 있어야 함)와 기존 읽기 전용 `verifier-logs` SSH를 사용한다.
