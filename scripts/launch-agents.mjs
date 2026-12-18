@@ -139,6 +139,28 @@ function writeExclusiveStaging(staging, content) {
   return staging;
 }
 
+function paseoMigrationMarker({ home, env, path }) {
+  return { file: join(env.XDG_STATE_HOME || join(home, '.local/state'), 'bootstrap', 'paseo-migration'), path };
+}
+
+function hasPaseoMigrationMarker({ home, env, path }) {
+  const marker = paseoMigrationMarker({ home, env, path });
+  try { return readFileSync(marker.file, 'utf8').trim() === marker.path; } catch { return false; }
+}
+
+function writePaseoMigrationMarker({ home, env, path }) {
+  const marker = paseoMigrationMarker({ home, env, path });
+  mkdirSync(dirname(marker.file), { recursive: true, mode: 0o700 });
+  writeFileSync(marker.file, `${marker.path}\n`);
+}
+
+function clearPaseoMigrationMarker({ home, env, path }) {
+  const marker = paseoMigrationMarker({ home, env, path });
+  try {
+    if (readFileSync(marker.file, 'utf8').trim() === marker.path) rmSync(marker.file, { force: true });
+  } catch {}
+}
+
 // launchctl print 성공만으로 유휴라고 보지 않는다. 명시적으로 원본 경로의 not running 상태이고 PID가 없을 때만 유휴다.
 function inspectPaseoJob(job, path) {
   const stdout = typeof job?.stdout === 'string' ? job.stdout : '';
@@ -251,26 +273,35 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   const inspect = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' });
   const loaded = () => inspect().status === 0;
   const loadedFromPath = () => jobLoadedPathMatches(inspect(), path);
-  if (current === want && loadedFromPath()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
+  if (current === want && loadedFromPath()) {
+    if (def.label === LABELS.paseo) clearPaseoMigrationMarker({ home, env, path });
+    console.log(`자동 시작 등록됨: ${def.label}`);
+    return 0;
+  }
   if (check) {
     console.error(`자동 시작 ${current === null ? '없음' : current === want ? '미등록' : '내용 다름'}: ${def.label}`);
     return 1;
   }
   let replaceLoaded = false;
-  if (current !== null && current !== want) {
+  let legacy = false;
+  let interrupted = false;
+  if (current !== want) {
     const job = inspect();
     replaceLoaded = job.status === 0;
     // 이전 일회성 작업의 CLI가 데몬을 띄우는 중일 수 있다.
     const paseoStarting = def.label === LABELS.paseo && /^\s*pid = \d+/m.test(job.stdout || '');
-    const legacy = def.label === LABELS.paseo && isLegacyPaseoPlist({ home, env, path, current });
+    legacy = def.label === LABELS.paseo && current !== null && isLegacyPaseoPlist({ home, env, path, current });
+    interrupted = def.label === LABELS.paseo && legacy && !replaceLoaded && autoMigratePaseo &&
+      !env.PASEO_AGENT_ID && hasPaseoMigrationMarker({ home, env, path });
     const autoLegacy = legacy && autoMigratePaseo && !env.PASEO_AGENT_ID;
     const paseoJob = def.label === LABELS.paseo ? inspectPaseoJob(job, path) : null;
-    if (replaceLoaded && (paseoStarting || (noRestart && !(autoLegacy && paseoJob.idle)))) {
+    const canAutoReplace = autoMigratePaseo && !env.PASEO_AGENT_ID && paseoJob?.idle && (legacy || current === null);
+    if (replaceLoaded && (paseoStarting || (noRestart && !canAutoReplace))) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
     // 등록이 내려진 Paseo 파일은 의도적 비활성일 수 있어 자동 갱신에서 다시 올리거나 덮어쓰지 않는다.
-    if (def.label === LABELS.paseo && noRestart && !replaceLoaded) {
+    if (def.label === LABELS.paseo && current !== null && noRestart && !replaceLoaded && !interrupted) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 미등록 상태라 자동 갱신에서는 다시 올리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
@@ -281,7 +312,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   mkdirSync(dirname(path), { recursive: true });
   // 내용이 바뀐 경우에만 내렸다 올린다. 에이전트 Chrome이 실행 중이면 이때 다시 시작된다.
   // 내리지 못했으면 plist를 쓰기 전에 실패로 끝낸다. 새 파일만 남으면 다음 실행이 옛 등록을 "등록됨"으로 본다.
-  const staged = replaceLoaded && current !== null && current !== want && def.label === LABELS.paseo;
+  const staged = (replaceLoaded || interrupted) && current !== null && current !== want && def.label === LABELS.paseo;
   let temp = null;
   if (staged) {
     try {
@@ -308,6 +339,9 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
           return 2;
         }
       }
+      if (def.label === LABELS.paseo && autoMigratePaseo && !env.PASEO_AGENT_ID && legacy) {
+        writePaseoMigrationMarker({ home, env, path });
+      }
       bootoutAttempted = true;
       const result = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
       if (result.error || result.status !== 0 || loaded()) {
@@ -331,6 +365,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     }
     if (!loadedFromPath() || readFileSync(path, 'utf8') !== want) throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
     if (temp) { rmSync(temp, { force: true }); temp = null; }
+    if (def.label === LABELS.paseo) clearPaseoMigrationMarker({ home, env, path });
     return 0;
   } catch (error) {
     if (temp) rmSync(temp, { force: true });
@@ -455,7 +490,8 @@ export function paseoReloadPending({ home = homedir(), env = process.env, laptop
   // 이미 원하는 등록으로 바뀐 경우 실제 로드 경로까지 확인해야 대기가 해소될 수 있다.
   if (current === want) return jobLoadedPathMatches(job, path);
   // legacy 교체 재확인 대상인지만 본다. 실제 교체는 ensureAgent가 경로·명시적 not running·PID 없음까지 확인한다.
-  return job.status === 0;
+  if (job.status === 0) return true;
+  return hasPaseoMigrationMarker({ home, env, path });
 }
 
 // 결과: 0 완료, 1 실패, 2 수동 작업 대기(noRestart, 역할이 끈 등록이 실행 중). 실패가 대기보다 우선한다.
