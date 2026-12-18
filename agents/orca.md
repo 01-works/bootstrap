@@ -68,30 +68,39 @@
 
 ## 역할별 모델과 워크플로우
 
-별도 프로필 없이 `orca orchestration` 워커에 `--agent`·`--model`·`--effort`를 넘겨 상황별로 실행한다. Orca 봇·에이전트는 공용 스킬 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 통해 이 표를 참조한다. 전체 추론 강도는 `medium`~`high` 위주로 두고, `deepseek/deepseek-flash`는 `off`·`low`·`high`·`max` 4단계(`medium` 없음)이므로 기본 `high`(단순 수정 `low`)를 쓴다.
+별도 프로필 없이 `orca orchestration` 워커에 `--agent`·`--model`·`--effort`를 넘겨 상황별로 실행한다. Orca 봇·에이전트는 공용 스킬 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 통해 이 표를 참조한다. 전체 추론 강도는 `medium`~`high` 위주로 두고, `deepseek/deepseek-flash`는 `off`·`low`·`high`·`max` 4단계(`medium` 없음)이므로 기본 `high`(단순 수정 `low`)를 쓴다. 역할은 특수 역할(Frontend Builder / Advanced Builder)을 먼저 고르고, 그 밖의 일반 구현은 파일 수보다 문맥 필요도를 우선해 `deepseek/deepseek-flash`와 `gemini-4-neon` 중에서 고른다. 단일 파일이어도 긴 문맥 파악이 필요하면 `gemini-4-neon`을 쓴다.
 
 | 상황 | 역할 | `--agent` | `--model` | `--effort` |
 |---|---|---|---|---|
 | 작업 분해, 워커 배정, 리뷰·병합 판단 | 코디네이터 | `claude` | `claude-opus-5-5` | `medium` |
-| 범위가 분명한 구현·수정, 리뷰 반영, CI 수정 | Builder | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`, `medium` 없음)* |
+| 문맥 파악 부담이 적은 단순 구현·수정, 리뷰 반영, CI 수정 | Builder | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`, `medium` 없음)* |
+| 긴 문맥 파악이 중요한 일반 구현·수정, 리뷰 반영, CI 수정 | Builder | `antigravity` | `gemini-4-neon` | `medium` *(복잡 시 `high`)* |
 | 시각 완성도가 중요한 UI 구현 + [Orca 내장 브라우저](browser.md)(`orca tab`·`snapshot`) 검증 | Frontend Builder | `claude` | `claude-opus-5-5` | `medium` |
-| 범위 모호, 설계 판단, 돈·권한·보안, 통합 구현, 읽기 전용 탐색(로그 분석·코드 지도·복잡 탐색) | Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* |
+| 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안, 통합 구현 | Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* |
+| 읽기 전용 탐색(로그 분석·코드 지도·복잡 탐색) | Explorer | `antigravity` | `gemini-4-neon` | `medium` |
 | 1차 코드·로직·회귀 리뷰 (매 회차 새 읽기 전용 세션) | Logic Reviewer | `codex` | `gpt-6.3-astra` | `medium` *(경미 시 `low`)* |
 | 주요 설계 결정, 중대 지적, 과설계·적대적 심층 리뷰, 돈·권한 경계 심층 리뷰(작은 권한·결제 변경 포함) | Architect / Deep Review | `codex` / `claude` | `gpt-6.3-astra` / `claude-opus-5-5` | `high` |
-| 넓은 범위 결함 후보 스캔, 타 계열 반례·누락 교차검증 | Scan Reviewer / Cross-check | `antigravity` | `gemini-4-neon` | `high` *(가벼운 확인 `medium`, 쿼터 주의)* |
+| 넓은 범위 결함 후보 스캔, 타 계열 반례·누락 교차검증 | Scan Reviewer / Cross-check | `antigravity` | `gemini-4-neon` | `high` *(가벼운 확인 `medium`)* |
 | 워크플로·정책 변경 리뷰 | Policy Reviewer | `claude` / `codex` | `claude-fable-5-2` / `gpt-6.3-astra` | `high` *(Fable 비용 주의)* |
 
-- **일반 작업:** `Builder(pi/deepseek-flash, high)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Builder` 지적 반영 → PR
+- **일반 작업:** 특수 역할에 해당하지 않으면 `Builder`를 쓰고, 파일 수보다 문맥 필요도를 우선해 긴 문맥 파악이 필요하면 `gemini-4-neon`(`medium`, 복잡 시 `high`), 문맥 파악 부담이 적으면 `pi/deepseek-flash`(`high`, 단순 수정 `low`)를 고른다. `Builder` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Builder` 지적 반영 → PR.
+- **읽기 전용 탐색:** `Explorer(antigravity/gemini-4-neon, medium)`가 로그 분석·코드 지도·복잡 탐색을 맡고, 그 결과를 바탕으로 구현은 `Builder` 또는 `Advanced Builder`가 이어 맡는다.
 - **UI 포함 작업:** `Frontend Builder(claude/opus-5-5, medium)` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 로직 리뷰 → 수정 → PR
-- **큰 변경:** `Advanced Builder(claude/opus-5-5, medium, 복잡 시 high)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Architect / Deep Review(codex/gpt-6.3-astra 또는 claude/opus-5-5, high)` 심층 리뷰와 **별도 세션 교차검증(필수)** → 수정 → PR. 교차검증을 `Scan Reviewer / Cross-check(antigravity/gemini-4-neon, high)`로 할지는 선택한다. 워크플로·정책 변경이면 `Policy Reviewer(claude/fable-5-2 또는 codex/gpt-6.3-astra, high)`를 더한다.
+- **큰 변경:** `Advanced Builder(claude/opus-5-5, medium, 복잡 시 high)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Architect / Deep Review(codex/gpt-6.3-astra 또는 claude/opus-5-5, high)` 심층 리뷰와 **별도 세션 교차검증(필수)** → 수정 → PR. 교차검증을 `Scan Reviewer / Cross-check(antigravity/gemini-4-neon, high)`로 할지는 쿼터 소진 속도를 보고 선택한다. 워크플로·정책 변경이면 `Policy Reviewer(claude/fable-5-2 또는 codex/gpt-6.3-astra, high)`를 더한다.
+- **1차 리뷰:** 매 회차 새 읽기 전용 세션으로 띄우고 사용자 명시 배정이 있으면 그것을 우선한다.
 - **코디네이터 봇(선택):** 작업 접수 창구로 상주 봇 1개를 둘 때는 `claude` / `claude-opus-5-5` / `medium`으로 만들고, `SOUL.md`에 직접 구현·리뷰하지 않고 이 역할표대로 `orca orchestration` 워커를 띄우도록 적는다.
 - **봇 맥락:** 기본은 무맥락이다. `SOUL.md`에 역할만 적고 프로젝트 정보는 넣지 않으며, [메모리](README.md#메모리)는 쓰지 않는다고 적는다. 맥락이 필요한 기기에서만 그 봇의 `SOUL.md`에 읽을 저장소 지침의 경로를 한 줄 적는다. 내용은 복사하지 않는다.
 
-`gemini-4-neon`은 쿼터가 작아 넓은 스캔과 교차검증에만 쓰고 결과는 결함 후보로 다룬다. `claude-fable-5-2`는 작업당 비용이 커서 워크플로·정책 변경 리뷰에만 쓴다.
+### 제약과 주의
+
+- `deepseek/deepseek-flash`에는 `medium`이 없고 `off`·`low`·`high`·`max`만 있다. 기본은 `high`, 단순 수정은 `low`를 쓴다.
+- `gemini-4-neon`(antigravity)은 구독 쿼터라 추가 API 과금이 없고, 그 쿼터를 Builder 병행·읽기 전용 탐색·스캔/교차검증에서 나눠 쓰므로 한도 소진 속도를 보며 비중을 조절한다. 스캔·교차검증 결과는 결함 후보로 다룬다.
+- `claude-fable-5-2`는 작업당 비용이 커서 워크플로·정책 변경 리뷰에만 쓴다.
+- Codex·Claude 구독 한도를 나눠 쓰므로 표에 적힌 상황 밖에서 `high`나 심층 리뷰를 남발하지 않는다.
 
 ### DeepSeek 가져오기 (Pi)
 
-`Builder`를 쓸 기기에서 Pi를 설치([TOOLS.md](../TOOLS.md))하고 Infisical `services` 프로젝트 `prod` 환경 `/ai`의 `DEEPSEEK_API_KEY`를 `~/.pi/agent/auth.json`(권한 600)에 등록한다.
+`Builder` 중 `deepseek/deepseek-flash`를 쓸 기기에서 Pi를 설치([TOOLS.md](../TOOLS.md))하고 Infisical `services` 프로젝트 `prod` 환경 `/ai`의 `DEEPSEEK_API_KEY`를 `~/.pi/agent/auth.json`(권한 600)에 등록한다.
 
 ```sh
 python3 scripts/pi-api-key.py --deepseek
