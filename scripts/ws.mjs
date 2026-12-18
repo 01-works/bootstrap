@@ -148,7 +148,7 @@ function request(cmd, args) {
       if (args.length < 1 || left.length || [title, due, labels, status, opts.body].every((v) => v === undefined)) fail(usage); // before stdin is read
       const body = bodyOf(opts.body, usage);
       // A truncated read (`ws get task` from an older server) must not be saved back over the whole body.
-      if (body?.includes('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
+      if (body?.trimEnd().endsWith('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
       return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body } : {}) };
     }
     case 'style':
@@ -218,7 +218,8 @@ function decorate(baseUrl, body, data, workOnly) {
       const web_url = mod ? page(baseUrl, mod, i.record_id) : undefined;
       return web_url ? { ...i, web_url } : i;
     });
-    return { ...data, ...(workOnly ? { count: items.length } : {}), items };
+    // When the server truncated before filtering, the work-only total is unknown: keep its count and `truncated`.
+    return { ...data, ...(workOnly && !data.truncated ? { count: items.length } : {}), items };
   }
   return data;
 }

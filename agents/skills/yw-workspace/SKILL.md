@@ -5,7 +5,7 @@ description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·�
 
 # YW Workspace
 
-`ws help`로 명령을 확인하고 쓴다. 출력은 JSON이고 파이프에서는 들여쓰기 없는 한 줄이다. 레코드 번호가 있는 결과에는 workspace 화면을 바로 여는 `web_url`이 붙으니 사용자에게 함께 줄 수 있다. 다가오는 일정은 `ws schedule [시작일 [끝일]] [검색어]`로 날짜순으로 본다(마일스톤, 할 일 마감, 계약·결제, 캘린더 일정. 공고 마감은 빠진다). Google 캘린더 일정을 빼고 업무 항목만 보려면 `ws schedule --work`를 쓴다.
+`ws help`로 명령을 확인하고 쓴다. 출력은 JSON이고 파이프에서는 들여쓰기 없는 한 줄이다. 번호가 있는 업무 레코드(프로젝트·할 일·계약·공고·거래처, 마일스톤은 프로젝트, 결제는 계약)와 그 레코드를 가리키는 일정 항목(`task`·`project`·`contract`·`notice`)에는 workspace 화면을 바로 여는 `web_url`이 붙으니 사용자에게 함께 줄 수 있다. 다가오는 일정은 `ws schedule [시작일 [끝일]] [검색어]`로 날짜순으로 본다(마일스톤, 할 일 마감, 계약·결제, 캘린더 일정. 공고 마감은 빠진다). Google 캘린더 일정을 빼고 업무 항목만 보려면 `ws schedule --work`를 쓴다.
 
 1. `ws search <검색어>`로 프로젝트 번호(`id`)를 찾고, 여럿이면 제목이 맞는 것을 고른다.
 2. `ws get project <번호>`로 메모·마일스톤·할 일을 확인한다. 할 일만 찾을 때는 `ws tasks --due today`(오늘까지), `ws tasks --due week`(오늘+7일까지), `--project <번호>`·`--assignee <이름>`·`--status open|all|todo|doing|done|canceled`·`--limit <건수>`로 거른다.

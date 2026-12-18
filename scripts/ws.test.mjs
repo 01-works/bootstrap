@@ -113,7 +113,7 @@ test('tasks: --due today/week 변환, 필터 요청 본문, 결과 web_url과 �
   assert.deepEqual(requests[2].body, { op: 'tasks' });
 });
 
-test('edit-task: --status 요청과 잘린 내용(…(잘림)) 거절', async (t) => {
+test('edit-task: --status 요청, 끝이 잘린 내용 거절과 본문 중간 …(잘림) 인용 허용', async (t) => {
   const { url, requests } = await withServer(t, (req, res) => {
     json(res, { ok: true, data: { id: 8, title: '할 일', due_date: null, status: req.body.status ?? 'todo', labels: [] } });
   });
@@ -127,6 +127,11 @@ test('edit-task: --status 요청과 잘린 내용(…(잘림)) 거절', async (t
   assert.equal(data.status, 'done');
   assert.equal(data.web_url, `${url}/?m=tasks&id=8`);
 
+  const quotedBody = '설명에 …(잘림) 표식을 인용한 본문';
+  const quoted = await runWs(['edit-task', '8', '--body', quotedBody], { home });
+  assert.equal(quoted.code, 0, quoted.stderr);
+  assert.deepEqual(requests.at(-1).body, { op: 'task_edit', task_id: '8', replace_body: quotedBody });
+
   const count = requests.length;
   const cut = await runWs(['edit-task', '8', '--body', '앞은 저장됨…(잘림)'], { home });
   assert.equal(cut.code, 1);
@@ -134,7 +139,7 @@ test('edit-task: --status 요청과 잘린 내용(…(잘림)) 거절', async (t
   const cutStdin = await runWs(['edit-task', '8', '--body', '-'], { home, input: '본문…(잘림)\n' });
   assert.equal(cutStdin.code, 1);
   assert.match(cutStdin.stderr, /잘림/);
-  assert.equal(requests.length, count, '잘린 내용은 서버로 보내지 않는다');
+  assert.equal(requests.length, count, '끝이 잘린 내용은 서버로 보내지 않는다');
 });
 
 test('schedule --work: Google 캘린더 항목을 빼고 업무 항목에만 web_url을 붙인다', async (t) => {
@@ -175,6 +180,46 @@ test('schedule --work: Google 캘린더 항목을 빼고 업무 항목에만 web
   assert.equal(allData.items.length, items.length);
   assert.equal(allData.count, items.length);
   assert.ok(allData.items.some((i) => i.record_kind === 'google' && i.url === 'https://calendar.google.com/e1'));
+});
+
+test('schedule --work: 서버가 잘라 보낸 응답이면 count를 필터 후 건수로 덮어쓰지 않는다', async (t) => {
+  const items = [
+    { date: '2026-12-18', kind: 'Google 캘린더', title: 'g1', record_kind: 'google', record_id: 'cal/e1' },
+    { date: '2026-12-18', kind: 'Google 캘린더', title: 'g2', record_kind: 'google', record_id: 'cal/e2' },
+  ];
+  const { url } = await withServer(t, (req, res) => {
+    json(res, { ok: true, data: { from: '2026-12-01', to: '2026-12-31', count: 301, items, truncated: true } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const work = await runWs(['schedule', '--work'], { home });
+  assert.equal(work.code, 0, work.stderr);
+  const data = JSON.parse(work.stdout);
+  assert.deepEqual(data.items, []);
+  assert.equal(data.count, 301, '잘린 응답의 전체 건수를 필터 후 건수로 단정하지 않는다');
+  assert.equal(data.truncated, true);
+});
+
+test('잘못된 옵션은 요청하지 않고 종료 코드 1로 거절한다', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  const bad = [
+    ['tasks', '--status', 'closed'],
+    ['tasks', '--due', 'someday'],
+    ['tasks', '--limit', '0'],
+    ['tasks', '--limit', 'abc'],
+    ['tasks', '--project'],
+    ['tasks', 'extra'],
+    ['edit-task', '8', '--status', 'closed'],
+  ];
+  for (const args of bad) {
+    const got = await runWs(args, { home });
+    assert.equal(got.code, 1, `${args.join(' ')}: ${got.stderr}`);
+    assert.ok(got.stderr.startsWith('ws: '), got.stderr);
+  }
+  assert.equal(requests.length, 0);
 });
 
 test('search·get·task 결과의 레코드 종류별 web_url', async (t) => {
