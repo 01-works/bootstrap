@@ -416,7 +416,12 @@ process.exit(1);
       change(state);
       for (const path of [home, join(dir, 'state'), calls]) rmSync(path, { recursive: true, force: true });
       mkdirSync(join(home, 'plugin-settings/npm'), { recursive: true });
-      mkdirSync(join(home, 'plugins'));
+      for (const [path, target] of Object.entries(state.links ?? {})) {
+        mkdirSync(target, { recursive: true });
+        mkdirSync(dirname(path), { recursive: true });
+        symlinkSync(target, path);
+      }
+      mkdirSync(join(home, 'plugins'), { recursive: true });
       for (const plugin of Object.values(state.config.plugins)) if (!state.noDirs) mkdirSync(plugin.path, { recursive: true });
       writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ listen: '127.0.0.1:6767' }));
       writeFileSync(join(home, 'config.json'), JSON.stringify(state.config));
@@ -446,7 +451,28 @@ process.exit(1);
     mkdirSync(otherHome, { recursive: true });
     mkdirSync(join(dir, 'dev'), { recursive: true });
     symlinkSync(otherHome, join(dir, 'dev/link'));
+    // 관리 루트 전체가 링크여도 그 아래 ID·설치 ID가 같으면 정상 설치다.
+    for (const run of scenario(s => { s.links = { [join(home, 'plugins')]: join(dir, 'moved/plugins') }; })) {
+      assert.equal(run.status, 0, run.output);
+      assert.equal(run.synced, !run.flag);
+    }
+    // latest·npm 기록·실행 중·설정 없음인 플러그인 하나. 설치 폴더의 링크만 바꿔 본다.
+    const single = links => s => {
+      s.running = ['abc'];
+      s.manifest = { plugins: [{ id: 'abc', source: 'a/b', version: 'latest' }] };
+      s.config.plugins = { abc: { path: join(home, 'plugins/abc', uuid, 'node_modules/pkg') } };
+      s.records = { abc: { kind: 'npm', registry: { id: 'a/b' } } };
+      s.links = links;
+    };
+    for (const run of scenario(single({}))) assert.equal(run.status, 0, run.output);
+    const otherUuid = '11111111-2222-4333-8444-555555555555';
     const rejected = {
+      '설치 ID 폴더가 다른 홈의 다른 플러그인으로 가는 링크': single({ [join(home, 'plugins/abc', uuid)]: join(dir, 'other-home/plugins/different', uuid) }),
+      '설치 ID 폴더가 다른 홈의 같은 플러그인으로 가는 링크': single({ [join(home, 'plugins/abc', uuid)]: join(dir, 'other-home/plugins/abc', uuid) }),
+      '설치 ID 폴더가 같은 플러그인의 다른 설치로 가는 링크': single({ [join(home, 'plugins/abc', uuid)]: join(home, 'plugins/abc', otherUuid) }),
+      '플러그인 ID 폴더가 같은 홈의 다른 플러그인으로 가는 링크': single({ [join(home, 'plugins/abc')]: join(home, 'plugins/different') }),
+      '플러그인 ID 폴더가 다른 홈으로 가는 링크': single({ [join(home, 'plugins/abc')]: join(dir, 'other-home/plugins/abc') }),
+      '패키지 폴더가 설치 폴더 밖으로 가는 링크': single({ [join(home, 'plugins/abc', uuid, 'node_modules/pkg')]: join(dir, 'dev/pkg') }),
       '카탈로그에만 있는 플러그인': s => { delete s.config.plugins.mine; },
       '카탈로그에만 있는 은퇴 플러그인': s => { s.running.push('old'); },
       '설치 누락': s => { delete s.config.plugins.mine; s.running.shift(); },

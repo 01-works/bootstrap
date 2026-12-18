@@ -184,7 +184,9 @@ function recordedIdentity(home, id, plugin, record) {
   // <홈>/plugins/<id>/<설치 ID>/checkout/<플러그인 경로> 또는 .../node_modules/<패키지>
   const [version, kind, ...rest] = relative(join(managed, id), path).split(sep);
   if (!new RegExp(`^${installId}$`).test(version)) throw new Error('layout');
-  if (!inside(realpathSync(join(managed, id, version)), real)) throw new Error('containment');
+  // 링크를 푼 설치 폴더가 실제 관리 루트 아래 같은 ID·설치 ID여야 한다. 비교 기준까지 링크를 따라가면 다른 설치를 이 기록으로 오인한다.
+  const installRoot = join(realpathSync(managed), id, version);
+  if (realpathSync(join(managed, id, version)) !== installRoot || !inside(installRoot, real)) throw new Error('containment');
   const { registry } = record;
   if (registry !== undefined && typeof registry?.id !== 'string') throw new Error('registry');
   if (record.kind === 'npm' && kind === 'node_modules' && rest.length) return { kind: 'npm', registry };
