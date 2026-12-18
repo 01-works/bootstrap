@@ -268,6 +268,7 @@ function ensureHarnessEnv({ home, env, check, dryRun }) {
 function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePaseo, paseoExistingOnly, run, uid }) {
   const path = join(home, 'Library/LaunchAgents', `${def.label}.plist`);
   const want = plist(def);
+  const defaultPaseoHome = !env.PASEO_HOME || env.PASEO_HOME === join(home, '.paseo');
   if (def.label === LABELS.paseo && paseoFileState(path) === 'blocked') {
     if (check) { console.error(`자동 시작 링크·비정규 파일: ${def.label}`); return 1; }
     console.error(`자동 시작 내용이 바뀜: ${def.label}. 링크·비정규 파일이라 자동 갱신에서는 건드리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
@@ -299,8 +300,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       console.log(`[dry-run] 자동 시작 등록: ${path}`);
       return 0;
     }
-    const defaultHome = !env.PASEO_HOME || env.PASEO_HOME === join(home, '.paseo');
-    const markerReloadAllowed = !env.PASEO_AGENT_ID && defaultHome && (autoMigratePaseo || !noRestart);
+    const markerReloadAllowed = !env.PASEO_AGENT_ID && defaultPaseoHome && (autoMigratePaseo || !noRestart);
     if (!markerReloadAllowed) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션 재등록 조건이 아니어서 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
@@ -492,7 +492,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
         }
         wroteNewPlist = true; diskExpected = want;
         // 무인 최초 설치가 bootstrap에서 일시 실패하면 기존 마이그레이션 복구 구조로 다음 주기에 재시도한다.
-        if (def.label === LABELS.paseo && autoMigratePaseo && noRestart && !env.PASEO_AGENT_ID) {
+        if (def.label === LABELS.paseo && autoMigratePaseo && noRestart && !env.PASEO_AGENT_ID && defaultPaseoHome) {
           writePaseoMigrationMarker({ home, env, path });
           markerStarted = true;
         }

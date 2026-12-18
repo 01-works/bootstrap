@@ -1363,6 +1363,38 @@ test('자동 갱신 전체 paseo 단계에서도 의도적으로 내린 원하�
   assert.equal(readFileSync(path, 'utf8'), before);
 });
 
+test('별도 PASEO_HOME 무인 최초 등록 실패는 표시를 남기지 않아 수동 복구를 막지 않는다', t => {
+  const f = fixture(t);
+  const env = { PASEO_HOME: join(f.home, 'other-paseo') };
+  const path = f.agentPath(LABELS.paseo);
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  const auto = { ...f.options, env, laptop: false, only: 'paseo', noRestart: true };
+  f.failBootstrap(1);
+  f.calls.length = 0;
+  assert.throws(() => apply(auto), /launchctl bootstrap 실패/);
+  const want = plist(definitions({ home: f.home, laptop: false, env }).paseo);
+  assert.equal(readFileSync(path, 'utf8'), want);
+  assert.equal(f.loaded.has(LABELS.paseo), false);
+  assert.equal(existsSync(marker), false, '별도 홈은 자동 복구 표시 없음');
+  // 기존 자동 복구 범위(기본 홈) 밖이므로 다음 자동 주기는 다시 올리지 않는다.
+  f.calls.length = 0;
+  assert.equal(apply(auto), 2, '별도 홈 자동 재등록은 보류');
+  assert.equal(readFileSync(path, 'utf8'), want);
+  assert.equal(f.loaded.has(LABELS.paseo), false);
+  assert.ok(!f.calls.includes('bootstrap'));
+  // 수동 복구는 실패 표시에 막히지 않고 성공한다.
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, env, laptop: false, only: 'paseo' }), 0, '수동 복구 성공');
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(readFileSync(path, 'utf8'), want);
+  assert.equal(existsSync(marker), false);
+  const before = readFileSync(path, 'utf8');
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, env, laptop: false, only: 'paseo' }), 0, '복구 뒤 반복 적용');
+  assert.ok(f.calls.every(call => call === 'print'));
+  assert.equal(readFileSync(path, 'utf8'), before);
+});
+
 test('무인 최초 Paseo 등록 bootstrap 일시 실패는 다음 자동 주기에 복구하고 반복 적용은 무변경이다', t => {
   const f = fixture(t);
   const path = f.agentPath(LABELS.paseo);
