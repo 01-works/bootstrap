@@ -289,6 +289,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
   }
   let bootoutAttempted = false;
   let bootedOut = false;
+  let diskExpected = current;
   try {
     if (replaceLoaded) {
       if (def.label === LABELS.paseo) {
@@ -296,6 +297,11 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
         if (!job.loaded || !job.idle) {
           if (temp) { rmSync(temp, { force: true }); temp = null; }
           console.error(`자동 시작 내용이 바뀜: ${def.label}. 등록 작업이 실행 중이거나 다른 경로라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+          return 2;
+        }
+        if (staged && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== current)) {
+          if (temp) { rmSync(temp, { force: true }); temp = null; }
+          console.error(`자동 시작 내용이 바뀜: ${def.label}. plist가 외부에서 변경되어 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
           return 2;
         }
       }
@@ -307,7 +313,14 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
       bootedOut = true;
     }
     if (current !== want) {
-      if (temp) { renameSync(temp, path); temp = null; } else writeFileSync(path, want);
+      if (temp) {
+        if (staged && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== current)) {
+          throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
+        }
+        renameSync(temp, path); temp = null; diskExpected = want;
+      } else {
+        writeFileSync(path, want); diskExpected = want;
+      }
     }
     if (!loaded()) {
       const result = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
@@ -320,26 +333,34 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
     if (temp) rmSync(temp, { force: true });
     if (bootoutAttempted && (bootedOut || !loaded())) {
       let restored = false;
-      let wroteOld = false;
-      try {
-        if (loaded()) {
-          if (def.label === LABELS.paseo) {
-            const job = inspectPaseoJob(inspect(), path);
-            if (!job.loaded || !job.idle) throw new Error('등록 작업이 실행 중이거나 다른 경로임');
+      const externalEdit = staged && def.label === LABELS.paseo && current !== null &&
+        (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== diskExpected);
+      if (externalEdit) {
+        console.error(`자동 시작 복구 보류: ${def.label} plist가 외부에서 변경됨`);
+      } else {
+        let wroteOld = false;
+        let oldBootstrapped = false;
+        try {
+          if (loaded()) {
+            if (def.label === LABELS.paseo) {
+              const job = inspectPaseoJob(inspect(), path);
+              if (!job.loaded || !job.idle) throw new Error('등록 작업이 실행 중이거나 다른 경로임');
+            }
+            const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
+            if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
           }
-          const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
-          if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
+          writeFileSync(path, current);
+          wroteOld = true;
+          const out = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
+          oldBootstrapped = !out.error && out.status === 0;
+          restored = oldBootstrapped && loadedFromPath() && readFileSync(path, 'utf8') === current;
+        } catch (restoreError) {
+          console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
         }
-        writeFileSync(path, current);
-        wroteOld = true;
-        const out = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
-        restored = !out.error && out.status === 0 && loadedFromPath() && readFileSync(path, 'utf8') === current;
-      } catch (restoreError) {
-        console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
-      }
-      if (!restored && wroteOld && def.label === LABELS.paseo && staged) {
-        try { writeFileSync(path, want); } catch (resetError) {
-          console.error(`자동 시작 복구 실패 후 새 plist 유지 오류: ${def.label} ${resetError.message}`);
+        if (!restored && wroteOld && !oldBootstrapped && def.label === LABELS.paseo && staged) {
+          try { writeFileSync(path, want); } catch (resetError) {
+            console.error(`자동 시작 복구 실패 후 새 plist 유지 오류: ${def.label} ${resetError.message}`);
+          }
         }
       }
       console.error(`자동 시작 ${restored ? '이전 등록 복구됨' : '이전 등록 복구 실패'}: ${def.label}`);

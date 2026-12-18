@@ -579,6 +579,72 @@ test('자동 갱신 Paseo 교체는 끊어진 링크와 쓰기 준비 실패를 
 });
 
 
+test('복구 등록 성공 뒤 print가 불안정하면 새 plist를 남기지 않고 다음 재시도가 실제 교체한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.calls.length = 0;
+  f.failBootstrap(1);
+  let paseoBootstraps = 0;
+  f.onBootstrap((count, label) => {
+    if (label !== LABELS.paseo) return;
+    paseoBootstraps += 1;
+    if (paseoBootstraps === 2) f.printOverride(LABELS.paseo, '');
+  });
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home), '복구 성공한 옛 plist 유지');
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  f.onBootstrap(null);
+  f.printOverride(LABELS.paseo, null);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 2, '재시도가 옛 등록을 실제로 교체');
+});
+
+test('staging·bootout 중 외부에서 바뀐 plist를 덮어쓰거나 되돌리지 않는다', t => {
+  // staging 중(첫 print 뒤) 변경되면 bootout하지 않고 보류한다.
+  const staged = fixture(t);
+  assert.equal(apply({ ...staged.options, laptop: false }), 0);
+  const stagedPath = staged.agentPath(LABELS.paseo);
+  writeFileSync(stagedPath, legacyPaseoPlist(staged.home));
+  staged.calls.length = 0;
+  const originalStagedRun = staged.options.run;
+  let edited = false;
+  const stagedRun = (cmd, args) => {
+    const result = originalStagedRun(cmd, args);
+    if (!edited && args[0] === 'print') {
+      edited = true;
+      writeFileSync(stagedPath, 'user staged edit\n');
+    }
+    return result;
+  };
+  assert.equal(apply({ ...staged.options, laptop: false, only: 'paseo', noRestart: true, run: stagedRun }), 2);
+  assert.equal(readFileSync(stagedPath, 'utf8'), 'user staged edit\n');
+  assert.ok(!staged.calls.includes('bootout'));
+
+  // bootout 중 변경되면 rename하지 않고 복구도 외부 편집을 덮어쓰지 않는다.
+  const mid = fixture(t);
+  assert.equal(apply({ ...mid.options, laptop: false }), 0);
+  const midPath = mid.agentPath(LABELS.paseo);
+  writeFileSync(midPath, legacyPaseoPlist(mid.home));
+  mid.calls.length = 0;
+  const originalMidRun = mid.options.run;
+  let midEdited = false;
+  const midRun = (cmd, args) => {
+    const result = originalMidRun(cmd, args);
+    if (!midEdited && args[0] === 'bootout') {
+      midEdited = true;
+      writeFileSync(midPath, 'user mid edit\n');
+    }
+    return result;
+  };
+  assert.throws(() => apply({ ...mid.options, laptop: false, only: 'paseo', noRestart: true, run: midRun }), /plist가 외부에서 변경됨/);
+  assert.equal(readFileSync(midPath, 'utf8'), 'user mid edit\n');
+  assert.equal(mid.calls.filter(call => call === 'bootout').length, 1);
+  assert.ok(!mid.calls.includes('bootstrap'));
+});
+
 test('새 등록과 복구 등록이 모두 실패해도 다음 자동 재시도가 정상 등록으로 복구한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
