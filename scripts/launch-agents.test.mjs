@@ -1078,3 +1078,32 @@ test('복구 bootout은 같은 레이블의 다른 경로·실행 작업을 건�
   assert.equal(normal.loaded.has(LABELS.paseo), true);
   assert.ok(errors.some(line => line.includes('이전 등록 복구됨')));
 });
+
+
+test('중단 표시가 있어도 초기 print가 일시 오류면 마이그레이션을 보류하고 다음 실행에서 실제 교체한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  mkdirSync(join(marker, '..'), { recursive: true });
+  writeFileSync(marker, `${path}\n`);
+  f.calls.length = 0;
+  const originalRun = f.options.run;
+  let firstPrint = true;
+  const run = (cmd, args) => {
+    if (args[0] === 'print' && firstPrint) {
+      firstPrint = false;
+      return { status: 1, stderr: 'temporary print failure' };
+    }
+    return originalRun(cmd, args);
+  };
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, run }), 2);
+  assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home));
+  assert.ok(!f.calls.includes('bootout'));
+  assert.equal(existsSync(marker), true);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(existsSync(marker), false);
+});

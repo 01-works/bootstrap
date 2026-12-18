@@ -295,7 +295,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     // 이전 일회성 작업의 CLI가 데몬을 띄우는 중일 수 있다.
     const paseoStarting = def.label === LABELS.paseo && /^\s*pid = \d+/m.test(job.stdout || '');
     legacy = def.label === LABELS.paseo && current !== null && isLegacyPaseoPlist({ home, env, path, current });
-    interrupted = def.label === LABELS.paseo && legacy && !replaceLoaded && autoMigratePaseo &&
+    interrupted = def.label === LABELS.paseo && legacy && job.status === 113 && autoMigratePaseo &&
       !env.PASEO_AGENT_ID && hasPaseoMigrationMarker({ home, env, path });
     const autoLegacy = legacy && autoMigratePaseo && !env.PASEO_AGENT_ID;
     const paseoJob = def.label === LABELS.paseo ? inspectPaseoJob(job, path) : null;
@@ -356,6 +356,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       bootedOut = true;
     }
     if (current !== want) {
+      if (interrupted && loaded()) throw new Error(`등록 작업이 다시 로드됨: ${def.label}`);
       if (temp) {
         if (staged && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== current)) {
           throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
