@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 사용자 스킬 연결과 Orca 설정 (agents/orca.md).
+# 사용자 스킬 연결, Orca orchestration 스킬 설치와 Orca 설정 (agents/orca.md).
 # Homebrew 밖에서 설치한 Orca 앱의 CLI를 연결하고, 늘 켜두는 기기(데스크톱)는 Remote Orca Server를 Tailscale 주소로 등록하며 사용 통계 전송을 끈다.
 # 기존 Paseo 설정(65-paseo.sh)은 건드리지 않는다.
 set -euo pipefail
@@ -36,12 +36,16 @@ if ! has orca; then
   exit 1
 fi
 
+# Orca 기본 orchestration 스킬을 설치한다. 같은 이름의 다른 스킬은 --force 없이 보존된다.
+skills=0
+run orca skills install --skill orchestration || skills=1
+
 serve=0
 # shellcheck disable=SC2046
 node "$BOOTSTRAP_ROOT/scripts/orca-serve.mjs" "$(device_flag)" $(no_restart_flag) || serve=$?
 
 st=0
-for s in "$links" "$serve"; do
+for s in "$links" "$skills" "$serve"; do
   [[ "$s" == 0 || "$s" == 2 ]] || exit 1
   [[ "$s" == 0 ]] || st=2
 done

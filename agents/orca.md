@@ -8,6 +8,8 @@
 
 처음 실행할 때 Orca가 기기 설정에 다음을 넣는다. Orca 밖에서 실행되면 아무 일도 하지 않는다.
 
+`orca` 단계(`./bootstrap.sh --only orca`)는 `orca skills install --skill orchestration`으로 Orca 기본 `orchestration` 스킬을 설치한다. 이미 있는 다른 스킬은 `--force` 없이 보존하며, 내용은 `orca skills get orchestration`으로 읽는다.
+
 - Claude Code: 쓰고 있는 설정 디렉터리(`CLAUDE_CONFIG_DIR`)의 `settings.json`에 훅과 `statusLine` (원본은 같은 곳의 `settings.json.bak`)
 - Codex: `hooks.json` 훅과 `config.toml`의 훅 신뢰 항목 (원본은 `config.toml.bak`)
 - Pi: `~/.pi/agent/extensions/orca-*.ts`

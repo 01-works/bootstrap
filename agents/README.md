@@ -8,7 +8,7 @@
 | Claude 앱 | Cowork·데스크톱 Claude Code | `cask "claude"` | | 앱에서 |
 | [Codex CLI](codex.md) | 터미널·Orca 코딩 작업 | 공식 설치 스크립트 (`agents` 단계) | `AGENTS.md` (링크), `config.toml` (seed) | `codex` 실행 |
 | ChatGPT 앱 (Codex 앱) | Work·Codex | `cask "chatgpt"` | | 앱에서 |
-| [Orca](orca.md) | 여러 기기의 에이전트·workspace 관리 (Remote Orca Server) | `cask "stablyai/orca/orca"`, 데스크톱 서비스·텔레메트리 차단은 `orca` 단계 | 사용자 스킬 (`orca` 단계가 Claude·Codex에 링크). 서버 등록·계정·bot은 기기에서 관리 | 계정마다 `orca account add` |
+| [Orca](orca.md) | 여러 기기의 에이전트·workspace 관리 (Remote Orca Server) | `cask "stablyai/orca/orca"`, 데스크톱 서비스·텔레메트리 차단은 `orca` 단계 | 사용자 스킬 (`orca` 단계가 Claude·Codex에 링크), Orca `orchestration` 스킬 (`orca` 단계가 강제 덮어쓰기 없이 설치). 서버 등록·계정·bot은 기기에서 관리 | 계정마다 `orca account add` |
 | [Paseo](paseo.md) | 작업자·workspace 조율. 새 기기에는 설치하지 않고 이미 설치된 기기만 유지 | 예전 `cask "paseo"` | 프로필·도구 설정 (병합), 기본 플러그인 (목록 버전으로 맞춤), `yw-paseo-cleanup`·`yw-workspace` 스킬 (Claude·Codex에 링크) | 앱에서. 데스크톱은 `paseo-upgrade`가 한 시간마다 확인(최신 버전 조회는 하루 한 번) ([새 버전](paseo.md#paseo-새-버전)) |
 | [위험 경로 PR 리뷰](risk-review.md) | 돈·권한 등 위험 경로를 바꾼 PR만 이 기기의 Codex로 읽기 전용 리뷰하고 커밋 상태 `risk-review`로 남김 | 설정 파일이 있는 기기 한 대 (`autoupdate` 단계, LaunchAgent) | 원본 `scripts/risk-review.mjs` | `gh`·`codex` |
 | [브라우저 작업](browser.md) | 기본은 에이전트 Chrome(테스트 계정 포함), 본인 계정·실제 결제 수단·사람만 가능한 인증과 동의는 개인 Chrome | Chrome·Chrome Beta·uv (`homebrew` 단계), Browser Use CLI·공식 스킬 (`browser` 단계) | 에이전트 Chrome 자동 시작 | 개인 Chrome의 기존 로그인 사용 |
