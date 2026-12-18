@@ -36,7 +36,7 @@ flowchart LR
     NPM["npm · npx"]
     PNPM["pnpm"]
     VERCEL["Vercel CLI"]
-    CFCLI["Cloudflare CLI (cf)<br/>API · Workers"]
+    CFCLI["Cloudflare CLI (cloudflare)<br/>API · Workers"]
   end
   FNM --> NODE
   NODE --> NPM
@@ -136,7 +136,7 @@ flowchart LR
 | Node | fnm (`runtimes` 단계) | [nodejs.org](https://nodejs.org/en/download) | fnm이 공식 권장 방법 중 하나 | 2026-10-07 |
 | pnpm | `runtimes` 단계 (공식 설치 스크립트) | [pnpm.io](https://pnpm.io/installation) | Node와 따로 설치되는 단독 실행 파일. 프로젝트의 `packageManager`에 고정된 버전은 자동으로 받아 쓴다([`pmOnFail`](https://pnpm.io/settings/cli) 기본값). 업데이트는 `pnpm self-update` | 2026-10-07 |
 | Vercel CLI | `runtimes` 단계 (pnpm 전역 설치) | [vercel.com](https://vercel.com/docs/cli) | 공식 문서의 pnpm 방법. `vercel upgrade --enable-auto`로 자동 업데이트를 켠다 ([문서](https://vercel.com/docs/cli/upgrade)). Homebrew `vercel-cli`는 공식 문서에 없다 | 2026-10-07 |
-| Cloudflare CLI (`cf`) | `runtimes` 단계 (pnpm 전역 설치) | [Cloudflare](https://developers.cloudflare.com/cf/get-started/#install-cf) | Cloudflare API·Workers용. 공식 문서는 npm·yarn·pnpm 전역 설치만 안내한다(Homebrew `cf`는 타임스탬프 필터로 다른 도구). [전역 npm 패키지](development/node.md#전역-npm-패키지) 원칙대로 pnpm 전역으로 설치한다. 패키지가 `cloudflare` 명령도 함께 설치한다. 업데이트는 `cf self-update`로, 자동 갱신이 하루에 한 번 실행한다. cloudflared(터널)와 별개다 | 2026-12-18 |
+| Cloudflare CLI (`cloudflare`) | `runtimes` 단계 (pnpm 전역 설치) | [Cloudflare](https://developers.cloudflare.com/cf/get-started/#install-cf) | Cloudflare API·Workers용. 공식 문서는 npm·yarn·pnpm 전역 설치만 안내한다(Homebrew `cf`는 타임스탬프 필터로 다른 도구). [전역 npm 패키지](development/node.md#전역-npm-패키지) 원칙대로 pnpm 전역으로 설치한다. 패키지가 `cf`·`cloudflare` 명령을 함께 설치하며, `cf` 이름이 다른 도구와 겹칠 수 있어 설치는 `cloudflare` 명령으로 확인하고 진단·인증 안내에도 `cloudflare`를 쓴다. 업데이트는 `cloudflare self-update`로, 자동 갱신이 하루에 한 번 실행한다. cloudflared(터널)와 별개다 | 2026-12-18 |
 
 ## 컨테이너
 
@@ -175,4 +175,4 @@ ripgrep은 따로 설치하지 않는다. Claude Code는 `rg`가 없으면 내�
 
 | 도구 | 우리 설치 방법 | 공식 문서 | 비고 | 확인일 |
 |---|---|---|---|---|
-| cloudflared | `Brewfile` | [Cloudflare](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) | Cloudflare Tunnel 연결 프로그램. Homebrew가 첫 번째 공식 방법. Cloudflare API·Workers용 `cf` CLI와 별개다 | 2026-10-07 |
+| cloudflared | `Brewfile` | [Cloudflare](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) | Cloudflare Tunnel 연결 프로그램. Homebrew가 첫 번째 공식 방법. Cloudflare API·Workers용 Cloudflare CLI(`cloudflare`)와 별개다 | 2026-10-07 |

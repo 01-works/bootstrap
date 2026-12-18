@@ -56,12 +56,13 @@ else
   ok "vercel 설치됨, 자동 업데이트 켬"
 fi
 
-# Cloudflare CLI: 공식 문서의 pnpm 전역 설치. cloudflared(터널)와 별개다. 갱신은 cf self-update
-# (자동 갱신이 하루에 한 번 실행한다). 패키지가 cloudflare 명령도 함께 설치한다.
-if cf --version >/dev/null 2>&1; then
-  ok "cf $(cf --version 2>/dev/null | head -1)"
+# Cloudflare CLI: 공식 문서의 pnpm 전역 설치. cloudflared(터널)와 별개다. 패키지는 cf·cloudflare 명령을
+# 함께 설치하지만 다른 cf 도구와 겹치지 않도록 cloudflare 명령으로 확인한다. 갱신은 cloudflare self-update
+# (자동 갱신이 하루에 한 번 실행한다).
+if cloudflare --version >/dev/null 2>&1; then
+  ok "cloudflare $(cloudflare --version 2>/dev/null | head -1)"
 else
   run pnpm add -g cf
-  cf --version >/dev/null 2>&1 || die "Cloudflare CLI(cf)가 실행되지 않습니다"
-  ok "cf 설치됨"
+  cloudflare --version >/dev/null 2>&1 || die "Cloudflare CLI(cloudflare)가 실행되지 않습니다"
+  ok "cloudflare 설치됨"
 fi

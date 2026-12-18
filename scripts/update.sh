@@ -136,7 +136,8 @@ header() {
 
 # 자체 업데이트 명령이 있는 CLI를 올린다. 공식 설치 스크립트의 자체 업데이트는 CLI를 직접 실행할 때 돌아서,
 # Paseo·exec로만 쓰는 기기에서는 오래 멈춰 있을 수 있다. 새 모델은 최신 CLI에서만 열리기도 한다 (agents/codex.md).
-# Cloudflare CLI(cf)는 공식 업데이트 명령 self-update가 있어 여기서 하루에 한 번 올린다 (TOOLS.md).
+# Cloudflare CLI(cloudflare)는 공식 업데이트 명령 self-update가 있어 여기서 하루에 한 번 올린다 (TOOLS.md).
+# cf 이름은 다른 도구와 겹칠 수 있어 cloudflare 명령을 쓴다.
 # Claude Code·Codex는 새 버전을 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 둔다.
 # 실패해도 저장소 반영은 계속하고 기록만 남긴다.
 CLI_UPDATE_HOURS=24
@@ -192,7 +193,7 @@ update_clis() {
   fi
   local spec cli sub before after st out='' failed=0
   local -a cmd
-  for spec in claude:update codex:update cf:self-update; do
+  for spec in claude:update codex:update cloudflare:self-update; do
     cli="${spec%%:*}"
     sub="${spec#*:}"
     has "$cli" || continue

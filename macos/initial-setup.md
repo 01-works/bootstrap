@@ -20,7 +20,7 @@
 
 설치가 끝나면 로그인할 앱이 열린다. 다시 설치를 돌릴 필요는 없다.
 
-- [ ] 터미널에서 `claude`, `codex`를 한 번씩 실행해 로그인 (`vercel login`, `cf auth login`, `cloudflared tunnel login`은 쓸 때)
+- [ ] 터미널에서 `claude`, `codex`를 한 번씩 실행해 로그인 (`vercel login`, `cloudflare auth login`, `cloudflared tunnel login`은 쓸 때)
 - [ ] Claude 앱, ChatGPT 앱, Orca 앱, Tailscale 앱 로그인. Tailscale은 설정에서 로그인 시 실행을 켠다
 - [ ] Orca 계정 등록: `orca account add --agent claude|codex` (늘 켜두는 데스크톱은 Tailscale 로그인 후 `./bootstrap.sh --only orca`로 Remote Orca Server 등록 후 `orca pair`로 연결)
 - [ ] 에이전트에게 로그인 작업을 맡길 기기면 Orca 내장 브라우저에 [인증 프로필](../agents/browser.md#기기-준비-사용자)을 만들어 로그인하고 `Default`를 정리한다(쿠키 삭제만으로는 로그인이 남을 수 있다)
