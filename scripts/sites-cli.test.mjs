@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, statSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, statSync, rmSync, existsSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -53,6 +53,9 @@ test('기기 ID: Paseo CLI가 있으면 기본 home의 server-id, 아니면 host
   assert.deepEqual(hostId(home, paseo), { id: null });
   writeFileSync(server, 'srv_a\n');
   assert.deepEqual(hostId(home, paseo), { id: 'srv_a' });
+  mkdirSync(join(home, 'linked'));
+  symlinkSync(join(bin, 'paseo'), join(home, 'linked/paseo'));
+  assert.deepEqual(hostId(home, { PATH: join(home, 'linked') }), { id: 'srv_a' }, '링크된 CLI');
   assert.deepEqual(hostId(home, { ...paseo, PASEO_HOME: join(home, '.paseo') }), { id: 'srv_a' });
   assert.deepEqual(hostId(home, { ...paseo, PASEO_HOME: join(home, 'other') }), { id: null });
   assert.deepEqual(hostId(home, orca), { id: null }, 'Paseo를 지운 기기에 남은 server-id는 쓰지 않는다');
@@ -171,16 +174,19 @@ test('CLI: 기기 ID 없음·미로그인·빈 표·형식 오류는 기존 연�
   skipped(/infisical 미로그인/, '미로그인');
 });
 
-test('CLI: Paseo를 지운 기기에 남은 server-id가 배치표에 없어도 자동 키와 roster를 보존한다', t => {
-  const f = cli(t);
-  const unchanged = f.enrolled();
-  f.serverId('srv_old\n');
-  f.table('other ui\n');
-  assert.equal(f.run('--auto'), '');
-  assert.match(f.run(), /기기 ID 없음/);
-  unchanged();
-  assert.equal(f.read('calls'), '');
-});
+for (const directory of [false, true]) {
+  test(`CLI: Paseo를 지운 기기에 남은 server-id가 배치표에 없어도 자동 키와 roster를 보존한다${directory ? ' (PATH에 paseo 디렉터리만 있음)' : ''}`, t => {
+    const f = cli(t);
+    if (directory) mkdirSync(join(f.root, 'bin/paseo'));
+    const unchanged = f.enrolled();
+    f.serverId('srv_old\n');
+    f.table('other ui\n');
+    assert.equal(f.run('--auto'), '');
+    assert.match(f.run(), /기기 ID 없음/);
+    unchanged();
+    assert.equal(f.read('calls'), '');
+  });
+}
 
 for (const paseo of [true, false]) {
   test(`CLI: server-id와 host-id가 다르면 Paseo CLI가 ${paseo ? '있어도' : '없어도'} 연결·해제를 보류하고 자동 갱신에서도 경고한다`, t => {

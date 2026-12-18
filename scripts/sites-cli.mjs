@@ -2,7 +2,7 @@
 // 기기 키는 각 Mac에서 만든다. 서버에는 증명과 기기 키의 해시만 보낸다.
 // 자동 갱신(scripts/update.sh)이 Paseo 설치 여부와 관계없이 매번 부른다. --auto는 건너뛴 이유를 출력하지 않는다.
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,9 +80,11 @@ export function hostId(home, env = process.env) {
   return { id: SERVER_ID.test(id) ? id : null };
 }
 
+// 디렉터리도 X_OK를 통과하므로 파일인지 함께 본다. 링크는 따라간다.
 function hasPaseo({ PATH = '' }) {
   return PATH.split(delimiter).filter(Boolean).some(dir => {
-    try { accessSync(join(dir, 'paseo'), constants.X_OK); return true; } catch { return false; }
+    const path = join(dir, 'paseo');
+    try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
   });
 }
 
