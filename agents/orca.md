@@ -94,7 +94,7 @@
 `Builder`를 쓸 기기에서 Pi를 설치([TOOLS.md](../TOOLS.md))하고 Infisical `services` 프로젝트 `prod` 환경 `/ai`의 `DEEPSEEK_API_KEY`를 `~/.pi/agent/auth.json`(권한 600)에 등록한다.
 
 ```sh
-python3 scripts/paseo-api-key.py --deepseek
+python3 scripts/pi-api-key.py --deepseek
 pi update --models
 ```
 

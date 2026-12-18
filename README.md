@@ -13,13 +13,17 @@
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/01-works/bootstrap/main/install.sh)"
    ```
 
-3. **로그인**: 설치가 끝나며 열어 준 앱(Orca·Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 `claude`·`codex` 첫 실행, [Orca](agents/orca.md) 계정 등록(`orca account add --agent claude|codex`). 늘 켜두는 데스크톱은 Tailscale 로그인 후 `~/dev/bootstrap/bootstrap.sh --only orca`로 Remote Orca Server를 등록한다. 새 클라이언트는 이미 연결된 기기의 `node scripts/orca-invite.mjs issue`와 새 기기의 `join`으로 서버 전체에 연결한다([Orca](agents/orca.md)). [Infisical](#infisical-변수-찾기)이 필요한 기기는 `infisical login`(이미 Paseo가 설치된 기기는 `~/dev/bootstrap/bootstrap.sh --only paseo`), Antigravity 에이전트를 쓸 기기는 `agy` 첫 실행, Pi/OpenRouter를 쓸 기기는 Pi 설치와 [OpenRouter 가져오기](agents/paseo.md#openrouter-모델-pi), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
+3. **로그인**: 설치가 끝나며 열어 준 앱(Orca·Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 `claude`·`codex` 첫 실행, [Orca](agents/orca.md) 계정 등록(`orca account add --agent claude|codex`). 늘 켜두는 데스크톱은 Tailscale 로그인 후 `~/dev/bootstrap/bootstrap.sh --only orca`로 Remote Orca Server를 등록한다. 새 클라이언트는 이미 연결된 기기의 `node scripts/orca-invite.mjs issue`와 새 기기의 `join`으로 서버 전체에 연결한다([Orca](agents/orca.md)). [Infisical](#infisical-변수-찾기)이 필요한 기기는 `infisical login`(이미 Paseo가 설치된 기기는 `~/dev/bootstrap/bootstrap.sh --only paseo`), Antigravity 에이전트를 쓸 기기는 `agy` 첫 실행, Pi를 쓸 기기는 Pi 설치와 [DeepSeek 가져오기](agents/orca.md#deepseek-가져오기-pi)(기존 Paseo `Builder`는 [OpenRouter 가져오기](agents/paseo.md#openrouter-모델-pi)), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
 4. **화면 설정**: 새 터미널에서 `~/dev/bootstrap/bootstrap.sh doctor`. 실패·대기를 해결하고 마지막의 "직접 확인할 것"을 처리한다 (5분)
 
 한 줄 설치는 Xcode 명령줄 도구(설치 창 없이)부터 저장소 받기(`~/dev/bootstrap`), 모든 단계, 최종 doctor까지 이어서 한다. 중간에 멈추면 같은 한 줄을 다시 실행한다. 이미 받은 기기에서는 저장소를 갱신(fast-forward)한 뒤 실행한다. 할 일만 보려면 끝에 ` install --dry-run`, 다른 위치에 받으려면 앞에 `BOOTSTRAP_DIR=<경로>`를 붙인다.
 
 **01 Sites**는 `agents` 단계에서 설치한다. `sites --help`로 설치를, `sites orgs`로 조직 접근을 확인한다. 자동 갱신은 Infisical에 로그인한 뒤 배치표에 등록된 개인 Mac을 CLI 전용으로 연결한다. 기존 ‘내 컴퓨터’ 연결이 있으면 그 계정을 먼저 쓴다. 자동 연결 대상이 아닌 Mac은 Sites 계정 메뉴 ‘내 컴퓨터’에서 명령을 받아 직접 연결할 수 있다.
 
+- 배치표에서 이 기기를 찾는 ID는 Paseo가 설치된 Mac이면 serverId(`~/.paseo/server-id`), 없으면 `~/.config/bootstrap/host-id`다. `host-id`는 자동 갱신과 터미널이 같은 파일을 보도록 `XDG_CONFIG_HOME`과 관계없이 이 경로에 둔다. ID가 없으면 자동 연결을 건너뛰고, 터미널에서 실행한 `./bootstrap.sh update`가 이유를 알린다.
+  - Paseo를 쓰던 Mac은 기존 ID를 다시 쓴다: `mkdir -p ~/.config/bootstrap && cp ~/.paseo/server-id ~/.config/bootstrap/host-id`. 배치표는 그대로 둔다.
+  - Paseo를 쓴 적 없는 Mac은 `mkdir -p ~/.config/bootstrap && uuidgen > ~/.config/bootstrap/host-id`로 한 번 만들고, 그 값과 work 값을 배치표 [`HOST_WORK`](agents/paseo.md#작업-배치)에 한 줄 넣는다.
+  - 두 파일의 값이 다르면 연결과 해제를 모두 보류하고 경고한다. 배치표에 있는 ID로 맞춘다.
 - 등록에는 `HOST_WORK`와 같은 위치의 `SITES_CLI_ENROLLMENT` 개인 override가 필요하다. 공유값은 `disabled`다. 공용·미등록 Mac은 자동 연결하지 않는다. 개인 override를 가진 Infisical 프로필은 공용 Mac에 로그인하지 않는다.
 - 서버 Mac의 운영자가 지정한 계정에만 연결한다. 서버는 배치표를 갱신할 때 등록 증명의 해시를 다시 만들고 24시간 동안 갱신하지 못하면 자동 인증을 중단한다. 기기 키는 각 Mac의 `~/.01-sites/cli.json`에만 둔다. Sites ‘내 컴퓨터’에서 해제하면 같은 등록 증명으로 다시 연결되지 않는다.
 - `sites org create <이름> --login <이메일>`로 01 SOFTWARE 워크스페이스를 만들고 `sites project create <조직ID> <이름> --login <이메일>`으로 주소 없는 기획을 시작한다. 최초 선언은 `sites declaration <프로젝트ID> --set new < sites.json`으로 저장한다.
@@ -92,6 +96,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 - 실패: 적용 기록은 앞으로 옮기고, 실패한 단계만 `status`의 `failed`에 남겨 다음 실행 때 다시 실행한다. 자동 갱신은 같은 커밋이면 한 시간 뒤, 새 커밋이 오면 바로 다시 시도한다. 전체 설치(`./bootstrap.sh`)의 실패·대기도 같은 상태에 남아 `./bootstrap.sh update`가 이어서 실행한다. 전체 설치는 실패가 있으면 적용 기록을 옮기지 않는다.
 - 에이전트 CLI: 저장소와 별개로 Claude Code·Codex CLI를 공식 업데이트 명령(`claude update`, `codex update`)으로 올린다. 자동 갱신은 하루에 한 번, 터미널의 `./bootstrap.sh update`는 매번 확인한다. 저장소가 보류 상태여도 올리고, 네트워크가 없으면 건너뛴다. 새 버전은 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 쓴다. 실패해도 저장소 반영은 계속하고 `update.log`에 남기며, 한 시간 뒤 다시 시도한다. 단계보다 먼저 올리므로 새 CLI가 필요한 프로필 변경도 같은 실행에서 적용된다. 버전이 바뀐 때만 기록한다.
 - Infisical 배치표로 Paseo [Tailscale 연결](agents/paseo.md#tailscale-연결)과 host의 `work`도 매 주기 맞춘다([작업 배치](agents/paseo.md#작업-배치) 참조).
+- [01 Sites](#새-mac에서) CLI 연결은 Paseo가 없는 기기에서도 매 주기 확인한다.
 - Paseo 플러그인: 처음 설치할 때 최신본을 받는다. 이후에는 `paseo plugin update --all`에서 후보 버전을 확인하고 승인해 갱신한다. [플러그인 갱신](agents/paseo.md#플러그인-갱신)
 - 알림: 결과가 바뀔 때 한 번 macOS 알림을 띄운다. 새 터미널은 실패·대기·보류이거나 하루 넘게 저장소를 확인하지 못했을 때 한 줄 보여 주고, `doctor`도 같은 상태를 검사한다. 기록은 `~/.local/state/bootstrap/update/` (`update.log`, `status`, `applied`).
 - 휴대폰 알림(선택): `~/.config/bootstrap/notify-url`에 주소 한 줄(예: [ntfy](https://docs.ntfy.sh/publish/)의 `https://ntfy.sh/<추측하기 어려운 주제>`)을 두면 실패·대기·보류를 보낸다. 기기 이름과 단계 이름이 그 서비스로 나간다. 주제는 아는 사람 누구나 구독할 수 있으므로 비밀값처럼 다루고(권한 600) 저장소에 넣지 않는다.
@@ -186,7 +191,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 ## 새 기기 없이 시험하기
 
-설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs`로 검사하고, Paseo API 키 스크립트는 `python3 -I scripts/paseo-api-key.test.py`로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 macOS에서 `test`를 실행한다. 병합 결과를 첫 번째 부모인 base 커밋과 비교해 기존 일반 파일 `agents/paseo.md`의 본문만 바뀌면 `node --test scripts/agent-skills.test.mjs`와 `git diff --check`를 실행한다. 다른 파일 변경, 추가·삭제·이름 변경·파일 모드 변경 등이 있으면 전체 테스트를 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
+설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs`로 검사하고, API 키 스크립트는 `python3 -I scripts/paseo-api-key.test.py`와 `python3 -I scripts/pi-api-key.test.py`로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 macOS에서 `test`를 실행한다. 병합 결과를 첫 번째 부모인 base 커밋과 비교해 기존 일반 파일 `agents/paseo.md`의 본문만 바뀌면 `node --test scripts/agent-skills.test.mjs`와 `git diff --check`를 실행한다. 다른 파일 변경, 추가·삭제·이름 변경·파일 모드 변경 등이 있으면 전체 테스트를 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
 
 전체 설치 검증에는 별도 Mac이나 macOS 가상 머신을 사용한다. `HOME`만 임시 경로로 바꾸는 방식은 외부 설치 프로그램의 시스템 변경까지 격리하지 못한다.
 
@@ -249,6 +254,8 @@ scripts/*.mjs         설정 병합·스킬 배치 (같은 이름의 *.test.mjs�
 scripts/update.sh     변경 전파 (./bootstrap.sh update)
 scripts/orca-serve.mjs  데스크톱 Remote Orca Server 자동 등록·텔레메트리 차단·검사 (orca 단계·doctor)
 scripts/paseo-upgrade.sh  데스크톱 Paseo 새 버전 올리기 (./bootstrap.sh paseo-upgrade, 기존 Paseo 기기)
+scripts/sites-cli.mjs  개인 Mac의 01 Sites CLI 자동 연결 (자동 갱신이 매번 실행)
+scripts/pi-api-key.py  Infisical의 DeepSeek·OpenRouter 키를 Pi에 등록
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
 scripts/ui-review-deliver.mjs  결정의 새 답을 물어본 Paseo 에이전트에게 알림 (Sites·검토함 서버가 실행)
 scripts/role.sh       기기 역할 (./bootstrap.sh role, roles 단계)
