@@ -336,7 +336,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     if (temp) rmSync(temp, { force: true });
     if (bootoutAttempted && (bootedOut || !loaded())) {
       let restored = false;
-      const externalEdit = staged && def.label === LABELS.paseo && current !== null &&
+      const externalEdit = current !== null &&
         (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== diskExpected);
       if (externalEdit) {
         console.error(`자동 시작 복구 보류: ${def.label} plist가 외부에서 변경됨`);
@@ -354,17 +354,22 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
             const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
             if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
           }
-          if (staged && def.label === LABELS.paseo && !unchangedOnDisk(diskExpected)) {
+          if (current !== null && !unchangedOnDisk(diskExpected)) {
             throw new Error('plist가 외부에서 변경됨');
           }
-          restoreTemp = writeExclusiveStaging(`${path}.restore.${process.pid}`, current);
-          if (staged && def.label === LABELS.paseo && !unchangedOnDisk(diskExpected)) {
-            throw new Error('plist가 외부에서 변경됨');
+          if (current !== null && unchangedOnDisk(current)) {
+            wroteOld = true;
+            diskExpected = current;
+          } else {
+            restoreTemp = writeExclusiveStaging(`${path}.restore.${process.pid}`, current);
+            if (current !== null && !unchangedOnDisk(diskExpected)) {
+              throw new Error('plist가 외부에서 변경됨');
+            }
+            renameSync(restoreTemp, path);
+            restoreTemp = null;
+            wroteOld = true;
+            diskExpected = current;
           }
-          renameSync(restoreTemp, path);
-          restoreTemp = null;
-          wroteOld = true;
-          diskExpected = current;
           const out = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
           oldBootstrapped = !out.error && out.status === 0;
           restored = loadedFromPath() && readFileSync(path, 'utf8') === current;

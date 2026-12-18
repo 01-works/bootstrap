@@ -787,6 +787,25 @@ test('복구 중 launchctl 호출 사이 외부 편집·링크 교체를 덮어�
   assert.ok(lstatSync(gPath).isSymbolicLink());
 });
 
+test('비-Paseo 등록도 복구가 설치 뒤 외부 편집을 덮어쓰지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.update);
+  writeFileSync(path, 'old update plist\n');
+  f.calls.length = 0;
+  const originalRun = f.options.run;
+  const run = (cmd, args) => {
+    if (args[0] === 'bootstrap' && args[2] === path) {
+      writeFileSync(path, 'user update edit\n');
+      return { status: 5, stderr: 'bootstrap failed' };
+    }
+    return originalRun(cmd, args);
+  };
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'update', run }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(path, 'utf8'), 'user update edit\n');
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 1);
+});
+
 test('복구 bootstrap이 오류를 돌려줘도 이전 등록이 로드되면 새 plist로 바꾸지 않는다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
