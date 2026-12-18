@@ -2,7 +2,7 @@
 // 개발용 폴더 설치와 다른 소스 설치는 건드리지 않는다.
 // 설치·갱신은 실행 중인 데몬이 한다. 데몬이 꺼져 있으면 마지막 동기화 이후 목록이 바뀐 경우에만 데몬을 켠다.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -158,9 +158,8 @@ function listPlugins(home) {
   if (result.status !== 0 && /DAEMON_NOT_RUNNING/.test(result.stdout + result.stderr)) return null;
   const list = result.status === 0 ? json(result) : null;
   if (!Array.isArray(list)) {
-    const error = new Error(`플러그인 목록 확인 실패: ${(result.stderr || result.stdout).trim().slice(0, 300)}`);
-    error.listTimedOut = /No response to plugin\.list\.request/.test(result.stdout + result.stderr);
-    throw error;
+    const listTimedOut = /No response to plugin\.list\.request/.test(result.stdout + result.stderr);
+    throw Object.assign(new Error(`플러그인 목록 확인 실패: ${listTimedOut ? 'plugin.list 시간 초과' : (result.stderr || result.stdout).trim().slice(0, 300)}`), { listTimedOut });
   }
   return list;
 }
@@ -174,8 +173,10 @@ const inside = (root, path) => path === root || path.startsWith(root + sep);
 function recordedIdentity(home, id, plugin, record) {
   const path = plugin?.path;
   if (typeof path !== 'string' || !isAbsolute(path) || resolve(path) !== path) throw new Error('path');
+  if (plugin.enabled !== undefined && typeof plugin.enabled !== 'boolean') throw new Error('enabled');
   const managed = join(home, 'plugins');
   const real = realpathSync(path);
+  if (!statSync(real).isDirectory()) throw new Error('directory');
   if (record === undefined) {
     // 기록이 없는 폴더 설치는 Paseo 관리 폴더 밖에 있어야 한다. 다른 홈의 관리형 경로도 출처를 알 수 없으므로 개발용으로 보지 않는다.
     if (managedLayout.test(path) || managedLayout.test(real) || inside(managed, path) || (existsSync(managed) && inside(realpathSync(managed), real))) throw new Error('unrecorded');

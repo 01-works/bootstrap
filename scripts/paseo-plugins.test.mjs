@@ -378,7 +378,7 @@ import(require('node:url').pathToFileURL(process.argv.at(-1)).href);
     writeFileSync(join(resources, 'bin/paseo'), `#!/usr/bin/env node
 require('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2, 4).join(' ') + '\\n');
 if (process.argv[3] !== 'ls') process.exit(0);
-console.error(JSON.stringify({ error: { code: 'DAEMON_REQUEST_TIMEOUT', message: process.env.LS_ERROR ?? 'No response to plugin.list.request after 60000ms' } }));
+console.error(JSON.stringify({ error: { code: 'DAEMON_REQUEST_TIMEOUT', message: process.env.LS_ERROR ?? 'No response to plugin.list.request after 60000ms ${secret}' } }));
 process.exit(1);
 `, { mode: 0o755 });
     for (const name of ['paseo-plugins.mjs', 'paseo-skills.mjs', 'paseo-plugins-settings-client.mjs', 'paseo-app-connect.mjs']) {
@@ -422,7 +422,11 @@ process.exit(1);
         symlinkSync(target, path);
       }
       mkdirSync(join(home, 'plugins'), { recursive: true });
-      for (const plugin of Object.values(state.config.plugins)) if (!state.noDirs) mkdirSync(plugin.path, { recursive: true });
+      for (const path of state.files ?? []) {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, secret);
+      }
+      for (const plugin of Object.values(state.config.plugins)) if (!state.noDirs && !state.files?.includes(plugin.path)) mkdirSync(plugin.path, { recursive: true });
       writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ listen: '127.0.0.1:6767' }));
       writeFileSync(join(home, 'config.json'), JSON.stringify(state.config));
       writeFileSync(join(home, 'plugin-settings/npm/main.json'), JSON.stringify({ values: state.settings }));
@@ -451,6 +455,14 @@ process.exit(1);
     mkdirSync(otherHome, { recursive: true });
     mkdirSync(join(dir, 'dev'), { recursive: true });
     symlinkSync(otherHome, join(dir, 'dev/link'));
+    // enabled는 생략하거나 true·false일 수 있다. 은퇴했지만 다른 소스인 꺼진 설치는 지금처럼 유지한다.
+    for (const run of scenario(s => {
+      s.config.plugins.mine.enabled = true;
+      s.config.plugins.old = { path: join(dir, 'dev/old'), enabled: false };
+    })) {
+      assert.equal(run.status, 0, run.output);
+      assert.equal(run.synced, !run.flag);
+    }
     // 관리 루트 전체가 링크여도 그 아래 ID·설치 ID가 같으면 정상 설치다.
     for (const run of scenario(s => { s.links = { [join(home, 'plugins')]: join(dir, 'moved/plugins') }; })) {
       assert.equal(run.status, 0, run.output);
@@ -497,6 +509,13 @@ process.exit(1);
       '항목이 깨진 sources.json': s => { s.records.mine = null; },
       '빈 카탈로그': s => { s.running = []; },
       '실행 안 됨': s => { s.running = s.running.filter(id => id !== 'reg'); },
+      'git 플러그인 경로가 일반 파일': s => { s.files = [s.config.plugins.mine.path]; },
+      'npm 플러그인 경로가 일반 파일': s => { s.files = [s.config.plugins.npm.path]; },
+      '개발 경로가 일반 파일': s => { s.config.plugins.dev.path = join(dir, 'dev/file'); s.files = [s.config.plugins.dev.path]; },
+      'enabled가 문자열 "false"': s => { s.config.plugins.reg.enabled = 'false'; },
+      'enabled가 비밀값 문자열': s => { s.config.plugins.reg.enabled = secret; },
+      'enabled가 null': s => { s.config.plugins.reg.enabled = null; },
+      'enabled가 숫자 0': s => { s.config.plugins.reg.enabled = 0; },
       '꺼진 플러그인': s => { s.config.plugins.reg.enabled = false; },
       '플러그인 사용 꺼짐': s => { s.config.pluginsEnabled = false; },
       '다른 소스': s => { s.records.reg.registry.id = 'z/reg'; },
@@ -516,7 +535,8 @@ process.exit(1);
     // 고정 버전과 다른 오류는 대신 조회하지 않고 원래 실패를 남긴다.
     for (const run of scenario(s => { s.manifest.plugins[0].ref = 'a'.repeat(40); })) {
       assert.equal(run.status, 1);
-      assert.match(run.stderr, /No response to plugin\.list\.request/);
+      assert.equal(run.stderr, 'Paseo 플러그인: 플러그인 목록 확인 실패: plugin.list 시간 초과\n');
+      assert.ok(!run.output.includes(secret));
       assert.equal(run.synced, false);
     }
     for (const run of scenario(s => { s.env.LS_ERROR = 'Timed out waiting for connection to send message'; })) {
