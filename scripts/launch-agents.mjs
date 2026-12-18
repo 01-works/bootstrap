@@ -2,7 +2,7 @@
 // (설정 파일이 있는 기기) 위험 경로 PR 리뷰.
 // plist에는 이 기기의 절대 경로가 들어가므로 저장소에 두지 않고 여기서 만든다.
 // 기기 역할(scripts/role.sh)이 끈 등록은 만들지 않고, 있으면 내린다.
-import { chmodSync, closeSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -455,6 +455,32 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
           throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
         }
         renameSync(temp, path); temp = null; wroteNewPlist = true; diskExpected = want;
+      } else if (current === null) {
+        // 처음 없던 plist는 배타적으로 만든다. 그사이 다른 파일·링크가 생겼으면 덮어쓰지 않고 보류한다.
+        let fd;
+        try {
+          fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o666);
+        } catch (error) {
+          if (error?.code === 'EEXIST') {
+            console.error(`자동 시작 내용이 바뀜: ${def.label}. plist가 그사이 생겨 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+            return 2;
+          }
+          throw new Error(`plist 쓰기 실패: ${def.label} ${error.message}`);
+        }
+        let writeError = null;
+        try { writeFileSync(fd, want); } catch (error) { writeError = error; }
+        let ownFile = false;
+        try {
+          const own = fstatSync(fd);
+          const now = lstatSync(path);
+          ownFile = own.dev === now.dev && own.ino === now.ino;
+        } catch {}
+        closeSync(fd);
+        if (writeError) {
+          if (ownFile) rmSync(path, { force: true });
+          throw new Error(`plist 쓰기 실패: ${def.label} ${writeError.message}`);
+        }
+        wroteNewPlist = true; diskExpected = want;
       } else {
         writeFileSync(path, want); wroteNewPlist = true; diskExpected = want;
       }
@@ -515,7 +541,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
           }
           const out = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
           oldBootstrapped = !out.error && out.status === 0;
-          restored = loadedFromPath() && readFileSync(path, 'utf8') === current;
+          restored = oldBootstrapped && loadedFromPath() && readFileSync(path, 'utf8') === current;
         } catch (restoreError) {
           if (restoreTemp) rmSync(restoreTemp, { force: true });
           console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);

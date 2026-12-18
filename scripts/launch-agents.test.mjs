@@ -1297,6 +1297,85 @@ test('등록 전용 재시도 중 Paseo CLI가 사라져도 기존 등록을 지
   assert.equal(disabled.loaded.has(LABELS.paseo), true);
 });
 
+test('없던 Paseo plist 자리에 다른 파일이나 링크가 생기면 덮어쓰지 않고 보류한다', t => {
+  const f = fixture(t);
+  const path = f.agentPath(LABELS.paseo);
+  const originalRun = f.options.run;
+  let created = false;
+  const runFile = (cmd, args) => {
+    const result = originalRun(cmd, args);
+    if (!created && args[0] === 'print' && args[1].endsWith(LABELS.paseo)) {
+      created = true;
+      mkdirSync(join(path, '..'), { recursive: true });
+      writeFileSync(path, 'concurrent user file\n');
+    }
+    return result;
+  };
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', run: runFile }), 2, '동시 생성 파일이 있으면 보류');
+  assert.equal(readFileSync(path, 'utf8'), 'concurrent user file\n', '기존 파일 보존');
+  assert.ok(!f.calls.includes('bootstrap'), '보류된 파일을 등록하지 않음');
+
+  const g = fixture(t);
+  const gPath = g.agentPath(LABELS.paseo);
+  const victim = join(g.home, 'victim.txt');
+  writeFileSync(victim, 'keep\n');
+  const originalRunG = g.options.run;
+  let linked = false;
+  const runLink = (cmd, args) => {
+    const result = originalRunG(cmd, args);
+    if (!linked && args[0] === 'print' && args[1].endsWith(LABELS.paseo)) {
+      linked = true;
+      mkdirSync(join(gPath, '..'), { recursive: true });
+      symlinkSync(victim, gPath);
+    }
+    return result;
+  };
+  assert.equal(apply({ ...g.options, laptop: false, only: 'paseo', run: runLink }), 2, '동시 링크도 보류');
+  assert.equal(readFileSync(victim, 'utf8'), 'keep\n', '링크 대상 보존');
+  assert.ok(lstatSync(gPath).isSymbolicLink());
+  assert.ok(!g.calls.includes('bootstrap'));
+});
+
+test('복구 bootstrap이 실패하면 로드 경로가 같아도 이전 등록 복구 성공으로 보지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  const legacy = legacyPaseoPlist(f.home);
+  f.calls.length = 0;
+  const originalRun = f.options.run;
+  let afterNewBootstrap = false;
+  let failingPrints = 0;
+  const run = (cmd, args) => {
+    if (args[0] === 'bootstrap' && afterNewBootstrap && readFileSync(path, 'utf8') === legacy) {
+      return { status: 5, stderr: 'Bootstrap failed: 5: already loaded' };
+    }
+    if (args[0] === 'print' && args[1].endsWith(LABELS.paseo) && afterNewBootstrap && failingPrints > 0) {
+      failingPrints -= 1;
+      return { status: 1, stderr: 'temporary print failure' };
+    }
+    return originalRun(cmd, args);
+  };
+  f.onBootstrap((count, label) => {
+    if (label === LABELS.paseo) { afterNewBootstrap = true; failingPrints = 2; }
+  });
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  try {
+    assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, run }), /launchctl bootstrap 확인 실패/);
+  } finally { console.error = originalError; }
+  assert.equal(readFileSync(path, 'utf8'), legacy, '이전 plist 유지');
+  assert.equal(f.loaded.has(LABELS.paseo), true, '실제로는 새 등록이 로드돼 있음');
+  assert.equal(existsSync(marker), true, '복구 성공으로 보지 않아 표시 유지');
+  assert.ok(errors.some(line => line.includes('이전 등록 복구 실패')));
+  assert.ok(errors.some(line => line.includes('이전 등록이 로드됨')));
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+  assert.equal(existsSync(marker), false);
+});
+
 test('중단 표시가 남은 원하는 plist 재등록이 실패하면 이전 등록을 복구하고, 복구도 실패하면 표시를 유지한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
