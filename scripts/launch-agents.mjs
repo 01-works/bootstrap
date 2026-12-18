@@ -278,28 +278,47 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   const inspect = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' });
   const loaded = () => inspect().status === 0;
   const loadedFromPath = () => jobLoadedPathMatches(inspect(), path);
-  if (current === want && loadedFromPath()) {
-    const hasMarker = def.label === LABELS.paseo && hasPaseoMigrationMarker({ home, env, path });
-    if (check || dryRun || !hasMarker) {
-      if (!check && !dryRun && hasMarker) clearPaseoMigrationMarker({ home, env, path });
-      console.log(`자동 시작 등록됨: ${def.label}`);
+  if (def.label === LABELS.paseo && current === want && hasPaseoMigrationMarker({ home, env, path })) {
+    if (check) {
+      if (loadedFromPath()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
+      console.error(`자동 시작 미등록·경로 다름: ${def.label}`);
+      return 1;
+    }
+    if (dryRun) {
+      console.log(`[dry-run] 자동 시작 등록: ${path}`);
       return 0;
     }
-    if (!autoMigratePaseo || env.PASEO_AGENT_ID || (env.PASEO_HOME && env.PASEO_HOME !== join(home, '.paseo'))) {
+    const defaultHome = !env.PASEO_HOME || env.PASEO_HOME === join(home, '.paseo');
+    const markerReloadAllowed = !env.PASEO_AGENT_ID && defaultHome && (autoMigratePaseo || !noRestart);
+    if (!markerReloadAllowed) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션 재등록 조건이 아니어서 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
-    const job = inspectPaseoJob(inspect(), path);
-    if (!job.loaded || !job.idle) {
-      console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 작업이 실행 중이라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+    const rawJob = inspect();
+    const job = inspectPaseoJob(rawJob, path);
+    if (rawJob.status === 0) {
+      if (!job.loaded || !job.idle) {
+        console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 작업이 실행 중이거나 다른 경로라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+        return 2;
+      }
+      if (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
+      const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
+      if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${def.label} ${out.stderr || out.error?.message || ''}`);
+    } else if (rawJob.status !== 113) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 상태를 확인하지 못해 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
-    const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
-    if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${def.label} ${out.stderr || out.error?.message || ''}`);
+    if (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
     const boot = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
-    if (boot.error || boot.status !== 0 || !loadedFromPath()) throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
+    if (boot.error || boot.status !== 0 || !loadedFromPath() || paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) {
+      throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
+    }
     clearPaseoMigrationMarker({ home, env, path });
     console.log(`자동 시작 등록 갱신됨: ${def.label}`);
+    return 0;
+  }
+  if (current === want && loadedFromPath()) {
+    console.log(`자동 시작 등록됨: ${def.label}`);
     return 0;
   }
   if (check) {
