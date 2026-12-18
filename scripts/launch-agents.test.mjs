@@ -719,7 +719,10 @@ test('새 등록과 복구 등록이 모두 실패해도 다음 자동 재시도
   const want = plist(definitions({ home: f.home, laptop: false, env: {} }).paseo);
   assert.equal(readFileSync(path, 'utf8'), want, '복구 실패 뒤 새 plist를 남겨 재시도 가능');
   assert.equal(f.loaded.has(LABELS.paseo), false);
+  assert.equal(existsSync(join(f.home, '.local/state/bootstrap/paseo-migration')), true, '자동 재시도 표시 유지');
+  assert.equal(paseoReloadPending({ ...f.options, laptop: false }), true, '새 plist 미등록도 재시도 대상');
   assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(existsSync(join(f.home, '.local/state/bootstrap/paseo-migration')), false, '성공 뒤 표시 정리');
   assert.equal(f.loaded.has(LABELS.paseo), true);
   assert.equal(readFileSync(path, 'utf8'), want);
   assert.equal(f.calls.filter(call => call === 'bootout').length, 1, '재시도에서 추가 bootout 없음');

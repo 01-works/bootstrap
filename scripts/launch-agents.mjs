@@ -449,11 +449,14 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       console.error(`자동 시작 ${restored ? '이전 등록 복구됨' : '이전 등록 복구 실패'}: ${def.label}`);
     }
     if (markerStarted && def.label === LABELS.paseo) {
-      let legacyUnloadedOnDisk = false;
+      let unloadedOnDisk = false;
       try {
-        legacyUnloadedOnDisk = !loaded() && current !== null && paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === current;
+        if (!loaded() && paseoFileState(path) === 'file') {
+          const text = readFileSync(path, 'utf8');
+          unloadedOnDisk = (current !== null && text === current) || text === want;
+        }
       } catch {}
-      if (!legacyUnloadedOnDisk) clearPaseoMigrationMarker({ home, env, path });
+      if (!unloadedOnDisk) clearPaseoMigrationMarker({ home, env, path });
     }
     throw error;
   }

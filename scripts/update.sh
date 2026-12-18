@@ -554,6 +554,11 @@ main() {
       *) failed="$failed $name" ;;
     esac
   done
+  for name in $prev_failed; do
+    if [[ "$name" == paseo-launch ]] && ! contains paseo-launch $steps && ! contains paseo $steps; then
+      failed="$failed $name"
+    fi
+  done
   for name in $prev_pending; do
     if [[ "$name" == paseo-launch ]] && { contains paseo-launch $steps || contains paseo $steps; }; then continue; fi
     contains "$name" $steps || pending="$pending $name"

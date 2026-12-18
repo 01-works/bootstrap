@@ -1282,3 +1282,24 @@ test('실패한 paseo-launch 자동 재시도도 등록 재확인 대상일 때�
   assert.deepEqual(f.calls(), []);
   assert.equal(onlyCount(), beforeOnly, '재확인 대상이 아니면 launch-agents 등록 명령을 실행하지 않음');
 });
+
+
+test('등록 재확인 판별이 실패하면 이전 paseo-launch 실패를 다른 단계 성공으로 지우지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(f.update('--auto').status, 2);
+  f.calls();
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '1');
+  assert.equal(f.update('--auto').status, 1);
+  assert.equal(f.status().failed, 'paseo-launch');
+  f.calls();
+  writeFileSync(join(f.mock, 'paseo-reload-pending-exit'), '1');
+  f.push({ 'home/zsh/.zshrc': '# changed\n' });
+  const result = f.update('--auto');
+  assert.equal(result.status, 1, output(result));
+  assert.deepEqual(f.calls(), ['dotfiles 1']);
+  assert.equal(f.status().failed, 'paseo-launch', '미해결 실패 보존');
+});
