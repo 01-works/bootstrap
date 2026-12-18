@@ -27,7 +27,7 @@ import urllib.request
 INFISICAL_DOMAIN = "https://app.infisical.com/api"
 INFISICAL_PROJECT_ID = "7cc30bec-94ce-45b0-b1c7-e1613de839fd"
 INFISICAL_PATH = "/ai-admin"
-# 오프라인이면 CLI가 마지막 백업을 내고 stderr에만 알린다(scripts/paseo-host-work.mjs와 같은 판정).
+# 오프라인이면 CLI가 마지막 백업을 내고 stderr에만 알린다(scripts/infisical.mjs와 같은 판정).
 OFFLINE_BACKUP = re.compile(r"serving secrets from last successful fetch|Unable to fetch the latest secret", re.I)
 
 # 계정별 기준액·집계 시작일: {"GPT_ADMIN_KEY_<계정>": {"budget": "200", "since": "2026-01-01"}}. 없으면 기본값.
