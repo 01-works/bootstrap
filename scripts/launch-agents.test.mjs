@@ -644,6 +644,18 @@ test('복구 bootout은 같은 레이블의 다른 경로·실행 작업을 건�
   assert.equal(failed.loaded.has(LABELS.paseo), true, '다른 경로 작업 유지');
   assert.ok(errors.some(line => line.includes('복구 오류') && line.includes('실행 중이거나 다른 경로')));
   assert.ok(errors.some(line => line.includes('이전 등록 복구 실패')));
+  // 재실행과 --check는 새 plist만 남은 상황을 성공으로 보지 않고 다른 경로 작업을 건드리지 않는다.
+  assert.equal(apply({ ...failed.options, laptop: false, only: 'paseo', noRestart: true, check: true }), 1);
+  assert.throws(() => apply({ ...failed.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/);
+  assert.equal(failed.calls.filter(call => call === 'bootout').length, 1);
+  assert.equal(failed.loaded.has(LABELS.paseo), true);
+  // 다른 경로 작업이 사라지면 같은 새 plist를 정상 경로에 올려 성공한다.
+  failed.onBootstrap(null);
+  failed.printOverride(LABELS.paseo, null);
+  failed.loaded.delete(LABELS.paseo);
+  assert.equal(apply({ ...failed.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(failed.loaded.has(LABELS.paseo), true);
+  assert.equal(failed.calls.filter(call => call === 'bootout').length, 1);
 
   // 등록 성공 뒤 print 경로가 다른 경로·실행 작업이면 두 번째 bootout 없이 복구 실패로 남긴다.
   const mismatch = setup();
@@ -656,6 +668,17 @@ test('복구 bootout은 같은 레이블의 다른 경로·실행 작업을 건�
   assert.equal(mismatch.loaded.has(LABELS.paseo), true, '다른 경로 작업 유지');
   assert.ok(errors.some(line => line.includes('복구 오류') && line.includes('실행 중이거나 다른 경로')));
   assert.ok(errors.some(line => line.includes('이전 등록 복구 실패')));
+  // 재실행과 --check도 경로 불일치를 성공으로 보지 않고 다른 경로 작업을 유지한다.
+  assert.equal(apply({ ...mismatch.options, laptop: false, only: 'paseo', noRestart: true, check: true }), 1);
+  assert.throws(() => apply({ ...mismatch.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/);
+  assert.equal(mismatch.calls.filter(call => call === 'bootout').length, 1);
+  assert.equal(mismatch.loaded.has(LABELS.paseo), true);
+  // 기대한 경로의 작업이 확인되면 성공한다.
+  mismatch.onBootstrap(null);
+  mismatch.printOverride(LABELS.paseo, null);
+  assert.equal(apply({ ...mismatch.options, laptop: false, only: 'paseo', noRestart: true, check: true }), 0);
+  assert.equal(apply({ ...mismatch.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(mismatch.calls.filter(call => call === 'bootout').length, 1);
 
   // 정상 복구는 두 번째 bootout 없이 옛 등록을 되살린다.
   const normal = setup();

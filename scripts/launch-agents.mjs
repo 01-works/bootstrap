@@ -232,7 +232,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
     const match = (job.stdout || '').match(/^\s*path = (.+?)\s*$/m);
     return !!match && samePath(match[1], path);
   };
-  if (current === want && loaded()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
+  if (current === want && loadedFromPath()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
   if (check) {
     console.error(`자동 시작 ${current === null ? '없음' : current === want ? '미등록' : '내용 다름'}: ${def.label}`);
     return 1;
