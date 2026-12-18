@@ -150,6 +150,7 @@ is_laptop() { return 0; }
   let calls = readFileSync(join(root, 'calls'), 'utf8');
   assert.match(calls, /gh auth login --web --clipboard --git-protocol https/);
   assert.match(calls, /open -a Claude/);
+  assert.match(result.stdout, /cloudflare\s+Cloudflare CLI를 쓸 때 cloudflare auth login/);
   assert.match(calls, /launchctl kickstart gui\/\d+\/local\.bootstrap\.agent-chrome/);
   assert.doesNotMatch(calls, /ssh-keygen/);
   rmSync(join(root, 'calls'));
@@ -175,6 +176,42 @@ sudo() { printf 'sudo %s\\n' "$*" >> "$BOOTSTRAP_ROOT/calls"; }
   assert.match(readFileSync(join(open.root, 'calls'), 'utf8'), /sudo sysadminctl -autologin set -userName \S+ -password -/);
 });
 
+
+test('Cloudflare CLI는 cloudflare 명령으로 확인하고 동명 cf를 설치로 오인하지 않는다', t => {
+  const base = `
+fake="$BOOTSTRAP_ROOT/fake-bin"
+mkdir -p "$fake"
+printf '%s\\n' '#!/bin/sh' 'echo cf-other-1.0' > "$fake/cf"
+chmod 755 "$fake/cf"
+export PATH="$fake:/usr/bin:/bin:/usr/sbin:/sbin"
+fnm() { if [[ "$1" == list ]]; then echo 'v24.23.0 default'; fi; }
+pnpm() {
+  printf 'pnpm %s\\n' "$*" >> "$BOOTSTRAP_ROOT/calls"
+  if [[ "$1 $2 $3" == 'add -g cf' ]]; then
+    printf '%s\\n' '#!/bin/sh' '[ "$1" = --version ] && echo 1.1.0' 'exit 0' > "$fake/cloudflare"
+    chmod 755 "$fake/cloudflare"
+  fi
+  [[ "$1" == --version ]] && echo '12.28.0'
+  return 0
+}
+vercel() { [[ "$1" == --version ]] && echo '68.0.0'; return 0; }
+if [[ "\${MOCK_CLOUDFLARE:-0}" == 1 ]]; then
+  printf '%s\\n' '#!/bin/sh' '[ "$1" = --version ] && echo 1.1.0' 'exit 0' > "$fake/cloudflare"
+  chmod 755 "$fake/cloudflare"
+fi
+`;
+  const installed = mockStep(t, '50-runtimes.sh', base);
+  assert.equal(installed.result.status, 0, installed.result.stderr);
+  assert.match(readFileSync(join(installed.root, 'calls'), 'utf8'), /^pnpm add -g cf$/m);
+  assert.match(installed.result.stdout, /cloudflare 설치됨/);
+  const existing = mockStep(t, '50-runtimes.sh', base, { MOCK_CLOUDFLARE: '1' });
+  assert.equal(existing.result.status, 0, existing.result.stderr);
+  assert.doesNotMatch(readFileSync(join(existing.root, 'calls'), 'utf8'), /pnpm add -g cf/);
+  assert.match(existing.result.stdout, /cloudflare 1\.1\.0/);
+  const dry = mockStep(t, '50-runtimes.sh', '', { DRY_RUN: '1' });
+  assert.equal(dry.result.status, 0, dry.result.stderr);
+  assert.match(dry.result.stdout, /\[dry-run\].*Cloudflare CLI/);
+});
 
 test('Intel uv 설치 실패는 Brewfile 설치를 막지 않고 부분 실패로 전달', t => {
   const { root, result } = mockStep(t, '20-homebrew.sh', `
