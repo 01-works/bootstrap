@@ -343,6 +343,8 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       } else {
         let wroteOld = false;
         let oldBootstrapped = false;
+        let restoreTemp = null;
+        const unchangedOnDisk = expected => paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === expected;
         try {
           if (loaded()) {
             if (def.label === LABELS.paseo) {
@@ -352,35 +354,47 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
             const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
             if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
           }
-          writeFileSync(path, current);
+          if (staged && def.label === LABELS.paseo && !unchangedOnDisk(diskExpected)) {
+            throw new Error('plist가 외부에서 변경됨');
+          }
+          restoreTemp = writeExclusiveStaging(`${path}.restore.${process.pid}`, current);
+          if (staged && def.label === LABELS.paseo && !unchangedOnDisk(diskExpected)) {
+            throw new Error('plist가 외부에서 변경됨');
+          }
+          renameSync(restoreTemp, path);
+          restoreTemp = null;
           wroteOld = true;
+          diskExpected = current;
           const out = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
           oldBootstrapped = !out.error && out.status === 0;
-          restored = oldBootstrapped && loadedFromPath() && readFileSync(path, 'utf8') === current;
+          restored = loadedFromPath() && readFileSync(path, 'utf8') === current;
         } catch (restoreError) {
+          if (restoreTemp) rmSync(restoreTemp, { force: true });
           console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
         }
-        if (!restored && wroteOld && !oldBootstrapped && def.label === LABELS.paseo && staged) {
-          let resetTemp = null;
-          try {
-            const unchanged = paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === current;
-            if (!unchanged) {
-              console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} plist가 외부에서 변경됨`);
-            } else {
-              resetTemp = writeExclusiveStaging(`${path}.reset.${process.pid}`, want);
-              const stillUnchanged = paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === current;
-              if (!stillUnchanged) {
-                rmSync(resetTemp, { force: true });
-                resetTemp = null;
+        if (!restored && wroteOld && def.label === LABELS.paseo && staged) {
+          if (loadedFromPath()) {
+            console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} 이전 등록이 로드됨`);
+          } else if (!oldBootstrapped) {
+            let resetTemp = null;
+            try {
+              if (!unchangedOnDisk(current)) {
                 console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} plist가 외부에서 변경됨`);
               } else {
-                renameSync(resetTemp, path);
-                resetTemp = null;
+                resetTemp = writeExclusiveStaging(`${path}.reset.${process.pid}`, want);
+                if (!unchangedOnDisk(current)) {
+                  rmSync(resetTemp, { force: true });
+                  resetTemp = null;
+                  console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} plist가 외부에서 변경됨`);
+                } else {
+                  renameSync(resetTemp, path);
+                  resetTemp = null;
+                }
               }
+            } catch (resetError) {
+              if (resetTemp) rmSync(resetTemp, { force: true });
+              console.error(`자동 시작 복구 실패 후 새 plist 유지 오류: ${def.label} ${resetError.message}`);
             }
-          } catch (resetError) {
-            if (resetTemp) rmSync(resetTemp, { force: true });
-            console.error(`자동 시작 복구 실패 후 새 plist 유지 오류: ${def.label} ${resetError.message}`);
           }
         }
       }

@@ -725,6 +725,95 @@ test('새 등록과 복구 등록이 모두 실패해도 다음 자동 재시도
   assert.equal(f.calls.filter(call => call === 'bootout').length, 1, '재시도에서 추가 bootout 없음');
 });
 
+test('복구 중 launchctl 호출 사이 외부 편집·링크 교체를 덮어쓰지 않는다', t => {
+  // restore bootout 중 외부 편집
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.calls.length = 0;
+  const originalRun = f.options.run;
+  let loadedNow = false;
+  let edited = false;
+  const editedRun = (cmd, args) => {
+    if (args[0] === 'bootstrap' && args[2] === path && !loadedNow) {
+      loadedNow = true;
+      f.loaded.add(LABELS.paseo);
+      return { status: 5, stderr: 'bootstrap failed after load' };
+    }
+    if (args[0] === 'bootout' && !edited) {
+      const result = originalRun(cmd, args);
+      if (loadedNow && !f.loaded.has(LABELS.paseo)) {
+        edited = true;
+        writeFileSync(path, 'user restore-bootout edit\n');
+      }
+      return result;
+    }
+    return originalRun(cmd, args);
+  };
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, run: editedRun }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(path, 'utf8'), 'user restore-bootout edit\n');
+
+  // restore bootout 중 심볼릭 링크 교체
+  const g = fixture(t);
+  assert.equal(apply({ ...g.options, laptop: false }), 0);
+  const gPath = g.agentPath(LABELS.paseo);
+  writeFileSync(gPath, legacyPaseoPlist(g.home));
+  g.calls.length = 0;
+  const gOriginalRun = g.options.run;
+  const victim = join(g.home, 'victim-restore.txt');
+  writeFileSync(victim, 'keep');
+  let gLoaded = false;
+  let linked = false;
+  const linkedRun = (cmd, args) => {
+    if (args[0] === 'bootstrap' && args[2] === gPath && !gLoaded) {
+      gLoaded = true;
+      g.loaded.add(LABELS.paseo);
+      return { status: 5, stderr: 'bootstrap failed after load' };
+    }
+    if (args[0] === 'bootout' && !linked) {
+      const result = gOriginalRun(cmd, args);
+      if (gLoaded && !g.loaded.has(LABELS.paseo)) {
+        linked = true;
+        rmSync(gPath);
+        symlinkSync(victim, gPath);
+      }
+      return result;
+    }
+    return gOriginalRun(cmd, args);
+  };
+  assert.throws(() => apply({ ...g.options, laptop: false, only: 'paseo', noRestart: true, run: linkedRun }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(victim, 'utf8'), 'keep');
+  assert.ok(lstatSync(gPath).isSymbolicLink());
+});
+
+test('복구 bootstrap이 오류를 돌려줘도 이전 등록이 로드되면 새 plist로 바꾸지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.calls.length = 0;
+  f.failBootstrap(1);
+  const originalRun = f.options.run;
+  let restoreCalls = 0;
+  const run = (cmd, args) => {
+    if (args[0] === 'bootstrap' && args[2] === path) {
+      restoreCalls += 1;
+      if (restoreCalls === 2) {
+        originalRun(cmd, args);
+        return { status: 5, stderr: 'rollback returned error after load' };
+      }
+    }
+    return originalRun(cmd, args);
+  };
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, run }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home), '이전 plist 유지');
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 2, '다음 재시도가 실제 교체');
+});
+
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
