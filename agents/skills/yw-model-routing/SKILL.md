@@ -9,11 +9,13 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 
 ## 상황별 선택
 
+역할은 특수 역할(Frontend Builder / Advanced Builder)을 먼저 고르고, 그 밖의 일반 구현은 파일 수보다 문맥 필요도를 우선해 `deepseek/deepseek-flash`와 `gemini-4-neon` 중에서 고른다. 단일 파일이어도 긴 문맥 파악이 필요하면 `gemini-4-neon`을 쓴다.
+
 | 상황 | 역할 | `--agent` | `--model` | `--effort` |
 |---|---|---|---|---|
 | 작업 분해, 워커 배정, 리뷰·병합 판단 | 코디네이터 | `claude` | `claude-opus-5-5` | `medium` |
-| 단순 수정·단일 파일/짧은 작업의 구현·수정, 리뷰 반영, CI 수정 | Builder | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`, `medium` 없음)* |
-| 여러 파일에 걸치거나 긴 문맥 파악이 중요한 일반 구현·수정, 리뷰 반영, CI 수정 | Builder | `antigravity` | `gemini-4-neon` | `medium` *(복잡 시 `high`)* |
+| 문맥 파악 부담이 적은 단순 구현·수정, 리뷰 반영, CI 수정 | Builder | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`, `medium` 없음)* |
+| 긴 문맥 파악이 중요한 일반 구현·수정, 리뷰 반영, CI 수정 | Builder | `antigravity` | `gemini-4-neon` | `medium` *(복잡 시 `high`)* |
 | 시각 완성도가 중요한 UI 구현 + Orca 내장 브라우저(`orca tab`·`snapshot`) 검증 | Frontend Builder | `claude` | `claude-opus-5-5` | `medium` |
 | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안, 통합 구현 | Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* |
 | 읽기 전용 탐색(로그 분석·코드 지도·복잡 탐색) | Explorer | `antigravity` | `gemini-4-neon` | `medium` |
@@ -24,7 +26,7 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 
 ## 기본 워크플로우
 
-- **일반 작업:** `Builder(pi/deepseek-flash, high 또는 antigravity/gemini-4-neon, medium)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Builder` 지적 반영 → PR. 단순 수정·단일 파일·짧은 작업은 `deepseek-flash`, 여러 파일에 걸치거나 긴 문맥 파악이 중요한 작업은 `gemini-4-neon`으로 나눈다.
+- **일반 작업:** 특수 역할에 해당하지 않으면 `Builder`를 쓰고, 파일 수보다 문맥 필요도를 우선해 긴 문맥 파악이 필요하면 `gemini-4-neon`(`medium`, 복잡 시 `high`), 문맥 파악 부담이 적으면 `pi/deepseek-flash`(`high`, 단순 수정 `low`)를 고른다. `Builder` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Builder` 지적 반영 → PR.
 - **읽기 전용 탐색:** `Explorer(antigravity/gemini-4-neon, medium)`가 로그 분석·코드 지도·복잡 탐색을 맡고, 그 결과를 바탕으로 구현은 `Builder` 또는 `Advanced Builder`가 이어 맡는다.
 - **UI 포함 작업:** `Frontend Builder(claude/opus-5-5, medium)` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 로직 리뷰 → 수정 → PR
 - **큰 변경:** `Advanced Builder(claude/opus-5-5, medium, 복잡 시 high)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Architect / Deep Review(codex/gpt-6.3-astra 또는 claude/opus-5-5, high)` 심층 리뷰와 **별도 세션 교차검증(필수)** → 수정 → PR. 교차검증을 `Scan Reviewer / Cross-check(antigravity/gemini-4-neon, high)`로 할지는 쿼터 소진 속도를 보고 선택한다. 워크플로·정책 변경이면 `Policy Reviewer(claude/fable-5-2 또는 codex/gpt-6.3-astra, high)`를 더한다.
