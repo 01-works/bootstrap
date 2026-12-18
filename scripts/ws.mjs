@@ -212,14 +212,21 @@ function decorate(baseUrl, body, data, workOnly) {
     return { ...data, tasks: data.tasks.map((t) => withLink(baseUrl, 'task', t)) };
   }
   if (body.op === 'task' || body.op === 'task_edit') return withLink(baseUrl, 'task', data);
-  if (body.op === 'schedule' && Array.isArray(data.items)) {
-    const items = (workOnly ? data.items.filter((i) => !isGoogleItem(i)) : data.items).map((i) => {
+  if (body.op === 'schedule') {
+    // list_calendar puts its items under `untrusted_text.items` (free-text material); older servers sent `data.items`.
+    const wrapped = Array.isArray(data.untrusted_text?.items);
+    const raw = wrapped ? data.untrusted_text.items : data.items;
+    if (!Array.isArray(raw)) return data;
+    const items = (workOnly ? raw.filter((i) => !isGoogleItem(i)) : raw).map((i) => {
       const mod = URL_MODULE[i?.record_kind];
       const web_url = mod ? page(baseUrl, mod, i.record_id) : undefined;
       return web_url ? { ...i, web_url } : i;
     });
     // When the server truncated before filtering, the work-only total is unknown: keep its count and `truncated`.
-    return { ...data, ...(workOnly && !data.truncated ? { count: items.length } : {}), items };
+    const count = workOnly && !data.truncated ? { count: items.length } : {};
+    return wrapped
+      ? { ...data, ...count, untrusted_text: { ...data.untrusted_text, items } }
+      : { ...data, ...count, items };
   }
   return data;
 }

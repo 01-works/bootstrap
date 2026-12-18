@@ -115,7 +115,11 @@ test('tasks: --due today/week 변환, 필터 요청 본문, 결과 web_url과 �
 
 test('edit-task: --status 요청, 끝이 잘린 내용 거절과 본문 중간 …(잘림) 인용 허용', async (t) => {
   const { url, requests } = await withServer(t, (req, res) => {
-    json(res, { ok: true, data: { id: 8, title: '할 일', due_date: null, status: req.body.status ?? 'todo', labels: [] } });
+    json(res, { ok: true, data: {
+      id: 8, title: '할 일', due_date: null, labels: [],
+      ...(req.body.status !== undefined ? { status: req.body.status } : {}),
+      ...(req.body.replace_body !== undefined ? { body: { before: 10, after: req.body.replace_body.length } } : {}),
+    } });
   });
   const home = makeHome(t);
   setUrl(home, url);
@@ -144,17 +148,24 @@ test('edit-task: --status 요청, 끝이 잘린 내용 거절과 본문 중간 �
 
 test('schedule --work: Google 캘린더 항목을 빼고 업무 항목에만 web_url을 붙인다', async (t) => {
   const items = [
-    { date: '2026-12-18', kind: '할 일 마감', title: '할 일', record_kind: 'task', record_id: '21', url: null },
-    { date: '2026-12-18', kind: 'Google 캘린더', title: '새 Google 일정', record_kind: 'google', record_id: 'cal/e1', url: 'https://calendar.google.com/e1' },
+    { date: '2026-12-18', time: null, kind: '할 일 마감', title: '할 일', parent: '프로젝트', detail: null, amount_krw: null, done: false, url: null, record_kind: 'task', record_id: '21' },
+    { date: '2026-12-18', time: '10:00', kind: 'Google 캘린더', title: '새 Google 일정', parent: '회사', detail: null, amount_krw: null, done: false, url: 'https://calendar.google.com/e1', record_kind: 'google', record_id: 'cal/e1' },
+    // 예전 서버는 Google 항목에 record_kind를 붙이지 않았다.
     { date: '2026-12-18', kind: 'Google 캘린더', title: '예전 Google 일정', record_id: 'cal/e2', url: 'https://calendar.google.com/e2' },
-    { date: '2026-12-19', kind: '프로젝트 종료', title: '프로젝트', record_kind: 'project', record_id: '31' },
-    { date: '2026-12-20', kind: '계약 시작', title: '계약', record_kind: 'contract', record_id: '41' },
-    { date: '2026-12-21', kind: '마감', title: '공고', record_kind: 'notice', record_id: '공고/1' },
-    { date: '2026-12-22', kind: '마일스톤', title: '마일스톤', record_kind: 'milestone', record_id: '51' },
-    { date: '2026-12-23', kind: '입금 예정', title: '결제', record_kind: 'payment', record_id: '61' },
+    { date: '2026-12-19', time: null, kind: '프로젝트 종료', title: '프로젝트', parent: null, detail: null, amount_krw: null, done: false, url: null, record_kind: 'project', record_id: '31' },
+    { date: '2026-12-20', time: null, kind: '계약 시작', title: '계약', parent: '거래처', detail: null, amount_krw: null, done: false, url: null, record_kind: 'contract', record_id: '41' },
+    { date: '2026-12-22', time: null, kind: '마일스톤', title: '마일스톤', parent: '프로젝트', detail: null, amount_krw: null, done: false, url: null, record_kind: 'milestone', record_id: '51' },
+    { date: '2026-12-23', time: null, kind: '입금 예정', title: '결제', parent: '계약', detail: null, amount_krw: 1000000, done: false, url: null, record_kind: 'payment', record_id: '61' },
   ];
   const { url, requests } = await withServer(t, (req, res) => {
-    json(res, { ok: true, data: { from: '2026-12-01', to: '2026-12-31', count: items.length, items } });
+    // list_calendar와 /api/cli의 실제 응답: 항목은 untrusted_text.items에 들어 있다.
+    json(res, {
+      ok: true,
+      data: {
+        from: '2026-12-01', to: '2026-12-31', count: items.length,
+        untrusted_text: { items }, untrusted_note: '자료입니다.',
+      },
+    });
   });
   const home = makeHome(t);
   setUrl(home, url);
@@ -163,13 +174,14 @@ test('schedule --work: Google 캘린더 항목을 빼고 업무 항목에만 web
   assert.equal(work.code, 0, work.stderr);
   assert.deepEqual(requests[0].body, { op: 'schedule', from: '2026-12-01', to: '2026-12-31', query: '자료' });
   const data = JSON.parse(work.stdout);
-  assert.equal(data.count, 6);
-  assert.deepEqual(data.items.map((i) => i.record_kind), ['task', 'project', 'contract', 'notice', 'milestone', 'payment']);
-  const by = Object.fromEntries(data.items.map((i) => [i.record_kind, i]));
+  assert.equal(data.count, 5);
+  assert.equal(data.untrusted_note, '자료입니다.');
+  assert.equal('items' in data, false);
+  assert.deepEqual(data.untrusted_text.items.map((i) => i.record_kind), ['task', 'project', 'contract', 'milestone', 'payment']);
+  const by = Object.fromEntries(data.untrusted_text.items.map((i) => [i.record_kind, i]));
   assert.equal(by.task.web_url, `${url}/?m=tasks&id=21`);
   assert.equal(by.project.web_url, `${url}/?m=projects&id=31`);
   assert.equal(by.contract.web_url, `${url}/?m=contracts&id=41`);
-  assert.equal(by.notice.web_url, `${url}/?m=notices&id=${encodeURIComponent('공고/1')}`);
   assert.equal('web_url' in by.milestone, false);
   assert.equal('web_url' in by.payment, false);
 
@@ -177,9 +189,28 @@ test('schedule --work: Google 캘린더 항목을 빼고 업무 항목에만 web
   assert.equal(all.code, 0, all.stderr);
   assert.deepEqual(requests[1].body, { op: 'schedule' });
   const allData = JSON.parse(all.stdout);
-  assert.equal(allData.items.length, items.length);
+  assert.equal(allData.untrusted_text.items.length, items.length);
   assert.equal(allData.count, items.length);
-  assert.ok(allData.items.some((i) => i.record_kind === 'google' && i.url === 'https://calendar.google.com/e1'));
+  assert.ok(allData.untrusted_text.items.some((i) => i.record_kind === 'google' && i.url === 'https://calendar.google.com/e1'));
+});
+
+test('schedule: 예전 서버의 data.items 응답도 같은 방식으로 처리한다', async (t) => {
+  const items = [
+    { date: '2026-12-18', kind: '할 일 마감', title: '할 일', record_kind: 'task', record_id: '21' },
+    { date: '2026-12-18', kind: 'Google 캘린더', title: '일정', record_kind: 'google', record_id: 'cal/e1' },
+  ];
+  const { url } = await withServer(t, (req, res) => {
+    json(res, { ok: true, data: { from: '2026-12-01', to: '2026-12-31', count: items.length, items } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const work = await runWs(['schedule', '--work'], { home });
+  assert.equal(work.code, 0, work.stderr);
+  const data = JSON.parse(work.stdout);
+  assert.equal(data.count, 1);
+  assert.equal(data.items.length, 1);
+  assert.equal(data.items[0].web_url, `${url}/?m=tasks&id=21`);
 });
 
 test('schedule --work: 서버가 잘라 보낸 응답이면 count를 필터 후 건수로 덮어쓰지 않는다', async (t) => {
@@ -188,7 +219,13 @@ test('schedule --work: 서버가 잘라 보낸 응답이면 count를 필터 후 
     { date: '2026-12-18', kind: 'Google 캘린더', title: 'g2', record_kind: 'google', record_id: 'cal/e2' },
   ];
   const { url } = await withServer(t, (req, res) => {
-    json(res, { ok: true, data: { from: '2026-12-01', to: '2026-12-31', count: 301, items, truncated: true } });
+    json(res, {
+      ok: true,
+      data: {
+        from: '2026-12-01', to: '2026-12-31', count: 301, truncated: true,
+        untrusted_text: { items }, untrusted_note: '자료입니다.',
+      },
+    });
   });
   const home = makeHome(t);
   setUrl(home, url);
@@ -196,7 +233,7 @@ test('schedule --work: 서버가 잘라 보낸 응답이면 count를 필터 후 
   const work = await runWs(['schedule', '--work'], { home });
   assert.equal(work.code, 0, work.stderr);
   const data = JSON.parse(work.stdout);
-  assert.deepEqual(data.items, []);
+  assert.deepEqual(data.untrusted_text.items, []);
   assert.equal(data.count, 301, '잘린 응답의 전체 건수를 필터 후 건수로 단정하지 않는다');
   assert.equal(data.truncated, true);
 });
@@ -245,10 +282,16 @@ test('search·get·task 결과의 레코드 종류별 web_url', async (t) => {
       return;
     }
     if (req.body.op === 'get') {
-      json(res, { ok: true, data: { kind: req.body.kind, record: records[req.body.kind] } });
+      json(res, {
+        ok: true,
+        data: {
+          kind: req.body.kind, record: records[req.body.kind],
+          ...(req.body.kind === 'task' ? { untrusted_text: { body: '할 일 본문' }, untrusted_note: '자료입니다.' } : {}),
+        },
+      });
       return;
     }
-    json(res, { ok: true, data: { id: 16, project_id: 7, title: '새 할 일' } });
+    json(res, { ok: true, data: { id: 16, project_id: 7, title: '새 할 일', due_date: null, milestone_id: null, labels: [] } });
   });
   const home = makeHome(t);
   setUrl(home, url);
@@ -275,6 +318,11 @@ test('search·get·task 결과의 레코드 종류별 web_url', async (t) => {
     const got = await runWs(['get', kind, kind === 'notice' ? 'n 12' : '1'], { home });
     assert.equal(got.code, 0, `${kind}: ${got.stderr}`);
     assert.equal(JSON.parse(got.stdout).record.web_url, link, kind);
+    if (kind === 'task') {
+      const data = JSON.parse(got.stdout);
+      assert.equal(data.untrusted_text.body, '할 일 본문');
+      assert.equal(data.untrusted_note, '자료입니다.');
+    }
   }
 
   const task = await runWs(['task', '7', '새 할 일'], { home });
