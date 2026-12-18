@@ -17,7 +17,7 @@ exit "$(cat "$MOCK/exit-${name}" 2>/dev/null || echo 0)"
 const STEPS = ['00-preflight', '20-homebrew', '35-power', '40-dotfiles', '65-paseo', '80-autoupdate'];
 
 // 원격 저장소, 다른 기기(seed), 이 기기(work). 실제 update.sh·bootstrap.sh·lib.sh에 대역 단계를 붙인다.
-function fixture(t, { paseo = true } = {}) {
+function fixture(t, { paseo = true, env: extraEnv = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'bootstrap-update-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const remote = join(root, 'remote.git'), seed = join(root, 'seed'), work = join(root, 'work');
@@ -29,6 +29,7 @@ function fixture(t, { paseo = true } = {}) {
     // lib.sh가 Homebrew 경로를 대역보다 앞에 넣지 않게 한다. Homebrew에 설치된 실제 CLI를 부르면 안 된다.
     BOOTSTRAP_BREW_PREFIX: join(root, 'no-brew'), BOOTSTRAP_CLI_UPDATE_TIMEOUT: '3' };
   for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete env[key];
+  Object.assign(env, extraEnv);
   const git = (cwd, ...args) => {
     const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
@@ -49,6 +50,7 @@ case "$1" in
   --version) cat "$MOCK/version-${name}" 2>/dev/null || echo '${name} 1.0' ;;
   update|upgrade)
     printf '%s\\n' "${name} $1" >> "$MOCK/cli"
+    if [ "${name}" = codex ] && [ "$1" = update ]; then printf '%s\\n' "\${CODEX_HOME-<unset>}" >> "$MOCK/codex-home"; fi
     if [ -f "$MOCK/hang-${name}" ]; then echo $$ > "$MOCK/hang-pid"; trap '' TERM; while :; do sleep 1; done; fi
     code="$(cat "$MOCK/exit-cli-${name}" 2>/dev/null || echo 0)"
     if [ "$code" != 0 ]; then echo 'download failed'; exit "$code"; fi
@@ -128,6 +130,19 @@ esac
     exitWith: (name, code) => code === null ? rmSync(join(mock, `exit-${name}`), { force: true }) : writeFileSync(join(mock, `exit-${name}`), String(code)),
   };
 }
+// codex 대역을 standalone 설치 구조(버전 폴더의 실제 파일, current 링크, PATH 링크)로 옮긴다.
+function installStandaloneCodex(f, codexHome) {
+  const pathCodex = join(f.root, 'bin/codex');
+  const release = join(codexHome, 'packages/standalone/releases/1.0-aarch64-apple-darwin');
+  mkdirSync(join(release, 'bin'), { recursive: true });
+  writeFileSync(join(release, 'bin/codex'), readFileSync(pathCodex), { mode: 0o755 });
+  symlinkSync('bin/codex', join(release, 'codex'));
+  mkdirSync(join(codexHome, 'packages/standalone'), { recursive: true });
+  symlinkSync(release, join(codexHome, 'packages/standalone/current'));
+  rmSync(pathCodex);
+  symlinkSync(join(codexHome, 'packages/standalone/current/bin/codex'), pathCodex);
+}
+
 const output = result => result.stdout + result.stderr;
 
 test('bootstrap 갱신에서는 플러그인 새 버전을 조회하지 않는다', t => {
@@ -875,6 +890,27 @@ test('에이전트 CLI는 자동 갱신에서 하루에 한 번, 터미널에서
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.cli(), []);
   assert.match(result.stdout, /\[dry-run\] claude update/);
+});
+
+test('CODEX_HOME이 Orca 계정 홈이어도 기본 홈 standalone 링크면 CODEX_HOME을 지워 업데이트한다', t => {
+  const f = fixture(t, { env: { CODEX_HOME: join(tmpdir(), 'orca-account-codex-home') } });
+  installStandaloneCodex(f, join(f.root, 'home/.codex'));
+  const result = f.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.equal(readFileSync(join(f.mock, 'codex-home'), 'utf8').trim(), '<unset>');
+});
+
+test('CODEX_HOME 아래 따로 설치한 standalone은 CODEX_HOME을 유지해 업데이트한다', t => {
+  const customRoot = mkdtempSync(join(tmpdir(), 'bootstrap-custom-codex-'));
+  t.after(() => rmSync(customRoot, { recursive: true, force: true }));
+  const customHome = join(customRoot, 'custom');
+  const f = fixture(t, { env: { CODEX_HOME: customHome } });
+  installStandaloneCodex(f, customHome);
+  const result = f.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.equal(readFileSync(join(f.mock, 'codex-home'), 'utf8').trim(), customHome);
 });
 
 test('에이전트 CLI 업데이트가 실패해도 기록만 남기고 저장소 반영은 계속하며, 보류 중에도 올린다', t => {
