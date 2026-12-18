@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { INFISICAL, parseHosts, plan, planLabels } from './paseo-host-work.mjs';
+import { parseHosts } from './host-table.mjs';
+import { INFISICAL } from './infisical.mjs';
+import { plan, planLabels } from './paseo-host-work.mjs';
 
 const script = new URL('./paseo-host-work.mjs', import.meta.url).pathname;
 
@@ -166,17 +168,6 @@ process.exit(9);
     state: () => read(state).trim(),
   };
 }
-
-test('CLI: 공용 Mac의 server-id가 있으면 Sites 등록 값을 요청하지 않고 host 동기화를 마친다', t => {
-  const f = fixture(t);
-  mkdirSync(join(f.home, '.paseo'));
-  writeFileSync(join(f.home, '.paseo/server-id'), 'srv_a');
-  f.writeTable('srv_a 공용');
-  const result = f.run(['--auto']);
-  assert.equal(result.status, 0, result.stderr);
-  assert.doesNotMatch(f.infisicalCalls().join(' '), /SITES_CLI_ENROLLMENT/);
-  assert.equal(f.calls()[0], 'host ls --json');
-});
 
 test('CLI: 배치표에 있는 등록 host만 바꾸고, work 밖 metadata가 있는 host·배치표 밖 host는 그대로, 같은 값이면 무변경', t => {
   const f = fixture(t);

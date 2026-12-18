@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ORCA_CLI, TAILSCALE_APP_CLI, parseTailscaleIpv4 } from './orca-serve.mjs';
-import { INFISICAL as BASE } from './paseo-host-work.mjs';
+import { INFISICAL as BASE } from './infisical.mjs';
 
 export const INVITE = { ...BASE, path: '/orca-invite', key: 'ORCA_INVITE' };
 export const MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -105,7 +105,7 @@ function savedEnvironments() {
   }));
 }
 
-// Infisical: 로그인 프로필로만 쓴다(paseo-host-work.mjs readSecret과 같은 방식).
+// Infisical: 로그인 프로필로만 쓴다(infisical.mjs readSecret과 같은 방식).
 function infisical(args) {
   const env = { ...process.env };
   delete env.INFISICAL_TOKEN;

@@ -202,40 +202,56 @@ function withLink(baseUrl, kind, record) {
   return web_url ? { ...record, web_url } : record;
 }
 const isGoogleItem = (i) => i?.record_kind === 'google' || (typeof i?.kind === 'string' && i.kind.toLowerCase().includes('google'));
+// The server puts free text under `untrusted_text` (e.g. schedule items, record fields), so read and replace a field
+// at the top level or in that wrapper without changing the response shape.
+function fieldOf(data, key) {
+  if (Object.hasOwn(data, key)) return data[key];
+  const untrusted = data.untrusted_text;
+  return untrusted && typeof untrusted === 'object' && !Array.isArray(untrusted) ? untrusted[key] : undefined;
+}
+function replaceField(data, key, value) {
+  if (Object.hasOwn(data, key)) return { ...data, [key]: value };
+  return { ...data, untrusted_text: { ...data.untrusted_text, [key]: value } };
+}
 // Adds workspace web links (`web_url`) to records with a known route and filters `schedule --work` on the server's response.
 function decorate(baseUrl, body, data, workOnly) {
   if (!data || typeof data !== 'object') return data;
-  if (body.op === 'search' && data.results && typeof data.results === 'object') {
-    const kindOf = { notices: 'notice', projects: 'project', contracts: 'contract', tasks: 'task', orgs: 'org' };
-    const results = {};
-    for (const [key, items] of Object.entries(data.results)) {
-      const kind = kindOf[key];
-      results[key] = Array.isArray(items) && kind ? items.map((r) => withLink(baseUrl, kind, r)) : items;
+  if (body.op === 'search') {
+    const current = fieldOf(data, 'results');
+    if (current && typeof current === 'object') {
+      const kindOf = { notices: 'notice', projects: 'project', contracts: 'contract', tasks: 'task', orgs: 'org' };
+      const results = {};
+      for (const [key, items] of Object.entries(current)) {
+        const kind = kindOf[key];
+        results[key] = Array.isArray(items) && kind ? items.map((r) => withLink(baseUrl, kind, r)) : items;
+      }
+      return replaceField(data, 'results', results);
     }
-    return { ...data, results };
+    return data;
   }
-  if (body.op === 'get' && data.record && typeof data.record === 'object') {
-    return { ...data, record: withLink(baseUrl, data.kind ?? body.kind, data.record) };
+  if (body.op === 'get') {
+    const record = fieldOf(data, 'record');
+    if (record && typeof record === 'object') return replaceField(data, 'record', withLink(baseUrl, data.kind ?? body.kind, record));
+    return data;
   }
-  if (body.op === 'tasks' && Array.isArray(data.tasks)) {
-    return { ...data, tasks: data.tasks.map((t) => withLink(baseUrl, 'task', t)) };
+  if (body.op === 'tasks') {
+    const tasks = fieldOf(data, 'tasks');
+    if (Array.isArray(tasks)) return replaceField(data, 'tasks', tasks.map((t) => withLink(baseUrl, 'task', t)));
+    return data;
   }
   if (body.op === 'task' || body.op === 'task_edit') return withLink(baseUrl, 'task', data);
   if (body.op === 'schedule') {
     // list_calendar puts its items under `untrusted_text.items` (free-text material); older servers sent `data.items`.
-    const wrapped = Array.isArray(data.untrusted_text?.items);
-    const raw = wrapped ? data.untrusted_text.items : data.items;
-    if (!Array.isArray(raw)) return data;
-    const items = (workOnly ? raw.filter((i) => !isGoogleItem(i)) : raw).map((i) => {
+    const current = fieldOf(data, 'items');
+    if (!Array.isArray(current)) return data;
+    const items = (workOnly ? current.filter((i) => !isGoogleItem(i)) : current).map((i) => {
       const mod = URL_MODULE[i?.record_kind];
       const web_url = mod ? page(baseUrl, mod, i.record_id) : undefined;
       return web_url ? { ...i, web_url } : i;
     });
     // When the server truncated before filtering, the work-only total is unknown: keep its count and `truncated`.
-    const count = workOnly && !data.truncated ? { count: items.length } : {};
-    return wrapped
-      ? { ...data, ...count, untrusted_text: { ...data.untrusted_text, items } }
-      : { ...data, ...count, items };
+    const updated = replaceField(data, 'items', items);
+    return workOnly && !data.truncated ? { ...updated, count: items.length } : updated;
   }
   return data;
 }

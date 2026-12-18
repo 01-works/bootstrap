@@ -238,6 +238,37 @@ test('schedule --work: 서버가 잘라 보낸 응답이면 count를 필터 후 
   assert.equal(data.truncated, true);
 });
 
+test('search·get·tasks: untrusted_text 안에 온 결과도 링크를 붙이고 구조를 보존한다', async (t) => {
+  const { url } = await withServer(t, (req, res) => {
+    if (req.body.op === 'search') {
+      json(res, { ok: true, data: { query: 'x', untrusted_text: { results: { projects: [{ id: 1 }], tasks: [{ id: 2 }] }, note: 'keep' } } });
+      return;
+    }
+    if (req.body.op === 'get') {
+      json(res, { ok: true, data: { kind: req.body.kind, untrusted_text: { record: { id: 9 }, memo: '자료' } } });
+      return;
+    }
+    json(res, { ok: true, data: { status: 'open', count: 1, untrusted_text: { tasks: [{ id: 3, title: '할 일' }], note: 'keep' } } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const search = JSON.parse((await runWs(['search', 'x'], { home })).stdout);
+  assert.equal(search.untrusted_text.results.projects[0].web_url, `${url}/?m=projects&id=1`);
+  assert.equal(search.untrusted_text.results.tasks[0].web_url, `${url}/?m=tasks&id=2`);
+  assert.equal(search.untrusted_text.note, 'keep');
+  assert.equal(Object.hasOwn(search, 'results'), false);
+
+  const got = JSON.parse((await runWs(['get', 'project', '9'], { home })).stdout);
+  assert.equal(got.untrusted_text.record.web_url, `${url}/?m=projects&id=9`);
+  assert.equal(got.untrusted_text.memo, '자료');
+
+  const tasks = JSON.parse((await runWs(['tasks'], { home })).stdout);
+  assert.equal(tasks.untrusted_text.tasks[0].web_url, `${url}/?m=tasks&id=3`);
+  assert.equal(tasks.untrusted_text.note, 'keep');
+  assert.equal(Object.hasOwn(tasks, 'tasks'), false);
+});
+
 test('잘못된 옵션은 요청하지 않고 종료 코드 1로 거절한다', async (t) => {
   const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
   const home = makeHome(t);

@@ -8,12 +8,24 @@
 | Claude 앱 | Cowork·데스크톱 Claude Code | `cask "claude"` | | 앱에서 |
 | [Codex CLI](codex.md) | 터미널·Orca 코딩 작업 | 공식 설치 스크립트 (`agents` 단계) | `AGENTS.md` (링크), `config.toml` (seed) | `codex` 실행 |
 | ChatGPT 앱 (Codex 앱) | Work·Codex | `cask "chatgpt"` | | 앱에서 |
-| [Orca](orca.md) | 여러 기기의 에이전트·workspace 관리 (Remote Orca Server) | `cask "stablyai/orca/orca"`, 데스크톱 서비스·텔레메트리 차단은 `orca` 단계 | 사용자 스킬 (`orca` 단계가 Claude·Codex에 링크, `yw-model-routing` 포함), Orca `orchestration` 스킬 (`orca` 단계가 강제 덮어쓰기 없이 설치). 서버 등록·계정·bot은 기기에서 관리 | 계정마다 `orca account add` |
-| [Paseo](paseo.md) | 작업자·workspace 조율. 새 기기에는 설치하지 않고 이미 설치된 기기만 유지 | 예전 `cask "paseo"` | 프로필·도구 설정 (병합), 기본 플러그인 (목록 버전으로 맞춤), `yw-model-routing`·`yw-paseo-cleanup`·`yw-workspace` 스킬 (Claude·Codex에 링크) | 앱에서. 데스크톱은 `paseo-upgrade`가 한 시간마다 확인(최신 버전 조회는 하루 한 번) ([새 버전](paseo.md#paseo-새-버전)) |
+| [Orca](orca.md) | 여러 기기의 에이전트·workspace 관리 (Remote Orca Server) | `cask "stablyai/orca/orca"`, 데스크톱 서비스·텔레메트리 차단은 `orca` 단계 | [사용자 스킬](#사용자-스킬) (`orca` 단계가 링크), Orca `orchestration` 스킬 (`orca` 단계가 강제 덮어쓰기 없이 설치). 서버 등록·계정·bot은 기기에서 관리 | 계정마다 `orca account add` |
+| [Paseo](paseo.md) | 작업자·workspace 조율. 새 기기에는 설치하지 않고 이미 설치된 기기만 유지 | 예전 `cask "paseo"` | 프로필·도구 설정 (병합), 기본 플러그인 (목록 버전으로 맞춤), [사용자 스킬](#사용자-스킬) (`paseo` 단계도 링크) | 앱에서. 데스크톱은 `paseo-upgrade`가 한 시간마다 확인(최신 버전 조회는 하루 한 번) ([새 버전](paseo.md#paseo-새-버전)) |
 | [위험 경로 PR 리뷰](risk-review.md) | 돈·권한 등 위험 경로를 바꾼 PR만 이 기기의 Codex로 읽기 전용 리뷰하고 커밋 상태 `risk-review`로 남김 | 설정 파일이 있는 기기 한 대 (`autoupdate` 단계, LaunchAgent) | 원본 `scripts/risk-review.mjs` | `gh`·`codex` |
 | [브라우저 작업](browser.md) | 기본은 에이전트 Chrome(테스트 계정 포함), 본인 계정·실제 결제 수단·사람만 가능한 인증과 동의는 개인 Chrome | Chrome·Chrome Beta·uv (`homebrew` 단계), Browser Use CLI·공식 스킬 (`browser` 단계) | 에이전트 Chrome 자동 시작 | 개인 Chrome의 기존 로그인 사용 |
 
 네이티브 앱 GUI 작업(Computer Use)은 앱 설치와 별개로 기기마다 활성화·권한 설정이 필요하다 → [기기 GUI 작업](computer-use.md).
+
+## 사용자 스킬
+
+직접 만든 스킬은 이 저장소의 `agents/skills/`에서 관리한다.
+
+| 스킬 | 용도 |
+|---|---|
+| [yw-model-routing](skills/yw-model-routing/SKILL.md) | Orca 워커의 `--agent`·`--model`·`--effort` 선택 |
+| [yw-workspace](skills/yw-workspace/SKILL.md) | workspace 기록·일정 CLI `ws` |
+| [yw-paseo-cleanup](skills/yw-paseo-cleanup/SKILL.md) | Paseo archive로 지워지지 않은 잔재 정리 (기존 Paseo 기기) |
+
+`orca` 단계와 `paseo` 단계가 모두 `scripts/agent-skills.mjs`로 각 스킬의 같은 원본 폴더를 `~/.agents/skills/<스킬 이름>`과 `~/.claude/skills/<스킬 이름>`에 연결한다. Paseo가 없어도 연결된다. `~/.codex/skills`에는 중복 설치하지 않는다. 다른 내용의 같은 이름 스킬이나 Codex 중복 경로가 있으면 덮어쓰지 않고 중단한다.
 
 ## ChatGPT 앱과 Codex
 
