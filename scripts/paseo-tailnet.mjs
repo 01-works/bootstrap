@@ -14,7 +14,8 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { isShared, parseHosts, readSecret, runGroup } from './paseo-host-work.mjs';
+import { isShared, parseHosts } from './host-table.mjs';
+import { readSecret, runGroup } from './infisical.mjs';
 import { appRuntime, runAppScript } from './paseo-skills.mjs';
 
 const TIMEOUT_MS = 30_000;

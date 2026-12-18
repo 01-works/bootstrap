@@ -15,7 +15,7 @@ AI 코딩 에이전트를 돌리는 데몬과 앱. 에이전트 관리는 [Orca]
 - 에이전트에 Paseo 도구를 제공하는 설정(`daemon.mcp.injectIntoAgents`, 앱의 Enable Paseo tools)은 `paseo` 단계가 켠다.
 - 머지된 워크스페이스 자동 아카이브(`daemon.autoArchiveAfterMerge`)는 `paseo` 단계가 끈다. 이전에 켜진 기기도 다음 `paseo` 단계(자동 갱신 포함)에서 꺼진다. 병합 뒤 워크스페이스는 수동으로 아카이브한다.
 - 기본 스킬: Paseo가 `~/.claude/skills/paseo*`(Claude Code)와 `~/.agents/skills/paseo*`에 설치한다. 각 폴더의 `.paseo-managed-files.json`이 Paseo가 관리한다는 표시다. 저장소에 넣지 않는다. 데몬은 이미 설치된 스킬만 자동 갱신하고 처음 설치는 앱 설정(Orchestration skills)에서 해야 해서, `paseo` 단계가 하나도 없을 때만 데몬에 설치를 요청한다(`scripts/paseo-skills.mjs`). 앱의 내부 모듈을 쓰므로 Paseo 버전이 바뀌어 실패하면 앱 설정에서 설치한다. 앱에서 스킬을 하나도 고르지 않은 기기는 그대로 둔다. 앱의 제거(Uninstall)만 하면 다음 `paseo` 단계가 다시 설치하므로, 빼려면 선택을 비운다.
-- 사용자 스킬: [yw-paseo-cleanup](skills/yw-paseo-cleanup/SKILL.md), [yw-workspace](skills/yw-workspace/SKILL.md)(workspace 기록·일정 CLI `ws`)은 이 저장소에서 관리한다. `paseo` 단계가 각 스킬의 같은 원본 폴더를 `~/.agents/skills/<스킬 이름>`과 `~/.claude/skills/<스킬 이름>`에 연결한다. `~/.codex/skills`에는 중복 설치하지 않는다. 다른 내용의 같은 이름 스킬이나 Codex 중복 경로가 있으면 덮어쓰지 않고 중단한다.
+- 사용자 스킬(`yw-*`): `orca` 단계와 `paseo` 단계가 같은 원본을 연결한다. 목록과 연결 규칙은 [사용자 스킬](README.md#사용자-스킬).
 
 ## Antigravity (Gemini·Opus)
 
@@ -46,7 +46,7 @@ OpenRouter 모델은 공유 프로필 `Builder`로 Paseo 내장 Pi provider에�
 1. Infisical에 로그인한 뒤 bootstrap 저장소 루트에서 실행한다.
 
    ```sh
-   python3 scripts/paseo-api-key.py --openrouter
+   python3 scripts/pi-api-key.py --openrouter
    ```
 
    Pi는 `pi auth login --api-key`가 대화형 터미널을 요구해서, 스크립트가 Pi `auth.json`(`~/.pi/agent`, 권한 600)에 다른 provider 값은 두고 `openrouter`만 더해 원자적으로 바꾼 뒤 `pi auth check --provider openrouter`로 확인하고, 확인하지 못하면 되돌린다. 이 확인은 키가 저장됐는지만 보고(환경변수 `OPENROUTER_API_KEY`는 빼고 확인) OpenRouter에서 유효한지는 보지 않는다. 키는 명령 인자·환경변수·출력에 남지 않는다. 이미 `openrouter`가 있으면 건너뛰고, 키를 바꿀 때는 `pi auth logout openrouter` 후 다시 실행한다.

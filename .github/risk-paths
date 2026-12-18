@@ -8,5 +8,9 @@ scripts/risk-review.mjs
 scripts/launch-agents.mjs
 scripts/update.sh
 scripts/paseo-api-key.py
+scripts/pi-api-key.py
+scripts/infisical.mjs
+scripts/host-table.mjs
+scripts/sites-cli.mjs
 home/claude/
 home/codex/

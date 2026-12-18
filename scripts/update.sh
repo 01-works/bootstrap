@@ -9,7 +9,8 @@
 #   4. 결과를 상태 파일에 남기고, --auto는 결과가 바뀔 때만 알린다 (macOS 알림, 설정했으면 휴대폰).
 #   5. 실패해도 적용 기록은 앞으로 옮기고, 실패한 단계만 이어서 다시 시도한다 (같은 커밋은 한 시간 뒤).
 #   6. 저장소와 별개로 에이전트 CLI(Claude Code·Codex)를 단계보다 먼저 올린다. --auto는 하루에 한 번, 터미널에서는 매번 확인한다.
-#   7. 받은 뒤 매번 저장소 밖 개인 배치표로 Paseo Tailscale 연결과 host의 work 값을 맞춘다 (scripts/paseo-tailnet.mjs, scripts/paseo-host-work.mjs).
+#   7. 받은 뒤 매번 개인 Mac의 01 Sites CLI 연결을 확인한다. Paseo가 없어도 한다 (scripts/sites-cli.mjs).
+#      Paseo가 있으면 저장소 밖 개인 배치표로 Paseo Tailscale 연결과 host의 work 값을 맞춘다 (scripts/paseo-tailnet.mjs, scripts/paseo-host-work.mjs).
 #      Infisical /ai의 GPT 키로 Paseo 음성 키도 맞추고, 예전 Paseo API provider·프로필을 지운다 (scripts/paseo-api-key.py --infisical).
 # pull로 이 파일이 바뀌어도 읽던 내용이 섞이지 않도록 전체를 함수로 정의한 뒤 맨 끝에서 부른다.
 
@@ -62,8 +63,8 @@ steps_for_paths() {
       scripts/skill-paths.mjs) out="$out browser orca paseo" ;;
       scripts/orca-serve.mjs) out="$out orca" ;;
       scripts/agent-skills.mjs) out="$out orca paseo" ;;
-      scripts/paseo-desktop-settings.mjs | scripts/paseo-daemon-ensure.sh | scripts/paseo-profiles.mjs | scripts/paseo-plugins.mjs | scripts/paseo-skills.mjs | scripts/paseo-skills-client.mjs | scripts/paseo-plugins-settings-client.mjs | scripts/paseo-app-connect.mjs | scripts/paseo-tailnet.mjs | scripts/paseo-tailnet-client.mjs | scripts/paseo-host-work.mjs) out="$out paseo" ;;
-      scripts/paseo-api-key.py) out="$out paseo" ;;
+      scripts/paseo-desktop-settings.mjs | scripts/paseo-daemon-ensure.sh | scripts/paseo-profiles.mjs | scripts/paseo-plugins.mjs | scripts/paseo-skills.mjs | scripts/paseo-skills-client.mjs | scripts/paseo-plugins-settings-client.mjs | scripts/paseo-app-connect.mjs | scripts/paseo-tailnet.mjs | scripts/paseo-tailnet-client.mjs | scripts/paseo-host-work.mjs | scripts/host-table.mjs | scripts/infisical.mjs) out="$out paseo" ;;
+      scripts/paseo-api-key.py | scripts/pi-api-key.py) out="$out paseo" ;;
       scripts/browser-use-setup.mjs) out="$out browser" ;;
       scripts/agent-memory.mjs) out="$out agents" ;;
       scripts/brew-outside-casks.sh) out="$out homebrew" ;;
@@ -277,6 +278,30 @@ sync_host_work() {
   rm -f "$tailnet" "$out"
 }
 
+# 배치표에 있는 개인 Mac을 01 Sites CLI에 연결한다 (README "01 Sites"). Paseo 없이 Orca만 쓰는 기기에서도 실행한다.
+# 대상이 아닌 기기(기기 ID 없음·공용·미등록·Infisical 미로그인)는 스크립트가 거른다. 결과는 단계 성공·실패에 넣지 않는다.
+sync_sites() {
+  has node || return 0
+  if [[ "$DRY_RUN" == 1 ]]; then
+    info '[dry-run] 개인 배치표로 01 Sites CLI 연결 확인'
+    return 0
+  fi
+  local out line flag='' st=0
+  [[ "$AUTO" != 1 ]] || flag=--auto
+  out="$(mktemp "$STATE/sites-out.XXXXXX")" || return 0
+  limited 25 "$out" node "$BOOTSTRAP_ROOT/scripts/sites-cli.mjs" ${flag:+"$flag"} || st=$?
+  case "$st" in
+    0) ;;
+    124) printf 'Sites CLI 연결 시간 초과(25초): 끝내고 넘어갑니다\n' >>"$out" ;;
+    *) [[ -s "$out" ]] || printf 'Sites CLI 연결 확인 실패(종료 %s)\n' "$st" >>"$out" ;;
+  esac
+  if [[ -s "$out" ]]; then
+    header
+    while IFS= read -r line; do info "$line"; done <"$out"
+  fi
+  rm -f "$out"
+}
+
 main() {
   set -uo pipefail
   # shellcheck source=scripts/lib.sh
@@ -402,6 +427,7 @@ main() {
   fi
   target="$(git_ rev-parse "$target")"
   sync_host_work
+  sync_sites
 
   # 다시 실행할 단계: 마지막 적용 이후 바뀐 파일 + 실패했던 단계 + (터미널에서) 대기로 남은 단계.
   local applied steps='' prev_failed prev_pending

@@ -61,32 +61,40 @@
 ## 계정과 자동 전환
 
 - Orca는 기기마다 계정을 따로 저장한다. Claude·Codex 계정은 Orca를 쓸 기기(서버 포함)에서 `orca account add --agent claude|codex`로 로그인한다(브라우저 로그인은 사람). 등록하지 않으면 그 기기의 기본 로그인을 쓴다. Paseo의 [ZeroSub](paseo.md#플러그인) 계정은 가져올 수 없다.
+- Claude 관리형 계정을 등록할 때는 `Orca.app`을 Paseo·ZeroSub나 Claude 래퍼 셸 안에서 띄우지 않고, Finder·Spotlight 또는 `CLAUDE_CONFIG_DIR`·`CLAUDE_SECURESTORAGE_CONFIG_DIR`이 비어 있는 일반 셸에서 실행한다. `CLAUDE_SECURESTORAGE_CONFIG_DIR`이 상속된 상태로 Claude 계정을 추가하면 프로필별 키체인 대신 상속된 경로의 키체인을 덮어써 관리형 계정이 인증 유실(`Sign in again`) 상태가 된다.
+- 이미 등록된 Codex 계정을 다시 추가하면(`orca account add --agent codex` 등) 기존 항목을 갱신하지 않고 새 항목으로 중복 등록하며 활성 계정을 즉시 바꾼다. 계정을 전환할 때는 재추가 대신 `orca account select --agent codex --account <id|email|label>`나 UI에서 기존 계정을 고른다.
 - 설정 → AI 공급자 계정 → 계정 자동 전환(베타)을 켠다. 사용 통계는 앱의 설정 → 개인정보 및 텔레메트리에서 끈다(서버는 위 2단계). 나머지 설정은 Orca 기본값을 쓴다. 오른쪽 위 기기 선택기로 서버마다 켠다. 공식 문서는 Codex만 적지만 Claude도 동작한다: 한도에 걸린 대화가 다음 계정으로 넘어가 "Continue where you left off" 메시지와 함께 이어진다.
 - 상주 운영·조율 역할(예: `Fleet Ops`, `Release Ops`, 필요 시 코디네이터 봇 1개)만 기기에서 Orca bot으로 직접 만든다(봇 설정은 저장소에 두지 않는다). 실행 역할(구현·프론트엔드·리뷰·설계)은 봇으로 만들지 않고 아래 역할표를 기준으로 `orca orchestration worker-start` 일회성 워커로 띄운다.
 
 ## 역할별 모델과 워크플로우
 
-별도 프로필 없이 `orca orchestration` 워커에 `--agent`·`--model`·`--effort`를 넘겨 역할별로 실행한다. 전체 추론 강도는 `medium`~`high` 위주로 두고, `deepseek/deepseek-flash`는 `off`·`low`·`high`·`max` 4단계(`medium` 없음)이므로 기본 `high`(단순 수정 `low`)를 쓴다.
+별도 프로필 없이 `orca orchestration` 워커에 `--agent`·`--model`·`--effort`를 넘겨 상황별로 실행한다. Orca 봇·에이전트는 공용 스킬 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 통해 이 표를 참조한다. 전체 추론 강도는 `medium`~`high` 위주로 두고, `deepseek/deepseek-flash`는 `off`·`low`·`high`·`max` 4단계(`medium` 없음)이므로 기본 `high`(단순 수정 `low`)를 쓴다.
 
-| 역할 | `--agent` | `--model` | `--effort` | 맡길 일 |
+| 상황 | 역할 | `--agent` | `--model` | `--effort` |
 |---|---|---|---|---|
-| 코디네이터 | `claude` | `claude-opus-5-5` | `medium` | 작업 분해, `orca orchestration` 워커 배정, 리뷰·병합 판단 |
-| Builder (기본 구현·수정) | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`)* | 범위가 분명한 로직·API·테스트 구현, 리뷰 지적 반영, CI 수정 |
-| Frontend Builder | `claude` | `claude-opus-5-5` | `medium` | 시각 완성도가 중요한 UI 구현과 Orca 내장 브라우저(`orca tab`·`snapshot`) 검증 |
-| Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안, 통합 |
-| Logic Reviewer (1차) | `codex` | `gpt-6.3-astra` | `medium` *(경미 시 `low`)* | 매 회차 새 읽기 전용 세션으로 독립 1차 로직·회귀 리뷰 |
-| Architect / Deep Review | `codex` / `claude` | `gpt-6.3-astra` / `claude-opus-5-5` | `high` | 주요 설계 결정, 중대 지적·돈/권한 경계 심층 리뷰 |
+| 작업 분해, 워커 배정, 리뷰·병합 판단 | 코디네이터 | `claude` | `claude-opus-5-5` | `medium` |
+| 범위가 분명한 구현·수정, 리뷰 반영, CI 수정 | Builder | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`, `medium` 없음)* |
+| 시각 완성도가 중요한 UI 구현 + Orca 내장 브라우저(`orca tab`·`snapshot`) 검증 | Frontend Builder | `claude` | `claude-opus-5-5` | `medium` |
+| 범위 모호, 설계 판단, 돈·권한·보안, 통합 구현, 읽기 전용 탐색(로그 분석·코드 지도·복잡 탐색) | Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* |
+| 1차 코드·로직·회귀 리뷰 (매 회차 새 읽기 전용 세션) | Logic Reviewer | `codex` | `gpt-6.3-astra` | `medium` *(경미 시 `low`)* |
+| 주요 설계 결정, 중대 지적, 과설계·적대적 심층 리뷰, 돈·권한 경계 심층 리뷰(작은 권한·결제 변경 포함) | Architect / Deep Review | `codex` / `claude` | `gpt-6.3-astra` / `claude-opus-5-5` | `high` |
+| 넓은 범위 결함 후보 스캔, 타 계열 반례·누락 교차검증 | Scan Reviewer / Cross-check | `antigravity` | `gemini-4-neon` | `high` *(가벼운 확인 `medium`, 쿼터 주의)* |
+| 워크플로·정책 변경 리뷰 | Policy Reviewer | `claude` / `codex` | `claude-fable-5-2` / `gpt-6.3-astra` | `high` *(Fable 비용 주의)* |
 
-- **일반 작업:** `Builder(pi/deepseek-flash)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Builder` 지적 반영 → PR
+- **일반 작업:** `Builder(pi/deepseek-flash, high)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Builder` 지적 반영 → PR
 - **UI 포함 작업:** `Frontend Builder(claude/opus-5-5, medium)` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 로직 리뷰 → 수정 → PR
+- **큰 변경:** `Advanced Builder(claude/opus-5-5, medium, 복잡 시 high)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Architect / Deep Review(codex/gpt-6.3-astra 또는 claude/opus-5-5, high)` 심층 리뷰와 **별도 세션 교차검증(필수)** → 수정 → PR. 교차검증을 `Scan Reviewer / Cross-check(antigravity/gemini-4-neon, high)`로 할지는 선택한다. 워크플로·정책 변경이면 `Policy Reviewer(claude/fable-5-2 또는 codex/gpt-6.3-astra, high)`를 더한다.
 - **코디네이터 봇(선택):** 작업 접수 창구로 상주 봇 1개를 둘 때는 `claude` / `claude-opus-5-5` / `medium`으로 만들고, `SOUL.md`에 직접 구현·리뷰하지 않고 이 역할표대로 `orca orchestration` 워커를 띄우도록 적는다.
+- **봇 맥락:** 기본은 무맥락이다. `SOUL.md`에 역할만 적고 프로젝트 정보는 넣지 않으며, [메모리](README.md#메모리)는 쓰지 않는다고 적는다. 맥락이 필요한 기기에서만 그 봇의 `SOUL.md`에 읽을 저장소 지침의 경로를 한 줄 적는다. 내용은 복사하지 않는다.
+
+`gemini-4-neon`은 쿼터가 작아 넓은 스캔과 교차검증에만 쓰고 결과는 결함 후보로 다룬다. `claude-fable-5-2`는 작업당 비용이 커서 워크플로·정책 변경 리뷰에만 쓴다.
 
 ### DeepSeek 가져오기 (Pi)
 
 `Builder`를 쓸 기기에서 Pi를 설치([TOOLS.md](../TOOLS.md))하고 Infisical `services` 프로젝트 `prod` 환경 `/ai`의 `DEEPSEEK_API_KEY`를 `~/.pi/agent/auth.json`(권한 600)에 등록한다.
 
 ```sh
-python3 scripts/paseo-api-key.py --deepseek
+python3 scripts/pi-api-key.py --deepseek
 pi update --models
 ```
 
@@ -99,14 +107,22 @@ pi update --models
 - 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model deepseek/deepseek-flash`(OpenRouter 모델은 `--model openrouter/<모델 id>`).
 - 채팅 에이전트는 30분 동안 쉬면 멈춘다(대화는 남는다).
 
-## 플러그인 (메인 작업 기기)
+## 플러그인
 
 - **Fleet Jobs** ([01-works/orca-fleet-jobs](https://github.com/01-works/orca-fleet-jobs)): 로컬과 연결된 원격 기기의 `verifier`·`local-merge-queue`·`bootstrap`·`launchd` 작업을 오른쪽 사이드바와 하단 상태바에서 한눈에 본다.
-- 메인 작업 기기에만 개별 설치한다(`bootstrap` 자동 배포 목록에 넣지 않으며 원격 서버에는 설치하지 않는다):
+- **Fleet Monitor** ([mswdev/orca-fleet-monitor](https://github.com/mswdev/orca-fleet-monitor), Orca Community Plugins 카탈로그 `mswdev.fleet-monitor`): 로컬과 페어링된 원격 Orca 서버의 CPU·메모리(Apple Silicon P/E 코어별 부하·실 RAM·스왑·메모리 압력·온도·프로세스)를 오른쪽 사이드바와 하단 상태바에서 실시간 확인한다(SSH 불필요, 읽기 전용).
+- 두 플러그인 모두 `bootstrap` 자동 배포 목록에 넣지 않고 개별 설치한다. 두 플러그인 모두 `trusted-worker` 코드 실행 플러그인이라 첫 설치 명령에서 권한을 확인하고 CLI가 출력한 `--approve <fingerprint>` 포함 명령을 다시 실행한다. 메인 작업 기기에 설치한다:
 
   ```sh
   orca plugin install 01-works/orca-fleet-jobs
+  orca plugin install mswdev.fleet-monitor
   ```
 
-- 원격 기기의 `launchd`·상태 수집은 이미 연결된 Remote Orca Server(홈 폴더가 `repo add --kind folder`로 등록되어 있어야 함)와 기존 읽기 전용 `verifier-logs` SSH를 사용한다.
+- Fleet Jobs는 메인 작업 기기에만 설치한다(원격 서버 미설치). Fleet Monitor는 전체 상세 지표가 필요할 때 페어링된 원격 서버에 선택적으로 설치한다:
+
+  ```sh
+  orca plugin install mswdev.fleet-monitor --environment '<서버 이름>'
+  ```
+
+- `Fleet Jobs`는 원격 기기의 `launchd`·상태 수집에 이미 연결된 Remote Orca Server(홈 폴더가 `repo add --kind folder`로 등록되어 있어야 함)와 기존 읽기 전용 `verifier-logs` SSH를 사용한다.
 - 오류 자동 복구·Draft PR 제안이 필요하면 메인 기기에서 Orca bot(예: `Fleet Ops`)을 직접 만들어 연결한다(봇 설정은 저장소에 두지 않는다).
