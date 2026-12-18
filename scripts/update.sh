@@ -179,6 +179,7 @@ update_clis() {
     return 0
   fi
   local cli sub before after st out='' failed=0
+  local -a cmd
   for cli in claude codex; do
     has "$cli" || continue
     sub=update
@@ -186,14 +187,21 @@ update_clis() {
       info "[dry-run] $cli $sub"
       continue
     fi
+    # Orca 계정 홈처럼 CODEX_HOME이 설치 위치(~/.codex)와 다르면 codex가 설치 방식을 찾지 못한다.
+    # 설치는 ~/.codex 아래에 있으므로 기본 홈으로 실행한다 (scripts/agent-memory.mjs와 같음).
+    if [[ "$cli" == codex ]]; then
+      cmd=(env -u CODEX_HOME "$cli")
+    else
+      cmd=("$cli")
+    fi
     # dry-run은 잠금 없이 돌므로 실행마다 따로 만든 파일을 쓴다.
     [[ -n "$out" ]] || out="$(mktemp "$STATE/cli-update.XXXXXX")" || return 0
-    limited 30 "$out" "$cli" --version
+    limited 30 "$out" "${cmd[@]}" --version
     before="$(head -1 "$out")"
-    limited "$CLI_UPDATE_TIMEOUT" "$out" "$cli" "$sub"
+    limited "$CLI_UPDATE_TIMEOUT" "$out" "${cmd[@]}" "$sub"
     st=$?
     if [[ "$st" == 0 ]]; then
-      limited 30 "$out" "$cli" --version
+      limited 30 "$out" "${cmd[@]}" --version
       after="$(head -1 "$out")"
       if [[ "$after" != "$before" ]]; then
         header

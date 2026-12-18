@@ -17,7 +17,7 @@ exit "$(cat "$MOCK/exit-${name}" 2>/dev/null || echo 0)"
 const STEPS = ['00-preflight', '20-homebrew', '35-power', '40-dotfiles', '65-paseo', '80-autoupdate'];
 
 // 원격 저장소, 다른 기기(seed), 이 기기(work). 실제 update.sh·bootstrap.sh·lib.sh에 대역 단계를 붙인다.
-function fixture(t, { paseo = true } = {}) {
+function fixture(t, { paseo = true, env: extraEnv = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'bootstrap-update-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const remote = join(root, 'remote.git'), seed = join(root, 'seed'), work = join(root, 'work');
@@ -29,6 +29,7 @@ function fixture(t, { paseo = true } = {}) {
     // lib.sh가 Homebrew 경로를 대역보다 앞에 넣지 않게 한다. Homebrew에 설치된 실제 CLI를 부르면 안 된다.
     BOOTSTRAP_BREW_PREFIX: join(root, 'no-brew'), BOOTSTRAP_CLI_UPDATE_TIMEOUT: '3' };
   for (const key of ['BOOTSTRAP_ROOT', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_CLIS_CHECKED', 'PASEO_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME']) delete env[key];
+  Object.assign(env, extraEnv);
   const git = (cwd, ...args) => {
     const result = spawnSync('git', args, { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
@@ -49,6 +50,7 @@ case "$1" in
   --version) cat "$MOCK/version-${name}" 2>/dev/null || echo '${name} 1.0' ;;
   update|upgrade)
     printf '%s\\n' "${name} $1" >> "$MOCK/cli"
+    if [ "${name}" = codex ] && [ "$1" = update ]; then printf '%s\\n' "\${CODEX_HOME-<unset>}" >> "$MOCK/codex-home"; fi
     if [ -f "$MOCK/hang-${name}" ]; then echo $$ > "$MOCK/hang-pid"; trap '' TERM; while :; do sleep 1; done; fi
     code="$(cat "$MOCK/exit-cli-${name}" 2>/dev/null || echo 0)"
     if [ "$code" != 0 ]; then echo 'download failed'; exit "$code"; fi
@@ -875,6 +877,14 @@ test('에이전트 CLI는 자동 갱신에서 하루에 한 번, 터미널에서
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.cli(), []);
   assert.match(result.stdout, /\[dry-run\] claude update/);
+});
+
+test('CODEX_HOME이 Orca 계정 홈을 가리켜도 codex update는 기본 설치 홈으로 실행한다', t => {
+  const f = fixture(t, { env: { CODEX_HOME: join(tmpdir(), 'orca-account-codex-home') } });
+  const result = f.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.equal(readFileSync(join(f.mock, 'codex-home'), 'utf8').trim(), '<unset>');
 });
 
 test('에이전트 CLI 업데이트가 실패해도 기록만 남기고 저장소 반영은 계속하며, 보류 중에도 올린다', t => {
