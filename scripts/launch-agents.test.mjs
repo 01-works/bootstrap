@@ -945,7 +945,7 @@ test('--check와 dry-run은 마이그레이션 표시를 지우지 않는다', t
   const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
   mkdirSync(join(marker, '..'), { recursive: true });
   writeFileSync(marker, `${path}\n`);
-  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', check: true }), 0);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', check: true }), 1, '중단 표시가 있으면 정상 판정 금지');
   assert.equal(existsSync(marker), true, 'check는 상태 유지');
   assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', dryRun: true }), 0);
   assert.equal(existsSync(marker), true, 'dry-run은 상태 유지');
@@ -1172,6 +1172,35 @@ test('미등록 원하는 plist는 외부 변경이 없으면 정상 등록된�
   assert.equal(f.loaded.has(LABELS.paseo), true);
 });
 
+test('bootout 성공 뒤 지연 해제로 작업이 남아 있어도 표시를 유지하고 다음 자동 실행이 복구한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.calls.length = 0;
+  const originalRun = f.options.run;
+  let delayed = false;
+  const run = (cmd, args) => {
+    if (args[0] === 'bootout' && !delayed) {
+      delayed = true;
+      return { status: 0 };
+    }
+    return originalRun(cmd, args);
+  };
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, run }), /launchctl bootout 실패/);
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  assert.equal(existsSync(marker), true, '지연 해제 중 표시 유지');
+  assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home));
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  // 지연 해제가 끝난 뒤 다음 자동 실행이 새 등록으로 복구한다.
+  f.loaded.delete(LABELS.paseo);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(existsSync(marker), false);
+});
+
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
@@ -1288,7 +1317,7 @@ test('복구 bootout은 같은 레이블의 다른 경로·실행 작업을 건�
   // 기대한 경로의 작업이 확인되면 성공한다.
   mismatch.onBootstrap(null);
   mismatch.printOverride(LABELS.paseo, null);
-  assert.equal(apply({ ...mismatch.options, laptop: false, only: 'paseo', noRestart: true, check: true }), 0);
+  assert.equal(apply({ ...mismatch.options, laptop: false, only: 'paseo', noRestart: true, check: true }), 1, '중단 표시가 남아 정상 판정 금지');
   assert.equal(apply({ ...mismatch.options, laptop: false, only: 'paseo', noRestart: true }), 0);
   assert.equal(mismatch.calls.filter(call => call === 'bootout').length, 2, '검증 불가 표시가 남아 실제 재등록');
   assert.equal(mismatch.loaded.has(LABELS.paseo), true);

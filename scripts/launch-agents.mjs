@@ -285,8 +285,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   };
   if (def.label === LABELS.paseo && current === want && hasPaseoMigrationMarker({ home, env, path })) {
     if (check) {
-      if (loadedFromPath()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
-      console.error(`자동 시작 미등록·경로 다름: ${def.label}`);
+      console.error(`자동 시작 중단된 마이그레이션 복구 필요: ${def.label}`);
       return 1;
     }
     if (dryRun) {
@@ -381,6 +380,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     }
   }
   let bootoutAttempted = false;
+  let bootoutAccepted = false;
   let bootedOut = false;
   let markerStarted = false;
   let wroteNewPlist = false;
@@ -406,9 +406,11 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       }
       bootoutAttempted = true;
       const result = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
-      if (result.error || result.status !== 0 || loaded()) {
+      if (result.error || result.status !== 0) {
         throw new Error(`launchctl bootout 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
       }
+      bootoutAccepted = true;
+      if (loaded()) throw new Error(`launchctl bootout 실패: ${def.label} 아직 내려지지 않음`);
       bootedOut = true;
     }
     if (current !== want) {
@@ -519,6 +521,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
           const text = readFileSync(path, 'utf8');
           if (!loaded()) keepMarker = (current !== null && text === current) || text === want;
           else if (bootedOut && !restored && text === want) keepMarker = true;
+          else if (bootoutAccepted && !restored && current !== null && text === current) keepMarker = true;
         }
       } catch {}
       if (!keepMarker) clearPaseoMigrationMarker({ home, env, path });
