@@ -170,6 +170,15 @@ limited() {
   return "$st"
 }
 
+# PATH의 codex가 기본 홈(~/.codex)의 standalone 실행 파일과 같은 파일일 때만 참. 링크는 -ef로 비교한다.
+codex_uses_default_standalone() {
+  local exe
+  exe="$(command -v codex 2>/dev/null)" || return 1
+  [[ -e "$exe" ]] || return 1
+  [[ "$exe" -ef "$HOME/.codex/packages/standalone/current/bin/codex" ]] && return 0
+  [[ "$exe" -ef "$HOME/.codex/packages/standalone/current/codex" ]]
+}
+
 update_clis() {
   # 받은 커밋의 update.sh로 다시 시작하기 전에 이미 확인했으면 건너뛴다. 다시 시작했다는 것만으로 건너뛰면 안 된다.
   # 이 함수가 없던 update.sh가 새 커밋을 받아 다시 시작할 때는 확인한 적이 없다. 그 실행이 바로 이어서
@@ -187,9 +196,9 @@ update_clis() {
       info "[dry-run] $cli $sub"
       continue
     fi
-    # Orca 계정 홈처럼 CODEX_HOME이 설치 위치(~/.codex)와 다르면 codex가 설치 방식을 찾지 못한다.
-    # 설치는 ~/.codex 아래에 있으므로 기본 홈으로 실행한다 (scripts/agent-memory.mjs와 같음).
-    if [[ "$cli" == codex ]]; then
+    # Orca 계정 홈처럼 CODEX_HOME이 ~/.codex와 다르면 기본 홈 standalone 설치를 찾지 못한다.
+    # PATH의 codex가 ~/.codex의 같은 실행 파일일 때만 지우고, 다른 홈에 따로 설치했으면 유지한다.
+    if [[ "$cli" == codex ]] && codex_uses_default_standalone; then
       cmd=(env -u CODEX_HOME "$cli")
     else
       cmd=("$cli")
