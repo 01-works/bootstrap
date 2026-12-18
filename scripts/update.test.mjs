@@ -81,6 +81,10 @@ esac
       "appendFileSync(process.env.MOCK + '/host-work', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
       "if (existsSync(process.env.MOCK + '/host-work-out')) process.stdout.write(readFileSync(process.env.MOCK + '/host-work-out'));\n" +
       "if (existsSync(process.env.MOCK + '/host-work-hang')) { writeFileSync(process.env.MOCK + '/host-work-pid', String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }\n",
+    // Sites CLI 연결 대역: 인자를 남기고, $MOCK/sites-out이 있으면 그 내용을 출력한다.
+    'scripts/sites-cli.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
+      "appendFileSync(process.env.MOCK + '/sites', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
+      "if (existsSync(process.env.MOCK + '/sites-out')) process.stdout.write(readFileSync(process.env.MOCK + '/sites-out'));\n",
     // Tailscale 연결 대역: 인자를 남기고, $MOCK/tailnet-out이 있으면 그 내용을 출력한다.
     'scripts/paseo-tailnet.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
       "appendFileSync(process.env.MOCK + '/tailnet', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
@@ -263,6 +267,11 @@ test('처음에는 preflight를 뺀 전 단계, 이후에는 바뀐 파일에 �
   f.push({ 'scripts/paseo-api-key.py': '# importer\n' });
   assert.equal(f.update('--auto').status, 0);
   assert.deepEqual(f.calls(), ['paseo 1'], '음성 키 스크립트는 paseo 단계만');
+  for (const path of ['scripts/pi-api-key.py', 'scripts/infisical.mjs', 'scripts/host-table.mjs']) {
+    f.push({ [path]: '# shared\n' });
+    assert.equal(f.update('--auto').status, 0);
+    assert.deepEqual(f.calls(), ['paseo 1'], `paseo 단계가 쓰는 공용 모듈: ${path}`);
+  }
 
   f.push({ 'scripts/steps/90-roles.sh': mockStep('roles') });
   assert.equal(f.update('--auto').status, 0);
@@ -851,6 +860,30 @@ test('멈춘 host work 맞춤은 TERM을 무시해도 시간 제한 뒤 끝내�
   assert.equal(f.status().result, 'ok');
   assert.deepEqual(readdirSync(f.state).filter(name => name.startsWith('host-work-out')), [], '임시 파일 정리');
 });
+
+for (const paseo of [true, false]) {
+  test(`Sites CLI 연결은 Paseo가 ${paseo ? '있는' : '없는'} 기기에서도 매번 한 번 확인하고 단계 결과에 넣지 않는다`, t => {
+    const f = fixture(t, { paseo });
+    assert.equal(f.update('--auto').status, 0);
+    f.calls();
+    for (const name of ['sites', 'host-work', 'tailnet']) rmSync(join(f.mock, name), { force: true });
+    let result = f.update('--auto');
+    assert.equal(result.status, 0, output(result));
+    assert.equal(readFileSync(join(f.mock, 'sites'), 'utf8'), 'run --auto\n');
+    assert.equal(result.stdout, '', '출력이 없으면 기록하지 않는다');
+    for (const name of ['host-work', 'tailnet']) assert.equal(existsSync(join(f.mock, name)), paseo, `${name}는 Paseo 기기에서만`);
+    writeFileSync(join(f.mock, 'sites-out'), 'Sites CLI 연결됨\n');
+    result = f.update('--auto');
+    assert.equal(result.status, 0, output(result));
+    assert.match(result.stdout, /^\n\[[0-9-]+ [0-9:]+\]\n {4}Sites CLI 연결됨\n$/);
+    assert.equal(f.status().result, 'ok');
+    assert.deepEqual(readdirSync(f.state).filter(name => name.startsWith('sites-out')), [], '임시 파일 정리');
+    rmSync(join(f.mock, 'sites'));
+    result = f.update('--dry-run');
+    assert.match(result.stdout, /\[dry-run\] 개인 배치표로 01 Sites CLI 연결 확인/);
+    assert.equal(existsSync(join(f.mock, 'sites')), false, 'dry-run은 실행하지 않는다');
+  });
+}
 
 test('dry-run은 host work 맞춤을 실행하지 않는다', t => {
   const f = fixture(t);

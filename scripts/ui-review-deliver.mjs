@@ -10,7 +10,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readSecret, runGroup } from './paseo-host-work.mjs';
+import { readSecret, runGroup } from './infisical.mjs';
 
 const TIMEOUT_MS = 50_000;
 const AGENT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
