@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, symlinkSync, readFileSync, realpathSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -349,5 +349,208 @@ if (args[1] === 'ls') {
     assert.equal(runLatest().status, 0);
     assert.ok(callList().includes(`plugin install ${old.source} --id ${old.id}`));
     assert.ok(callList().every(call => !call.startsWith('plugin update')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('plugin.list 시간 초과: 일치가 온전히 확인될 때만 성공하고, 아니면 변경·동기화 기록·오류 원문 없이 실패한다', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'bootstrap-paseo-list-timeout-')));
+  try {
+    const home = join(dir, 'paseo');
+    const resources = join(dir, 'Paseo.app/Contents/Resources');
+    const helper = join(resources, '../Frameworks/Paseo Helper.app/Contents/MacOS/Paseo Helper');
+    const clientModule = join(resources, 'app.asar/node_modules/@getpaseo/client/dist/node/index.js');
+    const runner = join(resources, 'app.asar.unpacked/dist/daemon/node-entrypoint-runner.js');
+    const calls = join(dir, 'calls');
+    const root = join(dir, 'repo');
+    for (const path of [join(resources, 'bin/paseo'), helper, clientModule, runner, join(root, 'agents/x'), join(root, 'scripts/x')]) mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(runner, '');
+    writeFileSync(helper, `#!/usr/bin/env node
+import(require('node:url').pathToFileURL(process.argv.at(-1)).href);
+`, { mode: 0o755 });
+    const secret = 'mock-secret-value';
+    writeFileSync(clientModule, `exports.createHostClient = () => ({
+  async connect() { if (process.env.CATALOG_FAIL) throw new Error('rpc ${secret}'); },
+  async getPluginCatalog() { return JSON.parse(process.env.RUNNING).map(id => ({ id, clientBundle: 'x' })); },
+  async close() {}
+});
+`);
+    // 변경 명령은 성공하는 척한다. 부르기만 해도 calls에 남는다.
+    writeFileSync(join(resources, 'bin/paseo'), `#!/usr/bin/env node
+require('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2, 4).join(' ') + '\\n');
+if (process.argv[3] !== 'ls') process.exit(0);
+console.error(JSON.stringify({ error: { code: 'DAEMON_REQUEST_TIMEOUT', message: process.env.LS_ERROR ?? 'No response to plugin.list.request after 60000ms ${secret}' } }));
+process.exit(1);
+`, { mode: 0o755 });
+    for (const name of ['paseo-plugins.mjs', 'paseo-skills.mjs', 'paseo-plugins-settings-client.mjs', 'paseo-app-connect.mjs']) {
+      copyFileSync(new URL(name, import.meta.url), join(root, 'scripts', name));
+    }
+    const entry = join(root, 'scripts/paseo-plugins.mjs');
+    const uuid = '7ebeb308-fdfb-4261-aeac-357e405497e5';
+    const devPath = join(dir, 'dev/reg');
+    const otherHome = join(dir, 'other-home/plugins/npm', uuid, 'node_modules/pkg');
+    const base = () => ({
+      running: ['mine', 'reg', 'npm', 'dev', 'builtin'],
+      manifest: { plugins: [
+        { id: 'mine', source: 'github:o/r:sub/mine', ref: 'latest' },
+        { id: 'reg', source: 'o/reg', version: 'latest' },
+        { id: 'npm', source: 'o/npm', version: 'latest', settings: { main: { on: true } } },
+        { id: 'dev', source: 'o/dev', version: 'latest' }
+      ], retired: [{ id: 'agent-list', source: 'github:o/r:agent-list' }, { id: 'old', source: 'o/old' }] },
+      config: { pluginsEnabled: true, plugins: {
+        mine: { path: join(home, 'plugins/mine', uuid, 'checkout/sub/mine') },
+        reg: { path: join(home, 'plugins/reg', `0123456789ab-${uuid}`, 'checkout') },
+        npm: { path: join(home, 'plugins/npm', uuid, 'node_modules/@s/pkg') },
+        dev: { path: devPath }
+      } },
+      records: {
+        mine: { remote: 'https://github.com/o/r.git' },
+        reg: { kind: 'git', remote: 'https://github.com/x/y.git', registry: { id: 'o/reg' } },
+        npm: { kind: 'npm', registry: { id: 'o/npm' } }
+      },
+      settings: { on: true },
+      env: {}
+    });
+    // 상태를 새로 만들고 일반 실행과 --check를 각각 돌린다.
+    const scenario = change => ['', '--check'].map(flag => {
+      const state = base();
+      change(state);
+      for (const path of [home, join(dir, 'state'), calls]) rmSync(path, { recursive: true, force: true });
+      mkdirSync(join(home, 'plugin-settings/npm'), { recursive: true });
+      for (const [path, target] of Object.entries(state.links ?? {})) {
+        mkdirSync(target, { recursive: true });
+        mkdirSync(dirname(path), { recursive: true });
+        symlinkSync(target, path);
+      }
+      mkdirSync(join(home, 'plugins'), { recursive: true });
+      for (const path of state.files ?? []) {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, secret);
+      }
+      for (const plugin of Object.values(state.config.plugins)) if (!state.noDirs && !state.files?.includes(plugin.path)) mkdirSync(plugin.path, { recursive: true });
+      writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ listen: '127.0.0.1:6767' }));
+      writeFileSync(join(home, 'config.json'), JSON.stringify(state.config));
+      writeFileSync(join(home, 'plugin-settings/npm/main.json'), JSON.stringify({ values: state.settings }));
+      if (state.records) writeFileSync(join(home, 'plugins/sources.json'), state.rawRecords ?? JSON.stringify(state.records));
+      writeFileSync(join(root, 'agents/paseo-plugins.json'), JSON.stringify(state.manifest));
+      const result = spawnSync(process.execPath, [entry, ...(flag ? [flag] : [])], {
+        env: { ...process.env, PATH: `${join(resources, 'bin')}:${process.env.PATH}`, PASEO_HOME: home, XDG_STATE_HOME: join(dir, 'state'), DRY_RUN: '0', RUNNING: JSON.stringify(state.running), ...state.env }, encoding: 'utf8'
+      });
+      assert.equal(readFileSync(calls, 'utf8'), 'plugin ls\n', '조회 말고는 아무 명령도 부르지 않는다');
+      assert.equal(readFileSync(join(home, 'config.json'), 'utf8'), JSON.stringify(state.config));
+      return { flag, ...result, output: result.stdout + result.stderr, synced: existsSync(join(dir, 'state/bootstrap/paseo-plugins')) };
+    });
+
+    for (const run of scenario(() => {})) {
+      assert.equal(run.status, 0, run.output);
+      assert.match(run.stdout, /경고: plugin\.list 시간 초과/);
+      assert.equal(run.synced, !run.flag);
+    }
+    // 관리형 설치 폴더가 아니면 plugins라는 폴더 아래나 UUID 폴더에 있어도 개발용이다.
+    for (const path of ['src/plugins/reg', `src/${uuid}/reg`, 'src/plugins/reg/checkout']) {
+      for (const run of scenario(s => { s.config.plugins.dev.path = join(dir, path); })) {
+        assert.equal(run.status, 0, path + run.output);
+        assert.equal(run.synced, !run.flag);
+      }
+    }
+    mkdirSync(otherHome, { recursive: true });
+    mkdirSync(join(dir, 'dev'), { recursive: true });
+    symlinkSync(otherHome, join(dir, 'dev/link'));
+    // enabled는 생략하거나 true·false일 수 있다. 은퇴했지만 다른 소스인 꺼진 설치는 지금처럼 유지한다.
+    for (const run of scenario(s => {
+      s.config.plugins.mine.enabled = true;
+      s.config.plugins.old = { path: join(dir, 'dev/old'), enabled: false };
+    })) {
+      assert.equal(run.status, 0, run.output);
+      assert.equal(run.synced, !run.flag);
+    }
+    // kind를 생략한 기록은 git이다(레지스트리 설치 포함). 명시한 git도 같다.
+    for (const run of scenario(s => { delete s.records.reg.kind; s.records.mine.kind = 'git'; })) {
+      assert.equal(run.status, 0, run.output);
+      assert.equal(run.synced, !run.flag);
+    }
+    // 관리 루트 전체가 링크여도 그 아래 ID·설치 ID가 같으면 정상 설치다.
+    for (const run of scenario(s => { s.links = { [join(home, 'plugins')]: join(dir, 'moved/plugins') }; })) {
+      assert.equal(run.status, 0, run.output);
+      assert.equal(run.synced, !run.flag);
+    }
+    // latest·npm 기록·실행 중·설정 없음인 플러그인 하나. 설치 폴더의 링크만 바꿔 본다.
+    const single = links => s => {
+      s.running = ['abc'];
+      s.manifest = { plugins: [{ id: 'abc', source: 'a/b', version: 'latest' }] };
+      s.config.plugins = { abc: { path: join(home, 'plugins/abc', uuid, 'node_modules/pkg') } };
+      s.records = { abc: { kind: 'npm', registry: { id: 'a/b' } } };
+      s.links = links;
+    };
+    for (const run of scenario(single({}))) assert.equal(run.status, 0, run.output);
+    const otherUuid = '11111111-2222-4333-8444-555555555555';
+    const rejected = {
+      '설치 ID 폴더가 다른 홈의 다른 플러그인으로 가는 링크': single({ [join(home, 'plugins/abc', uuid)]: join(dir, 'other-home/plugins/different', uuid) }),
+      '설치 ID 폴더가 다른 홈의 같은 플러그인으로 가는 링크': single({ [join(home, 'plugins/abc', uuid)]: join(dir, 'other-home/plugins/abc', uuid) }),
+      '설치 ID 폴더가 같은 플러그인의 다른 설치로 가는 링크': single({ [join(home, 'plugins/abc', uuid)]: join(home, 'plugins/abc', otherUuid) }),
+      '플러그인 ID 폴더가 같은 홈의 다른 플러그인으로 가는 링크': single({ [join(home, 'plugins/abc')]: join(home, 'plugins/different') }),
+      '플러그인 ID 폴더가 다른 홈으로 가는 링크': single({ [join(home, 'plugins/abc')]: join(dir, 'other-home/plugins/abc') }),
+      'git 플러그인 폴더가 같은 설치의 checkout 밖으로 가는 링크': s => { s.links = { [join(home, 'plugins/mine', uuid, 'checkout/sub/mine')]: join(home, 'plugins/mine', uuid, 'outside-checkout') }; },
+      'git 플러그인 폴더가 같은 checkout의 다른 폴더로 가는 링크': s => { s.links = { [join(home, 'plugins/mine', uuid, 'checkout/sub/mine')]: join(home, 'plugins/mine', uuid, 'checkout/sub/other') }; },
+      'git 중간 폴더가 링크': s => { s.links = { [join(home, 'plugins/mine', uuid, 'checkout/sub')]: join(home, 'plugins/mine', uuid, 'checkout/real') }; },
+      'checkout 폴더가 링크': s => { s.links = { [join(home, 'plugins/mine', uuid, 'checkout')]: join(home, 'plugins/mine', uuid, 'outside-checkout') }; },
+      'npm 패키지 폴더가 같은 설치의 node_modules 밖으로 가는 링크': single({ [join(home, 'plugins/abc', uuid, 'node_modules/pkg')]: join(home, 'plugins/abc', uuid, 'outside') }),
+      'npm 패키지 폴더가 다른 패키지로 가는 링크': single({ [join(home, 'plugins/abc', uuid, 'node_modules/pkg')]: join(home, 'plugins/abc', uuid, 'node_modules/other') }),
+      'node_modules 폴더가 링크': single({ [join(home, 'plugins/abc', uuid, 'node_modules')]: join(home, 'plugins/abc', uuid, 'outside') }),
+      '패키지 이름 없는 npm 경로': s => { s.config.plugins.npm.path = join(home, 'plugins/npm', uuid, 'node_modules/@s'); },
+      '패키지 폴더가 설치 폴더 밖으로 가는 링크': single({ [join(home, 'plugins/abc', uuid, 'node_modules/pkg')]: join(dir, 'dev/pkg') }),
+      '카탈로그에만 있는 플러그인': s => { delete s.config.plugins.mine; },
+      '카탈로그에만 있는 은퇴 플러그인': s => { s.running.push('old'); },
+      '설치 누락': s => { delete s.config.plugins.mine; s.running.shift(); },
+      '낡은 npm 기록과 다른 홈의 개발 경로': s => { s.config.plugins.old = { path: otherHome }; s.records.old = { kind: 'npm', registry: { id: 'o/old' } }; },
+      // 기록·설정 없이 다른 홈의 관리형 경로만 남으면 개발용 폴더와 구분해야 한다.
+      '기록 없는 다른 홈의 npm 경로': s => { s.config.plugins.npm.path = otherHome; delete s.records.npm; delete s.manifest.plugins[2].settings; },
+      '기록 없는 다른 홈의 git 경로': s => { s.config.plugins.reg.path = join(dir, 'other-home/plugins/reg', `0123456789ab-${uuid}`, 'checkout'); delete s.records.reg; },
+      '다른 홈 관리형 경로로 가는 링크': s => { s.config.plugins.dev.path = join(dir, 'dev/link'); },
+      'git 상대경로': s => { s.config.plugins['agent-list'] = { path: join(home, 'plugins/checkout/agent-list') }; s.records['agent-list'] = { kind: 'git', remote: 'https://github.com/o/r.git' }; },
+      '정규화되지 않은 경로': s => { s.config.plugins.dev.path = `${dir}/dev/../dev/reg`; },
+      '제거할 은퇴 플러그인': s => { s.config.plugins.old = { path: join(home, 'plugins/old', uuid, 'node_modules/pkg') }; s.records.old = { kind: 'npm', registry: { id: 'o/old' } }; },
+      'sources.json 누락': s => { s.records = null; },
+      '깨진 sources.json': s => { s.rawRecords = `${secret} {`; },
+      '항목이 깨진 sources.json': s => { s.records.mine = null; },
+      ...Object.fromEntries([null, '', ' ', 'GIT', secret, 0, false, {}, ['git']].map(kind => [`기록의 kind가 ${JSON.stringify(kind)}`, s => { s.records.mine.kind = kind; }])),
+      ...Object.fromEntries([undefined, null, '', ' \t\n', 0, true, {}, [secret]].map(remote => [`레지스트리 git 기록의 remote가 ${JSON.stringify(remote)}`, s => { s.records.reg.remote = remote; }])),
+      'kind를 생략한 git 기록의 빈 remote': s => { s.records.reg = { remote: '', registry: { id: 'o/reg' } }; },
+      '빈 카탈로그': s => { s.running = []; },
+      '실행 안 됨': s => { s.running = s.running.filter(id => id !== 'reg'); },
+      'git 플러그인 경로가 일반 파일': s => { s.files = [s.config.plugins.mine.path]; },
+      'npm 플러그인 경로가 일반 파일': s => { s.files = [s.config.plugins.npm.path]; },
+      '개발 경로가 일반 파일': s => { s.config.plugins.dev.path = join(dir, 'dev/file'); s.files = [s.config.plugins.dev.path]; },
+      'enabled가 문자열 "false"': s => { s.config.plugins.reg.enabled = 'false'; },
+      'enabled가 비밀값 문자열': s => { s.config.plugins.reg.enabled = secret; },
+      'enabled가 null': s => { s.config.plugins.reg.enabled = null; },
+      'enabled가 숫자 0': s => { s.config.plugins.reg.enabled = 0; },
+      '꺼진 플러그인': s => { s.config.plugins.reg.enabled = false; },
+      '플러그인 사용 꺼짐': s => { s.config.pluginsEnabled = false; },
+      '다른 소스': s => { s.records.reg.registry.id = 'z/reg'; },
+      '설치 폴더 없음': s => { s.noDirs = true; },
+      '설정 차이': s => { s.settings = { on: false }; },
+      'RPC 실패': s => { s.env.CATALOG_FAIL = '1'; }
+    };
+    for (const [name, change] of Object.entries(rejected)) {
+      for (const run of scenario(change)) {
+        const label = `${name} ${run.flag}`;
+        assert.equal(run.status, 1, label + run.output);
+        assert.match(run.stderr, /plugin\.list 시간 초과.*아무것도 바꾸지 않았습니다/, label);
+        assert.equal(run.synced, false, label);
+        assert.ok(!run.output.includes(secret), label);
+      }
+    }
+    // 고정 버전과 다른 오류는 대신 조회하지 않고 원래 실패를 남긴다.
+    for (const run of scenario(s => { s.manifest.plugins[0].ref = 'a'.repeat(40); })) {
+      assert.equal(run.status, 1);
+      assert.equal(run.stderr, 'Paseo 플러그인: 플러그인 목록 확인 실패: plugin.list 시간 초과\n');
+      assert.ok(!run.output.includes(secret));
+      assert.equal(run.synced, false);
+    }
+    for (const run of scenario(s => { s.env.LS_ERROR = 'Timed out waiting for connection to send message'; })) {
+      assert.equal(run.status, 1);
+      assert.match(run.stderr, /Timed out waiting for connection/);
+      assert.equal(run.synced, false);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

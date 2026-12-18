@@ -211,6 +211,14 @@ agent-list는 Better Paseo로 대체해 은퇴했다(`retired`). Better Paseo의
 
 `doctor`는 설치 누락, 버전 차이, 은퇴한 플러그인의 잔류, 설정 차이, 꺼짐, 실행 안 됨, 다른 소스를 경고한다. 개발 중인 폴더 설치는 표시만 한다.
 
+### 플러그인 목록 시간 초과
+
+`paseo plugin ls`(데몬의 `plugin.list`)는 관리형 플러그인마다 `git rev-parse`를 실행한다. 이 명령은 데몬의 모든 workspace가 함께 쓰는 git 대기열(기본 초당 64개)에서 순서를 기다린다. workspace가 수백 개면 `git config` 조회가 한꺼번에 수만 개 쌓여, 목록 조회가 CLI 제한인 60초를 넘긴다(Paseo 0.21.3, 활성 workspace 약 700개에서 대기 1만~4만 개·지연 80~700초 확인). `~/.paseo/daemon.log`의 `ws_runtime_metrics`에서 `git.commands.pending`·`queueWaitMs`로 확인한다.
+
+- 이때 `paseo` 단계와 `doctor`는 git을 쓰지 않는 조회(실행 중인 플러그인 카탈로그와 Paseo의 설치 기록 `plugins/sources.json`)로 이미 목록과 일치하는지만 확인하고, 일치하면 경고를 남기고 끝낸다. 설치된 커밋은 확인하지 못한다.
+- 바꿀 것이 있거나, 꺼짐·실행 안 됨·다른 소스가 있거나, 기록과 설치 경로가 어긋나거나, 목록에 고정 버전이 있으면 아무것도 바꾸지 않고 실패로 남긴다. 대기열이 줄어든 뒤 다시 실행한다.
+- 대기열이 밀리는 문제는 그대로 남는다. 쓰지 않는 workspace를 아카이브해 줄인다. 병합 뒤 자동 아카이브가 꺼져 있어 worktree workspace가 계속 쌓인다.
+
 ### 플러그인 갱신
 
 플러그인 코드는 데몬 권한으로 실행된다. 터미널에서 `paseo plugin update --all --check`로 후보 버전과 리뷰 링크를 볼 수 있다. `paseo plugin update zerosub` 또는 `paseo plugin update --all`은 후보를 다시 표시하고 승인한 버전을 적용한다. [Paseo CLI 문서](https://paseo.sh/docs/plugins/reference#cli-reference)
