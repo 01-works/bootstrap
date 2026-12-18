@@ -61,23 +61,6 @@ export function activeRoles({ home, env = {} }) {
 const disabledBy = (name, roles) => roles.find(role => ROLE_DISABLED[role].includes(name));
 
 const escape = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const unescape = value => value.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"')
-  .replaceAll('&apos;', "'").replaceAll('&amp;', '&');
-
-// 자동 재등록은 bootstrap이 만든 기존 Paseo LaunchAgent 형식만 대상으로 한다.
-// 수동으로 바꾼 파일·링크·알 수 없는 명령은 건드리지 않고 대기로 남긴다.
-function isSafePaseoPlist(path, xml) {
-  try {
-    if (!lstatSync(path).isFile()) return false;
-  } catch { return false; }
-  if (typeof xml !== 'string') return false;
-  const label = xml.match(/<key>\s*Label\s*<\/key>\s*<string>([\s\S]*?)<\/string>/)?.[1];
-  if (unescape(label ?? '') !== LABELS.paseo) return false;
-  const argsMatch = xml.match(/<key>\s*ProgramArguments\s*<\/key>\s*<array>([\s\S]*?)<\/array>/);
-  if (!argsMatch) return false;
-  const args = [...argsMatch[1].matchAll(/<string>([\s\S]*?)<\/string>/g)].map(match => unescape(match[1]));
-  return args.some(arg => /\/scripts\/paseo-daemon-ensure\.sh$/.test(arg) || /\/Contents\/Resources\/bin\/paseo$/.test(arg));
-}
 
 export function plist({ label, args, runAtLoad, keepAlive, processType, startInterval, log, env }) {
   const lines = [
@@ -104,6 +87,21 @@ export function plist({ label, args, runAtLoad, keepAlive, processType, startInt
   if (log) lines.push(`  <key>StandardOutPath</key><string>${escape(log)}</string>`, `  <key>StandardErrorPath</key><string>${escape(log)}</string>`);
   lines.push('</dict>', '</plist>', '');
   return lines.join('\n');
+}
+
+// #263 이전 bootstrap이 만들던 Paseo LaunchAgent. 사용자 수정을 구분하기 위해 지금 home 기준 생성본과 바이트 단위로 비교한다.
+function legacyPaseoPlist(home) {
+  return plist({
+    label: LABELS.paseo, args: [PASEO_CLI, 'daemon', 'start'], runAtLoad: true, keepAlive: false,
+    env: { PATH: [join(home, '.local/share/fnm/aliases/default/bin'), join(home, '.local/bin'), join(home, '.opencode/bin'), join(home, 'Library/pnpm/bin'),
+      '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':') },
+  });
+}
+
+function isLegacyPaseoPlist({ home, env, path, current }) {
+  if (env.PASEO_HOME && env.PASEO_HOME !== join(home, '.paseo')) return false;
+  try { if (!lstatSync(path).isFile()) return false; } catch { return false; }
+  return current === legacyPaseoPlist(home);
 }
 
 // 노트북은 필요할 때 시작하고(launchctl kickstart), 늘 켜두는 기기는 로그인할 때 시작한다.
@@ -188,192 +186,9 @@ function ensureHarnessEnv({ home, env, check, dryRun }) {
   return 0;
 }
 
-const sleepSync = ms => {
-  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-};
-
-// Paseo CLI에는 bootstrap의 자동 갱신·잠금 환경을 넘기지 않는다. 데몬이 물려받으면 자동 갱신으로 착각한다.
-function paseoEnv(env) {
-  const clean = { ...env };
-  for (const key of ['BOOTSTRAP_UNATTENDED', 'BOOTSTRAP_LOCKED', 'BOOTSTRAP_RESULTS', 'BOOTSTRAP_ROOT', 'DRY_RUN', 'ASSUME_YES',
-    'PASEO_HOST', 'PASEO_DESKTOP_MANAGED', 'PASEO_AGENT_ID']) delete clean[key];
-  return clean;
-}
-
-function runPaseo(paseoRun, paseoBinary, args, { env, timeout = 15_000 } = {}) {
-  try {
-    const result = paseoRun(paseoBinary, args, { encoding: 'utf8', timeout, env });
-    return { ok: !result.error && result.status === 0, status: result.status, stdout: result.stdout || '', stderr: result.stderr || '', error: result.error };
-  } catch (error) {
-    return { ok: false, status: null, stdout: '', stderr: error?.message || '', error };
-  }
-}
-
-function waitFor(check, { attempts = 6, interval = 1_000, sleep = sleepSync } = {}) {
-  for (let i = 0; i < attempts; i++) {
-    if (check()) return true;
-    if (i + 1 < attempts) sleep(interval);
-  }
-  return false;
-}
-
-// 자동 갱신에서 Paseo LaunchAgent 내용이 바뀌었을 때 안전하게 갱신할 수 있는지 읽기만 해서 판별한다.
-// 이미 설치된 데스크톱 Paseo이고, 데몬이 유휴하며 터미널을 보존하는 정상 정지(--keep-terminals)를 지원해야 한다.
-function inspectPaseoService({ env, paseoBinary, paseoRun, paseoHome }) {
-  if (env.PASEO_AGENT_ID) return { safe: false, reason: 'Paseo 에이전트 안에서는 데몬을 멈출 수 없음' };
-  const call = (args, timeout) => runPaseo(paseoRun, paseoBinary, args, { env: paseoEnv(env), timeout });
-  const help = call(['daemon', 'stop', '--help'], 10_000);
-  if (!help.ok || !/--keep-terminals\b/.test(`${help.stdout}\n${help.stderr}`)) {
-    return { safe: false, reason: 'Paseo가 터미널 보존 정상 정지를 지원하지 않음' };
-  }
-  const statusResult = call(['daemon', 'status', '--home', paseoHome, '--json'], 10_000);
-  if (!statusResult.ok) return { safe: false, reason: 'Paseo 데몬 상태를 확인하지 못함' };
-  let status;
-  try { status = JSON.parse(statusResult.stdout); } catch { return { safe: false, reason: 'Paseo 데몬 상태 JSON을 읽지 못함' }; }
-  if (!status || !['running', 'stopped'].includes(status.localDaemon)) {
-    return { safe: false, reason: `Paseo 데몬 상태가 안전하지 않음(${status?.localDaemon ?? '없음'})` };
-  }
-  if (status.desktopManaged !== false) return { safe: false, reason: 'Paseo Desktop 관리 여부를 확인하지 못함' };
-  if (Array.isArray(status.terminalCleanupUnconfirmed) && status.terminalCleanupUnconfirmed.length) {
-    return { safe: false, reason: '터미널 정리 미확인 항목이 남아 있음' };
-  }
-  const wasRunning = status.localDaemon === 'running';
-  if (wasRunning) {
-    const listResult = call(['ls', '-g', '-a', '--json', '--home', paseoHome], 20_000);
-    if (!listResult.ok) return { safe: false, reason: 'Paseo 에이전트 목록을 읽지 못함' };
-    let agents;
-    try { agents = JSON.parse(listResult.stdout); } catch { return { safe: false, reason: 'Paseo 에이전트 목록 JSON을 읽지 못함' }; }
-    if (!Array.isArray(agents)) return { safe: false, reason: 'Paseo 에이전트 목록 형식이 다름' };
-    const running = agents.filter(agent => agent && agent.status === 'running').length;
-    if (running) return { safe: false, busy: true, reason: `실행 중인 Paseo 에이전트 ${running}개` };
-  }
-  return { safe: true, wasRunning, call, paseoHome };
-}
-
-function paseoDaemonState(call, paseoHome) {
-  const result = call(['daemon', 'status', '--home', paseoHome, '--json'], 10_000);
-  if (!result.ok) return null;
-  try { return JSON.parse(result.stdout)?.localDaemon ?? null; } catch { return null; }
-}
-
-// 재기동 뒤 실제로 데몬이 실행 중이고 CLI 연결(인증 포함)이 되는지 확인한다.
-function paseoConnected(call, paseoHome) {
-  const result = call(['daemon', 'status', '--home', paseoHome, '--json'], 10_000);
-  if (!result.ok) return false;
-  let status;
-  try { status = JSON.parse(result.stdout); } catch { return false; }
-  if (status?.localDaemon !== 'running' || status?.connectedDaemon !== 'reachable') return false;
-  const list = call(['ls', '-g', '-a', '--json', '--home', paseoHome], 20_000);
-  if (!list.ok) return false;
-  try { return Array.isArray(JSON.parse(list.stdout)); } catch { return false; }
-}
-
-// 정상 정지·등록 갱신·재기동이 실패하면 이전 plist와 서비스, 데몬 상태를 되돌린다.
-function restorePaseoService({ path, current, wasRunning, call, paseoHome, run, uid, label, registrationChanged }) {
-  const domain = `gui/${uid}`;
-  const target = `${domain}/${label}`;
-  const loaded = () => run('/bin/launchctl', ['print', target], { encoding: 'utf8' }).status === 0;
-  const stopDaemon = () => {
-    const state = paseoDaemonState(call, paseoHome);
-    if (state === 'running' || state === 'not_ready') call(['daemon', 'stop', '--keep-terminals', '--home', paseoHome], 30_000);
-  };
-  const startDaemon = () => call(['daemon', 'start', '--home', paseoHome, '--timeout', '60'], 70_000);
-  try {
-    // 새 설정으로 떠 있던 데몬은 정상 정지한다. 강제 종료하지 않는다.
-    if (registrationChanged) stopDaemon();
-    if (registrationChanged) {
-      if (loaded()) {
-        const out = run('/bin/launchctl', ['bootout', target], { encoding: 'utf8' });
-        if (out.error || out.status !== 0) throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
-      }
-      writeFileSync(path, current);
-      mkdirSync(dirname(path), { recursive: true });
-      if (!loaded()) {
-        const out = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
-        if (out.error || out.status !== 0) throw new Error(`launchctl bootstrap 실패: ${out.stderr || out.error?.message || ''}`);
-      }
-    }
-    if (wasRunning && paseoDaemonState(call, paseoHome) !== 'running') {
-      const started = startDaemon();
-      if (!started.ok) throw new Error(`Paseo 데몬 시작 실패: ${started.stderr || started.error?.message || ''}`);
-    } else if (!wasRunning) {
-      stopDaemon();
-    }
-    return true;
-  } catch (error) {
-    console.error(`Paseo 자동 시작 복구 실패: ${error.message}`);
-    return false;
-  }
-}
-
-// 자동 갱신에서만 쓰는 Paseo 서비스 재등록: 유휴하고 세션 보존이 가능할 때 정상 정지→등록 갱신→재기동→연결 확인.
-// 하나라도 판별하지 못하거나 실패하면 서비스를 중단하지 않거나 이전 상태로 복구하고 대기(2)를 유지한다.
-function autoReloadPaseo(def, { home, env, dryRun, run, uid, current, want, paseoBinary, paseoRun, sleep }) {
-  const path = join(home, 'Library/LaunchAgents', `${def.label}.plist`);
-  const domain = `gui/${uid}`;
-  const target = `${domain}/${def.label}`;
-  const paseoHome = env.PASEO_HOME || join(home, '.paseo');
-  let plan;
-  try {
-    plan = inspectPaseoService({ env, paseoBinary, paseoRun, paseoHome });
-  } catch (error) {
-    plan = { safe: false, reason: error.message };
-  }
-  if (!plan.safe) {
-    console.error(`Paseo 자동 시작 내용이 바뀜: ${def.label}. 중단하지 않고 다음 주기에 다시 확인 (${plan.reason})`);
-    return 2;
-  }
-  if (dryRun) {
-    console.log(`[dry-run] Paseo 자동 시작 갱신: ${def.label}${plan.wasRunning ? ' (--keep-terminals 정상 정지 후 재기동)' : ''}`);
-    return 2;
-  }
-  const { call } = plan;
-  const loaded = () => run('/bin/launchctl', ['print', target], { encoding: 'utf8' }).status === 0;
-  if (plan.wasRunning) {
-    const stopped = call(['daemon', 'stop', '--keep-terminals', '--home', paseoHome], 30_000);
-    if (!stopped.ok) {
-      if (paseoDaemonState(call, paseoHome) !== 'running') {
-        call(['daemon', 'start', '--home', paseoHome, '--timeout', '60'], 70_000);
-      }
-      console.error(`Paseo 자동 시작 내용이 바뀜: ${def.label}. 정상 정지 실패로 다음 주기에 다시 확인 (${stopped.stderr || stopped.error?.message || `exit ${stopped.status}`})`);
-      return 2;
-    }
-    if (!waitFor(() => paseoDaemonState(call, paseoHome) === 'stopped', { sleep })) {
-      if (paseoDaemonState(call, paseoHome) !== 'running') call(['daemon', 'start', '--home', paseoHome, '--timeout', '60'], 70_000);
-      console.error(`Paseo 자동 시작 내용이 바뀜: ${def.label}. 정상 정지 확인 실패로 다음 주기에 다시 확인`);
-      return 2;
-    }
-  }
-  let registrationChanged = false;
-  try {
-    const out = run('/bin/launchctl', ['bootout', target], { encoding: 'utf8' });
-    if (out.error || out.status !== 0 || loaded()) {
-      throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
-    }
-    registrationChanged = true;
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, want);
-    const boot = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
-    if (boot.error || boot.status !== 0) throw new Error(`launchctl bootstrap 실패: ${boot.stderr || boot.error?.message || ''}`);
-    if (paseoDaemonState(call, paseoHome) !== 'running') {
-      const started = call(['daemon', 'start', '--home', paseoHome, '--timeout', '60'], 70_000);
-      if (!started.ok) throw new Error(`Paseo 데몬 시작 실패: ${started.stderr || started.error?.message || ''}`);
-    }
-    const verified = waitFor(() => loaded() && existsSync(path) && readFileSync(path, 'utf8') === want && paseoConnected(call, paseoHome), { sleep });
-    if (!verified) throw new Error('Paseo 데몬 재기동·연결 확인 실패');
-  } catch (error) {
-    console.error(`Paseo 자동 시작 내용이 바뀜: ${def.label}. 갱신 실패, 이전 서비스로 복구 후 다음 주기에 다시 확인 (${error.message})`);
-    restorePaseoService({ path, current, wasRunning: plan.wasRunning, call, paseoHome, run, uid, label: def.label, registrationChanged });
-    return 2;
-  }
-  console.log(`Paseo 자동 시작 등록 갱신됨: ${def.label}`);
-  return 0;
-}
-
 // noRestart: 자동 갱신 중에는 실행 중인 등록을 내렸다 올리지 않는다. 에이전트 Chrome·Paseo 데몬·자동 갱신 자신이
 // 작업 도중에 끝나기 때문이다. 내용이 바뀌었으면 수동 작업 대기(2)로 알린다. 등록이 없을 때는 그대로 올린다.
-// autoReloadPaseo: Paseo 서비스 설정 변경만 안전이 확인되면 자동 갱신에서 정상 정지 후 재등록한다.
-function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid, paseoBinary, paseoRun, sleep, autoReloadPaseo: allowPaseoReload }) {
+function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
   const path = join(home, 'Library/LaunchAgents', `${def.label}.plist`);
   const want = plist(def);
   const current = existsSync(path) ? readFileSync(path, 'utf8') : null;
@@ -391,15 +206,14 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid, paseo
     replaceLoaded = job.status === 0;
     // 이전 일회성 작업의 CLI가 데몬을 띄우는 중일 수 있다.
     const paseoStarting = def.label === LABELS.paseo && /^\s*pid = \d+/m.test(job.stdout || '');
-    if (replaceLoaded && (noRestart || paseoStarting)) {
-      if (allowPaseoReload && noRestart && !paseoStarting && def.label === LABELS.paseo) {
-        if (!isSafePaseoPlist(path, current)) {
-          console.error(`Paseo 자동 시작 내용이 바뀜: ${def.label}. 기존 LaunchAgent가 bootstrap Paseo 등록 형식이 아니라 다음 주기에 다시 확인`);
-          return 2;
-        }
-        return autoReloadPaseo(def, { home, env, dryRun, run, uid, current, want, paseoBinary, paseoRun, sleep });
-      }
+    const legacy = def.label === LABELS.paseo && isLegacyPaseoPlist({ home, env, path, current });
+    if (replaceLoaded && (paseoStarting || (noRestart && !legacy))) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+      return 2;
+    }
+    // 등록이 내려진 Paseo 파일은 의도적 비활성일 수 있어 자동 갱신에서 다시 올리거나 덮어쓰지 않는다.
+    if (def.label === LABELS.paseo && noRestart && !replaceLoaded) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. 미등록 상태라 자동 갱신에서는 다시 올리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
   }
@@ -420,6 +234,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid, paseo
     const result = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
     if (result.error || result.status !== 0) throw new Error(`launchctl bootstrap 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
   }
+  if (!loaded()) throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
   return 0;
 }
 
@@ -452,8 +267,8 @@ function removeAgent(label, role, { home, check, dryRun, run, uid }) {
   return 0;
 }
 
-// update --auto가 대기 중인 Paseo를 다음 주기에 다시 확인할 대상인지 읽기만 해서 판별한다.
-// 미설치·역할로 끈 기기·다른 수동 사유(설정 파일 없음 등)는 재시도하지 않는다.
+// 자동 갱신 대기 중인 Paseo가 #263 이전 bootstrap 생성본의 안전한 등록 변경인지 읽기만 해서 판별한다.
+// 사용자 수정본·링크·미등록·별도 PASEO_HOME·미설치·역할 비활성은 재확인 대상이 아니다.
 export function paseoReloadPending({ home = homedir(), env = process.env, laptop, run = spawnSync, uid = process.getuid(),
   paseoBinary = PASEO_CLI, roles: forcedRoles } = {}) {
   if (typeof laptop !== 'boolean') throw new Error('--laptop 또는 --desktop이 필요합니다');
@@ -463,15 +278,14 @@ export function paseoReloadPending({ home = homedir(), env = process.env, laptop
   const path = join(home, 'Library/LaunchAgents', `${defs.paseo.label}.plist`);
   if (!existsSync(path)) return false;
   const current = readFileSync(path, 'utf8');
-  if (current === plist(defs.paseo) || !isSafePaseoPlist(path, current)) return false;
+  if (current === plist(defs.paseo) || !isLegacyPaseoPlist({ home, env, path, current })) return false;
   return run('/bin/launchctl', ['print', `gui/${uid}/${defs.paseo.label}`], { encoding: 'utf8' }).status === 0;
 }
 
 // 결과: 0 완료, 1 실패, 2 수동 작업 대기(noRestart, 역할이 끈 등록이 실행 중). 실패가 대기보다 우선한다.
 // roles: 켠 역할을 상태 파일 대신 정한다. role.sh의 dry-run이 상태 파일을 바꾸기 전에 바꾼 뒤의 결과를 미리 보여 줄 때 쓴다.
 export function apply({ home = homedir(), env = process.env, laptop, only, check = false, dryRun = false, noRestart = false,
-  autoReloadPaseo = false, run = spawnSync, paseoRun = spawnSync, sleep = sleepSync, uid = process.getuid(),
-  chromeBinary = CHROME_BETA, paseoBinary = PASEO_CLI, roles: forcedRoles } = {}) {
+  run = spawnSync, uid = process.getuid(), chromeBinary = CHROME_BETA, paseoBinary = PASEO_CLI, roles: forcedRoles } = {}) {
   if (typeof laptop !== 'boolean') throw new Error('--laptop 또는 --desktop이 필요합니다');
   for (const role of forcedRoles || []) if (!(role in ROLE_DISABLED)) throw new Error(`알 수 없는 역할: ${role}`);
   const roles = forcedRoles || activeRoles({ home, env });
@@ -503,8 +317,7 @@ export function apply({ home = homedir(), env = process.env, laptop, only, check
       }
       status = Math.max(status, ensureHarnessEnv({ home, env, check, dryRun }));
     }
-    const result = ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid, paseoBinary, paseoRun, sleep,
-      autoReloadPaseo: autoReloadPaseo && !env.PASEO_AGENT_ID });
+    const result = ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid });
     if (result === 2) pending = true;
     else status = Math.max(status, result);
   }
@@ -518,14 +331,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (let i = 0; i < args.length; i++) {
       if (args[i] === '--only' && args[i + 1]) only = args[++i];
       else if (args[i] === '--roles' && args[i + 1]) roles = args[++i] === 'none' ? [] : args[i].split(',');
-      else if (!['--check', '--dry-run', '--no-restart', '--auto-reload-paseo', '--paseo-reload-pending', '--laptop', '--desktop'].includes(args[i])) throw new Error(`알 수 없는 인자: ${args[i]}`);
+      else if (!['--check', '--dry-run', '--no-restart', '--paseo-reload-pending', '--laptop', '--desktop'].includes(args[i])) throw new Error(`알 수 없는 인자: ${args[i]}`);
     }
     const laptop = args.includes('--laptop') ? true : args.includes('--desktop') ? false : undefined;
     if (args.includes('--paseo-reload-pending')) {
       process.exitCode = paseoReloadPending({ laptop, roles }) ? 0 : 1;
     } else {
       process.exitCode = apply({ laptop, only, roles, check: args.includes('--check'), noRestart: args.includes('--no-restart'),
-        autoReloadPaseo: args.includes('--auto-reload-paseo'),
         dryRun: args.includes('--dry-run') || process.env.DRY_RUN === '1' });
     }
   } catch (error) { console.error(`자동 시작: ${error.message}`); process.exitCode = 1; }

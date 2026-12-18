@@ -1,25 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, statSync, rmSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, lstatSync, statSync, rmSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { AGENT_CHROME_URL, LABELS, RISK_REVIEW_INTERVAL, RISK_REVIEW_REPO, riskReviewConfig, PASEO_CHECK_INTERVAL, PASEO_UPGRADE_INTERVAL, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, paseoReloadPending, plist } from './launch-agents.mjs';
 
-const LEGACY_PASEO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>local.bootstrap.paseo</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/Applications/Paseo.app/Contents/Resources/bin/paseo</string>
-    <string>daemon</string>
-    <string>start</string>
-  </array>
-</dict>
-</plist>
-`;
+// #263 이전 생성본과 같은 Paseo LaunchAgent. 실제 이전 정의의 ProgramArguments·PATH 순서를 그대로 둔다.
+const legacyPaseoPlist = home => plist({
+  label: LABELS.paseo, args: ['/Applications/Paseo.app/Contents/Resources/bin/paseo', 'daemon', 'start'], runAtLoad: true, keepAlive: false,
+  env: { PATH: [join(home, '.local/share/fnm/aliases/default/bin'), join(home, '.local/bin'), join(home, '.opencode/bin'), join(home, 'Library/pnpm/bin'),
+    '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':') },
+});
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), 'bootstrap-launch-test-'));
@@ -33,14 +25,14 @@ function fixture(t) {
   const running = new Set();
   const calls = [];
   let bootoutFails = false;
-  let bootstrapFails = 0;
+  let bootstrapNoLoad = false;
   const run = (cmd, args) => {
     assert.equal(cmd, '/bin/launchctl');
     calls.push(args[0]);
     const label = args[1].split('/').pop();
     if (args[0] === 'print') return { status: loaded.has(label) ? 0 : 113, stdout: running.has(label) ? `${label} = {\n\tstate = running\n\tpid = 4242\n}\n` : '' };
     if (args[0] === 'bootstrap') {
-      if (bootstrapFails > 0) { bootstrapFails -= 1; return { status: 5, stderr: 'Bootstrap failed: 5: Input/output error' }; }
+      if (bootstrapNoLoad) return { status: 0 };
       loaded.add(args[2].split('/').pop().replace(/\.plist$/, '')); return { status: 0 };
     }
     if (args[0] === 'bootout') {
@@ -56,8 +48,7 @@ function fixture(t) {
   const roleFile = join(home, '.config/bootstrap/roles/verifier');
   const setRole = on => on ? (mkdirSync(join(roleFile, '..'), { recursive: true }), writeFileSync(roleFile, 'colima_memory=6\n'))
     : rmSync(roleFile, { force: true });
-  return { home, options, calls, loaded, running, agentPath, setRole, failBootout: on => { bootoutFails = on; },
-    failBootstrap: n => { bootstrapFails = typeof n === 'number' ? n : n ? 1 : 0; } };
+  return { home, options, calls, loaded, running, agentPath, setRole, failBootout: on => { bootoutFails = on; }, bootstrapNoLoad: on => { bootstrapNoLoad = on; } };
 }
 
 test('기기 종류별 정의: 데스크톱은 로그인 시 시작, 노트북은 Chrome만 필요할 때', () => {
@@ -381,255 +372,89 @@ test('위험 경로 리뷰 실행 명령: 확인한 전용 clone을 origin/main�
 });
 
 
-// Paseo CLI 대역: 상태·에이전트 목록·정상 정지/시작·연결 확인을 흉내 낸다. 강제 종료 옵션이 오면 기록하고 실패한다.
-function paseoServiceFixture(t) {
+test('자동 갱신은 #263 이전 legacy Paseo 등록만 분리된 데몬을 건드리지 않고 교체한다', t => {
   const f = fixture(t);
-  const state = {
-    running: true, desktopManaged: false, agents: [], cleanup: [],
-    helpOk: true, keepTerminals: true, statusFail: false, statusInvalid: false, lsFail: false,
-    stopFail: false, startFail: 0, reachable: true, calls: [],
-  };
-  const statusJson = () => ({
-    localDaemon: state.running ? 'running' : 'stopped',
-    desktopManaged: state.desktopManaged,
-    ...(state.running ? { connectedDaemon: state.reachable ? 'reachable' : 'unreachable' } : {}),
-    terminalCleanupUnconfirmed: state.cleanup,
-  });
-  const option = (args, name) => {
-    const i = args.indexOf(name);
-    return i === -1 ? undefined : args[i + 1];
-  };
-  const paseoRun = (cmd, args) => {
-    state.calls.push(args.join(' '));
-    if (args.some(arg => arg === '--force' || arg === '--kill-timeout')) {
-      state.calls.push('FORCE');
-      return { status: 1, stderr: 'forced option not allowed' };
-    }
-    if (args[0] === 'daemon' && args[1] === 'stop' && args.includes('--help')) {
-      return state.helpOk ? { status: 0, stdout: state.keepTerminals ? 'Options:\n  --keep-terminals  Leave terminals running\n' : 'Options:\n  --force  Permit forced cleanup\n' } : { status: 1 };
-    }
-    if (args[0] === 'daemon' && args[1] === 'status') {
-      if (state.statusFail) return { status: 1, stderr: 'status failed' };
-      if (state.statusInvalid) return { status: 0, stdout: '{"localDaemon":"running"' };
-      return { status: 0, stdout: JSON.stringify(statusJson()) };
-    }
-    if (args[0] === 'ls') {
-      if (state.lsFail || !state.running) return { status: 1, stderr: 'ls failed' };
-      return { status: 0, stdout: JSON.stringify(state.agents) };
-    }
-    if (args[0] === 'daemon' && args[1] === 'stop') {
-      if (!args.includes('--keep-terminals')) return { status: 2, stderr: 'keep-terminals required' };
-      if (option(args, '--home') === undefined) return { status: 2, stderr: 'home required' };
-      if (state.stopFail) return { status: 1, stderr: 'stop failed' };
-      state.running = false;
-      return { status: 0 };
-    }
-    if (args[0] === 'daemon' && args[1] === 'start') {
-      if (state.startFail > 0) { state.startFail -= 1; return { status: 1, stderr: 'start failed' }; }
-      if (option(args, '--home') === undefined) return { status: 2, stderr: 'home required' };
-      state.running = true;
-      return { status: 0 };
-    }
-    return { status: 1, stderr: `unexpected paseo call: ${args.join(' ')}` };
-  };
-  // 먼저 정상 등록을 만든 뒤 Paseo plist만 옛 내용으로 바꿔 재등록 대기 상황을 만든다.
-  const prepare = () => {
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+  assert.deepEqual(f.calls.filter(call => call !== 'print'), ['bootout', 'bootstrap'], '등록만 내렸다 올림');
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+});
+
+test('자동 갱신 Paseo 교체는 실행 중 등록 작업·사용자 수정본·링크·미등록·별도 PASEO_HOME을 보류한다', t => {
+  const start = () => {
+    const f = fixture(t);
     assert.equal(apply({ ...f.options, laptop: false }), 0);
-    writeFileSync(f.agentPath(LABELS.paseo), LEGACY_PASEO_PLIST);
+    writeFileSync(f.agentPath(LABELS.paseo), legacyPaseoPlist(f.home));
     f.calls.length = 0;
-    state.calls.length = 0;
-    return plist(definitions({ home: f.home, laptop: false, env: {} }).paseo);
+    return f;
   };
-  const reload = (extra = {}) => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true,
-    autoReloadPaseo: true, paseoRun, sleep: () => {}, ...extra });
-  return { f, state, prepare, reload, paseoRun, oldPlist: LEGACY_PASEO_PLIST };
-}
+  // 등록 작업(launchd job)이 실행 중이면 내리지 않는다.
+  const starting = start();
+  starting.running.add(LABELS.paseo);
+  assert.equal(apply({ ...starting.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.ok(starting.calls.every(call => call === 'print'));
+  assert.equal(readFileSync(starting.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(starting.home));
 
-test('자동 갱신은 유휴한 설치 Paseo의 LaunchAgent 변경만 --keep-terminals로 정상 정지 후 갱신·재기동·연결 확인한다', t => {
-  const p = paseoServiceFixture(t);
-  const want = p.prepare();
-  assert.equal(p.reload(), 0);
-  assert.equal(readFileSync(p.f.agentPath(LABELS.paseo), 'utf8'), want, '새 plist 반영');
-  assert.equal(p.state.running, true, '데몬 재기동');
-  const calls = p.state.calls;
-  assert.ok(calls.some(call => /^daemon stop --keep-terminals --home /.test(call)), calls.join('\n'));
-  assert.ok(!calls.includes('FORCE'), '강제 종료 옵션을 쓰지 않음');
-  assert.equal(calls.filter(call => /^daemon stop --keep-terminals/.test(call)).length, 1);
-  const startIndex = calls.findIndex(call => /^daemon start --home /.test(call));
-  assert.ok(startIndex > calls.findIndex(call => /^daemon stop --keep-terminals/.test(call)), '정상 정지 뒤 재기동');
-  const launch = p.f.calls;
-  const bootout = launch.indexOf('bootout');
-  const bootstrap = launch.indexOf('bootstrap');
-  assert.ok(bootout >= 0 && bootstrap > bootout, '등록 갱신 순서');
-  assert.ok(launch.filter(call => call === 'bootstrap').length === 1);
+  // 사용자 수정본(바이트 불일치)
+  const modified = start();
+  writeFileSync(modified.agentPath(LABELS.paseo), legacyPaseoPlist(modified.home).replace('daemon</string>', 'daemon </string>'));
+  assert.equal(apply({ ...modified.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.ok(modified.calls.every(call => call === 'print'));
+
+  // 심볼릭 링크
+  const linked = start();
+  writeFileSync(join(linked.home, 'legacy-target.plist'), legacyPaseoPlist(linked.home));
+  rmSync(linked.agentPath(LABELS.paseo));
+  symlinkSync(join(linked.home, 'legacy-target.plist'), linked.agentPath(LABELS.paseo));
+  assert.equal(apply({ ...linked.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.ok(lstatSync(linked.agentPath(LABELS.paseo)).isSymbolicLink());
+  assert.ok(linked.calls.every(call => call === 'print'));
+
+  // 미등록(launchd job 없음)
+  const unloaded = start();
+  unloaded.loaded.delete(LABELS.paseo);
+  assert.equal(apply({ ...unloaded.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.equal(readFileSync(unloaded.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(unloaded.home));
+  assert.ok(unloaded.calls.every(call => call === 'print'));
+
+  // 별도 PASEO_HOME
+  const customHome = start();
+  assert.equal(apply({ ...customHome.options, env: { PASEO_HOME: join(customHome.home, 'other-paseo') }, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.equal(readFileSync(customHome.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(customHome.home));
+  assert.ok(customHome.calls.every(call => call === 'print'));
 });
 
-test('자동 갱신 Paseo 재등록: 사용 중이거나 안전 판별이 안 되면 중단하지 않고 다음 주기로 남긴다', t => {
-  const cases = [
-    ['실행 중 에이전트', s => { s.agents = [{ status: 'running' }]; }],
-    ['상태 조회 실패', s => { s.statusFail = true; }],
-    ['상태 JSON 오류', s => { s.statusInvalid = true; }],
-    ['Desktop 관리', s => { s.desktopManaged = true; }],
-    ['Desktop 관리 불명', s => { delete s.desktopManaged; }],
-    ['터미널 정리 미확인', s => { s.cleanup = ['t1']; }],
-    ['에이전트 목록 실패', s => { s.lsFail = true; }],
-    ['keep-terminals 미지원', s => { s.keepTerminals = false; }],
-    ['help 실패', s => { s.helpOk = false; }],
-  ];
-  for (const [name, setup] of cases) {
-    const p = paseoServiceFixture(t);
-    p.prepare();
-    setup(p.state);
-    assert.equal(p.reload(), 2, name);
-    assert.equal(readFileSync(p.f.agentPath(LABELS.paseo), 'utf8'), p.oldPlist, `${name}: plist 유지`);
-    assert.ok(p.f.calls.every(call => call === 'print'), `${name}: launchctl 변경 없음`);
-    assert.ok(!p.state.calls.some(call => /^(daemon stop --keep-terminals|daemon start)\b/.test(call) || call === 'FORCE'), `${name}: 서비스 중단 없음`);
-  }
-  // bootstrap Paseo 등록 형식이 아닌 수동 파일은 자동으로 덮어쓰지 않는다.
-  const custom = paseoServiceFixture(t);
-  custom.prepare();
-  writeFileSync(custom.f.agentPath(LABELS.paseo), 'custom paseo service\n');
-  assert.equal(custom.reload(), 2);
-  assert.equal(readFileSync(custom.f.agentPath(LABELS.paseo), 'utf8'), 'custom paseo service\n');
-  assert.ok(custom.f.calls.every(call => call === 'print'));
-  assert.equal(custom.state.calls.length, 0);
-
-  // dry-run과 Paseo 에이전트 안에서도 아무것도 바꾸지 않는다.
-  const dry = paseoServiceFixture(t);
-  dry.prepare();
-  assert.equal(dry.reload({ dryRun: true }), 2);
-  assert.equal(readFileSync(dry.f.agentPath(LABELS.paseo), 'utf8'), dry.oldPlist);
-  assert.ok(!dry.state.calls.some(call => /^(daemon stop --keep-terminals|daemon start)\b/.test(call)));
-  assert.ok(dry.f.calls.every(call => call === 'print'));
-  const inside = paseoServiceFixture(t);
-  inside.prepare();
-  assert.equal(inside.reload({ env: { PASEO_AGENT_ID: 'agent-1' } }), 2);
-  assert.equal(readFileSync(inside.f.agentPath(LABELS.paseo), 'utf8'), inside.oldPlist);
-  assert.equal(inside.state.calls.length, 0, 'Paseo 에이전트 안에서는 Paseo CLI도 호출하지 않음');
-});
-
-test('자동 갱신 Paseo 재등록: 정지·재기동·검증 실패는 이전 서비스로 복구하고 대기를 유지한다', t => {
-  // 시작 실패
-  {
-    const p = paseoServiceFixture(t);
-    p.prepare();
-    p.state.startFail = 1;
-    assert.equal(p.reload(), 2);
-    assert.equal(readFileSync(p.f.agentPath(LABELS.paseo), 'utf8'), p.oldPlist, '옛 plist 복구');
-    assert.equal(p.state.running, true, '옛 서비스 데몬 재기동');
-    assert.ok(p.f.calls.filter(call => call === 'bootstrap').length >= 2, '옛 등록 다시 올림');
-    assert.ok(p.state.calls.some(call => /^daemon stop --keep-terminals/.test(call)));
-    assert.ok(!p.state.calls.includes('FORCE'));
-  }
-  // 새 등록 올리기 실패
-  {
-    const p = paseoServiceFixture(t);
-    p.prepare();
-    p.f.failBootstrap(1);
-    assert.equal(p.reload(), 2);
-    assert.equal(readFileSync(p.f.agentPath(LABELS.paseo), 'utf8'), p.oldPlist, '새 등록 실패 뒤 옛 plist 복구');
-    assert.equal(p.state.running, true, '옛 서비스 데몬 재기동');
-    assert.ok(p.f.loaded.has(LABELS.paseo));
-    assert.equal(p.f.calls.filter(call => call === 'bootstrap').length, 2, '새 등록 실패 뒤 옛 등록 다시 올림');
-  }
-  // 연결 확인 실패
-  {
-    const p = paseoServiceFixture(t);
-    p.prepare();
-    p.state.reachable = false;
-    assert.equal(p.reload(), 2);
-    assert.equal(readFileSync(p.f.agentPath(LABELS.paseo), 'utf8'), p.oldPlist);
-    assert.equal(p.state.running, true, '새 데몬을 정상 정지하고 옛 데몬 재기동');
-    assert.ok(p.state.calls.filter(call => /^daemon stop --keep-terminals/.test(call)).length >= 2, '새 데몬도 강제 종료하지 않음');
-    assert.ok(!p.state.calls.includes('FORCE'));
-  }
-  // 등록 내리기 실패: 옛 등록은 그대로 두고 데몬만 복구
-  {
-    const p = paseoServiceFixture(t);
-    p.prepare();
-    p.f.failBootout(true);
-    assert.equal(p.reload(), 2);
-    assert.equal(readFileSync(p.f.agentPath(LABELS.paseo), 'utf8'), p.oldPlist);
-    assert.equal(p.state.running, true);
-    assert.ok(p.f.loaded.has(LABELS.paseo));
-  }
-  // 정상 정지 실패: 등록을 건드리지 않는다.
-  {
-    const p = paseoServiceFixture(t);
-    p.prepare();
-    p.state.stopFail = true;
-    assert.equal(p.reload(), 2);
-    assert.equal(readFileSync(p.f.agentPath(LABELS.paseo), 'utf8'), p.oldPlist);
-    assert.equal(p.state.running, true);
-    assert.ok(p.f.calls.every(call => call === 'print'));
-  }
-});
-
-test('자동 갱신 Paseo 재등록: 멈춘 데몬은 정지 단계를 건너뛰고, 대기 뒤 재시도·반복은 조회만 한다', t => {
-  const p = paseoServiceFixture(t);
-  const want = p.prepare();
-  p.state.running = false;
-  assert.equal(p.reload(), 0);
-  assert.equal(readFileSync(p.f.agentPath(LABELS.paseo), 'utf8'), want);
-  assert.ok(!p.state.calls.some(call => /^daemon stop --keep-terminals/.test(call)), '이미 멈춘 데몬은 정지하지 않음');
-  assert.equal(p.state.running, true);
-  // 반복 실행은 등록이 이미 같으므로 launchctl 조회만 한다.
-  p.f.calls.length = 0;
-  p.state.calls.length = 0;
-  assert.equal(p.reload(), 0);
-  assert.ok(p.f.calls.every(call => call === 'print'));
-  assert.equal(p.state.calls.length, 0);
-
-  // 사용 중 대기(2) 뒤 한가해지면 같은 실행에서 성공하고, 성공 전에는 대기가 남는다.
-  const retry = paseoServiceFixture(t);
-  const retryWant = retry.prepare();
-  retry.state.agents = [{ status: 'running' }];
-  assert.equal(retry.reload(), 2);
-  assert.equal(readFileSync(retry.f.agentPath(LABELS.paseo), 'utf8'), retry.oldPlist);
-  retry.state.agents = [{ status: 'idle' }, { status: 'closed' }];
-  assert.equal(retry.reload(), 0);
-  assert.equal(readFileSync(retry.f.agentPath(LABELS.paseo), 'utf8'), retryWant);
-  assert.equal(retry.state.running, true);
-});
-
-test('자동 갱신 Paseo 재등록: Paseo 없음·역할로 꺼진 기기는 자동 재등록 대상이 아니다', t => {
-  const missing = fixture(t);
-  assert.equal(apply({ ...missing.options, laptop: false }), 0);
-  missing.calls.length = 0;
-  const missingPaseo = { ...missing.options, paseoBinary: join(missing.home, 'missing') };
-  assert.equal(apply({ ...missingPaseo, laptop: false, only: 'paseo', noRestart: true, autoReloadPaseo: true, paseoRun: () => { throw new Error('Paseo CLI 호출 금지'); } }), 0);
-  assert.ok(!existsSync(missing.agentPath(LABELS.paseo)), '기존처럼 남은 등록을 내림');
-  assert.ok(missing.calls.includes('bootout'));
-
-  const disabled = paseoServiceFixture(t);
-  disabled.prepare();
-  disabled.f.setRole(true);
-  disabled.f.running.add(LABELS.paseo);
-  assert.equal(disabled.reload(), 2, '역할이 끈 등록은 기존 제거 경로(실행 중 대기)');
-  assert.ok(!existsSync(disabled.f.agentPath(LABELS.paseo)), '기존 제거 경로는 실행 중 plist만 지워 대기');
-  assert.equal(disabled.state.calls.length, 0, '자동 재등록을 시도하지 않음');
-});
-
-
-test('paseoReloadPending은 설치·활성 상태의 안전한 Paseo plist 변경만 재확인 대상으로 본다', t => {
-  const p = paseoServiceFixture(t);
-  p.prepare();
-  const options = { ...p.f.options, laptop: false };
+test('Paseo 자동 재등록 대기 판별은 legacy 일반 파일의 등록된 Paseo만 재확인 대상으로 본다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  const options = { ...f.options, laptop: false };
   assert.equal(paseoReloadPending(options), true);
-  // plist가 원하는 내용과 같으면 대상이 아니다.
-  writeFileSync(p.f.agentPath(LABELS.paseo), plist(definitions({ home: p.f.home, laptop: false, env: {} }).paseo));
-  assert.equal(paseoReloadPending(options), false);
-  // 수동 파일·링크는 대상이 아니다.
-  writeFileSync(p.f.agentPath(LABELS.paseo), 'custom\n');
-  assert.equal(paseoReloadPending(options), false);
-  rmSync(p.f.agentPath(LABELS.paseo));
-  writeFileSync(join(p.f.home, 'real-paseo.plist'), LEGACY_PASEO_PLIST);
-  symlinkSync(join(p.f.home, 'real-paseo.plist'), p.f.agentPath(LABELS.paseo));
-  assert.equal(paseoReloadPending(options), false, '심볼릭 링크는 건드리지 않음');
-  rmSync(p.f.agentPath(LABELS.paseo));
-  writeFileSync(p.f.agentPath(LABELS.paseo), LEGACY_PASEO_PLIST);
-  // 미설치·역할로 끈 기기는 대상이 아니다.
-  assert.equal(paseoReloadPending({ ...options, paseoBinary: join(p.f.home, 'missing') }), false);
-  p.f.setRole(true);
-  assert.equal(paseoReloadPending(options), false);
+  writeFileSync(path, legacyPaseoPlist(f.home) + '\n');
+  assert.equal(paseoReloadPending(options), false, '사용자 수정본');
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.loaded.delete(LABELS.paseo);
+  assert.equal(paseoReloadPending(options), false, '미등록');
+  f.loaded.add(LABELS.paseo);
+  assert.equal(paseoReloadPending({ ...options, env: { PASEO_HOME: join(f.home, 'other') } }), false, '별도 PASEO_HOME');
+  assert.equal(paseoReloadPending({ ...options, paseoBinary: join(f.home, 'missing') }), false, '미설치');
+  f.setRole(true);
+  assert.equal(paseoReloadPending(options), false, '역할로 끈 기기');
+});
+
+test('Paseo 자동 등록 갱신이 실제로 올라오지 않으면 성공으로 처리하지 않고 기존 재시도로 다시 시도한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.bootstrapNoLoad(true);
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/);
+  f.bootstrapNoLoad(false);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(f.loaded.has(LABELS.paseo), true);
 });
