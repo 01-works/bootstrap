@@ -609,3 +609,63 @@ test('교체·복구 직후 print가 다른 경로를 가리키면 성공으로 
   }
   assert.ok(errors.some(line => line.includes('이전 등록 복구 실패')), '잘못된 경로를 복구 성공으로 보지 않음');
 });
+
+
+test('복구 bootout은 같은 레이블의 다른 경로·실행 작업을 건드리지 않고 실패를 남긴다', t => {
+  const other = `gui/501/${LABELS.paseo} = {\n\tpath = /tmp/other-paseo.plist\n\tstate = running\n\tpid = 4242\n}\n`;
+  const captureErrors = fn => {
+    const errors = [];
+    const original = console.error;
+    console.error = (...args) => errors.push(args.join(' '));
+    try { fn(); } finally { console.error = original; }
+    return errors;
+  };
+  const setup = () => {
+    const f = fixture(t);
+    assert.equal(apply({ ...f.options, laptop: false }), 0);
+    writeFileSync(f.agentPath(LABELS.paseo), legacyPaseoPlist(f.home));
+    f.calls.length = 0;
+    return f;
+  };
+
+  // 등록 실패 직후 같은 레이블의 다른 경로 작업이 실행 중이면 두 번째 bootout을 하지 않는다.
+  const failed = setup();
+  failed.failBootstrap(1);
+  failed.onBootstrap((count, label) => {
+    if (label !== LABELS.paseo) return;
+    failed.loaded.add(LABELS.paseo);
+    failed.printOverride(LABELS.paseo, other);
+  });
+  let errors = captureErrors(() => {
+    assert.throws(() => apply({ ...failed.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 실패/);
+  });
+  assert.equal(failed.calls.filter(call => call === 'bootout').length, 1, '복구 bootout 없음');
+  assert.equal(failed.calls.filter(call => call === 'bootstrap').length, 1);
+  assert.equal(failed.loaded.has(LABELS.paseo), true, '다른 경로 작업 유지');
+  assert.ok(errors.some(line => line.includes('복구 오류') && line.includes('실행 중이거나 다른 경로')));
+  assert.ok(errors.some(line => line.includes('이전 등록 복구 실패')));
+
+  // 등록 성공 뒤 print 경로가 다른 경로·실행 작업이면 두 번째 bootout 없이 복구 실패로 남긴다.
+  const mismatch = setup();
+  mismatch.onBootstrap((count, label) => { if (label === LABELS.paseo) mismatch.printOverride(LABELS.paseo, other); });
+  errors = captureErrors(() => {
+    assert.throws(() => apply({ ...mismatch.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/);
+  });
+  assert.equal(mismatch.calls.filter(call => call === 'bootout').length, 1, '복구 bootout 없음');
+  assert.equal(mismatch.calls.filter(call => call === 'bootstrap').length, 1);
+  assert.equal(mismatch.loaded.has(LABELS.paseo), true, '다른 경로 작업 유지');
+  assert.ok(errors.some(line => line.includes('복구 오류') && line.includes('실행 중이거나 다른 경로')));
+  assert.ok(errors.some(line => line.includes('이전 등록 복구 실패')));
+
+  // 정상 복구는 두 번째 bootout 없이 옛 등록을 되살린다.
+  const normal = setup();
+  normal.failBootstrap(1);
+  errors = captureErrors(() => {
+    assert.throws(() => apply({ ...normal.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 실패/);
+  });
+  assert.equal(normal.calls.filter(call => call === 'bootout').length, 1);
+  assert.equal(normal.calls.filter(call => call === 'bootstrap').length, 2);
+  assert.equal(readFileSync(normal.agentPath(LABELS.paseo), 'utf8'), legacyPaseoPlist(normal.home));
+  assert.equal(normal.loaded.has(LABELS.paseo), true);
+  assert.ok(errors.some(line => line.includes('이전 등록 복구됨')));
+});

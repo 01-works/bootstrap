@@ -274,6 +274,14 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
   let bootedOut = false;
   try {
     if (replaceLoaded) {
+      if (def.label === LABELS.paseo) {
+        const job = inspectPaseoJob(inspect(), path);
+        if (!job.loaded || !job.idle) {
+          if (temp) { rmSync(temp, { force: true }); temp = null; }
+          console.error(`자동 시작 내용이 바뀜: ${def.label}. 등록 작업이 실행 중이거나 다른 경로라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+          return 2;
+        }
+      }
       bootoutAttempted = true;
       const result = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
       if (result.error || result.status !== 0 || loaded()) {
@@ -297,6 +305,10 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
       let restored = false;
       try {
         if (loaded()) {
+          if (def.label === LABELS.paseo) {
+            const job = inspectPaseoJob(inspect(), path);
+            if (!job.loaded || !job.idle) throw new Error('등록 작업이 실행 중이거나 다른 경로임');
+          }
           const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
           if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
         }
