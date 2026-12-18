@@ -300,6 +300,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     }
     const rawJob = inspect();
     const job = inspectPaseoJob(rawJob, path);
+    let bootedOutMarker = false;
     if (rawJob.status === 0) {
       if (!job.loaded || !job.idle) {
         console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 작업이 실행 중이거나 다른 경로라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
@@ -308,14 +309,39 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       requirePaseoPlistAtPath();
       const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
       if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${def.label} ${out.stderr || out.error?.message || ''}`);
+      bootedOutMarker = true;
     } else if (rawJob.status !== 113) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 상태를 확인하지 못해 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
-    requirePaseoPlistAtPath();
-    const boot = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
-    if (boot.error || boot.status !== 0 || !loadedFromPath() || paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) {
-      throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
+    let bootFailed = null;
+    try {
+      requirePaseoPlistAtPath();
+      const boot = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
+      if (boot.error || boot.status !== 0 || !loadedFromPath() || paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) {
+        throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
+      }
+    } catch (error) {
+      bootFailed = error;
+    }
+    if (bootFailed) {
+      let restored = false;
+      if (bootedOutMarker) {
+        try {
+          if (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) {
+            console.error(`자동 시작 이전 등록 복구 보류: ${def.label} plist가 외부에서 변경됨`);
+          } else {
+            const retry = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
+            restored = !retry.error && retry.status === 0 && loadedFromPath() &&
+              paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === want;
+          }
+        } catch (restoreError) {
+          console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
+        }
+        console.error(`자동 시작 ${restored ? '이전 등록 복구됨' : '이전 등록 복구 실패'}: ${def.label}`);
+      }
+      if (restored) clearPaseoMigrationMarker({ home, env, path });
+      throw bootFailed;
     }
     clearPaseoMigrationMarker({ home, env, path });
     console.log(`자동 시작 등록 갱신됨: ${def.label}`);
@@ -335,6 +361,10 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   }
   if (current === want && loaded()) {
     console.error(`자동 시작 내용이 바뀜: ${def.label}. 같은 레이블의 다른 경로 등록이 있어 수동 대기 → 터미널에서 ./bootstrap.sh update`);
+    return 2;
+  }
+  if (paseoExistingOnly && def.label === LABELS.paseo && current === want) {
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 미등록 상태라 등록 전용 재시도를 보류 → 터미널에서 ./bootstrap.sh update`);
     return 2;
   }
   let replaceLoaded = false;
@@ -603,6 +633,17 @@ export function apply({ home = homedir(), env = process.env, laptop, only, check
     const role = disabledBy(name, roles) || (name === 'risk-review' && !def ? '위험 경로 리뷰(설정 없음)' : null)
       || (def && (name === 'paseo' || name === 'paseo-upgrade') && !existsSync(paseoBinary) ? 'Paseo 없음(Orca 사용)' : null);
     if (role) {
+      // 등록 전용 재시도는 기존 등록만 갱신한다. 역할 변경·CLI 부재가 겹쳐도 해제·삭제하지 않고 대기한다.
+      if (paseoExistingOnly && name === 'paseo') {
+        const path = join(home, 'Library/LaunchAgents', `${LABELS[name]}.plist`);
+        const present = existsSync(path);
+        const loaded = run('/bin/launchctl', ['print', `gui/${uid}/${LABELS[name]}`], { encoding: 'utf8' }).status === 0;
+        if (!present && !loaded) continue;
+        if (check) { console.error(`${role}: 자동 시작이 남아 있음 ${LABELS[name]}`); status = Math.max(status, 1); continue; }
+        console.error(`자동 시작 내용이 바뀜: ${LABELS[name]}. ${role}이지만 등록 전용 재시도라 기존 등록 해제를 보류 → 터미널에서 ./bootstrap.sh update`);
+        pending = true;
+        continue;
+      }
       const result = removeAgent(LABELS[name], role, { home, check, dryRun, run, uid });
       if (result === 2) pending = true;
       else status = Math.max(status, result);

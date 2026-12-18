@@ -1263,6 +1263,81 @@ test('등록 전용 플래그에서도 마커 기반 복구와 명시적 최초 
   assert.equal(fresh.loaded.has(LABELS.paseo), true);
 });
 
+test('등록 전용 재시도 중 의도적으로 내린 원하는 plist는 다시 올리지 않고 보류한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  assert.equal(paseoReloadPending({ ...f.options, laptop: false }), true, '조회 시점에는 등록됨');
+  f.loaded.delete(LABELS.paseo);
+  f.calls.length = 0;
+  const options = { ...f.options, laptop: false, only: 'paseo', noRestart: true, paseoExistingOnly: true };
+  assert.equal(apply(options), 2, '미등록 상태는 보류');
+  assert.ok(!f.calls.includes('bootstrap'), '의도적 해제를 되돌리지 않음');
+  assert.equal(f.loaded.has(LABELS.paseo), false);
+  assert.equal(paseoReloadPending({ ...f.options, laptop: false }), false);
+});
+
+test('등록 전용 재시도 중 Paseo CLI가 사라져도 기존 등록을 지우거나 내리지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  const before = readFileSync(path, 'utf8');
+  f.calls.length = 0;
+  const options = { ...f.options, laptop: false, only: 'paseo', noRestart: true, paseoExistingOnly: true,
+    paseoBinary: join(f.home, 'missing') };
+  assert.equal(apply(options), 2, '해제 대신 보류');
+  assert.ok(!f.calls.includes('bootout'), '기존 등록을 내리지 않음');
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(readFileSync(path, 'utf8'), before, 'plist 유지');
+  const disabled = fixture(t);
+  assert.equal(apply({ ...disabled.options, laptop: false }), 0);
+  disabled.setRole(true);
+  const roleOptions = { ...disabled.options, laptop: false, only: 'paseo', noRestart: true, paseoExistingOnly: true };
+  assert.equal(apply(roleOptions), 2, '비활성 역할에서도 보류');
+  assert.ok(existsSync(disabled.agentPath(LABELS.paseo)));
+  assert.equal(disabled.loaded.has(LABELS.paseo), true);
+});
+
+test('중단 표시가 남은 원하는 plist 재등록이 실패하면 이전 등록을 복구하고, 복구도 실패하면 표시를 유지한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  mkdirSync(join(marker, '..'), { recursive: true });
+  writeFileSync(marker, `${path}\n`);
+  f.calls.length = 0;
+  f.failBootstrap(1);
+  const capture = () => {
+    const errors = [];
+    const original = console.error;
+    console.error = (...args) => errors.push(args.join(' '));
+    try { assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/); }
+    finally { console.error = original; }
+    return errors;
+  };
+  let errors = capture();
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 1);
+  assert.equal(f.calls.filter(call => call === 'bootstrap').length, 2, '복구 bootstrap 재시도');
+  assert.equal(f.loaded.has(LABELS.paseo), true, '이전 등록 복구');
+  assert.equal(existsSync(marker), false, '복구 성공 뒤 표시 정리');
+  assert.ok(errors.some(line => line.includes('이전 등록 복구됨')));
+
+  const g = fixture(t);
+  assert.equal(apply({ ...g.options, laptop: false }), 0);
+  const gPath = g.agentPath(LABELS.paseo);
+  const gMarker = join(g.home, '.local/state/bootstrap/paseo-migration');
+  mkdirSync(join(gMarker, '..'), { recursive: true });
+  writeFileSync(gMarker, `${gPath}\n`);
+  g.calls.length = 0;
+  g.failBootstrap(2);
+  assert.throws(() => apply({ ...g.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/);
+  assert.equal(g.loaded.has(LABELS.paseo), false, '복구도 실패하면 미등록');
+  assert.equal(existsSync(gMarker), true, '다음 재시도용 표시 유지');
+  g.failBootstrap(0);
+  assert.equal(apply({ ...g.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(g.loaded.has(LABELS.paseo), true);
+  assert.equal(existsSync(gMarker), false);
+});
+
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
