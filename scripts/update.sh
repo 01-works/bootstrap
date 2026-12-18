@@ -414,7 +414,16 @@ main() {
     steps="$(git_ diff --name-only "$applied" "$target" | steps_for_paths)"
   fi
   steps="$steps $prev_failed"
-  [[ "$AUTO" == 1 ]] || steps="$steps $prev_pending"
+  if [[ "$AUTO" == 1 ]]; then
+    # Paseo LaunchAgent 설정 변경 대기는 새 커밋 없이도 다음 주기에 다시 확인한다.
+    # 다른 수동 작업 대기는 사람이 처리할 때까지 자동으로 반복하지 않는다.
+    if contains paseo $prev_pending && has node &&
+      node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --paseo-reload-pending "$(device_flag)" >/dev/null 2>&1; then
+      steps="$steps paseo"
+    fi
+  else
+    steps="$steps $prev_pending"
+  fi
   # shellcheck disable=SC2086
   steps="$(ordered $steps)"
 

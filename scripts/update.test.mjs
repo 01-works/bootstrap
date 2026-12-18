@@ -40,6 +40,13 @@ function fixture(t, { paseo = true, env: extraEnv = {} } = {}) {
   writeFileSync(join(bin, 'curl'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$MOCK/push"\n', { mode: 0o755 });
   writeFileSync(join(bin, 'ps'), '#!/bin/sh\nprintf \'%s\\n\' codex\n', { mode: 0o755 });
   writeFileSync(join(bin, 'scutil'), '#!/bin/sh\necho TestMac\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'pmset'), '#!/bin/sh\necho "AC Power"\n', { mode: 0o755 });
+  // Paseo 자동 재등록 대기 판별 대역: 기본은 재확인 대상, $MOCK/paseo-reload-pending-exit로 결과를 바꾼다.
+  mkdirSync(join(seed, 'scripts'), { recursive: true });
+  writeFileSync(join(seed, 'scripts/launch-agents.mjs'), "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
+    "appendFileSync(process.env.MOCK + '/launch-agents', process.argv.slice(2).join(' ') + '\\n');\n" +
+    "if (process.argv.includes('--paseo-reload-pending') && existsSync(process.env.MOCK + '/paseo-reload-pending-exit')) process.exit(Number(readFileSync(process.env.MOCK + '/paseo-reload-pending-exit', 'utf8')) || 1);\n",
+    { mode: 0o755 });
   // Paseo가 있는 기기를 흉내 낸다. 없는 기기는 Paseo 기기 연결 맞춤을 건너뛴다 (agents/orca.md).
   if (paseo) writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   else symlinkSync(process.execPath, join(bin, 'node'));
@@ -990,3 +997,88 @@ test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, �
   assert.deepEqual(f.calls(), ['dotfiles 1']);
 });
 
+
+
+test('Paseo 대기만 새 커밋 없이 다음 자동 주기에서 다시 확인하고 실제 성공 뒤 해소한다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  let result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1']);
+  assert.equal(f.status().result, 'pending');
+  assert.equal(f.status().pending, 'paseo');
+  const notified = f.notifications().length;
+
+  // 새 커밋이 없어도 사용 중·안전 판별 불가로 남은 Paseo 대기는 다음 주기에 다시 확인한다.
+  result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1'], '새 커밋 없이 Paseo 단계 재확인');
+  assert.equal(f.status().pending, 'paseo');
+  assert.equal(f.notifications().length, notified, '같은 대기는 다시 알리지 않음');
+
+  // dry-run은 재확인 계획만 보여 주고 단계를 실행하지 않는다.
+  result = f.update('--auto', '--dry-run');
+  assert.equal(result.status, 0, output(result));
+  assert.match(result.stdout, /\[dry-run\] 실행할 단계: paseo$/m);
+  assert.deepEqual(f.calls(), [], 'dry-run은 단계를 실행하지 않음');
+
+  f.exitWith('paseo', null);
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1'], '한가해지면 같은 주기에서 성공');
+  assert.equal(f.status().result, 'ok');
+  assert.equal(f.status().pending, '', '실제 성공 뒤에만 대기 해소');
+
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), [], '해소 뒤 반복 주기는 단계를 다시 실행하지 않음');
+});
+
+test('Paseo 대기와 함께 남은 다른 수동 작업 대기는 자동으로 반복하지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('power', 2);
+  f.exitWith('paseo', 2);
+  f.push({ 'scripts/steps/35-power.sh': mockStep('power') + '# changed\n', 'agents/paseo-plugins.json': '{}\n' });
+  let result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), ['power 1', 'paseo 1']);
+  assert.equal(f.status().pending, 'power paseo');
+
+  // 다음 주기에는 Paseo만 재확인하고 power 대기는 사람이 처리할 때까지 유지한다.
+  result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1']);
+  assert.equal(f.status().pending, 'power paseo');
+
+  f.exitWith('paseo', null);
+  result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1']);
+  assert.equal(f.status().pending, 'power', 'Paseo 대기만 해소되고 다른 수동 대기는 유지');
+});
+
+
+test('Paseo 재확인 대상이 아닌 다른 수동 사유의 pending은 자동 주기에 반복하지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  let result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1']);
+  assert.equal(f.status().pending, 'paseo');
+
+  // Paseo 자동 재등록 대상 판별이 아니면(예: 설정 없음 등 다른 수동 사유) 다음 주기에 다시 실행하지 않는다.
+  writeFileSync(join(f.mock, 'paseo-reload-pending-exit'), '1');
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), [], '다른 수동 사유는 자동으로 반복하지 않음');
+  assert.equal(f.status().pending, 'paseo', '기존 대기 상태 유지');
+  assert.match(readFileSync(join(f.mock, 'launch-agents'), 'utf8'), /--paseo-reload-pending --desktop/, '판별은 조회만 수행');
+});

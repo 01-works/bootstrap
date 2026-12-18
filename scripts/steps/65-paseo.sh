@@ -64,10 +64,14 @@ if [[ -z "$daemon_restart" && "$DRY_RUN" != 1 ]] && ! is_laptop; then
   fi
 fi
 autostart=0
+# 자동 갱신에서는 Paseo LaunchAgent 설정 변경만 유휴·세션 보존이 확인되면 자동 처리한다.
+# Paseo 에이전트 안에서는 데몬을 멈추면 자신이 끝나므로 넘기지 않는다.
+paseo_auto=''
+if unattended && [[ -z "${PASEO_AGENT_ID:-}" ]]; then paseo_auto=--auto-reload-paseo; fi
 # shellcheck disable=SC2086
-node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" $daemon_restart || autostart=$?
+node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" $daemon_restart $paseo_auto || autostart=$?
 if [[ "$autostart" == 2 ]]; then
-  warn 'Paseo 데몬 자동 복구 등록 대기. 데몬이 멈춘 상태에서 터미널로 ./bootstrap.sh --only paseo'
+  warn 'Paseo 데몬 자동 복구 등록 대기. 유휴·안전이 확인되면 다음 주기에 다시 확인하거나 데몬이 멈춘 상태에서 터미널로 ./bootstrap.sh --only paseo'
 fi
 upgrade=0
 # shellcheck disable=SC2046
