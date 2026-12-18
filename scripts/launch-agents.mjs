@@ -283,6 +283,13 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
     }
   };
+  // 실패한 최초 등록 뒤 사용자가 plist를 지웠으면 자동으로 다시 만들지 않고 표시를 정리한다.
+  if (def.label === LABELS.paseo && current === null && noRestart && !check && !dryRun &&
+    hasPaseoMigrationMarker({ home, env, path })) {
+    clearPaseoMigrationMarker({ home, env, path });
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 복구 표시 뒤 plist가 삭제되어 자동 등록 보류 → 터미널에서 ./bootstrap.sh update`);
+    return 2;
+  }
   if (def.label === LABELS.paseo && current === want && hasPaseoMigrationMarker({ home, env, path })) {
     if (check) {
       console.error(`자동 시작 중단된 마이그레이션 복구 필요: ${def.label}`);
@@ -484,6 +491,11 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
           throw new Error(`plist 쓰기 실패: ${def.label} ${writeError.message}`);
         }
         wroteNewPlist = true; diskExpected = want;
+        // 무인 최초 설치가 bootstrap에서 일시 실패하면 기존 마이그레이션 복구 구조로 다음 주기에 재시도한다.
+        if (def.label === LABELS.paseo && autoMigratePaseo && noRestart && !env.PASEO_AGENT_ID) {
+          writePaseoMigrationMarker({ home, env, path });
+          markerStarted = true;
+        }
       } else {
         writeFileSync(path, want); wroteNewPlist = true; diskExpected = want;
       }

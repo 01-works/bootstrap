@@ -1363,6 +1363,80 @@ test('자동 갱신 전체 paseo 단계에서도 의도적으로 내린 원하�
   assert.equal(readFileSync(path, 'utf8'), before);
 });
 
+test('무인 최초 Paseo 등록 bootstrap 일시 실패는 다음 자동 주기에 복구하고 반복 적용은 무변경이다', t => {
+  const f = fixture(t);
+  const path = f.agentPath(LABELS.paseo);
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  const auto = { ...f.options, laptop: false, only: 'paseo', noRestart: true };
+  assert.equal(existsSync(path), false);
+  f.failBootstrap(1);
+  f.calls.length = 0;
+  assert.throws(() => apply(auto), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+  assert.equal(f.loaded.has(LABELS.paseo), false);
+  assert.equal(existsSync(marker), true, '실패한 최초 등록을 복구 대상으로 표시');
+  assert.equal(paseoReloadPending({ ...f.options, laptop: false }), true, '자동 재시도 대상으로 판별');
+  f.calls.length = 0;
+  assert.equal(apply(auto), 0, '새 커밋 없이 다음 자동 주기에 복구');
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(existsSync(marker), false, '성공 뒤 표시 정리');
+  assert.ok(f.calls.includes('bootstrap'));
+  assert.ok(!f.calls.includes('bootout'));
+  const before = readFileSync(path, 'utf8');
+  f.calls.length = 0;
+  assert.equal(apply(auto), 0, '성공 뒤 반복 적용');
+  assert.ok(f.calls.every(call => call === 'print'), '반복 적용은 조회만');
+  assert.equal(readFileSync(path, 'utf8'), before);
+});
+
+test('최초 등록 실패 복구는 등록 전용 재시도에도 쓰이고, 수동 실패·수정·삭제에는 표시를 남기지 않거나 보호한다', t => {
+  const markerFor = home => join(home, '.local/state/bootstrap/paseo-migration');
+  const auto = f => ({ ...f.options, laptop: false, only: 'paseo', noRestart: true });
+
+  const retry = fixture(t);
+  retry.failBootstrap(1);
+  assert.throws(() => apply(auto(retry)), /launchctl bootstrap 실패/);
+  assert.equal(existsSync(markerFor(retry.home)), true);
+  retry.calls.length = 0;
+  assert.equal(apply({ ...auto(retry), paseoExistingOnly: true }), 0, '등록 전용 재시도로 복구');
+  assert.equal(retry.loaded.has(LABELS.paseo), true);
+  assert.equal(existsSync(markerFor(retry.home)), false);
+  assert.ok(!retry.calls.includes('bootout'));
+
+  const manual = fixture(t);
+  manual.failBootstrap(1);
+  assert.throws(() => apply({ ...manual.options, laptop: false, only: 'paseo' }), /launchctl bootstrap 실패/);
+  assert.equal(existsSync(markerFor(manual.home)), false, '수동 최초 설치 실패는 자동 복구 표시 없음');
+  manual.calls.length = 0;
+  assert.equal(apply(auto(manual)), 2, '다음 자동 주기에도 다시 올리지 않음');
+  assert.ok(!manual.calls.includes('bootstrap'));
+
+  const agent = fixture(t);
+  agent.failBootstrap(1);
+  assert.throws(() => apply({ ...auto(agent), env: { PASEO_AGENT_ID: 'agent-1' } }), /launchctl bootstrap 실패/);
+  assert.equal(existsSync(markerFor(agent.home)), false, 'Paseo 에이전트 안 실패는 자동 복구 표시 없음');
+
+  const modified = fixture(t);
+  modified.failBootstrap(1);
+  assert.throws(() => apply(auto(modified)), /launchctl bootstrap 실패/);
+  const modifiedPath = modified.agentPath(LABELS.paseo);
+  writeFileSync(modifiedPath, 'user modified after failure\n');
+  modified.calls.length = 0;
+  assert.equal(apply(auto(modified)), 2, '사용자 수정본은 덮어쓰지 않음');
+  assert.equal(readFileSync(modifiedPath, 'utf8'), 'user modified after failure\n');
+  assert.ok(!modified.calls.includes('bootstrap'));
+
+  const deleted = fixture(t);
+  deleted.failBootstrap(1);
+  assert.throws(() => apply(auto(deleted)), /launchctl bootstrap 실패/);
+  const deletedPath = deleted.agentPath(LABELS.paseo);
+  rmSync(deletedPath);
+  deleted.calls.length = 0;
+  assert.equal(apply(auto(deleted)), 2, '사용자가 지운 plist는 다시 만들지 않음');
+  assert.equal(existsSync(deletedPath), false);
+  assert.equal(existsSync(markerFor(deleted.home)), false, '삭제 뒤 복구 표시 정리');
+});
+
 test('복구 bootstrap이 실패하면 로드 경로가 같아도 이전 등록 복구 성공으로 보지 않는다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
