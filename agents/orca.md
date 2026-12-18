@@ -103,7 +103,7 @@ pi update --models
 
 - **Fleet Jobs** ([01-works/orca-fleet-jobs](https://github.com/01-works/orca-fleet-jobs)): 로컬과 연결된 원격 기기의 `verifier`·`local-merge-queue`·`bootstrap`·`launchd` 작업을 오른쪽 사이드바와 하단 상태바에서 한눈에 본다.
 - **Fleet Monitor** ([mswdev/orca-fleet-monitor](https://github.com/mswdev/orca-fleet-monitor), Orca Community Plugins 카탈로그 `mswdev.fleet-monitor`): 로컬과 페어링된 원격 Orca 서버의 CPU·메모리(Apple Silicon P/E 코어별 부하·실 RAM·스왑·메모리 압력·온도·프로세스)를 오른쪽 사이드바와 하단 상태바에서 실시간 확인한다(SSH 불필요, 읽기 전용).
-- 두 플러그인 모두 `bootstrap` 자동 배포 목록에 넣지 않고 개별 설치한다. Fleet Monitor는 `trusted-worker` 코드 실행 플러그인이라 첫 실행 시 권한을 확인한 뒤 `--approve`로 승인한다. 메인 작업 기기에 설치한다:
+- 두 플러그인 모두 `bootstrap` 자동 배포 목록에 넣지 않고 개별 설치한다. 두 플러그인 모두 `trusted-worker` 코드 실행 플러그인이라 첫 설치 명령에서 권한을 확인하고 CLI가 출력한 `--approve <fingerprint>` 포함 명령을 다시 실행한다. 메인 작업 기기에 설치한다:
 
   ```sh
   orca plugin install 01-works/orca-fleet-jobs
@@ -116,5 +116,5 @@ pi update --models
   orca plugin install mswdev.fleet-monitor --environment '<서버 이름>'
   ```
 
-- 원격 기기의 `launchd`·상태 수집은 이미 연결된 Remote Orca Server(홈 폴더가 `repo add --kind folder`로 등록되어 있어야 함)와 기존 읽기 전용 `verifier-logs` SSH를 사용한다.
+- `Fleet Jobs`는 원격 기기의 `launchd`·상태 수집에 이미 연결된 Remote Orca Server(홈 폴더가 `repo add --kind folder`로 등록되어 있어야 함)와 기존 읽기 전용 `verifier-logs` SSH를 사용한다.
 - 오류 자동 복구·Draft PR 제안이 필요하면 메인 기기에서 Orca bot(예: `Fleet Ops`)을 직접 만들어 연결한다(봇 설정은 저장소에 두지 않는다).
