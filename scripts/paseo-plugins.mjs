@@ -165,6 +165,9 @@ function listPlugins(home) {
   return list;
 }
 
+// Paseo가 관리형 설치마다 만드는 폴더 이름(UUID, 예전 git 설치는 앞에 커밋 12자리). 어느 홈이든 plugins/<id>/<설치 ID>에 둔다.
+const installId = '(?:[0-9a-f]{12}-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+const managedLayout = new RegExp(`/plugins/[^/]+/${installId}(?:/|$)`, 'i');
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 
 // Paseo 설치 기록(plugins/sources.json의 항목)과 설치 경로가 서로 맞을 때만 소스를 돌려준다. 어긋나면 던진다.
@@ -174,13 +177,13 @@ function recordedIdentity(home, id, plugin, record) {
   const managed = join(home, 'plugins');
   const real = realpathSync(path);
   if (record === undefined) {
-    // 기록이 없는 폴더 설치는 Paseo 관리 폴더 밖에 있어야 한다.
-    if (inside(managed, path) || (existsSync(managed) && inside(realpathSync(managed), real))) throw new Error('unrecorded');
+    // 기록이 없는 폴더 설치는 Paseo 관리 폴더 밖에 있어야 한다. 다른 홈의 관리형 경로도 출처를 알 수 없으므로 개발용으로 보지 않는다.
+    if (managedLayout.test(path) || managedLayout.test(real) || inside(managed, path) || (existsSync(managed) && inside(realpathSync(managed), real))) throw new Error('unrecorded');
     return { kind: 'directory', path };
   }
   // <홈>/plugins/<id>/<설치 ID>/checkout/<플러그인 경로> 또는 .../node_modules/<패키지>
   const [version, kind, ...rest] = relative(join(managed, id), path).split(sep);
-  if (!/^([0-9a-f]{12}-)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(version)) throw new Error('layout');
+  if (!new RegExp(`^${installId}$`).test(version)) throw new Error('layout');
   if (!inside(realpathSync(join(managed, id, version)), real)) throw new Error('containment');
   const { registry } = record;
   if (registry !== undefined && typeof registry?.id !== 'string') throw new Error('registry');

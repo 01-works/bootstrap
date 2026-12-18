@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, symlinkSync, readFileSync, realpathSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -436,11 +436,25 @@ process.exit(1);
       assert.match(run.stdout, /경고: plugin\.list 시간 초과/);
       assert.equal(run.synced, !run.flag);
     }
+    // 관리형 설치 폴더가 아니면 plugins라는 폴더 아래나 UUID 폴더에 있어도 개발용이다.
+    for (const path of ['src/plugins/reg', `src/${uuid}/reg`, 'src/plugins/reg/checkout']) {
+      for (const run of scenario(s => { s.config.plugins.dev.path = join(dir, path); })) {
+        assert.equal(run.status, 0, path + run.output);
+        assert.equal(run.synced, !run.flag);
+      }
+    }
+    mkdirSync(otherHome, { recursive: true });
+    mkdirSync(join(dir, 'dev'), { recursive: true });
+    symlinkSync(otherHome, join(dir, 'dev/link'));
     const rejected = {
       '카탈로그에만 있는 플러그인': s => { delete s.config.plugins.mine; },
       '카탈로그에만 있는 은퇴 플러그인': s => { s.running.push('old'); },
       '설치 누락': s => { delete s.config.plugins.mine; s.running.shift(); },
       '낡은 npm 기록과 다른 홈의 개발 경로': s => { s.config.plugins.old = { path: otherHome }; s.records.old = { kind: 'npm', registry: { id: 'o/old' } }; },
+      // 기록·설정 없이 다른 홈의 관리형 경로만 남으면 개발용 폴더와 구분해야 한다.
+      '기록 없는 다른 홈의 npm 경로': s => { s.config.plugins.npm.path = otherHome; delete s.records.npm; delete s.manifest.plugins[2].settings; },
+      '기록 없는 다른 홈의 git 경로': s => { s.config.plugins.reg.path = join(dir, 'other-home/plugins/reg', `0123456789ab-${uuid}`, 'checkout'); delete s.records.reg; },
+      '다른 홈 관리형 경로로 가는 링크': s => { s.config.plugins.dev.path = join(dir, 'dev/link'); },
       'git 상대경로': s => { s.config.plugins['agent-list'] = { path: join(home, 'plugins/checkout/agent-list') }; s.records['agent-list'] = { kind: 'git', remote: 'https://github.com/o/r.git' }; },
       '정규화되지 않은 경로': s => { s.config.plugins.dev.path = `${dir}/dev/../dev/reg`; },
       '제거할 은퇴 플러그인': s => { s.config.plugins.old = { path: join(home, 'plugins/old', uuid, 'node_modules/pkg') }; s.records.old = { kind: 'npm', registry: { id: 'o/old' } }; },
