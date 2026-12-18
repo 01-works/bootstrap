@@ -63,7 +63,7 @@ steps_for_paths() {
       scripts/orca-serve.mjs) out="$out orca" ;;
       scripts/agent-skills.mjs) out="$out orca paseo" ;;
       scripts/paseo-desktop-settings.mjs | scripts/paseo-daemon-ensure.sh | scripts/paseo-profiles.mjs | scripts/paseo-plugins.mjs | scripts/paseo-skills.mjs | scripts/paseo-skills-client.mjs | scripts/paseo-plugins-settings-client.mjs | scripts/paseo-app-connect.mjs | scripts/paseo-tailnet.mjs | scripts/paseo-tailnet-client.mjs | scripts/paseo-host-work.mjs) out="$out paseo" ;;
-      scripts/paseo-api-key.py) out="$out paseo" ;;
+      scripts/paseo-api-key.py | scripts/pi-api-key.py) out="$out paseo" ;;
       scripts/browser-use-setup.mjs) out="$out browser" ;;
       scripts/agent-memory.mjs) out="$out agents" ;;
       scripts/brew-outside-casks.sh) out="$out homebrew" ;;

@@ -46,7 +46,7 @@ OpenRouter 모델은 공유 프로필 `Builder`로 Paseo 내장 Pi provider에�
 1. Infisical에 로그인한 뒤 bootstrap 저장소 루트에서 실행한다.
 
    ```sh
-   python3 scripts/paseo-api-key.py --openrouter
+   python3 scripts/pi-api-key.py --openrouter
    ```
 
    Pi는 `pi auth login --api-key`가 대화형 터미널을 요구해서, 스크립트가 Pi `auth.json`(`~/.pi/agent`, 권한 600)에 다른 provider 값은 두고 `openrouter`만 더해 원자적으로 바꾼 뒤 `pi auth check --provider openrouter`로 확인하고, 확인하지 못하면 되돌린다. 이 확인은 키가 저장됐는지만 보고(환경변수 `OPENROUTER_API_KEY`는 빼고 확인) OpenRouter에서 유효한지는 보지 않는다. 키는 명령 인자·환경변수·출력에 남지 않는다. 이미 `openrouter`가 있으면 건너뛰고, 키를 바꿀 때는 `pi auth logout openrouter` 후 다시 실행한다.

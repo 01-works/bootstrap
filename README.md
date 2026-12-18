@@ -186,7 +186,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 ## 새 기기 없이 시험하기
 
-설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs`로 검사하고, Paseo API 키 스크립트는 `python3 -I scripts/paseo-api-key.test.py`로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 macOS에서 `test`를 실행한다. 병합 결과를 첫 번째 부모인 base 커밋과 비교해 기존 일반 파일 `agents/paseo.md`의 본문만 바뀌면 `node --test scripts/agent-skills.test.mjs`와 `git diff --check`를 실행한다. 다른 파일 변경, 추가·삭제·이름 변경·파일 모드 변경 등이 있으면 전체 테스트를 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
+설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs`로 검사하고, API 키 스크립트는 `python3 -I scripts/paseo-api-key.test.py`와 `python3 -I scripts/pi-api-key.test.py`로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 macOS에서 `test`를 실행한다. 병합 결과를 첫 번째 부모인 base 커밋과 비교해 기존 일반 파일 `agents/paseo.md`의 본문만 바뀌면 `node --test scripts/agent-skills.test.mjs`와 `git diff --check`를 실행한다. 다른 파일 변경, 추가·삭제·이름 변경·파일 모드 변경 등이 있으면 전체 테스트를 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
 
 전체 설치 검증에는 별도 Mac이나 macOS 가상 머신을 사용한다. `HOME`만 임시 경로로 바꾸는 방식은 외부 설치 프로그램의 시스템 변경까지 격리하지 못한다.
 
@@ -249,6 +249,7 @@ scripts/*.mjs         설정 병합·스킬 배치 (같은 이름의 *.test.mjs�
 scripts/update.sh     변경 전파 (./bootstrap.sh update)
 scripts/orca-serve.mjs  데스크톱 Remote Orca Server 자동 등록·텔레메트리 차단·검사 (orca 단계·doctor)
 scripts/paseo-upgrade.sh  데스크톱 Paseo 새 버전 올리기 (./bootstrap.sh paseo-upgrade, 기존 Paseo 기기)
+scripts/pi-api-key.py  Infisical의 DeepSeek·OpenRouter 키를 Pi에 등록
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
 scripts/ui-review-deliver.mjs  결정의 새 답을 물어본 Paseo 에이전트에게 알림 (Sites·검토함 서버가 실행)
 scripts/role.sh       기기 역할 (./bootstrap.sh role, roles 단계)

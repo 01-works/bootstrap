@@ -8,5 +8,6 @@ scripts/risk-review.mjs
 scripts/launch-agents.mjs
 scripts/update.sh
 scripts/paseo-api-key.py
+scripts/pi-api-key.py
 home/claude/
 home/codex/
