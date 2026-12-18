@@ -1,6 +1,6 @@
 # 모델 선택 근거
 
-[Paseo 프로필](paseo.md#프로필)의 역할별 모델을 고른 근거다. 2026-11-23에 자체 비교와 외부 조사로 정리했다. 프로필 설정의 원장은 `paseo-profiles.json`이고, 이 문서는 근거와 다시 볼 조건만 적는다.
+[Paseo 프로필](paseo.md#프로필)과 Orca 워커의 역할별 모델을 고른 근거다. 2026-11-23에 자체 비교와 외부 조사로 정리했다. Paseo 프로필 설정의 원장은 `paseo-profiles.json`이고, Orca 워커 라우팅은 `agents/orca.md`의 `역할별 모델과 워크플로우`를 따른다. 이 문서는 근거와 다시 볼 조건만 적는다.
 
 ## 자체 비교 (2026-11-23)
 
@@ -39,31 +39,42 @@
 - Builder를 Opus로 옮긴 날 Opus 위임 세션이 약 190개 늘어 Claude 사용량이 다시 높아졌다. Codex 한도는 Astra(Reviewer·Architect)가 하루 200개 넘게 쓰고 있어 Sol로 되돌리면 12-14 이전 상태가 된다. 두 구독 사이를 오가는 대신 범위가 분명한 구현을 사용량 기반 과금인 DeepSeek으로 옮기고 기본 역할 이름인 Builder를 붙였다(사용자 결정).
 - 한계: 다른 기기의 기록과 실제 토큰 사용량, 한도 초기화 시각은 보지 않았다.
 
+## Neon 확대 (2026-12-18)
+
+소유자 결정으로 Gemini 4 Neon(`antigravity`/`gemini-4-neon`)의 사용 범위를 넓혔다. 같은 Gemini 구독 쿼터를 나눠 쓰므로 추가 API 과금은 없다. Orca 워커 라우팅에 적용하며, 기존 기기의 Paseo 프로필 원장(`paseo-profiles.json`)은 그대로 둔다.
+
+- **Builder 병행:** 단순 수정·단일 파일·짧은 작업은 `pi`/`deepseek/deepseek-flash`(`high`, 단순 수정 `low`)를 유지하고, 여러 파일에 걸치거나 긴 문맥 파악이 중요한 일반 구현·수정과 리뷰 반영·CI 수정은 `antigravity`/`gemini-4-neon`(`medium`, 복잡 시 `high`)으로 분산한다.
+- **읽기 전용 탐색:** 로그 분석·코드 지도·복잡 탐색을 Advanced Builder(Claude Opus 5.5)에서 `antigravity`/`gemini-4-neon`(`medium`) Explorer로 분리해 Claude 구독 한도를 아낀다. 1M 컨텍스트와 [자체 비교](#자체-비교-2026-11-23) 1위(10/23)를 활용한다. 설계 판단이 필요한 모호한 구현, 돈·권한·보안, 통합 구현은 계속 Advanced Builder가 맡는다.
+- **유지:** Frontend Builder(Claude Opus 5.5, medium), Scan Reviewer / Cross-check(Gemini 4 Neon, high, 가벼운 확인 medium), Logic Reviewer, Architect / Deep Review, Policy Reviewer, 코디네이터는 그대로 둔다.
+- **쿼터 모니터링:** Gemini 쿼터를 Builder 병행·읽기 전용 탐색·스캔/교차검증에서 나눠 쓰므로 한도 소진 속도를 보며 비중을 조절한다. 스캔·교차검증 결과는 결함 후보로 다룬다.
+
 ## 역할별 근거
 
-| 프로필 | 모델 | 근거 | 약점과 대응 |
+| 프로필 / 역할 | 모델 | 근거 | 약점과 대응 |
 |---|---|---|---|
-| Advanced Builder | Claude Opus 5.5 | 사용자 결정(2026-12-14), 범위는 [사용량 이동](#builder-사용량-이동-2026-12-15)에 따라 판단이 필요한 구현으로 줄였다(2026-12-15). Claude 구독 한도는 남고 GPT 한도가 부족해, 위임이 가장 많은 역할(2026-11-22~25 원격 3대 위임 세션 95개 중 60개, 세션 수 기준)을 GPT 사용량 밖으로 옮겼다. 2026-11-26~12-14에는 같은 이유를 반대로 적용해 GPT-6.2 Sol이었다 | 12월 14일 배정 결정 당시 구현 능력은 자체 비교로 재지 않았다. Claude 구독 한도를 나눠 쓴다 |
-| Builder | DeepSeek V4.1 Flash 1214 (Pi) | 사용자 결정(2026-12-15). 요구사항·범위·검증 기준이 분명한 구현·수정과 리뷰 지적 반영 회차의 기본 배정이다. 현행 Orca Builder는 DeepSeek 공식 API Pi(`deepseek/deepseek-flash`)를 쓰고, Paseo 프로필은 OpenRouter 경유 Pi 모델 ID다. [구현 비교](#구현-비교-2026-12-15), [사용량 이동](#builder-사용량-이동-2026-12-15) | 실제 구현 표본이 적고 2026-11-23 비교에서 코드를 잘못 읽은 적이 있다 |
+| Advanced Builder | Claude Opus 5.5 | 사용자 결정(2026-12-14), 범위는 [사용량 이동](#builder-사용량-이동-2026-12-15)에 따라 판단이 필요한 구현으로 줄였고(2026-12-15), 2026-12-18에는 읽기 전용 탐색을 [Neon Explorer](#neon-확대-2026-12-18)로 분리했다. Claude 구독 한도는 남고 GPT 한도가 부족해, 위임이 가장 많은 역할(2026-11-22~25 원격 3대 위임 세션 95개 중 60개, 세션 수 기준)을 GPT 사용량 밖으로 옮겼다. 2026-11-26~12-14에는 같은 이유를 반대로 적용해 GPT-6.2 Sol이었다 | 12월 14일 배정 결정 당시 구현 능력은 자체 비교로 재지 않았다. Claude 구독 한도를 나눠 쓴다 |
+| Builder | DeepSeek V4.1 Flash 1214 (Pi) / Gemini 4 Neon | 사용자 결정(2026-12-15, 2026-12-18). 요구사항·범위·검증 기준이 분명한 구현·수정과 리뷰 지적 반영 회차의 배정이다. 단순 수정·단일 파일·짧은 작업은 DeepSeek 공식 API Pi(`deepseek/deepseek-flash`)를 쓰고, 여러 파일에 걸치거나 긴 문맥 파악이 중요한 작업은 Gemini 4 Neon(`antigravity`, `medium`, 복잡 시 `high`)으로 분산한다. Paseo 프로필은 OpenRouter 경유 Pi 모델 ID다. [구현 비교](#구현-비교-2026-12-15), [사용량 이동](#builder-사용량-이동-2026-12-15), [Neon 확대](#neon-확대-2026-12-18) | DeepSeek은 실제 구현 표본이 적고 2026-11-23 비교에서 코드를 잘못 읽은 적이 있다. Neon은 Gemini 쿼터를 Explorer·스캔/교차검증과 나눠 쓴다 |
 | Frontend Builder | Claude Opus 5.5 | WebDev Arena 디자인 부문 1위(2026-11-11 기준) | Arena는 사용자 투표라 실제 화면은 브라우저로 검증한다 |
+| Explorer | Gemini 4 Neon | 2026-12-18 소유자 결정으로 Advanced Builder에 묶여 있던 읽기 전용 탐색(로그 분석·코드 지도·복잡 탐색)을 분리했다. 1M 컨텍스트와 [자체 비교](#자체-비교-2026-11-23) 10/23으로 가장 많이 찾은 강점을 활용해 Claude 구독 한도를 아낀다. 구독 쿼터라 추가 API 과금이 없다 | 자체 비교는 결함 스캔 위주라 탐색 품질은 따로 재지 않았다. Builder 병행·스캔/교차검증과 쿼터를 나눠 쓴다 |
 | Reviewer | GPT-6.3 Astra | 코드 리뷰에서 결함을 찾는 데 쓴다. GPT 한도를 아끼려고 큰 변경도 medium을 쓴다(2026-12-14) | 리뷰 품질·작업당 비용은 다른 모델과 직접 비교하지 않았다 |
 | Architect | GPT-6.3 Astra | 주요 설계 결정에 쓴다(2026-12-13) | 설계 품질은 자체 비교로 재지 않았다. Codex 쿼터를 나눠 쓴다 |
 | Deep Reviewer | Claude Opus 5.5 | 에이전트 코딩 최상위권이고, 자체 비교에서 지적이 적고 근거를 따져 후보를 걸러 냈다 | 확정 정밀도는 재지 않았다 |
 | Policy Reviewer (Fable / Astra) | Claude Fable 5.2 / GPT-6.3 Astra | Fable은 에이전트 코딩, Astra는 과학·전문 업무에서 앞선다 | 작업당 비용이 Fable이 약 6배다 |
-| Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | Gemini Cross-check와 같은 쿼터를 나눠 쓴다. 결과는 후보로만 쓴다 |
-| Gemini Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다 | Gemini 쿼터가 작다. 심각도를 높게 잡고 기존 결정을 새 발견처럼 내는 경향이 있다 |
+| Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | Builder 병행·Explorer·Gemini Cross-check와 같은 쿼터를 나눠 쓴다. 결과는 후보로만 쓴다 |
+| Gemini Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다 | Builder 병행·Explorer·Scan Reviewer와 같은 쿼터를 나눠 쓴다. 심각도를 높게 잡고 기존 결정을 새 발견처럼 내는 경향이 있다 |
 
 ## 쓰지 않는 모델·용도
 
 - **DeepSeek V4.1 Flash의 결함 찾기**(이전 Scan Reviewer): 가장 적게 찾고 코드를 잘못 읽었다.
-- **DeepSeek V4.1 Flash의 읽기 전용 잡무**(이전 Helper): 로그 분석·중복 정리·코드 지도 시험에서는 Sol과 비슷했지만(로그 5/5 대 5/5, 묶기 20묶음 중 18 대 19), 사용자 결정으로 프로필을 없앴다(2026-12-13). 이런 탐색은 Advanced Builder가 맡는다.
+- **DeepSeek V4.1 Flash의 읽기 전용 잡무**(이전 Helper): 로그 분석·중복 정리·코드 지도 시험에서는 Sol과 비슷했지만(로그 5/5 대 5/5, 묶기 20묶음 중 18 대 19), 사용자 결정으로 프로필을 없앴다(2026-12-13). 이런 탐색은 2026-12-18부터 Explorer(Gemini 4 Neon, medium)가 맡는다.
 - **Kimi K3.1 Pro**(이전 Bug Hunter): bootstrap 2/13으로 가장 적게 찾아 역할을 없앴다. 넓게 찾는 역할은 Neon이 맡는다.
 - **Gemini 4 Argon**(2026-11-21~23 Scan Reviewer): 찾은 수는 상위권이지만 이 계정에서 7케이스 만에 주간 한도가 차, 여러 세션을 동시에 돌리는 스캔에는 맞지 않는다고 봤다.
 
 ## 다시 볼 조건
 
 - 모델 품질이나 한도 때문에 선택을 다시 볼 때는 [자체 비교](#자체-비교-2026-11-23)와 [구현 비교](#구현-비교-2026-12-15)를 같은 조건으로 다시 측정한다.
-- Scan Reviewer와 Gemini Cross-check를 함께 쓰다가 Gemini 쿼터에 자주 막히면 스캔 모델을 다시 비교한다.
+- Gemini 쿼터는 Builder 병행·Explorer·Scan Reviewer·Gemini Cross-check가 나눠 쓴다. 한도 소진으로 작업이 자주 막히면 Neon 비중(Builder 병행·읽기 전용 탐색·스캔)을 조절하거나 스캔 모델을 다시 비교한다.
+- Builder 병행이나 읽기 전용 탐색에서 품질 문제가 반복되면 [구현 비교](#구현-비교-2026-12-15)와 같은 조건으로 Neon을 다시 측정한다.
 
 ## 출처
 
