@@ -2,7 +2,7 @@
 // (설정 파일이 있는 기기) 위험 경로 PR 리뷰.
 // plist에는 이 기기의 절대 경로가 들어가므로 저장소에 두지 않고 여기서 만든다.
 // 기기 역할(scripts/role.sh)이 끈 등록은 만들지 않고, 있으면 내린다.
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,7 +151,12 @@ function hasPaseoMigrationMarker({ home, env, path }) {
 function writePaseoMigrationMarker({ home, env, path }) {
   const marker = paseoMigrationMarker({ home, env, path });
   mkdirSync(dirname(marker.file), { recursive: true, mode: 0o700 });
-  writeFileSync(marker.file, `${marker.path}\n`);
+  const fd = openSync(marker.file, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW, 0o600);
+  try {
+    writeFileSync(fd, `${marker.path}\n`);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function clearPaseoMigrationMarker({ home, env, path }) {
@@ -274,8 +279,23 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   const loaded = () => inspect().status === 0;
   const loadedFromPath = () => jobLoadedPathMatches(inspect(), path);
   if (current === want && loadedFromPath()) {
-    if (!check && !dryRun && def.label === LABELS.paseo) clearPaseoMigrationMarker({ home, env, path });
-    console.log(`자동 시작 등록됨: ${def.label}`);
+    const hasMarker = def.label === LABELS.paseo && hasPaseoMigrationMarker({ home, env, path });
+    if (check || dryRun || !hasMarker) {
+      if (!check && !dryRun && hasMarker) clearPaseoMigrationMarker({ home, env, path });
+      console.log(`자동 시작 등록됨: ${def.label}`);
+      return 0;
+    }
+    const job = inspectPaseoJob(inspect(), path);
+    if (!job.loaded || !job.idle) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 작업이 실행 중이라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+      return 2;
+    }
+    const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
+    if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${def.label} ${out.stderr || out.error?.message || ''}`);
+    const boot = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
+    if (boot.error || boot.status !== 0 || !loadedFromPath()) throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
+    clearPaseoMigrationMarker({ home, env, path });
+    console.log(`자동 시작 등록 갱신됨: ${def.label}`);
     return 0;
   }
   if (check) {
@@ -460,14 +480,15 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       console.error(`자동 시작 ${restored ? '이전 등록 복구됨' : '이전 등록 복구 실패'}: ${def.label}`);
     }
     if (markerStarted && def.label === LABELS.paseo) {
-      let unloadedOnDisk = false;
+      let keepMarker = false;
       try {
-        if (!loaded() && paseoFileState(path) === 'file') {
+        if (paseoFileState(path) === 'file') {
           const text = readFileSync(path, 'utf8');
-          unloadedOnDisk = (current !== null && text === current) || text === want;
+          if (!loaded()) keepMarker = (current !== null && text === current) || text === want;
+          else if (bootedOut && !restored && text === want) keepMarker = true;
         }
       } catch {}
-      if (!unloadedOnDisk) clearPaseoMigrationMarker({ home, env, path });
+      if (!keepMarker) clearPaseoMigrationMarker({ home, env, path });
     }
     throw error;
   }

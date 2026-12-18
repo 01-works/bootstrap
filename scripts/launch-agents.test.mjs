@@ -995,6 +995,46 @@ test('사용자 수정 Paseo plist의 수동 교체가 실패해도 복구된 �
   assert.equal(readFileSync(path, 'utf8'), custom);
 });
 
+test('마이그레이션 표시 파일이 심볼릭 링크여도 대상을 덮어쓰지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  const victim = join(f.home, 'victim-marker.txt');
+  mkdirSync(join(marker, '..'), { recursive: true });
+  writeFileSync(victim, 'keep');
+  symlinkSync(victim, marker);
+  f.calls.length = 0;
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }));
+  assert.equal(readFileSync(victim, 'utf8'), 'keep');
+  assert.ok(lstatSync(marker).isSymbolicLink());
+  assert.ok(!f.calls.includes('bootout'));
+  assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home));
+});
+
+test('중단 표시가 남은 원하는 plist의 로드 작업이 실행 중이면 성공 대신 대기하고 유휴 뒤 재등록한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  mkdirSync(join(marker, '..'), { recursive: true });
+  writeFileSync(marker, `${path}\n`);
+  f.running.add(LABELS.paseo);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.ok(f.calls.every(call => call === 'print'));
+  assert.equal(existsSync(marker), true);
+  assert.equal(f.running.has(LABELS.paseo), true);
+  f.running.delete(LABELS.paseo);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 1);
+  assert.equal(f.calls.filter(call => call === 'bootstrap').length, 1);
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(existsSync(marker), false);
+});
+
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
