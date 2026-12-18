@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
@@ -152,17 +152,57 @@ function json(result) {
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
 
+// `plugin ls`와 같은 형태의 목록에서 currentRevision만 뺀 것. 실행 상태는 데몬의 카탈로그(running), 소스는 Paseo의 설치 기록(plugins/sources.json)으로 본다.
+export function listWithoutRevision(home, config, records, running) {
+  return Object.entries(config.plugins ?? {}).map(([id, plugin]) => {
+    const enabled = plugin.enabled !== false;
+    const status = !enabled || config.pluginsEnabled !== true ? 'disabled' : running.includes(id) ? 'running' : 'failed';
+    const record = records[id];
+    let identity = { kind: 'directory', path: resolve(plugin.path) };
+    if (record?.kind === 'npm') identity = { kind: 'npm', registry: record.registry };
+    else if (record) {
+      // <홈>/plugins/<id>/<설치 ID>/checkout/<플러그인 경로>
+      const [, checkout, ...path] = relative(join(home, 'plugins', id), resolve(plugin.path)).split(sep);
+      identity = checkout === 'checkout' ? { kind: 'git', registry: record.registry, remote: record.remote, pluginPath: path.join('/') || '.' } : undefined;
+    }
+    return { id, enabled, status, installation: identity && { identity } };
+  });
+}
+
+// 데몬의 plugin.list는 플러그인마다 git rev-parse를 workspace 조회와 같은 git 대기열에 넣어, 대기열이 밀리면 CLI 제한(60초)을 넘긴다.
+// 설치 커밋을 비교할 고정 버전이 목록에 없을 때만 git을 쓰지 않는 조회로 대신한다 (agents/paseo.md#플러그인-목록-시간-초과).
+let listTimedOut = false;
+function listFromCatalog(home) {
+  const runtime = appRuntime();
+  if (!runtime) throw new Error('PATH의 paseo가 Paseo 앱 안의 CLI가 아닙니다');
+  const result = runAppScript(runtime, settingsClient, home, { BOOTSTRAP_PLUGIN_CATALOG: '1' });
+  const running = result.status === 0 ? json(result) : null;
+  if (!Array.isArray(running)) throw new Error((result.stderr || result.stdout || result.error?.message || `종료 ${result.status ?? result.signal}`).trim().slice(0, 300));
+  const sources = join(home, 'plugins/sources.json');
+  const records = existsSync(sources) ? JSON.parse(readFileSync(sources, 'utf8')) : {};
+  return listWithoutRevision(home, JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')), records, running);
+}
+
 // 실행 중인 데몬의 플러그인 목록. 데몬이 꺼져 있으면 null.
-function listPlugins(home) {
+function listPlugins(home, manifest) {
+  if (listTimedOut) return listFromCatalog(home);
   const result = paseo(['plugin', 'ls', '--json', '--home', home]);
   if (result.status !== 0 && /DAEMON_NOT_RUNNING/.test(result.stdout + result.stderr)) return null;
+  if (result.status !== 0 && /No response to plugin\.list\.request/.test(result.stdout + result.stderr) && manifest.plugins.every(followsLatest)) {
+    console.log('경고: Paseo 데몬이 플러그인 목록(plugin.list)에 제때 응답하지 않아 git을 쓰지 않는 조회로 확인합니다. 설치된 커밋은 확인하지 못합니다. 원인: agents/paseo.md의 플러그인 목록 시간 초과');
+    let list;
+    try { list = listFromCatalog(home); }
+    catch (error) { throw new Error(`플러그인 목록 확인 실패: plugin.list 시간 초과, 대신 쓴 조회도 실패 (${error.message})`); }
+    listTimedOut = true;
+    return list;
+  }
   const list = result.status === 0 ? json(result) : null;
   if (!Array.isArray(list)) throw new Error(`플러그인 목록 확인 실패: ${(result.stderr || result.stdout).trim().slice(0, 300)}`);
   return list;
 }
 
-function requireList(home) {
-  const list = listPlugins(home);
+function requireList(home, manifest) {
+  const list = listPlugins(home, manifest);
   if (!list) throw new Error('Paseo 데몬에 연결할 수 없습니다');
   return list;
 }
@@ -226,7 +266,7 @@ function apply(home, config, manifest) {
   const kept = new Set();
   const touched = new Set();
   let enabled = config.pluginsEnabled === true;
-  let plan = planPlugins(config, manifest, requireList(home));
+  let plan = planPlugins(config, manifest, requireList(home, manifest));
   if (plan.enable) {
     enabled = paseo(['daemon', 'config', 'set', 'pluginsEnabled', 'true', '--home', home], { stdio: 'inherit' }).status === 0;
     if (!enabled) failed.add('pluginsEnabled');
@@ -242,7 +282,7 @@ function apply(home, config, manifest) {
     if (paseo(['plugin', 'remove', plugin.id, '--home', home], { stdio: 'inherit' }).status !== 0) failed.add(plugin.id);
   }
   // 레지스트리 설치는 그때의 검토 버전이 들어오므로 다시 보고 맞춘다.
-  if (plan.install.length) plan = planPlugins({ ...config, pluginsEnabled: enabled }, manifest, requireList(home));
+  if (plan.install.length) plan = planPlugins({ ...config, pluginsEnabled: enabled }, manifest, requireList(home, manifest));
   for (const { plugin } of plan.update) {
     console.log(`버전 맞춤: ${plugin.id} → ${plugin.ref ?? plugin.version}`);
     touched.add(plugin.id);
@@ -256,10 +296,10 @@ function apply(home, config, manifest) {
   }
   // 명령의 종료 코드만 믿지 않고 결과를 다시 읽어 확인한다.
   // 설정은 실행 중인 플러그인이 받으므로, 데몬을 막 켰거나 방금 설치해 아직 실행 중이 아니면 잠시(10초) 기다린다.
-  let list = requireList(home);
+  let list = requireList(home, manifest);
   for (let waited = 0; settingsNotRunning(manifest, list).length && waited < 10; waited++) {
     spawnSync('sleep', ['1']);
-    list = requireList(home);
+    list = requireList(home, manifest);
   }
   const after = planPlugins({ ...config, pluginsEnabled: enabled }, manifest, list);
   const read = (plugin, id) => storedSettings(home, plugin, id);
@@ -348,7 +388,7 @@ function main() {
   const digest = createHash('sha256').update(raw).digest('hex');
   const synced = syncedPath(home);
   const inSync = existsSync(synced) && readFileSync(synced, 'utf8').trim() === digest;
-  const listed = listPlugins(home);
+  const listed = listPlugins(home, manifest);
   const plan = planPlugins(config, manifest, listed);
   const drift = settingsDrift(manifest, listed, (plugin, id) => storedSettings(home, plugin, id));
   report(plan);
