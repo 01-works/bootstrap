@@ -186,7 +186,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 ## 새 기기 없이 시험하기
 
-설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs`로 검사하고, Paseo API 키 스크립트는 `python3 -I scripts/paseo-api-key.test.py`로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 macOS에서 `test`를 실행한다. 병합 결과를 첫 번째 부모인 base 커밋과 비교해 기존 일반 파일 `agents/paseo.md`의 본문만 바뀌면 `node --test scripts/agent-skills.test.mjs`와 `git diff --check`를 실행한다. 다른 파일 변경, 추가·삭제·이름 변경·파일 모드 변경 등이 있으면 전체 테스트를 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
+설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs`로 검사하고, Python 스크립트는 `python3 -I scripts/paseo-api-key.test.py`와 `python3 -I scripts/api-credits.test.py`로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 macOS에서 `test`를 실행한다. 병합 결과를 첫 번째 부모인 base 커밋과 비교해 기존 일반 파일 `agents/paseo.md`의 본문만 바뀌면 `node --test scripts/agent-skills.test.mjs`와 `git diff --check`를 실행한다. 다른 파일 변경, 추가·삭제·이름 변경·파일 모드 변경 등이 있으면 전체 테스트를 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
 
 전체 설치 검증에는 별도 Mac이나 macOS 가상 머신을 사용한다. `HOME`만 임시 경로로 바꾸는 방식은 외부 설치 프로그램의 시스템 변경까지 격리하지 못한다.
 
@@ -218,7 +218,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 | `/ai` | `DEEPSEEK_API_KEY` | [Pi에 DeepSeek 등록](agents/orca.md#deepseek-가져오기-pi) |
 | `/ai` | `OPENROUTER_API_KEY` | [Pi에 OpenRouter 등록](agents/paseo.md#openrouter-모델-pi) |
 | `/ai` | `ELEVENLABS_API_KEY`, `FAL_AI_API_KEY`, `FIRECRAWL_API_KEY`, `FIREWORKS_API_KEY`, `TRIPO_API_KEY` | 각 서비스 API |
-| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*` | 계정별 사용량 조회 |
+| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 계정별 사용량 조회(`scripts/api-credits.py`, 읽기만 함). `CREDIT_META`는 계정별 기준액과 집계 시작일 |
 | `/cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare 계정과 API 접근 |
 | `/figma` | `ADMIN_TOKEN`, `COMMENT_READ_TOKEN` | Figma 관리와 댓글 조회 |
 | `/npm` | `NPM_TOKEN` | npm 인증 |
@@ -250,6 +250,7 @@ scripts/update.sh     변경 전파 (./bootstrap.sh update)
 scripts/orca-serve.mjs  데스크톱 Remote Orca Server 자동 등록·텔레메트리 차단·검사 (orca 단계·doctor)
 scripts/paseo-upgrade.sh  데스크톱 Paseo 새 버전 올리기 (./bootstrap.sh paseo-upgrade, 기존 Paseo 기기)
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
+scripts/api-credits.py  API 사용액을 조회해 workspace 설정 › AI › 사용량에 반영 (check는 조회만, push는 반영까지)
 scripts/ui-review-deliver.mjs  결정의 새 답을 물어본 Paseo 에이전트에게 알림 (Sites·검토함 서버가 실행)
 scripts/role.sh       기기 역할 (./bootstrap.sh role, roles 단계)
 scripts/verifier-logs.sh  verifier 기기의 읽기 전용 SSH 강제 명령

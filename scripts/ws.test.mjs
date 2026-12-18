@@ -396,3 +396,27 @@ test('ws help에 새 명령·옵션·링크 안내가 있다', async (t) => {
   assert.equal(help.code, 0, help.stderr);
   for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url']) assert.ok(help.stdout.includes(word), word);
 });
+
+test('credits-sync: stdin 현황을 그대로 보내고, 비었거나 깨진 입력은 보내지 않으며, 시간 초과는 저장 여부를 알린다', async (t) => {
+  let hang = false;
+  const { url, requests } = await withServer(t, (req, res) => { if (!hang) json(res, { ok: true, data: { count: 1 } }); });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const snapshot = { checkedAt: '2026-12-18T00:00:00Z', accounts: [{ secretName: 'GPT_ADMIN_KEY_X', usedUsd: 1 }] };
+
+  const sent = await runWs(['credits-sync'], { home, input: JSON.stringify(snapshot) });
+  assert.equal(sent.code, 0, sent.stderr);
+  assert.deepEqual(requests.map((r) => r.body), [{ op: 'credits_sync', snapshot }]);
+
+  for (const input of ['', '{', 'null', '[]', '{}', '{"accounts":[]}']) {
+    const bad = await runWs(['credits-sync'], { home, input });
+    assert.equal(bad.code, 1, input);
+  }
+  assert.equal((await runWs(['credits-sync', 'x'], { home, input: JSON.stringify(snapshot) })).code, 1);
+  assert.equal(requests.length, 1);
+
+  hang = true;
+  const slow = await runWs(['credits-sync'], { home, input: JSON.stringify(snapshot), env: { WS_HTTP_TIMEOUT_MS: '120' } });
+  assert.equal(slow.code, 1);
+  assert.match(slow.stderr, /저장됐을 수 있으니/);
+});

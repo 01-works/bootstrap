@@ -7,6 +7,7 @@ bootstrap.sh
 scripts/risk-review.mjs
 scripts/launch-agents.mjs
 scripts/update.sh
+scripts/api-credits.py
 scripts/paseo-api-key.py
 home/claude/
 home/codex/

@@ -23,6 +23,7 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
                                                task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
   ws style                                     보낼 문구(메일·슬랙·카톡)에 쓸 사용자 말투 안내(workspace 서버의 Hermes 파일)
+  ws credits-sync                              stdin의 API 크레딧 현황 JSON을 workspace(설정 › AI › 사용량)에 반영(scripts/api-credits.py가 씀)
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON(파이프면 들여쓰기 없는 한 줄, 터미널이면 보기 좋게). 레코드 번호가 있는 결과에는
 workspace 웹 링크(web_url)가 붙는다. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
@@ -36,7 +37,7 @@ const envMs = (name, fallback) => {
 };
 const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
-const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment']);
+const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment', 'credits_sync']);
 const TASK_STATUSES = ['todo', 'doing', 'done', 'canceled'];
 const TASK_FILTERS = ['open', 'all', ...TASK_STATUSES];
 const URL_MODULE = { project: 'projects', task: 'tasks', contract: 'contracts', notice: 'notices', org: 'orgs' };
@@ -154,6 +155,14 @@ function request(cmd, args) {
     case 'style':
       if (args.length) fail('ws style');
       return { op: 'style' };
+    case 'credits-sync': {
+      if (args.length) fail('ws credits-sync (JSON은 stdin으로)');
+      let snapshot;
+      try { snapshot = JSON.parse(readFileSync(0, 'utf8')); } catch { /* reported below */ }
+      // An empty list must never replace the last good snapshot.
+      if (!Array.isArray(snapshot?.accounts) || !snapshot.accounts.length) fail('stdin에서 크레딧 현황 JSON(비어 있지 않은 accounts)을 읽지 못했습니다.');
+      return { op: 'credits_sync', snapshot };
+    }
     case 'comment': {
       const usage = 'ws comment <할 일 번호> <내용 또는 ->';
       // `--body -` from task habits would be posted as text; a comment that only starts with dashes (`---`, `--x y`) is fine.
