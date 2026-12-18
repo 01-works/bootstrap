@@ -13,8 +13,9 @@ push하려면 모든 계정의 기준액과 시작일이 CREDIT_META에 있어�
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
-from decimal import Context, Decimal, localcontext
+from decimal import Decimal
 import fcntl
+from fractions import Fraction
 import http.client
 import json
 import os
@@ -40,7 +41,7 @@ OFFLINE_BACKUP = re.compile(r"serving secrets from last successful fetch|Unable 
 META_SECRET = "CREDIT_META"
 DEFAULT_BUDGET = "200"
 DEFAULT_SINCE = "2026-01-01"
-BUDGET = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,2})?")
+BUDGET = re.compile(r"[0-9]+(?:\.[0-9]{1,2})?")
 DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 ADMIN_SECRET = re.compile(r"(GPT|ANTHROPIC)_ADMIN_KEY_([A-Z0-9_]+)")
@@ -49,8 +50,10 @@ PROVIDERS = {
     "ANTHROPIC": ("Anthropic", re.compile(r"sk-ant-admin[A-Za-z0-9_-]{10,}")),
 }
 NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
-# 금액은 workspace(JS)에서 배정밀도 실수로 바뀐다. 계정마다 10억 달러, 계정 100개(서버 한도)로 막으면 전체 합계도
-# 1000억 달러 이하라 1센트 차이가 항상 구분된다(약 8.8조 달러까지 간격 0.001 미만). ws.mjs credits-sync도 같은 한도를 쓴다.
+# 비용 한 줄은 10^±100 자리 안에서만 받는다. 1e-999999999 같은 지수를 펼치느라 메모리를 쓰지 않으면서 정확히 더하기 위한 범위다.
+MAX_DIGITS = 100
+# 금액은 배정밀도 실수로 전송된다. 전송할 값이 계정마다 10억 달러 이하이고 계정이 100개(서버 ai-credits.ts의 MAX_ACCOUNTS)
+# 이하면 전체 합계도 1센트 차이가 항상 구분된다(약 8.8조 달러까지 간격 0.001 미만). ws.mjs credits-sync도 같은 한도를 쓴다.
 MAX_USD = 10**9
 MAX_ACCOUNTS = 100
 MAX_PAGES = 60
@@ -125,13 +128,13 @@ def accounts_of(secrets):
         budget = str(entry.get("budget", DEFAULT_BUDGET)) if isinstance(entry, dict) else ""
         since = str(entry.get("since", DEFAULT_SINCE)) if isinstance(entry, dict) else ""
         try:
-            valid = BUDGET.fullmatch(budget) and DAY.fullmatch(since) and datetime.strptime(since, "%Y-%m-%d")
+            valid = BUDGET.fullmatch(budget) and Decimal(budget) <= MAX_USD and DAY.fullmatch(since) and datetime.strptime(since, "%Y-%m-%d")
         except ValueError:
             valid = False
         if not valid:
             raise SyncError(f"{META_SECRET}의 {name} 기준액(budget)이나 시작일(since)이 올바르지 않습니다.")
         accounts.append({"name": name, "tag": match[1], "label": match[2], "key": secrets[name].strip(),
-                         "budget": Decimal(budget), "since": since, "defaulted": not {"budget", "since"} <= set(entry)})
+                         "budget": Fraction(budget), "since": since, "defaulted": not {"budget", "since"} <= set(entry)})
     if not accounts:
         raise SyncError(f"Infisical {INFISICAL_PATH}에 Admin Key가 없습니다.")
     if len(accounts) > MAX_ACCOUNTS:
@@ -155,7 +158,7 @@ def http_get_json(url, headers):
     for last in (False, True):
         try:
             with opener.open(urllib.request.Request(url, headers=headers), timeout=30) as response:
-                return json.loads(response.read(), parse_float=Decimal)  # 소수를 float로 바꾸지 않고 원문 그대로
+                return json.loads(response.read(), parse_float=Decimal, parse_int=Decimal)  # 숫자 원문 그대로
         except urllib.error.HTTPError as error:
             raise AccountError(f"조회 거절 (HTTP {error.code})") from None
         except (OSError, http.client.HTTPException):  # 연결 실패·시간 초과는 한 번만 다시
@@ -182,15 +185,16 @@ def amount_of(tag, item):
     if currency is not None and str(currency).lower() != "usd":
         raise AccountError("USD가 아닌 금액")
     if tag == "GPT" and value is None:
-        return Decimal(0)
+        return Fraction(0)
     # Decimal은 1_2, 공백, 다른 문자 체계의 숫자, NaN도 받으므로 표기를 먼저 본다.
     if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)) or not NUMBER.fullmatch(str(value)):
         raise ValueError
-    usd = Decimal(str(value)) / unit
-    # 한 줄도 한도 안이어야 100자리 합계가 정확하다. 큰 값끼리 상쇄되면 작은 금액이 사라진다.
-    if abs(usd) > MAX_USD:
-        raise AccountError("금액이 한도를 넘음")
-    return usd
+    number = Decimal(str(value))
+    if not number:  # 0E-6176처럼 지수만 큰 0
+        return Fraction(0)
+    if number.adjusted() > MAX_DIGITS or number.as_tuple().exponent < -MAX_DIGITS:
+        raise AccountError("금액의 자릿수가 지원 범위를 벗어남")
+    return Fraction(number) / unit
 
 
 def next_page_of(data):
@@ -214,19 +218,18 @@ def cost_of(tag, key, since):
         base = "https://api.anthropic.com/v1/organizations/cost_report"
         params = {"starting_at": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "bucket_width": "1d", "limit": "31"}
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
-    total, seen = Decimal(0), set()
+    total, seen = Fraction(0), set()  # 분수로 더해 줄과 페이지의 순서에 따라 반올림이 달라지지 않는다.
     for _ in range(MAX_PAGES):
         data = http_get_json(f"{base}?{urllib.parse.urlencode(params)}", headers)
         try:
             for bucket in list_of(data["data"]):
                 for item in list_of(bucket["results"]):
-                    with localcontext(Context(prec=100)):  # 더하는 순서에 따라 끝자리가 달라지지 않게
-                        total += amount_of(tag, item)
+                    total += amount_of(tag, item)
             page = next_page_of(data)
             if page is None:  # 조정 줄은 음수일 수 있어 중간 합계가 아니라 마지막 합계로 판단한다.
                 if total < 0:
                     raise AccountError("사용액 합계가 음수")
-                if total > MAX_USD:
+                if float(total) > MAX_USD:
                     raise AccountError("금액이 한도를 넘음")
                 return total
             if page in seen:  # 같은 페이지를 다시 더하지 않는다.
@@ -241,7 +244,7 @@ def cost_of(tag, key, since):
 def status_of(remaining, budget):
     if remaining <= 0:
         return "소진 추정"
-    return "잔액 적음" if remaining <= min(Decimal(20), budget / 10) else "OK"
+    return "잔액 적음" if remaining <= min(20, budget / 10) else "OK"
 
 
 def query(account):
@@ -254,7 +257,7 @@ def query(account):
         used = cost_of(account["tag"], account["key"], account["since"])
     except AccountError as error:
         return {**row, "usedUsd": None, "remainingUsd": None, "status": "조회 실패", "error": str(error)}
-    remaining = max(Decimal(0), account["budget"] - used)
+    remaining = max(Fraction(0), account["budget"] - used)
     return {**row, "usedUsd": float(used), "remainingUsd": float(remaining),
             "status": status_of(remaining, account["budget"]), "error": None}
 

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """가짜 키·CLI·서버로 api-credits.py를 검증한다. 실제 Infisical·키체인·API·workspace에 접근하지 않는다."""
 import contextlib
+from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -245,13 +247,13 @@ class SyncTests(unittest.TestCase):
 
     def test_bad_meta_stops_instead_of_using_defaults(self):
         metas = ["", "  ", "null", "{", "[]", *(json.dumps({"GPT_ADMIN_KEY_A": entry}) for entry in (
-            None, {"budget": OPENAI}, {"budget": "NaN"}, {"budget": -1}, {"since": OPENAI}, {"since": "2026-02-30"}))]
+            None, {"budget": OPENAI}, {"budget": "1000000000.01"}, {"budget": "9" * 5000}, {"budget": "NaN"}, {"budget": -1}, {"since": OPENAI}, {"since": "2026-02-30"}))]
         for meta in metas:
             with self.subTest(meta=metas.index(meta)):
                 self.listing({**LISTING, "CREDIT_META": meta})
                 code, text = self.run_main("push")
                 self.assertEqual(code, 1)
-                self.assertIn("CREDIT_META", text)
+                self.assertRegex(text, "CREDIT_META(가 비었거나|의 GPT_ADMIN_KEY_A 기준액.*올바르지 않습니다)")
                 self.assertEqual((self.api_urls, self.pushed()), ([], []))
 
     def test_any_account_failure_keeps_last_snapshot(self):
@@ -277,7 +279,7 @@ class SyncTests(unittest.TestCase):
         }
         cases = {
             "비USD": (('"2"', f"eur {OPENAI}"), "USD가 아닌 금액"), "밑줄": (('"1_2"',), "응답 형식 오류"),
-            "문자열 1e500": (('"1e500"',), "금액이 한도를 넘음"), "숫자 1e500": (("1e500",), "금액이 한도를 넘음"),
+            "문자열 1e500": (('"1e500"',), "금액의 자릿수가 지원 범위를 벗어남"), "숫자 1e500": (("1e500",), "금액의 자릿수가 지원 범위를 벗어남"),
             "지수가 너무 큰 숫자": (("1e9999999999999999999999",), "응답 형식 오류"), "최종 음수": (('"-0.01"',), "사용액 합계가 음수"),
             "5e13": (("5e13",), "금액이 한도를 넘음"),
             "키가 섞인 값": ((f'"2 {OPENAI}"',), "응답 형식 오류"),
@@ -297,10 +299,12 @@ class SyncTests(unittest.TestCase):
                                      {"OpenAI": (2.0, None), "Anthropic": (0.02, None), provider: (None, reason)})
 
     def test_largest_accepted_amount_passes_ws_and_more_accounts_do_not(self):
+        self.listing(with_meta(KEYS, GPT_ADMIN_KEY_A={"budget": "1000000000", "since": "2026-01-01"}))
         top = '{"data":[{"results":[{"amount":%s}]}],"has_more":false}'
-        code, text = self.run_main("push", openai=top % '{"value":999999999.9999999999}', anthropic=top % '"100000000000"')
+        code, text = self.run_main("push", openai=top % '{"value":1000000000.0000000001}', anthropic=top % '"100000000000"')
         self.assertEqual(code, 0, text)
-        self.assertEqual([a["usedUsd"] for a in self.pushed()[0]["snapshot"]["accounts"]], [1e9, 1e9])
+        self.assertEqual([(a["budgetUsd"], a["usedUsd"], a["remainingUsd"]) for a in self.pushed()[0]["snapshot"]["accounts"]],
+                         [(200.0, 1e9, 0.0), (1e9, 1e9, 0.0)])
         self.listing(with_meta({f"GPT_ADMIN_KEY_{n}": OPENAI for n in range(101)}))
         code, text = self.run_main("push", openai=openai_page(1))
         self.assertEqual((code, self.api_urls, len(self.pushed())), (1, [], 1))
@@ -492,9 +496,9 @@ class CostTests(unittest.TestCase):
             for value in ("2.50", "0", "0.0000000000000000000123", "0E-6176", "1.5e2", "12", 12, 0.1, 1e-7, "1E+3"):
                 for currency in ({}, {"currency": None}, {"currency": "usd"}, {"currency": "USD"}):
                     with self.subTest(tag=tag, value=value, currency=currency):
-                        self.assertEqual(self.cost(tag, self.line(tag, value, **currency)), mod.Decimal(str(value)) / unit)
+                        self.assertEqual(self.cost(tag, self.line(tag, value, **currency)), Fraction(str(value)) / unit)
             page = {"data": [{"results": self.line(tag, "5")["data"][0]["results"] + self.line(tag, "-2")["data"][0]["results"]}], "has_more": False}
-            self.assertEqual(self.cost(tag, page), mod.Decimal(3) / unit)  # 조정 줄은 음수일 수 있다
+            self.assertEqual(self.cost(tag, page), Fraction(3, unit))  # 조정 줄은 음수일 수 있다
 
     def test_foreign_currency_and_odd_numbers_fail(self):
         for tag in ("GPT", "ANTHROPIC"):
@@ -515,43 +519,46 @@ class CostTests(unittest.TestCase):
             made.append({"data": [{"results": results}], "has_more": not last, "next_page": None if last else f"p{n}"})
         return made
 
-    def test_sign_and_limit_are_judged_on_the_final_total(self):
+    def test_sum_is_exact_in_every_order(self):
+        tiny = "1e-100"  # 지원하는 가장 작은 자리
+        groups = {
+            ("-2", "5"): "3", ("-4", "2", "5"): "3", ("1", "-1"): "0", ("1", tiny, "-1"): tiny, ("1", f"-{tiny}", "-1"): "음수",
+            ("1e100", tiny, "-1e100"): tiny, ("1e100", f"-{tiny}", "-1e100"): "음수", ("5e13", "-5e13", "0.1"): "0.1",
+            ("0.1", "0.2", "-0.3"): "0", ("2", "-5"): "음수", ("0E-6176", "0e999999999", "7"): "7",
+            ("1", "-1e-101", "-1"): "자릿수", ("1", "1e-101", "-1"): "자릿수", ("1", "-1", "1e-999999999"): "자릿수",
+            ("1", "-1", "1e999999999"): "자릿수", ("1", "-1", "1e101"): "자릿수",
+        }
         for tag, unit in (("GPT", 1), ("ANTHROPIC", 100)):
-            limit = str(mod.MAX_USD * unit)
-            long = "0.12345678901234567890123456789012345678901"
-            same = {
-                "3": [[["-2", "5"]], [["5", "-2"]], [["-2"], ["5"]], [["5"], ["-2"]], [["-2"], [], ["5"]], [["-4"], ["2"], ["5"]]],
-                limit: [[[limit, "5", "-5"]], [["5"], [limit], ["-5"]], [["-5"], [limit], ["5"]]],
-                "0": [[["-1", "1"]], [["1"], ["-1"]], [[long, limit], [f"-{long}", f"-{limit}"]], [[f"-{limit}"], [f"-{long}"], [limit, long]]],
-            }
-            for expected, orders in same.items():
-                for pages in orders:
-                    with self.subTest(tag=tag, pages=pages):
-                        self.assertEqual(self.cost(tag, *self.pages(tag, *pages)), mod.Decimal(expected) / unit)
-            for reason, orders in {
-                "사용액 합계가 음수": [[["2", "-5"]], [["2"], ["-5"]], [["-5"], ["2"]], [["-0.000001"]]],
-                "금액이 한도를 넘음": [[[limit, "0.000001"]], [["0.000001"], [limit]], [[limit], [limit]]],
-            }.items():
-                for pages in orders:
-                    with self.subTest(tag=tag, pages=pages), self.assertRaisesRegex(mod.AccountError, f"^{reason}$"):
-                        self.cost(tag, *self.pages(tag, *pages))
+            for group, expected in groups.items():
+                for order in itertools.permutations(group):
+                    for quote in (False, True):  # JSON 숫자와 문자열
+                        values = [value if quote else mod.Decimal(value) for value in order]
+                        for pages in ([values], [[value] for value in values]):
+                            with self.subTest(tag=tag, order=order, quote=quote, pages=len(pages)):
+                                if expected in ("음수", "자릿수"):
+                                    with self.assertRaisesRegex(mod.AccountError, expected):
+                                        self.cost(tag, *self.pages(tag, *pages))
+                                else:
+                                    self.assertEqual(self.cost(tag, *self.pages(tag, *pages)), Fraction(expected) / unit)
 
     def test_limit_is_the_same_for_numbers_and_strings(self):
-        over = "금액이 한도를 넘음"
-        cases = [("999999999.99", None), ("999999999.999999999999", None), ("1000000000", None), ("1e9", None), ("1000000000.0000000001", over),
-                 ("1000000000.01", over), ("90071992547409.911", over), ("5e13", over), ("1e307", over), ("-1e500", over)]
+        over, digits = "금액이 한도를 넘음", "금액의 자릿수가 지원 범위를 벗어남"
+        cases = [("999999999.99", None), ("1000000000", None), ("1e9", None), ("1000000000.0000000001", None),  # 전송할 실수는 1e9
+                 ("1000000000.000001", over), ("1000000000.01", over), ("90071992547409.911", over), ("5e13", over), ("1e50", over),
+                 ("1e500", digits), ("-1e500", digits), ("1e-500", digits), ("1" * 5000, digits)]
+        replies = []
+        server = Server(self, lambda path: (200, {}, replies[-1]))
         for text, reason in cases:
-            cents = format(mod.Decimal(text) * 100, "f") if "500" not in text else text
+            cents = f"{text}e2" if "e" not in text else text.replace("e9", "e11").replace("e13", "e15")
             for tag, value in (("GPT", text), ("ANTHROPIC", cents)):
                 for raw in (value, f'"{value}"'):  # 같은 원문을 JSON 숫자와 문자열로
-                    amount = '{"value":%s}' % raw if tag == "GPT" else raw
-                    server = Server(self, lambda path: (200, {}, '{"data":[{"results":[{"amount":%s}]}],"has_more":false}' % amount))
+                    replies.append('{"data":[{"results":[{"amount":%s}]}],"has_more":false}' % ('{"value":%s}' % raw if tag == "GPT" else raw))
                     with self.subTest(tag=tag, raw=raw[:40]), patch.object(mod, "http_get_json", lambda url, headers: REAL_HTTP(server.url, headers)):
                         if reason:
                             with self.assertRaisesRegex(mod.AccountError, f"^{reason}$"):
                                 mod.cost_of(tag, "key", "2026-01-01")
                         else:
-                            self.assertEqual(mod.cost_of(tag, "key", "2026-01-01"), mod.Decimal(text))
+                            self.assertEqual(mod.cost_of(tag, "key", "2026-01-01"), Fraction(text))
 
 
 class HttpTests(unittest.TestCase):
@@ -570,6 +577,11 @@ class HttpTests(unittest.TestCase):
                 mod.http_get_json(server.url, {"x-api-key": ANTHROPIC})
             self.assertNotIn("sk-", str(caught.exception))
             self.assertEqual(len(server.requests), 1)
+
+    def test_numbers_keep_their_source_digits(self):
+        # 정수도 int로 바꾸지 않는다. 자릿수가 아주 많으면 변환이 느리거나(3.9) 거절돼(3.11+) 문자열과 결과가 달라진다.
+        server = Server(self, lambda path: (200, {}, "[12, 0.10]"))
+        self.assertEqual([repr(n) for n in mod.http_get_json(server.url, {})], ["Decimal('12')", "Decimal('0.10')"])
 
     def test_network_error_retries_once(self):
         ok = io.BytesIO(b'{"ok": true}')

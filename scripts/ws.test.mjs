@@ -508,6 +508,13 @@ test('credits-sync: 소수 금액의 부동소수점 오차는 받는다', async
   const sent = await runWs(['credits-sync'], { home, input: JSON.stringify(creditSnapshot({ accounts })) });
   assert.equal(sent.code, 0, sent.stderr);
   assert.deepEqual(requests[0].body.snapshot.accounts, accounts);
+
+  // The limit is judged on the double that is sent: this text reads as exactly 1e9, the next double is refused.
+  const top = JSON.stringify(creditSnapshot());
+  assert.equal((await runWs(['credits-sync'], { home, input: top.replace('285.255', '1000000000.0000000001') })).code, 0);
+  assert.equal(requests.at(-1).body.snapshot.accounts[0].usedUsd, 1e9);
+  assert.equal((await runWs(['credits-sync'], { home, input: top.replace('285.255', '1000000000.0000002') })).code, 1);
+  assert.equal(requests.length, 2);
 });
 
 test('credits-sync: HTTP 200과 ok:true만 성공이고, 서버 문구를 옮기거나 다시 보내지 않는다', async (t) => {

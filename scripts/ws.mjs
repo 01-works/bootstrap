@@ -96,8 +96,9 @@ const hasOnly = (v, names) => !!v && typeof v === 'object' && !Array.isArray(v)
   && Object.keys(v).length === names.length && names.every((name) => Object.hasOwn(v, name));
 const isStamp = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v)
   && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v.replace('Z', '.000Z');
-// At most 1e9 USD an account and 100 accounts (the server's own limit): every amount and total, up to 1e11, then keeps
-// its cents as a double. scripts/api-credits.py has the same limits.
+// At most 1e9 USD an account and 100 accounts (MAX_ACCOUNTS in the server's ai-credits.ts): every amount and total, up to
+// 1e11, then keeps its cents as a double. The limit applies to the double that is sent, so 1000000000.0000000001 is 1e9
+// and passes. scripts/api-credits.py has the same limits.
 const isUsd = (v) => typeof v === 'number' && v >= 0 && v <= 1e9;
 function isCreditAccount(a) {
   if (!hasOnly(a, ['secretName', 'provider', 'label', 'since', 'budgetUsd', 'usedUsd', 'remainingUsd', 'status', 'error'])) return false;
