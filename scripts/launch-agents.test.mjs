@@ -903,6 +903,38 @@ test('중단된 legacy 마이그레이션 표시가 있으면 다음 자동 실�
   assert.equal(existsSync(marker), false, '복구 성공 뒤 표시 정리');
 });
 
+test('중단된 마이그레이션이 새 plist 설치 뒤 bootstrap 전에 멈춰도 다음 자동 실행이 등록한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  f.loaded.delete(LABELS.paseo);
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  mkdirSync(join(marker, '..'), { recursive: true });
+  writeFileSync(marker, `${path}\n`);
+  f.calls.length = 0;
+  assert.equal(paseoReloadPending({ ...f.options, laptop: false }), true, '새 plist 미등록도 중단 표시로 재확인');
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(f.calls.includes('bootout'), false);
+  assert.equal(f.calls.includes('bootstrap'), true);
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(existsSync(marker), false);
+});
+
+test('--check와 dry-run은 마이그레이션 표시를 지우지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  mkdirSync(join(marker, '..'), { recursive: true });
+  writeFileSync(marker, `${path}\n`);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', check: true }), 0);
+  assert.equal(existsSync(marker), true, 'check는 상태 유지');
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', dryRun: true }), 0);
+  assert.equal(existsSync(marker), true, 'dry-run은 상태 유지');
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(existsSync(marker), false, '실제 적용 성공 뒤 정리');
+});
+
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);

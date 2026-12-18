@@ -274,7 +274,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   const loaded = () => inspect().status === 0;
   const loadedFromPath = () => jobLoadedPathMatches(inspect(), path);
   if (current === want && loadedFromPath()) {
-    if (def.label === LABELS.paseo) clearPaseoMigrationMarker({ home, env, path });
+    if (!check && !dryRun && def.label === LABELS.paseo) clearPaseoMigrationMarker({ home, env, path });
     console.log(`자동 시작 등록됨: ${def.label}`);
     return 0;
   }
@@ -499,7 +499,7 @@ export function paseoReloadPending({ home = homedir(), env = process.env, laptop
   if (current !== want && !isLegacyPaseoPlist({ home, env, path, current })) return false;
   const job = run('/bin/launchctl', ['print', `gui/${uid}/${defs.paseo.label}`], { encoding: 'utf8' });
   // 이미 원하는 등록으로 바뀐 경우 실제 로드 경로까지 확인해야 대기가 해소될 수 있다.
-  if (current === want) return jobLoadedPathMatches(job, path);
+  if (current === want) return jobLoadedPathMatches(job, path) || hasPaseoMigrationMarker({ home, env, path });
   // legacy 교체 재확인 대상인지만 본다. 실제 교체는 ensureAgent가 경로·명시적 not running·PID 없음까지 확인한다.
   if (job.status === 0) return true;
   return hasPaseoMigrationMarker({ home, env, path });
