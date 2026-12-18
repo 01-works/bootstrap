@@ -81,10 +81,12 @@ esac
       "appendFileSync(process.env.MOCK + '/host-work', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
       "if (existsSync(process.env.MOCK + '/host-work-out')) process.stdout.write(readFileSync(process.env.MOCK + '/host-work-out'));\n" +
       "if (existsSync(process.env.MOCK + '/host-work-hang')) { writeFileSync(process.env.MOCK + '/host-work-pid', String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }\n",
-    // Sites CLI 연결 대역: 인자를 남기고, $MOCK/sites-out이 있으면 그 내용을 출력한다.
-    'scripts/sites-cli.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
+    // Sites CLI 연결 대역: 인자를 남기고, $MOCK/sites-out이 있으면 그 내용을 출력한다. sites-exit는 종료 3, sites-hang은 TERM을 무시하고 멈춘다.
+    'scripts/sites-cli.mjs': "import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';\n" +
       "appendFileSync(process.env.MOCK + '/sites', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
-      "if (existsSync(process.env.MOCK + '/sites-out')) process.stdout.write(readFileSync(process.env.MOCK + '/sites-out'));\n",
+      "if (existsSync(process.env.MOCK + '/sites-out')) process.stdout.write(readFileSync(process.env.MOCK + '/sites-out'));\n" +
+      "if (existsSync(process.env.MOCK + '/sites-exit')) process.exit(3);\n" +
+      "if (existsSync(process.env.MOCK + '/sites-hang')) { writeFileSync(process.env.MOCK + '/sites-pid', String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }\n",
     // Tailscale 연결 대역: 인자를 남기고, $MOCK/tailnet-out이 있으면 그 내용을 출력한다.
     'scripts/paseo-tailnet.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
       "appendFileSync(process.env.MOCK + '/tailnet', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
@@ -884,6 +886,25 @@ for (const paseo of [true, false]) {
     assert.equal(existsSync(join(f.mock, 'sites')), false, 'dry-run은 실행하지 않는다');
   });
 }
+
+test('Sites CLI 연결이 출력 없이 실패하거나 멈춰도 한 줄만 남기고 단계 적용을 계속한다', t => {
+  const f = fixture(t, { paseo: false });
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  for (const [mode, message] of [['sites-exit', /Sites CLI 연결 확인 실패\(종료 3\)/], ['sites-hang', /Sites CLI 연결 시간 초과\(25초\): 끝내고 넘어갑니다/]]) {
+    writeFileSync(join(f.mock, mode), '');
+    f.push({ 'scripts/steps/40-dotfiles.sh': mockStep('dotfiles') + `# ${mode}\n` });
+    const result = f.update('--auto');
+    rmSync(join(f.mock, mode));
+    assert.equal(result.status, 0, output(result));
+    assert.match(result.stdout, message);
+    assert.deepEqual(f.calls(), ['dotfiles 1'], mode);
+    assert.equal(f.status().result, 'ok');
+    assert.deepEqual(readdirSync(f.state).filter(name => name.startsWith('sites-out')), [], '임시 파일 정리');
+  }
+  const pid = Number(readFileSync(join(f.mock, 'sites-pid'), 'utf8'));
+  assert.throws(() => process.kill(pid, 0), '멈춘 프로세스를 남기지 않는다');
+});
 
 test('dry-run은 host work 맞춤을 실행하지 않는다', t => {
   const f = fixture(t);

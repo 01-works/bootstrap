@@ -13,14 +13,17 @@
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/01-works/bootstrap/main/install.sh)"
    ```
 
-3. **로그인**: 설치가 끝나며 열어 준 앱(Orca·Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 `claude`·`codex` 첫 실행, [Orca](agents/orca.md) 계정 등록(`orca account add --agent claude|codex`). 늘 켜두는 데스크톱은 Tailscale 로그인 후 `~/dev/bootstrap/bootstrap.sh --only orca`로 Remote Orca Server를 등록한다. 새 클라이언트는 이미 연결된 기기의 `node scripts/orca-invite.mjs issue`와 새 기기의 `join`으로 서버 전체에 연결한다([Orca](agents/orca.md)). [Infisical](#infisical-변수-찾기)이 필요한 기기는 `infisical login`(이미 Paseo가 설치된 기기는 `~/dev/bootstrap/bootstrap.sh --only paseo`), Antigravity 에이전트를 쓸 기기는 `agy` 첫 실행, Pi/OpenRouter를 쓸 기기는 Pi 설치와 [OpenRouter 가져오기](agents/paseo.md#openrouter-모델-pi), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
+3. **로그인**: 설치가 끝나며 열어 준 앱(Orca·Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 `claude`·`codex` 첫 실행, [Orca](agents/orca.md) 계정 등록(`orca account add --agent claude|codex`). 늘 켜두는 데스크톱은 Tailscale 로그인 후 `~/dev/bootstrap/bootstrap.sh --only orca`로 Remote Orca Server를 등록한다. 새 클라이언트는 이미 연결된 기기의 `node scripts/orca-invite.mjs issue`와 새 기기의 `join`으로 서버 전체에 연결한다([Orca](agents/orca.md)). [Infisical](#infisical-변수-찾기)이 필요한 기기는 `infisical login`(이미 Paseo가 설치된 기기는 `~/dev/bootstrap/bootstrap.sh --only paseo`), Antigravity 에이전트를 쓸 기기는 `agy` 첫 실행, Pi를 쓸 기기는 Pi 설치와 [DeepSeek 가져오기](agents/orca.md#deepseek-가져오기-pi)(기존 Paseo `Builder`는 [OpenRouter 가져오기](agents/paseo.md#openrouter-모델-pi)), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
 4. **화면 설정**: 새 터미널에서 `~/dev/bootstrap/bootstrap.sh doctor`. 실패·대기를 해결하고 마지막의 "직접 확인할 것"을 처리한다 (5분)
 
 한 줄 설치는 Xcode 명령줄 도구(설치 창 없이)부터 저장소 받기(`~/dev/bootstrap`), 모든 단계, 최종 doctor까지 이어서 한다. 중간에 멈추면 같은 한 줄을 다시 실행한다. 이미 받은 기기에서는 저장소를 갱신(fast-forward)한 뒤 실행한다. 할 일만 보려면 끝에 ` install --dry-run`, 다른 위치에 받으려면 앞에 `BOOTSTRAP_DIR=<경로>`를 붙인다.
 
 **01 Sites**는 `agents` 단계에서 설치한다. `sites --help`로 설치를, `sites orgs`로 조직 접근을 확인한다. 자동 갱신은 Infisical에 로그인한 뒤 배치표에 등록된 개인 Mac을 CLI 전용으로 연결한다. 기존 ‘내 컴퓨터’ 연결이 있으면 그 계정을 먼저 쓴다. 자동 연결 대상이 아닌 Mac은 Sites 계정 메뉴 ‘내 컴퓨터’에서 명령을 받아 직접 연결할 수 있다.
 
-- 배치표에서 이 기기를 찾는 ID는 Paseo의 serverId(`~/.paseo/server-id`)다. Paseo가 없는 Mac은 `mkdir -p ~/.config/bootstrap && uuidgen > ~/.config/bootstrap/host-id`로 한 번 만들고, 그 값과 work 값을 배치표 [`HOST_WORK`](agents/paseo.md#작업-배치)에 한 줄 넣는다. Paseo를 지울 때 `~/.paseo`도 지우려면 먼저 `server-id`를 `host-id`로 복사한다. ID가 없으면 자동 연결을 건너뛰고, 터미널에서 실행한 `./bootstrap.sh update`가 이유를 알린다.
+- 배치표에서 이 기기를 찾는 ID는 Paseo가 설치된 Mac이면 serverId(`~/.paseo/server-id`), 없으면 `~/.config/bootstrap/host-id`다. `host-id`는 자동 갱신과 터미널이 같은 파일을 보도록 `XDG_CONFIG_HOME`과 관계없이 이 경로에 둔다. ID가 없으면 자동 연결을 건너뛰고, 터미널에서 실행한 `./bootstrap.sh update`가 이유를 알린다.
+  - Paseo를 쓰던 Mac은 기존 ID를 다시 쓴다: `mkdir -p ~/.config/bootstrap && cp ~/.paseo/server-id ~/.config/bootstrap/host-id`. 배치표는 그대로 둔다.
+  - Paseo를 쓴 적 없는 Mac은 `mkdir -p ~/.config/bootstrap && uuidgen > ~/.config/bootstrap/host-id`로 한 번 만들고, 그 값과 work 값을 배치표 [`HOST_WORK`](agents/paseo.md#작업-배치)에 한 줄 넣는다.
+  - 두 파일의 값이 다르면 연결과 해제를 모두 보류하고 경고한다. 배치표에 있는 ID로 맞춘다.
 - 등록에는 `HOST_WORK`와 같은 위치의 `SITES_CLI_ENROLLMENT` 개인 override가 필요하다. 공유값은 `disabled`다. 공용·미등록 Mac은 자동 연결하지 않는다. 개인 override를 가진 Infisical 프로필은 공용 Mac에 로그인하지 않는다.
 - 서버 Mac의 운영자가 지정한 계정에만 연결한다. 서버는 배치표를 갱신할 때 등록 증명의 해시를 다시 만들고 24시간 동안 갱신하지 못하면 자동 인증을 중단한다. 기기 키는 각 Mac의 `~/.01-sites/cli.json`에만 둔다. Sites ‘내 컴퓨터’에서 해제하면 같은 등록 증명으로 다시 연결되지 않는다.
 - `sites org create <이름> --login <이메일>`로 01 SOFTWARE 워크스페이스를 만들고 `sites project create <조직ID> <이름> --login <이메일>`으로 주소 없는 기획을 시작한다. 최초 선언은 `sites declaration <프로젝트ID> --set new < sites.json`으로 저장한다.

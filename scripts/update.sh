@@ -289,7 +289,11 @@ sync_sites() {
   [[ "$AUTO" != 1 ]] || flag=--auto
   out="$(mktemp "$STATE/sites-out.XXXXXX")" || return 0
   limited 25 "$out" node "$BOOTSTRAP_ROOT/scripts/sites-cli.mjs" ${flag:+"$flag"} || st=$?
-  [[ "$st" != 124 ]] || printf 'Sites CLI 연결 시간 초과(25초): 끝내고 넘어갑니다\n' >>"$out"
+  case "$st" in
+    0) ;;
+    124) printf 'Sites CLI 연결 시간 초과(25초): 끝내고 넘어갑니다\n' >>"$out" ;;
+    *) [[ -s "$out" ]] || printf 'Sites CLI 연결 확인 실패(종료 %s)\n' "$st" >>"$out" ;;
+  esac
   if [[ -s "$out" ]]; then
     header
     while IFS= read -r line; do info "$line"; done <"$out"

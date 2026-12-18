@@ -2,9 +2,9 @@
 // 기기 키는 각 Mac에서 만든다. 서버에는 증명과 기기 키의 해시만 보낸다.
 // 자동 갱신(scripts/update.sh)이 Paseo 설치 여부와 관계없이 매번 부른다. --auto는 건너뛴 이유를 출력하지 않는다.
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SERVER_ID, parseHosts, personalHosts } from './host-table.mjs';
 import { readSecret, runGroup } from './infisical.mjs';
@@ -18,16 +18,18 @@ function save(path, value) {
   renameSync(tmp, path);
 }
 
+// 자동으로 만든 키만 참. 없거나 읽을 수 없는 파일은 사람이 만든 것일 수 있어 지우지 않는다.
+function enrolledByBootstrap(path) {
+  try { return JSON.parse(readFileSync(path, 'utf8'))?.bootstrap === true; } catch { return false; }
+}
+
 export async function syncSites(home, self, table, secret, request = fetch) {
   const dir = join(home, '.01-sites');
   const file = join(dir, 'cli.json'), pending = file + '.pending';
   const server = join(home, 'Library/Application Support/01-sites/hosted/data');
   const owner = join(server, '.env.cli-owner');
   if (!table.has(self)) {
-    for (const path of [file, pending]) {
-      if (existsSync(path) && JSON.parse(readFileSync(path, 'utf8')).bootstrap === true)
-        rmSync(path);
-    }
+    for (const path of [file, pending]) if (enrolledByBootstrap(path)) rmSync(path);
     if (existsSync(owner)) rmSync(join(server, '.env.cli-roster.json'), { force: true });
     return;
   }
@@ -64,19 +66,29 @@ export async function syncSites(home, self, table, secret, request = fetch) {
   return res.status === 409 ? 'Sites CLI 등록이 이미 사용되었거나 해제됨' : 'Sites CLI 등록 대기';
 }
 
-// 배치표에서 이 기기를 찾는 ID. 기본 Paseo home의 serverId, 없으면 사람이 만든 ~/.config/bootstrap/host-id (README "01 Sites").
-// 둘 다 없으면 배치표에 없는 기기로 단정하지 않고 건너뛴다(기존 연결을 지우지 않는다).
+// 배치표에서 이 기기를 찾는 ID: { id } 또는 { conflict: true } (README "01 Sites").
+// Paseo CLI가 있으면 기본 Paseo home의 server-id, 아니면 사람이 만든 host-id. Paseo를 지운 기기에 남은 server-id는 쓰지 않는다.
+// 두 파일의 값이 다르면 어느 쪽이 배치표의 ID인지 알 수 없으므로 고르지 않는다.
+// host-id는 자동 갱신(launchd)과 터미널이 같은 파일을 보도록 XDG_CONFIG_HOME과 관계없이 ~/.config에 둔다.
 export function hostId(home, env = process.env) {
-  const files = [join(env.XDG_CONFIG_HOME || join(home, '.config'), 'bootstrap/host-id')];
+  const read = path => existsSync(path) ? readFileSync(path, 'utf8').trim() : '';
   const paseo = join(home, '.paseo');
-  if (!env.PASEO_HOME || resolve(env.PASEO_HOME) === paseo) files.unshift(join(paseo, 'server-id'));
-  const file = files.find(path => existsSync(path));
-  const id = file && readFileSync(file, 'utf8').trim();
-  return id && SERVER_ID.test(id) ? id : null;
+  const server = read(join(paseo, 'server-id')), host = read(join(home, '.config/bootstrap/host-id'));
+  if (server && host && server !== host) return { conflict: true };
+  const usePaseo = hasPaseo(env) && (!env.PASEO_HOME || resolve(env.PASEO_HOME) === paseo);
+  const id = (usePaseo && server) || host;
+  return { id: SERVER_ID.test(id) ? id : null };
+}
+
+function hasPaseo({ PATH = '' }) {
+  return PATH.split(delimiter).filter(Boolean).some(dir => {
+    try { accessSync(join(dir, 'paseo'), constants.X_OK); return true; } catch { return false; }
+  });
 }
 
 async function sync(home) {
-  const self = hostId(home);
+  const { id: self, conflict } = hostId(home);
+  if (conflict) return { message: 'Sites CLI 연결 보류: ~/.paseo/server-id와 ~/.config/bootstrap/host-id가 다릅니다. 배치표에 있는 ID로 맞추세요 (README "01 Sites")' };
   if (!self) return { skipped: '기기 ID 없음 (README "01 Sites")' };
   const deadline = Date.now() + TIMEOUT_MS;
   const run = (command, args, options = {}) => runGroup(command, args, options, deadline);
