@@ -286,8 +286,11 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   let legacy = false;
   let interrupted = false;
   if (current === null && loaded()) {
-    console.error(`자동 시작 내용이 바뀜: ${def.label}. plist 없이 등록 작업이 로드돼 있어 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
-    return 2;
+    if (noRestart || !loadedFromPath()) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. plist 없이 다른 경로이거나 자동 갱신이라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+      return 2;
+    }
+    replaceLoaded = true;
   }
   if (current !== null && current !== want) {
     const job = inspect();
@@ -427,10 +430,11 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
           if (restoreTemp) rmSync(restoreTemp, { force: true });
           console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
         }
-        if (!restored && wroteOld && def.label === LABELS.paseo && staged) {
+        if (!restored && wroteOld && !oldBootstrapped && def.label === LABELS.paseo && staged && legacy &&
+          autoMigratePaseo && !env.PASEO_AGENT_ID) {
           if (loadedFromPath()) {
             console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} 이전 등록이 로드됨`);
-          } else if (!oldBootstrapped) {
+          } else {
             let resetTemp = null;
             try {
               if (!unchangedOnDisk(current)) {

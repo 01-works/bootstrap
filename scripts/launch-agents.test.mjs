@@ -848,15 +848,21 @@ test('plist가 없고 같은 레이블의 옛 작업이 로드돼 있으면 자�
   assert.equal(f.loaded.has(LABELS.paseo), true, '로드된 작업 유지');
 });
 
-test('plist가 없고 로드 작업만 있으면 수동 교체도 보류하고 다른 경로의 비-Paseo 작업을 내리지 않는다', t => {
+test('plist가 없고 로드 작업만 있으면 자동은 보류하고 같은 경로의 수동 교체는 복구한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
   const path = f.agentPath(LABELS.paseo);
   rmSync(path);
   f.calls.length = 0;
-  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo' }), 2);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 2);
   assert.ok(f.calls.every(call => call === 'print'));
   assert.equal(existsSync(path), false);
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo' }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+  assert.equal(f.calls.includes('bootout'), true);
+  assert.equal(f.calls.includes('bootstrap'), true);
   assert.equal(f.loaded.has(LABELS.paseo), true);
 
   const g = fixture(t);
@@ -975,6 +981,18 @@ test('비-Paseo 교체 검증이 일시 실패해도 새로 실행된 작업을 
   assert.equal(f.running.has(LABELS['agent-chrome']), true, '실행 중 작업 유지');
   assert.equal(f.calls.filter(call => call === 'bootout').length, 1, '복구 bootout 없음');
   assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} })['agent-chrome']));
+});
+
+test('사용자 수정 Paseo plist의 수동 교체가 실패해도 복구된 원본을 새 plist로 덮지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  const custom = 'custom user paseo plist\n';
+  writeFileSync(path, custom);
+  f.calls.length = 0;
+  f.failBootstrap(2);
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo' }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(path, 'utf8'), custom);
 });
 
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
