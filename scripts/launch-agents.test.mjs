@@ -587,9 +587,9 @@ test('자동 갱신 Paseo 교체는 끊어진 링크와 쓰기 준비 실패를 
   assert.equal(apply({ ...silent.options, laptop: false }), 0);
   silent.loaded.delete(LABELS.paseo);
   silent.bootstrapNoLoad(true);
-  assert.throws(() => apply({ ...silent.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/);
+  assert.throws(() => apply({ ...silent.options, laptop: false, only: 'paseo' }), /launchctl bootstrap 확인 실패/);
   silent.bootstrapNoLoad(false);
-  assert.equal(apply({ ...silent.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(apply({ ...silent.options, laptop: false, only: 'paseo' }), 0);
   assert.equal(silent.loaded.has(LABELS.paseo), true);
 });
 
@@ -1154,7 +1154,7 @@ test('미등록 원하는 plist 등록 직전에도 외부 교체를 확인해 �
     }
     return originalRun(cmd, args);
   };
-  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, run }), /plist가 외부에서 변경됨/);
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', run }), /plist가 외부에서 변경됨/);
   assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home));
   assert.ok(!f.calls.includes('bootstrap'), '변경된 legacy plist를 등록하지 않음');
   assert.equal(f.loaded.has(LABELS.paseo), false);
@@ -1166,7 +1166,7 @@ test('미등록 원하는 plist는 외부 변경이 없으면 정상 등록된�
   const path = f.agentPath(LABELS.paseo);
   f.loaded.delete(LABELS.paseo);
   f.calls.length = 0;
-  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo' }), 0);
   assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
   assert.equal(f.calls.includes('bootstrap'), true);
   assert.equal(f.loaded.has(LABELS.paseo), true);
@@ -1334,6 +1334,33 @@ test('없던 Paseo plist 자리에 다른 파일이나 링크가 생기면 덮�
   assert.equal(readFileSync(victim, 'utf8'), 'keep\n', '링크 대상 보존');
   assert.ok(lstatSync(gPath).isSymbolicLink());
   assert.ok(!g.calls.includes('bootstrap'));
+});
+
+test('plist가 없고 실행 중인 작업이 있으면 수동 재생성은 작업을 내리지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS['agent-chrome']);
+  rmSync(path);
+  f.running.add(LABELS['agent-chrome']);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'agent-chrome' }), 0);
+  assert.ok(!f.calls.includes('bootout'), '실행 중인 작업을 내리지 않음');
+  assert.equal(f.loaded.has(LABELS['agent-chrome']), true);
+  assert.equal(f.running.has(LABELS['agent-chrome']), true, '실행 유지');
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} })['agent-chrome']));
+});
+
+test('자동 갱신 전체 paseo 단계에서도 의도적으로 내린 원하는 plist는 다시 올리지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  const before = readFileSync(path, 'utf8');
+  f.loaded.delete(LABELS.paseo);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.ok(!f.calls.includes('bootstrap'), '다시 올리지 않음');
+  assert.equal(f.loaded.has(LABELS.paseo), false);
+  assert.equal(readFileSync(path, 'utf8'), before);
 });
 
 test('복구 bootstrap이 실패하면 로드 경로가 같아도 이전 등록 복구 성공으로 보지 않는다', t => {

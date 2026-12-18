@@ -363,11 +363,12 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     console.error(`자동 시작 내용이 바뀜: ${def.label}. 같은 레이블의 다른 경로 등록이 있어 수동 대기 → 터미널에서 ./bootstrap.sh update`);
     return 2;
   }
-  if (paseoExistingOnly && def.label === LABELS.paseo && current === want) {
-    console.error(`자동 시작 내용이 바뀜: ${def.label}. 미등록 상태라 등록 전용 재시도를 보류 → 터미널에서 ./bootstrap.sh update`);
+  if (def.label === LABELS.paseo && current === want && (paseoExistingOnly || noRestart)) {
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 미등록 상태라 자동 갱신에서는 다시 올리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
     return 2;
   }
   let replaceLoaded = false;
+  let keepLoadedMissingPlist = false;
   let legacy = false;
   let interrupted = false;
   if (current === null && loaded()) {
@@ -375,7 +376,9 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       console.error(`자동 시작 내용이 바뀜: ${def.label}. plist 없이 다른 경로이거나 자동 갱신이라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
-    replaceLoaded = true;
+    // Paseo는 유휴 데몬 등록만 다시 맞춘다. 다른 실행 중인 작업은 plist만 다시 만들고 내리지 않는다.
+    if (def.label === LABELS.paseo) replaceLoaded = true;
+    else keepLoadedMissingPlist = true;
   }
   if (current !== null && current !== want) {
     const job = inspect();
@@ -492,7 +495,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       if (result.error || result.status !== 0) throw new Error(`launchctl bootstrap 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
       bootstrappedNew = true;
     }
-    if (wroteNewPlist && !bootstrappedNew) throw new Error(`launchctl bootstrap 확인 실패: ${def.label} 등록 작업이 이미 로드됨`);
+    if (wroteNewPlist && !bootstrappedNew && !keepLoadedMissingPlist) throw new Error(`launchctl bootstrap 확인 실패: ${def.label} 등록 작업이 이미 로드됨`);
     if (!loadedFromPath() || readFileSync(path, 'utf8') !== want) throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
     if (temp) { rmSync(temp, { force: true }); temp = null; }
     if (def.label === LABELS.paseo) clearPaseoMigrationMarker({ home, env, path });
