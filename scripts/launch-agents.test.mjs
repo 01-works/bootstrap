@@ -845,18 +845,26 @@ test('plist가 없고 같은 레이블의 옛 작업이 로드돼 있으면 자�
   assert.equal(f.loaded.has(LABELS.paseo), true, '로드된 작업 유지');
 });
 
-test('plist가 없는 수동 교체에서 새 등록이 실패해도 null plist를 쓰지 않는다', t => {
+test('plist가 없고 로드 작업만 있으면 수동 교체도 보류하고 다른 경로의 비-Paseo 작업을 내리지 않는다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
   const path = f.agentPath(LABELS.paseo);
   rmSync(path);
   f.calls.length = 0;
-  f.failBootstrap(1);
-  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo' }), /launchctl bootstrap 실패/);
-  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
-  f.failBootstrap(0);
-  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo' }), 2);
+  assert.ok(f.calls.every(call => call === 'print'));
+  assert.equal(existsSync(path), false);
   assert.equal(f.loaded.has(LABELS.paseo), true);
+
+  const g = fixture(t);
+  assert.equal(apply({ ...g.options, laptop: false }), 0);
+  const updatePath = g.agentPath(LABELS.update);
+  rmSync(updatePath);
+  g.calls.length = 0;
+  g.printOverride(LABELS.update, `gui/501/${LABELS.update} = {\n\tpath = /tmp/other-update.plist\n\tstate = not running\n}\n`);
+  assert.throws(() => apply({ ...g.options, laptop: false, only: 'update' }), /launchctl bootstrap 확인 실패/);
+  assert.ok(!g.calls.includes('bootout'));
+  assert.equal(g.loaded.has(LABELS.update), true);
 });
 
 test('실패한 마이그레이션 표시는 옛 등록이 남거나 복구되면 정리해 의도적 해제를 덮지 않는다', t => {

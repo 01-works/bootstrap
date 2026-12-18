@@ -1258,3 +1258,27 @@ test('수동 update는 paseo-launch를 paseo로 정규화해 단독·새 커밋�
   assert.deepEqual(failed.calls(), ['paseo 0'], '실패 재시도도 기존 paseo 단계 한 번');
   assert.equal(failed.status().failed, '');
 });
+
+
+test('실패한 paseo-launch 자동 재시도도 등록 재확인 대상일 때만 실행한다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(f.update('--auto').status, 2);
+  f.calls();
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '1');
+  assert.equal(f.update('--auto').status, 1);
+  assert.equal(f.status().failed, 'paseo-launch');
+  f.calls();
+  writeFileSync(join(f.mock, 'paseo-reload-pending-exit'), '1');
+  const log = join(f.mock, 'launch-agents');
+  const onlyCount = () => reads(log).split('\n').filter(line => line.startsWith('--only paseo')).length;
+  const beforeOnly = onlyCount();
+  f.push({ 'README.md': 'next\n' });
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), []);
+  assert.equal(onlyCount(), beforeOnly, '재확인 대상이 아니면 launch-agents 등록 명령을 실행하지 않음');
+});

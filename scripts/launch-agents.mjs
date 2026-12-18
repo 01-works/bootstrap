@@ -285,7 +285,11 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   let replaceLoaded = false;
   let legacy = false;
   let interrupted = false;
-  if (current !== want) {
+  if (current === null && def.label === LABELS.paseo && loaded()) {
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. plist 없이 등록 작업이 로드돼 있어 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+    return 2;
+  }
+  if (current !== null && current !== want) {
     const job = inspect();
     replaceLoaded = job.status === 0;
     // 이전 일회성 작업의 CLI가 데몬을 띄우는 중일 수 있다.

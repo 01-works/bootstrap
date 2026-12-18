@@ -441,18 +441,24 @@ main() {
     steps="$(git_ diff --name-only "$applied" "$target" | steps_for_paths)"
   fi
   steps="$steps $prev_failed"
-  local candidate kept=''
+  local candidate kept='' paseo_launch_allowed=0
   if [[ "$AUTO" == 1 ]]; then
+    if ! contains paseo $steps && { contains paseo-launch $prev_failed || { contains paseo-launch $prev_pending && ! contains paseo-launch $steps; }; } &&
+      has node && node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --paseo-reload-pending "$(device_flag)" >/dev/null 2>&1; then
+      paseo_launch_allowed=1
+    fi
     # 전체 paseo 단계가 이미 예정돼 있으면 등록 전용 예약을 중복하지 않는다.
     for candidate in $steps; do
-      [[ "$candidate" == paseo-launch ]] && contains paseo $steps && continue
+      if [[ "$candidate" == paseo-launch ]]; then
+        contains paseo $steps && continue
+        [[ "$paseo_launch_allowed" == 1 ]] || continue
+      fi
       kept="$kept $candidate"
     done
     steps="$kept"
     # 등록 전용 대기(paseo-launch)만 새 커밋 없이 다음 주기에 등록 작업만 다시 확인한다.
     # 전체 paseo 대기(paseo)는 upgrade 등 다른 사유와 섞일 수 있어 보수적으로 자동 재시도하지 않는다.
-    if contains paseo-launch $prev_pending && ! contains paseo $steps && ! contains paseo-launch $steps && has node &&
-      node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --paseo-reload-pending "$(device_flag)" >/dev/null 2>&1; then
+    if contains paseo-launch $prev_pending && ! contains paseo $steps && ! contains paseo-launch $steps && [[ "$paseo_launch_allowed" == 1 ]]; then
       steps="$steps paseo-launch"
     fi
   else
