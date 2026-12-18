@@ -27,6 +27,8 @@ function fixture(t) {
   let bootoutFails = false;
   let bootstrapFails = 0;
   let bootstrapNoLoad = false;
+  let bootstrapCount = 0;
+  let onBootstrap = null;
   const printOverrides = new Map();
   const run = (cmd, args) => {
     assert.equal(cmd, '/bin/launchctl');
@@ -40,9 +42,12 @@ function fixture(t) {
       return { status: 0, stdout: `gui/501/${label} = {\n\tpath = ${plistPath}\n${state}}\n` };
     }
     if (args[0] === 'bootstrap') {
+      bootstrapCount += 1;
+      const bootLabel = args[2].split('/').pop().replace(/\.plist$/, '');
+      if (onBootstrap) onBootstrap(bootstrapCount, bootLabel);
       if (bootstrapFails > 0) { bootstrapFails -= 1; return { status: 5, stderr: 'Bootstrap failed: 5: Input/output error' }; }
       if (bootstrapNoLoad) return { status: 0 };
-      loaded.add(args[2].split('/').pop().replace(/\.plist$/, '')); return { status: 0 };
+      loaded.add(bootLabel); return { status: 0 };
     }
     if (args[0] === 'bootout') {
       if (bootoutFails === 'stuck') return { status: 0 };
@@ -60,6 +65,7 @@ function fixture(t) {
     : rmSync(roleFile, { force: true });
   return { home, options, calls, loaded, running, agentPath, setRole, failBootout: on => { bootoutFails = on; },
     failBootstrap: n => { bootstrapFails = typeof n === 'number' ? n : n ? 1 : 0; }, bootstrapNoLoad: on => { bootstrapNoLoad = on; },
+    onBootstrap: fn => { onBootstrap = fn; },
     printOverride: (label, text) => text === null ? printOverrides.delete(label) : printOverrides.set(label, text) };
 }
 
@@ -551,4 +557,55 @@ test('자동 갱신 Paseo 교체는 끊어진 링크와 쓰기 준비 실패를 
   silent.bootstrapNoLoad(false);
   assert.equal(apply({ ...silent.options, laptop: false, only: 'paseo', noRestart: true }), 0);
   assert.equal(silent.loaded.has(LABELS.paseo), true);
+});
+
+
+test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  rmSync(path);
+  assert.equal(spawnSync('/usr/bin/mkfifo', [path]).status, 0);
+  const options = { ...f.options, laptop: false, only: 'paseo', noRestart: true };
+  assert.equal(paseoReloadPending({ ...f.options, laptop: false }), false, 'FIFO 재확인 대상 아님');
+  assert.equal(apply(options), 2, 'FIFO 교체 보류');
+  assert.ok(lstatSync(path).isFIFO());
+  rmSync(path);
+  const fifoTarget = join(f.home, 'fifo-target.plist');
+  assert.equal(spawnSync('/usr/bin/mkfifo', [fifoTarget]).status, 0);
+  symlinkSync(fifoTarget, path);
+  assert.equal(paseoReloadPending({ ...f.options, laptop: false }), false, 'FIFO 링크 재확인 대상 아님');
+  assert.equal(apply(options), 2, 'FIFO 링크 교체 보류');
+  assert.ok(lstatSync(path).isSymbolicLink());
+  rmSync(path);
+  rmSync(fifoTarget);
+});
+
+test('교체·복구 직후 print가 다른 경로를 가리키면 성공으로 판정하지 않는다', t => {
+  const other = `gui/501/${LABELS.paseo} = {\n\tpath = /tmp/other-paseo.plist\n\tstate = not running\n}\n`;
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  writeFileSync(f.agentPath(LABELS.paseo), legacyPaseoPlist(f.home));
+  f.onBootstrap((count, label) => { if (label === LABELS.paseo) f.printOverride(LABELS.paseo, other); });
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 확인 실패/);
+
+  const g = fixture(t);
+  assert.equal(apply({ ...g.options, laptop: false }), 0);
+  writeFileSync(g.agentPath(LABELS.paseo), legacyPaseoPlist(g.home));
+  g.failBootstrap(1);
+  let paseoBootstraps = 0;
+  g.onBootstrap((count, label) => {
+    if (label !== LABELS.paseo) return;
+    paseoBootstraps += 1;
+    if (paseoBootstraps === 2) g.printOverride(LABELS.paseo, other);
+  });
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  try {
+    assert.throws(() => apply({ ...g.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 실패/);
+  } finally {
+    console.error = original;
+  }
+  assert.ok(errors.some(line => line.includes('이전 등록 복구 실패')), '잘못된 경로를 복구 성공으로 보지 않음');
 });

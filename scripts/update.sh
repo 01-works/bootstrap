@@ -416,13 +416,13 @@ main() {
   fi
   steps="$steps $prev_failed"
   local candidate kept=''
-  for candidate in $steps; do
-    # 전체 paseo 단계가 이미 예정돼 있으면 등록 전용 예약을 중복하지 않는다.
-    [[ "$candidate" == paseo-launch ]] && contains paseo $steps && continue
-    kept="$kept $candidate"
-  done
-  steps="$kept"
   if [[ "$AUTO" == 1 ]]; then
+    # 전체 paseo 단계가 이미 예정돼 있으면 등록 전용 예약을 중복하지 않는다.
+    for candidate in $steps; do
+      [[ "$candidate" == paseo-launch ]] && contains paseo $steps && continue
+      kept="$kept $candidate"
+    done
+    steps="$kept"
     # 등록 전용 대기(paseo-launch)만 새 커밋 없이 다음 주기에 등록 작업만 다시 확인한다.
     # 전체 paseo 대기(paseo)는 upgrade 등 다른 사유와 섞일 수 있어 보수적으로 자동 재시도하지 않는다.
     if contains paseo-launch $prev_pending && ! contains paseo $steps && ! contains paseo-launch $steps && has node &&
@@ -430,7 +430,15 @@ main() {
       steps="$steps paseo-launch"
     fi
   else
-    steps="$steps $prev_pending"
+    # 수동 update는 이전 paseo-launch를 기존 paseo 단계로 정규화하고 전체 목록의 중복을 제거한다.
+    for candidate in $steps $prev_pending; do
+      [[ "$candidate" == paseo-launch ]] && candidate=paseo
+      case " $kept " in
+        *" $candidate "*) ;;
+        *) kept="$kept $candidate" ;;
+      esac
+    done
+    steps="$kept"
   fi
   # shellcheck disable=SC2086
   steps="$(ordered $steps)"

@@ -98,9 +98,15 @@ function legacyPaseoPlist(home) {
   });
 }
 
+function paseoFileState(path) {
+  try { return lstatSync(path).isFile() ? 'file' : 'blocked'; } catch (error) {
+    return error?.code === 'ENOENT' ? 'missing' : 'blocked';
+  }
+}
+
 function isLegacyPaseoPlist({ home, env, path, current }) {
   if (env.PASEO_HOME && env.PASEO_HOME !== join(home, '.paseo')) return false;
-  try { if (!lstatSync(path).isFile()) return false; } catch { return false; }
+  if (paseoFileState(path) !== 'file') return false;
   return current === legacyPaseoPlist(home);
 }
 
@@ -211,16 +217,21 @@ function ensureHarnessEnv({ home, env, check, dryRun }) {
 function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
   const path = join(home, 'Library/LaunchAgents', `${def.label}.plist`);
   const want = plist(def);
-  const symlink = (() => { try { return lstatSync(path).isSymbolicLink(); } catch { return false; } })();
-  if (def.label === LABELS.paseo && symlink) {
-    if (check) { console.error(`자동 시작 링크: ${def.label}`); return 1; }
-    console.error(`자동 시작 내용이 바뀜: ${def.label}. 링크라 자동 갱신에서는 건드리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
+  if (def.label === LABELS.paseo && paseoFileState(path) === 'blocked') {
+    if (check) { console.error(`자동 시작 링크·비정규 파일: ${def.label}`); return 1; }
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 링크·비정규 파일이라 자동 갱신에서는 건드리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
     return 2;
   }
   const current = existsSync(path) ? readFileSync(path, 'utf8') : null;
   const domain = `gui/${uid}`;
   const inspect = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' });
   const loaded = () => inspect().status === 0;
+  const loadedFromPath = () => {
+    const job = inspect();
+    if (job.status !== 0) return false;
+    const match = (job.stdout || '').match(/^\s*path = (.+?)\s*$/m);
+    return !!match && samePath(match[1], path);
+  };
   if (current === want && loaded()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
   if (check) {
     console.error(`자동 시작 ${current === null ? '없음' : current === want ? '미등록' : '내용 다름'}: ${def.label}`);
@@ -277,7 +288,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
       const result = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
       if (result.error || result.status !== 0) throw new Error(`launchctl bootstrap 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
     }
-    if (!loaded() || readFileSync(path, 'utf8') !== want) throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
+    if (!loadedFromPath() || readFileSync(path, 'utf8') !== want) throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
     if (temp) { rmSync(temp, { force: true }); temp = null; }
     return 0;
   } catch (error) {
@@ -291,7 +302,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
         }
         writeFileSync(path, current);
         const out = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
-        restored = !out.error && out.status === 0 && loaded() && readFileSync(path, 'utf8') === current;
+        restored = !out.error && out.status === 0 && loadedFromPath() && readFileSync(path, 'utf8') === current;
       } catch (restoreError) {
         console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
       }
@@ -339,7 +350,7 @@ export function paseoReloadPending({ home = homedir(), env = process.env, laptop
   const defs = definitions({ home, laptop, env, roles });
   if (!defs.paseo || disabledBy('paseo', roles) || !existsSync(paseoBinary)) return false;
   const path = join(home, 'Library/LaunchAgents', `${defs.paseo.label}.plist`);
-  if (!existsSync(path)) return false;
+  if (paseoFileState(path) !== 'file') return false;
   const current = readFileSync(path, 'utf8');
   if (current === plist(defs.paseo) || !isLegacyPaseoPlist({ home, env, path, current })) return false;
   // 재확인 대상인지만 본다. 실제 교체는 ensureAgent가 경로·명시적 not running·PID 없음까지 확인한다.

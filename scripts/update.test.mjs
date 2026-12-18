@@ -1151,3 +1151,56 @@ test('Paseo 전체 단계가 예정돼 있으면 등록 전용 예약을 중복�
 });
 
 function reads(path) { return existsSync(path) ? readFileSync(path, 'utf8') : ''; }
+
+
+test('수동 update는 paseo-launch를 paseo로 정규화해 단독·새 커밋·실패 재시도를 한 번만 실행한다', t => {
+  const createPending = () => {
+    const f = fixture(t);
+    assert.equal(f.update('--auto').status, 0);
+    f.calls();
+    f.exitWith('paseo', 2);
+    f.push({ 'agents/paseo-plugins.json': '{}\n' });
+    assert.equal(f.update('--auto').status, 2);
+    assert.equal(f.status().pending, 'paseo-launch');
+    f.calls();
+    f.exitWith('paseo', null);
+    return f;
+  };
+  // 단독 수동 재시도
+  const standalone = createPending();
+  let launches = reads(join(standalone.mock, 'launch-agents'));
+  let result = standalone.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(standalone.calls(), ['paseo 0'], '기존 paseo 단계 한 번');
+  assert.equal(reads(join(standalone.mock, 'launch-agents')), launches, '등록 전용 명령 미실행');
+  assert.equal(standalone.status().pending, '');
+
+  // 새 커밋과 이전 paseo-launch 대기 동시 처리
+  const together = createPending();
+  launches = reads(join(together.mock, 'launch-agents'));
+  together.push({ 'agents/paseo-plugins.json': '{"v":2}\n' });
+  result = together.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(together.calls(), ['paseo 0'], 'paseo 단계 한 번만');
+  assert.equal(reads(join(together.mock, 'launch-agents')), launches);
+  assert.equal(together.status().pending, '');
+
+  // 등록 갱신 실패 뒤 수동 재시도도 전체 paseo 한 번
+  const failed = fixture(t);
+  assert.equal(failed.update('--auto').status, 0);
+  failed.calls();
+  failed.exitWith('paseo', 2);
+  failed.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(failed.update('--auto').status, 2);
+  failed.calls();
+  writeFileSync(join(failed.mock, 'launch-agents-exit'), '1');
+  assert.equal(failed.update('--auto').status, 1);
+  assert.equal(failed.status().failed, 'paseo-launch');
+  failed.calls();
+  writeFileSync(join(failed.mock, 'launch-agents-exit'), '0');
+  failed.exitWith('paseo', null);
+  result = failed.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(failed.calls(), ['paseo 0'], '실패 재시도도 기존 paseo 단계 한 번');
+  assert.equal(failed.status().failed, '');
+});
