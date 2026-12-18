@@ -84,6 +84,7 @@ ordered() {
   local name out=''
   for name in $(all_steps); do
     if contains "$name" "$@"; then out="$out $name"; fi
+    if [[ "$name" == paseo ]] && contains paseo-launch "$@"; then out="$out paseo-launch"; fi
     if [[ "$name" == paseo ]] && contains paseo-profiles "$@"; then out="$out paseo-profiles"; fi
   done
   printf '%s' "${out# }"
@@ -444,7 +445,37 @@ main() {
     steps="$(git_ diff --name-only "$applied" "$target" | steps_for_paths)"
   fi
   steps="$steps $prev_failed"
-  [[ "$AUTO" == 1 ]] || steps="$steps $prev_pending"
+  local candidate kept='' paseo_launch_allowed=0
+  if [[ "$AUTO" == 1 ]]; then
+    if ! contains paseo $steps && { contains paseo-launch $prev_failed || { contains paseo-launch $prev_pending && ! contains paseo-launch $steps; }; } &&
+      has node && node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --paseo-reload-pending "$(device_flag)" >/dev/null 2>&1; then
+      paseo_launch_allowed=1
+    fi
+    # 전체 paseo 단계가 이미 예정돼 있으면 등록 전용 예약을 중복하지 않는다.
+    for candidate in $steps; do
+      if [[ "$candidate" == paseo-launch ]]; then
+        contains paseo $steps && continue
+        [[ "$paseo_launch_allowed" == 1 ]] || continue
+      fi
+      kept="$kept $candidate"
+    done
+    steps="$kept"
+    # 등록 전용 대기(paseo-launch)만 새 커밋 없이 다음 주기에 등록 작업만 다시 확인한다.
+    # 전체 paseo 대기(paseo)는 upgrade 등 다른 사유와 섞일 수 있어 보수적으로 자동 재시도하지 않는다.
+    if contains paseo-launch $prev_pending && ! contains paseo $steps && ! contains paseo-launch $steps && [[ "$paseo_launch_allowed" == 1 ]]; then
+      steps="$steps paseo-launch"
+    fi
+  else
+    # 수동 update는 이전 paseo-launch를 기존 paseo 단계로 정규화하고 전체 목록의 중복을 제거한다.
+    for candidate in $steps $prev_pending; do
+      [[ "$candidate" == paseo-launch ]] && candidate=paseo
+      case " $kept " in
+        *" $candidate "*) ;;
+        *) kept="$kept $candidate" ;;
+      esac
+    done
+    steps="$kept"
+  fi
   # shellcheck disable=SC2086
   steps="$(ordered $steps)"
 
@@ -482,8 +513,9 @@ main() {
   info "실행할 단계: $steps ($(git_ rev-parse --short HEAD))"
   local results="$STATE/results" only='' name st
   : >"$results"
+  rm -f "$results.paseo-launch"
   for name in $steps; do
-    [[ "$name" == paseo-profiles ]] || only="$only,$name"
+    [[ "$name" == paseo-profiles || "$name" == paseo-launch ]] || only="$only,$name"
   done
   if [[ -n "$only" ]]; then
     BOOTSTRAP_UNATTENDED="$AUTO" BOOTSTRAP_RESULTS="$results" bash "$BOOTSTRAP_ROOT/bootstrap.sh" --only "${only#,}" || true
@@ -499,19 +531,40 @@ main() {
     fi
     printf 'paseo-profiles %s\n' "$st" >>"$results"
   fi
+  if contains paseo-launch $steps; then
+    st=0
+    migrate=''
+    if [[ "$AUTO" == 1 && -z "${PASEO_AGENT_ID:-}" ]]; then migrate=--auto-migrate-paseo; fi
+    node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" --no-restart --paseo-existing-only $migrate || st=$?
+    printf 'paseo-launch %s\n' "$st" >>"$results"
+  fi
 
   # 결과가 없는 단계는 앞 단계(xcode·homebrew) 실패로 실행되지 않은 것이다. 실패로 남겨 다시 실행한다.
   # 적용 기록은 실패해도 앞으로 옮긴다. 실패한 단계는 상태의 failed로 이어서 다시 실행하고, 성공한 단계는 반복하지 않는다.
-  local failed='' pending='' result
+  local failed='' pending='' result paseo_launch_only=0
+  if [[ -f "$results.paseo-launch" ]]; then paseo_launch_only=1; rm -f "$results.paseo-launch"; fi
   for name in $steps; do
     st="$(awk -v n="$name" '$1 == n {s = $2} END {print s}' "$results")"
-    case "$st" in
-      0) ;;
-      2) pending="$pending $name" ;;
+    if [[ "$name" == paseo && "$st" == 2 && "$paseo_launch_only" == 1 ]]; then
+      pending="$pending paseo-launch"
+      continue
+    fi
+    case "$name:$st" in
+      paseo-launch:0) ;;
+      paseo-launch:2) pending="$pending paseo-launch" ;;
+      paseo-launch:*) failed="$failed paseo-launch" ;;
+      *:0) ;;
+      *:2) pending="$pending $name" ;;
       *) failed="$failed $name" ;;
     esac
   done
+  for name in $prev_failed; do
+    if [[ "$name" == paseo-launch ]] && ! contains paseo-launch $steps && ! contains paseo $steps; then
+      failed="$failed $name"
+    fi
+  done
   for name in $prev_pending; do
+    if [[ "$name" == paseo-launch ]] && { contains paseo-launch $steps || contains paseo $steps; }; then continue; fi
     contains "$name" $steps || pending="$pending $name"
   done
   failed="${failed# }"

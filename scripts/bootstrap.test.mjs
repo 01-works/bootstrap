@@ -280,6 +280,7 @@ test('Paseo 단계는 Desktop 설정을 적용하고 로컬 데몬을 보존한�
     ['not_ready', '0', '', true],
     ['', '0', '', true],
     ['stopped', '1', '', true],
+    ['stopped', '1', 'test-agent', true],
     ['stopped', '0', 'test-agent', true],
     ['stopped', '0', '', false],
   ]) {
@@ -307,8 +308,36 @@ paseo() {
     if (pending) assert.match(result.stderr, /Paseo 데몬 자동 복구 등록 대기/);
     const calls = readFileSync(join(root, 'calls'), 'utf8').split('\n');
     assert.ok(calls.includes('paseo-desktop-settings.mjs '));
-    assert.ok(calls.includes(`launch-agents.mjs --only paseo --desktop${pending ? ' --no-restart' : ''}`));
+    const migrate = unattended === '1' && !agent ? ' --auto-migrate-paseo' : '';
+    assert.ok(calls.includes(`launch-agents.mjs --only paseo --desktop${pending ? ' --no-restart' : ''}${migrate}`));
   }
+});
+
+test('Paseo 단계는 자동 시작 등록만 대기일 때만 등록 전용 표시를 남긴다', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'bootstrap-paseo-marker-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const results = join(dir, 'results');
+  const run = otherPending => mockStep(t, '65-paseo.sh', `
+has() { [[ "$1" == node || "$1" == paseo ]]; }
+is_laptop() { return 1; }
+uname() { echo Darwin; }
+export PASEO_HOME="$BOOTSTRAP_ROOT/paseo"
+mkdir -p "$PASEO_HOME"
+touch "$PASEO_HOME/config.json"
+node() {
+  local script="$1"
+  shift
+  if [[ "$script" == */launch-agents.mjs && "$2" == paseo ]]; then return 2; fi
+  ${otherPending ? 'if [[ "$script" == */launch-agents.mjs && "$2" == paseo-upgrade ]]; then return 2; fi' : ''}
+  return 0
+}
+paseo() { [[ "$1 $2" == 'daemon status' ]] || return 1; printf '{"localDaemon":"stopped"}\n'; }
+`, { BOOTSTRAP_UNATTENDED: '1', BOOTSTRAP_RESULTS: results }).result;
+  assert.equal(run(false).status, 2);
+  assert.ok(existsSync(`${results}.paseo-launch`), '등록만 대기');
+  rmSync(`${results}.paseo-launch`, { force: true });
+  assert.equal(run(true).status, 2);
+  assert.equal(existsSync(`${results}.paseo-launch`), false, '다른 대기 사유가 섞이면 표시하지 않음');
 });
 
 test('paseo 단계: Python이 있으면 예전 API 프로필 정리와 음성 키 맞춤을 시도한다', t => {
