@@ -24,6 +24,7 @@ mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
 # 접두사를 나눠 비밀값 검사(gitleaks)에 걸리지 않게 한다.
+REAL_HTTP = mod.http_get_json
 OPENAI = "sk-" + "admin-" + "fixture-openai-0001"
 ANTHROPIC = "sk-" + "ant-admin01-" + "fixture-anthropic-0002"
 KEYS = {"GPT_ADMIN_KEY_A": OPENAI, "ANTHROPIC_ADMIN_KEY_B": ANTHROPIC}
@@ -141,6 +142,8 @@ class SyncTests(unittest.TestCase):
             reply = reply.pop(0) if isinstance(reply, list) else reply
             if isinstance(reply, Exception):
                 raise reply
+            if isinstance(reply, str):  # 응답 원문은 루프백 서버를 거쳐 실제 HTTP 코드로 읽는다
+                return REAL_HTTP(Server(self, lambda path: (200, {}, reply)).url, headers)
             return reply
 
         env = {"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin",
@@ -266,6 +269,30 @@ class SyncTests(unittest.TestCase):
         rows = {a["secretName"]: (a["usedUsd"], a["remainingUsd"], a["error"]) for a in json.loads(text)["accounts"]}
         self.assertEqual(rows["GPT_ADMIN_KEY_A"], (10.0, 190.0, None))
         self.assertEqual(rows["ANTHROPIC_ADMIN_KEY_B"], (None, None, "조회 거절 (HTTP 401)"))
+
+    def test_unusable_amounts_block_push_and_fail_check(self):
+        money = {
+            "OpenAI": lambda value, currency="usd": '{"data":[{"results":[{"amount":{"value":%s,"currency":"%s"}}]}],"has_more":false}' % (value, currency),
+            "Anthropic": lambda value, currency="USD": '{"data":[{"results":[{"amount":%s,"currency":"%s"}]}],"has_more":false}' % (value, currency),
+        }
+        cases = {
+            "비USD": (('"2"', f"eur {OPENAI}"), "USD가 아닌 금액"), "밑줄": (('"1_2"',), "응답 형식 오류"),
+            "문자열 1e500": (('"1e500"',), "응답 형식 오류"), "숫자 1e500": (("1e500",), "응답 형식 오류"),
+            "키가 섞인 값": ((f'"2 {OPENAI}"',), "응답 형식 오류"),
+        }
+        for provider in money:
+            for name, (args, reason) in cases.items():
+                with self.subTest(provider=provider, case=name):
+                    replies = {p.lower(): make('"2"') for p, make in money.items()}
+                    replies[provider.lower()] = money[provider](*args)
+                    code, text = self.run_main("push", **replies)
+                    self.assertEqual((code, self.pushed()), (1, []))
+                    self.assertIn(reason, text)
+                    code, text = self.run_main("check", **replies)
+                    self.assertEqual(code, 2)
+                    rows = json.loads(text, parse_constant=self.fail)["accounts"]  # Infinity·NaN이 나오면 실패
+                    self.assertEqual({r["provider"]: (r["usedUsd"], r["error"]) for r in rows},
+                                     {"OpenAI": (2.0, None), "Anthropic": (0.02, None), provider: (None, reason)})
 
     def test_account_in_meta_but_not_listed_blocks_push(self):
         meta = json.dumps({"GPT_ADMIN_KEY_A": {}, "ANTHROPIC_ADMIN_KEY_B": {"budget": "300"}})
@@ -444,8 +471,35 @@ class CostTests(unittest.TestCase):
         self.assertEqual(self.cost("GPT", {"data": [{"results": []}, {"results": [{}, {"amount": {"value": None}}]}],
                                            "has_more": False, "next_page": None}), 0)
 
-    def test_decimal_strings_are_accepted(self):
-        self.assertEqual(self.cost("GPT", openai_page("2.50")), mod.Decimal("2.5"))
+    def line(self, tag, value, **currency):
+        item = {"amount": {"value": value, **currency}} if tag == "GPT" else {"amount": value, **currency}
+        return {"data": [{"results": [item]}], "has_more": False}
+
+    def test_valid_amounts_keep_their_value_and_unit(self):
+        for tag, unit in (("GPT", 1), ("ANTHROPIC", 100)):
+            for value in ("2.50", "0", "0.0000000000000000000123", "0E-6176", "1.5e2", "12", 12, 0.1, 1e-7, 1e16 / unit / 1e4):
+                for currency in ({}, {"currency": None}, {"currency": "usd"}, {"currency": "USD"}):
+                    with self.subTest(tag=tag, value=value, currency=currency):
+                        self.assertEqual(self.cost(tag, self.line(tag, value, **currency)), mod.Decimal(str(value)) / unit)
+            page = {"data": [{"results": self.line(tag, "5")["data"][0]["results"] + self.line(tag, "-2")["data"][0]["results"]}], "has_more": False}
+            self.assertEqual(self.cost(tag, page), mod.Decimal(3) / unit)  # 조정 줄은 음수일 수 있다
+
+    def test_foreign_currency_and_odd_numbers_fail(self):
+        for tag in ("GPT", "ANTHROPIC"):
+            for currency in ("eur", "", "usd ", "us", 840, ["usd"], False):
+                with self.subTest(tag=tag, currency=currency), self.assertRaisesRegex(mod.AccountError, "^USD가 아닌 금액$"):
+                    self.cost(tag, self.line(tag, "2", currency=currency))
+            for value in ("1_2", " 2", "2 ", "2\n", "+2", ".5", "2.", "", "0x10", "1,000", "$2", "２", "٢", "nan", "sNaN", "inf", "-Infinity",
+                          "1e500", "-1e500", "1e999999999999999999999", float("inf"), float("nan"), 10**500, 1e307, True, [2], {"value": 2}):
+                with self.subTest(tag=tag, value=repr(value)[:30]), self.assertRaisesRegex(mod.AccountError, "^응답 형식 오류$"):
+                    self.cost(tag, self.line(tag, value))
+            # 한 줄씩은 괜찮아도 합계가 한도를 넘으면 실패한다.
+            limit = str(mod.MAX_USD * (1 if tag == "GPT" else 100))
+            self.assertEqual(self.cost(tag, self.line(tag, limit)), mod.MAX_USD)
+            page = self.line(tag, limit)
+            page["data"] *= 2
+            with self.assertRaisesRegex(mod.AccountError, "^응답 형식 오류$"):
+                self.cost(tag, page)
 
 
 class HttpTests(unittest.TestCase):

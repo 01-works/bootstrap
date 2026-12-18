@@ -48,6 +48,8 @@ PROVIDERS = {
     "GPT": ("OpenAI", re.compile(r"sk-admin-[A-Za-z0-9_-]{10,}")),
     "ANTHROPIC": ("Anthropic", re.compile(r"sk-ant-admin[A-Za-z0-9_-]{10,}")),
 }
+NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+MAX_USD = Decimal(2**53 - 1) / 100  # workspace(JS)가 센트 단위까지 정확히 다루는 최대 금액
 MAX_PAGES = 60
 PUSH_TIMEOUT = 60  # ws.mjs의 토큰(15초)과 HTTP(30초) 제한보다 길게
 CHILD_ENV = ("HOME", "PATH", "USER", "LOGNAME", "TMPDIR")
@@ -166,15 +168,20 @@ def list_of(value):
 
 
 def amount_of(tag, item):
-    """비용 한 줄의 USD 금액. OpenAI는 {"value": 달러}, Anthropic은 센트 문자열이다."""
-    value = item["amount"] if tag == "ANTHROPIC" else item.get("amount")
-    if tag == "GPT" and value is not None:
-        value = value.get("value")
-    if tag == "GPT" and value is None:  # 공식 스키마에서 amount와 value가 빠질 수 있다.
+    """비용 한 줄의 USD 금액. OpenAI는 amount에 {"value": 달러, "currency"}, Anthropic은 amount에 센트 문자열과 그 옆에 currency를 준다."""
+    if tag == "GPT":  # 공식 스키마에서 amount와 value가 빠질 수 있다.
+        money = {} if item.get("amount") is None else item["amount"]
+        value, currency, unit = money.get("value"), money.get("currency"), 1
+    else:
+        value, currency, unit = item["amount"], item.get("currency"), 100
+    if currency is not None and str(currency).lower() != "usd":
+        raise AccountError("USD가 아닌 금액")
+    if tag == "GPT" and value is None:
         return Decimal(0)
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+    # Decimal은 1_2, 공백, 다른 문자 체계의 숫자, NaN도 받으므로 표기를 먼저 본다.
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)) or not NUMBER.fullmatch(str(value)):
         raise ValueError
-    return Decimal(str(value)) / (100 if tag == "ANTHROPIC" else 1)
+    return Decimal(str(value)) / unit
 
 
 def next_page_of(data):
@@ -205,7 +212,9 @@ def cost_of(tag, key, since):
             for bucket in list_of(data["data"]):
                 for item in list_of(bucket["results"]):
                     total += amount_of(tag, item)
-            if not total.is_finite() or total < 0:
+                    if abs(total) > MAX_USD:
+                        raise ValueError
+            if total < 0:
                 raise ValueError
             page = next_page_of(data)
             if page is None:
@@ -264,7 +273,7 @@ def push(snapshot, lock):
     try:
         # 잠금을 자식도 쥐게 해서, 이 프로세스만 죽고 전송이 남아도 다음 실행이 앞지르지 않는다.
         code = subprocess.run([node, str(Path(__file__).with_name("ws.mjs")), "credits-sync"],
-                              input=json.dumps(snapshot, ensure_ascii=False), stdout=subprocess.DEVNULL,
+                              input=json.dumps(snapshot, ensure_ascii=False, allow_nan=False), stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, text=True, env=child_env(), timeout=PUSH_TIMEOUT,
                               pass_fds=[lock.fileno()]).returncode
     except subprocess.TimeoutExpired:
@@ -288,7 +297,7 @@ def sync(command):
         failed = [f"{row['secretName']} {row['error']}" for row in rows if row["error"] is not None]
         snapshot = {"checkedAt": checked_at, "accounts": rows}  # 합계는 서버가 accounts에서 계산한다.
         if command == "check":
-            print(json.dumps(snapshot, ensure_ascii=False, indent=2))
+            print(json.dumps(snapshot, ensure_ascii=False, indent=2, allow_nan=False))
             if defaulted:
                 print(f"참고: {META_SECRET}에 없는 값은 기본값(${DEFAULT_BUDGET}, {DEFAULT_SINCE})으로 계산했습니다. "
                       f"이대로는 push하지 않습니다: {defaulted}", file=sys.stderr)
