@@ -1363,6 +1363,82 @@ test('자동 갱신 전체 paseo 단계에서도 의도적으로 내린 원하�
   assert.equal(readFileSync(path, 'utf8'), before);
 });
 
+test('교체 준비 중 staging 파일이 외부에서 바뀌면 레거시 plist를 덮어쓰지 않고 복구한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  const legacy = legacyPaseoPlist(f.home);
+  writeFileSync(path, legacy);
+  const staging = `${path}.tmp.${process.pid}`;
+  const originalRun = f.options.run;
+  let tampered = false;
+  const run = (cmd, args) => {
+    const result = originalRun(cmd, args);
+    if (!tampered && args[0] === 'bootout' && args[1].endsWith(LABELS.paseo)) {
+      tampered = true;
+      writeFileSync(staging, 'external staged content\n');
+    }
+    return result;
+  };
+  f.calls.length = 0;
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  try {
+    assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, run }), /plist 준비 파일이 외부에서 변경됨/);
+  } finally { console.error = originalError; }
+  assert.equal(tampered, true);
+  assert.equal(readFileSync(path, 'utf8'), legacy, '검증되지 않은 내용을 설치하지 않음');
+  assert.equal(f.loaded.has(LABELS.paseo), true, '이전 등록 복구');
+  assert.equal(existsSync(staging), false, '임시 파일 정리');
+  assert.ok(errors.some(line => line.includes('이전 등록 복구됨')));
+});
+
+test('비-Paseo 복구는 같은 레이블의 다른 경로 등록을 내리지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS['agent-chrome']);
+  writeFileSync(path, 'old chrome plist\n');
+  const originalRun = f.options.run;
+  let bootedOut = false;
+  let injected = false;
+  const run = (cmd, args) => {
+    const result = originalRun(cmd, args);
+    if (args[0] === 'bootout' && args[1].endsWith(LABELS['agent-chrome'])) bootedOut = true;
+    if (bootedOut && !injected && args[0] === 'print' && args[1].endsWith(LABELS['agent-chrome'])) {
+      injected = true;
+      f.loaded.add(LABELS['agent-chrome']);
+      f.printOverride(LABELS['agent-chrome'], `gui/501/${LABELS['agent-chrome']} = {\n\tpath = /tmp/other-chrome.plist\n\tstate = not running\n}\n`);
+    }
+    return result;
+  };
+  f.calls.length = 0;
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'agent-chrome', run }), /등록 작업이 이미 로드됨/);
+  assert.equal(injected, true);
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 1, '다른 경로 등록을 추가 bootout하지 않음');
+  assert.equal(f.loaded.has(LABELS['agent-chrome']), true, '다른 경로 등록 유지');
+});
+
+test('무인 최초 설치의 마이그레이션 표시 쓰기 실패는 만든 plist를 남기지 않아 다음 자동 주기에 복구된다', t => {
+  const f = fixture(t);
+  const path = f.agentPath(LABELS.paseo);
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  const victim = join(f.home, 'marker-victim.txt');
+  mkdirSync(join(marker, '..'), { recursive: true });
+  writeFileSync(victim, 'keep');
+  symlinkSync(victim, marker);
+  const auto = { ...f.options, laptop: false, only: 'paseo', noRestart: true };
+  assert.throws(() => apply(auto), /마이그레이션 표시 쓰기 실패/);
+  assert.equal(readFileSync(victim, 'utf8'), 'keep');
+  assert.ok(lstatSync(marker).isSymbolicLink());
+  assert.equal(existsSync(path), false, '표시 쓰기 실패 시 만든 plist 정리');
+  rmSync(marker);
+  f.calls.length = 0;
+  assert.equal(apply(auto), 0, '오류 해소 뒤 다음 자동 주기 설치');
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+});
+
 test('별도 PASEO_HOME 무인 최초 등록 실패는 표시를 남기지 않아 수동 복구를 막지 않는다', t => {
   const f = fixture(t);
   const env = { PASEO_HOME: join(f.home, 'other-paseo') };

@@ -464,6 +464,9 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
         if (staged && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== current)) {
           throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
         }
+        if (staged && (paseoFileState(temp) !== 'file' || readFileSync(temp, 'utf8') !== want)) {
+          throw new Error(`plist 준비 파일이 외부에서 변경됨: ${def.label}`);
+        }
         renameSync(temp, path); temp = null; wroteNewPlist = true; diskExpected = want;
       } else if (current === null) {
         // 처음 없던 plist는 배타적으로 만든다. 그사이 다른 파일·링크가 생겼으면 덮어쓰지 않고 보류한다.
@@ -479,22 +482,33 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
         }
         let writeError = null;
         try { writeFileSync(fd, want); } catch (error) { writeError = error; }
-        let ownFile = false;
+        let createdIdentity = null;
         try {
           const own = fstatSync(fd);
           const now = lstatSync(path);
-          ownFile = own.dev === now.dev && own.ino === now.ino;
+          if (own.dev === now.dev && own.ino === now.ino) createdIdentity = { dev: own.dev, ino: own.ino };
         } catch {}
         closeSync(fd);
         if (writeError) {
-          if (ownFile) rmSync(path, { force: true });
+          if (createdIdentity) rmSync(path, { force: true });
           throw new Error(`plist 쓰기 실패: ${def.label} ${writeError.message}`);
         }
         wroteNewPlist = true; diskExpected = want;
         // 무인 최초 설치가 bootstrap에서 일시 실패하면 기존 마이그레이션 복구 구조로 다음 주기에 재시도한다.
         if (def.label === LABELS.paseo && autoMigratePaseo && noRestart && !env.PASEO_AGENT_ID && defaultPaseoHome) {
-          writePaseoMigrationMarker({ home, env, path });
-          markerStarted = true;
+          try {
+            writePaseoMigrationMarker({ home, env, path });
+            markerStarted = true;
+          } catch (error) {
+            let stillCreated = false;
+            try {
+              const now = lstatSync(path);
+              stillCreated = !!createdIdentity && now.dev === createdIdentity.dev && now.ino === createdIdentity.ino &&
+                readFileSync(path, 'utf8') === want;
+            } catch {}
+            if (stillCreated) rmSync(path, { force: true });
+            throw new Error(`마이그레이션 표시 쓰기 실패: ${def.label} ${error.message}`);
+          }
         }
       } else {
         writeFileSync(path, want); wroteNewPlist = true; diskExpected = want;
@@ -534,6 +548,8 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
             if (def.label === LABELS.paseo) {
               const job = inspectPaseoJob(rollbackJob, path);
               if (!job.loaded || !job.idle) throw new Error('등록 작업이 실행 중이거나 다른 경로임');
+            } else if (!jobLoadedPathMatches(rollbackJob, path)) {
+              throw new Error('등록 작업이 실행 중이거나 다른 경로임');
             }
             const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
             if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
