@@ -285,7 +285,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   let replaceLoaded = false;
   let legacy = false;
   let interrupted = false;
-  if (current === null && def.label === LABELS.paseo && loaded()) {
+  if (current === null && loaded()) {
     console.error(`자동 시작 내용이 바뀜: ${def.label}. plist 없이 등록 작업이 로드돼 있어 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
     return 2;
   }
@@ -328,6 +328,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   let bootoutAttempted = false;
   let bootedOut = false;
   let markerStarted = false;
+  let wroteNewPlist = false;
   let diskExpected = current;
   try {
     if (replaceLoaded) {
@@ -361,15 +362,18 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
         if (staged && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== current)) {
           throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
         }
-        renameSync(temp, path); temp = null; diskExpected = want;
+        renameSync(temp, path); temp = null; wroteNewPlist = true; diskExpected = want;
       } else {
-        writeFileSync(path, want); diskExpected = want;
+        writeFileSync(path, want); wroteNewPlist = true; diskExpected = want;
       }
     }
+    let bootstrappedNew = false;
     if (!loaded()) {
       const result = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
       if (result.error || result.status !== 0) throw new Error(`launchctl bootstrap 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
+      bootstrappedNew = true;
     }
+    if (wroteNewPlist && !bootstrappedNew) throw new Error(`launchctl bootstrap 확인 실패: ${def.label} 등록 작업이 이미 로드됨`);
     if (!loadedFromPath() || readFileSync(path, 'utf8') !== want) throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
     if (temp) { rmSync(temp, { force: true }); temp = null; }
     if (def.label === LABELS.paseo) clearPaseoMigrationMarker({ home, env, path });
@@ -390,9 +394,11 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
         let restoreTemp = null;
         const unchangedOnDisk = expected => paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === expected;
         try {
-          if (loaded()) {
+          const rollbackJob = inspect();
+          if (rollbackJob.status === 0) {
+            if (/^\s*pid = \d+\s*$/m.test(rollbackJob.stdout || '')) throw new Error('등록 작업이 실행 중이거나 다른 경로임');
             if (def.label === LABELS.paseo) {
-              const job = inspectPaseoJob(inspect(), path);
+              const job = inspectPaseoJob(rollbackJob, path);
               if (!job.loaded || !job.idle) throw new Error('등록 작업이 실행 중이거나 다른 경로임');
             }
             const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });

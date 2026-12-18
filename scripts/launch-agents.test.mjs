@@ -865,9 +865,10 @@ test('plist가 없고 로드 작업만 있으면 수동 교체도 보류하고 �
   rmSync(updatePath);
   g.calls.length = 0;
   g.printOverride(LABELS.update, `gui/501/${LABELS.update} = {\n\tpath = /tmp/other-update.plist\n\tstate = not running\n}\n`);
-  assert.throws(() => apply({ ...g.options, laptop: false, only: 'update' }), /launchctl bootstrap 확인 실패/);
+  assert.equal(apply({ ...g.options, laptop: false, only: 'update' }), 2);
   assert.ok(!g.calls.includes('bootout'));
   assert.equal(g.loaded.has(LABELS.update), true);
+  assert.equal(existsSync(updatePath), false);
 });
 
 test('실패한 마이그레이션 표시는 옛 등록이 남거나 복구되면 정리해 의도적 해제를 덮지 않는다', t => {
@@ -944,6 +945,36 @@ test('--check와 dry-run은 마이그레이션 표시를 지우지 않는다', t
   assert.equal(existsSync(marker), true, 'dry-run은 상태 유지');
   assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
   assert.equal(existsSync(marker), false, '실제 적용 성공 뒤 정리');
+});
+
+test('비-Paseo 교체 검증이 일시 실패해도 새로 실행된 작업을 복구 bootout으로 끄지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS['agent-chrome']);
+  writeFileSync(path, 'old chrome plist\n');
+  f.calls.length = 0;
+  const originalRun = f.options.run;
+  let failVerifyPrint = false;
+  let verifyFailed = false;
+  f.onBootstrap((count, label) => {
+    if (label === LABELS['agent-chrome']) {
+      f.running.add(LABELS['agent-chrome']);
+      failVerifyPrint = true;
+    }
+  });
+  const run = (cmd, args) => {
+    if (args[0] === 'print' && failVerifyPrint && args[1].endsWith(LABELS['agent-chrome'])) {
+      failVerifyPrint = false;
+      verifyFailed = true;
+      return { status: 1, stdout: '', stderr: 'temporary print failure' };
+    }
+    return originalRun(cmd, args);
+  };
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'agent-chrome', run }), /launchctl bootstrap 확인 실패/);
+  assert.equal(verifyFailed, true);
+  assert.equal(f.running.has(LABELS['agent-chrome']), true, '실행 중 작업 유지');
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 1, '복구 bootout 없음');
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} })['agent-chrome']));
 });
 
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
