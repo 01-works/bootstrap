@@ -8,8 +8,10 @@ Infisical에는 쓰지 않는다. 키 등록·수정은 Infisical 화면에서 �
 종료 코드: 0 모두 조회, 2 일부 계정 조회 실패(그 계정은 오류로 표시), 1 실패(push는 올리지 못했거나 저장 여부를 모름).
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from decimal import Decimal
+import fcntl
 import http.client
 import json
 import os
@@ -94,11 +96,11 @@ def infisical_secrets():
 def accounts_of(secrets):
     """조회할 계정 목록. 기준값이 잘못됐으면 기본값으로 바꿔 올리지 않고 멈춘다."""
     try:
-        meta = json.loads(secrets.get(META_SECRET) or "{}")
+        meta = json.loads(secrets.get(META_SECRET, "{}"))  # 없을 때만 기본값. 빈 값은 오류다.
     except ValueError:
         meta = None
     if not isinstance(meta, dict):
-        raise SyncError(f"{META_SECRET}가 JSON 객체가 아닙니다.")
+        raise SyncError(f"{META_SECRET}가 비었거나 JSON 객체가 아닙니다.")
     accounts = []
     for name in sorted(secrets):
         match = ADMIN_SECRET.fullmatch(name)
@@ -143,6 +145,34 @@ def http_get_json(url, headers):
             raise AccountError("응답 형식 오류") from None
 
 
+def list_of(value):
+    if not isinstance(value, list):
+        raise ValueError
+    return value
+
+
+def amount_of(tag, item):
+    """비용 한 줄의 USD 금액. OpenAI는 {"value": 달러}, Anthropic은 센트 문자열이다."""
+    value = item["amount"] if tag == "ANTHROPIC" else item.get("amount")
+    if tag == "GPT" and value is not None:
+        value = value.get("value")
+    if tag == "GPT" and value is None:  # 공식 스키마에서 amount와 value가 빠질 수 있다.
+        return Decimal(0)
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError
+    return Decimal(str(value)) / (100 if tag == "ANTHROPIC" else 1)
+
+
+def next_page_of(data):
+    """다음 페이지 토큰, 마지막이면 None. has_more와 next_page가 서로 맞지 않으면 덜 읽었을 수 있으므로 실패한다."""
+    more, page = data["has_more"], data.get("next_page")
+    if more is True and isinstance(page, str) and page:
+        return page
+    if more is False and page is None:
+        return None
+    raise ValueError
+
+
 def cost_of(tag, key, since):
     """since 이후 총 사용액(USD). 끝까지 읽지 못하면 일부 합계를 쓰지 않고 실패한다."""
     start = datetime.strptime(since, "%Y-%m-%d").replace(tzinfo=timezone.utc)
@@ -154,23 +184,22 @@ def cost_of(tag, key, since):
         base = "https://api.anthropic.com/v1/organizations/cost_report"
         params = {"starting_at": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "bucket_width": "1d", "limit": "31"}
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
-    total = Decimal(0)
+    total, seen = Decimal(0), set()
     for _ in range(MAX_PAGES):
         data = http_get_json(f"{base}?{urllib.parse.urlencode(params)}", headers)
         try:
-            for bucket in data["data"]:
-                for item in bucket["results"]:
-                    if tag == "GPT":  # {"value": 달러}. 공식 스키마에서 둘 다 빠질 수 있다.
-                        total += Decimal(str((item.get("amount") or {}).get("value") or 0))
-                    else:  # 센트 문자열
-                        total += Decimal(item["amount"]) / 100
+            for bucket in list_of(data["data"]):
+                for item in list_of(bucket["results"]):
+                    total += amount_of(tag, item)
             if not total.is_finite() or total < 0:
                 raise ValueError
-            if not data.get("has_more"):
+            page = next_page_of(data)
+            if page is None:
                 return total
-            if not data["next_page"]:
+            if page in seen:  # 같은 페이지를 다시 더하지 않는다.
                 raise ValueError
-            params["page"] = data["next_page"]
+            seen.add(page)
+            params["page"] = page
         except (KeyError, TypeError, AttributeError, ValueError, ArithmeticError):
             raise AccountError("응답 형식 오류") from None
     raise AccountError("사용 내역이 너무 길어 끝까지 읽지 못함")
@@ -198,18 +227,58 @@ def query(account):
             "status": status_of(remaining, account["budget"]), "error": None}
 
 
-def push(snapshot):
+@contextmanager
+def push_lock():
+    """조회부터 전송까지 이 기기에서 하나만 돌게 한다. 먼저 조회한 실행이 나중 실행의 새 값을 덮어쓰지 않게 한다.
+
+    flock이라 실패·강제 종료에도 프로세스가 끝나면 풀린다. 파일은 지우지 않는다(지우면 서로 다른 파일을 잠글 수 있다).
+    """
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "bootstrap"
+    state.mkdir(parents=True, exist_ok=True)
+    with open(state / "api-credits.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SyncError("다른 동기화가 실행 중이라 조회하지 않았습니다.") from None
+        yield lock
+
+
+def push(snapshot, lock):
     node = shutil.which("node")
     if not node:
         raise SyncError("workspace 전송에 node가 필요합니다.")
     try:
-        sent = subprocess.run([node, str(Path(__file__).with_name("ws.mjs")), "credits-sync"],
-                              input=json.dumps(snapshot, ensure_ascii=False), stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True, timeout=PUSH_TIMEOUT)
+        # 잠금을 자식도 쥐게 해서, 이 프로세스만 죽고 전송이 남아도 다음 실행이 앞지르지 않는다.
+        code = subprocess.run([node, str(Path(__file__).with_name("ws.mjs")), "credits-sync"],
+                              input=json.dumps(snapshot, ensure_ascii=False), stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, text=True, timeout=PUSH_TIMEOUT, pass_fds=[lock.fileno()]).returncode
     except subprocess.TimeoutExpired:
         raise SyncError("workspace 전송 시간이 초과됐습니다. 저장됐을 수 있습니다.") from None
-    if sent.returncode:
-        raise SyncError(f"workspace에 올리지 못했습니다. {sent.stderr.strip()}")
+    # ws의 오류에는 서버가 보낸 문구가 섞이므로 옮기지 않고 종료 코드만 쓴다.
+    if code == 2:
+        raise SyncError("workspace 로그인이 필요합니다. 사람이 `ws login <workspace 주소>`를 실행해야 합니다.")
+    if code:
+        raise SyncError(f"workspace 전송에 실패했습니다(ws 종료 코드 {code}). 저장됐을 수 있습니다.")
+
+
+def sync(command):
+    with push_lock() if command == "push" else nullcontext() as lock:
+        accounts = accounts_of(infisical_secrets())
+        checked_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # 값은 적어도 이때보다 새것이다.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            rows = list(pool.map(query, accounts))
+        failed = sum(row["error"] is not None for row in rows)
+        snapshot = {"checkedAt": checked_at, "accounts": rows}  # 합계는 서버가 accounts에서 계산한다.
+        if command == "check":
+            print(json.dumps(snapshot, ensure_ascii=False, indent=2))
+        elif failed == len(rows):
+            # 네트워크 장애 등으로 모두 실패했으면 마지막 정상 현황을 0$로 덮어쓰지 않는다.
+            reasons = ", ".join(sorted({row["error"] for row in rows}))
+            raise SyncError(f"모든 계정 조회에 실패해 올리지 않았습니다: {reasons}")
+        else:
+            push(snapshot, lock)
+            print(f"{checked_at} 계정 {len(rows)}개를 올렸습니다(조회 실패 {failed}개).")
+        return 2 if failed else 0
 
 
 def main(argv):
@@ -218,21 +287,7 @@ def main(argv):
         print("사용법: api-credits.py check|push", file=sys.stderr)
         return 1
     try:
-        accounts = accounts_of(infisical_secrets())
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            rows = list(pool.map(query, accounts))
-        failed = sum(row["error"] is not None for row in rows)
-        snapshot = {"checkedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "accounts": rows}
-        if argv == ["check"]:
-            print(json.dumps(snapshot, ensure_ascii=False, indent=2))
-        elif failed == len(rows):
-            # 네트워크 장애 등으로 모두 실패했으면 마지막 정상 현황을 0$로 덮어쓰지 않는다.
-            reasons = ", ".join(sorted({row["error"] for row in rows}))
-            raise SyncError(f"모든 계정 조회에 실패해 올리지 않았습니다: {reasons}")
-        else:
-            push(snapshot)
-            print(f"{snapshot['checkedAt']} 계정 {len(rows)}개를 올렸습니다(조회 실패 {failed}개).")
-        return 2 if failed else 0
+        return sync(argv[0])
     except SyncError as error:
         print(f"오류: {error}", file=sys.stderr)
     except Exception as error:  # 예외 문구에 비밀값이 섞일 수 있어 종류만 남긴다.

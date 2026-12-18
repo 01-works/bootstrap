@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """가짜 키·CLI·서버로 api-credits.py를 검증한다. 실제 Infisical·키체인·API·workspace에 접근하지 않는다."""
 import contextlib
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
 import json
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import urllib.error
@@ -40,6 +41,19 @@ elif sys.argv[1] == 'secrets':
     sys.stdout.write(open(home + '/listing').read())
     sys.stderr.write(open(home + '/listing-err').read())
     sys.exit(int(open(home + '/listing-code').read()))
+"""
+
+
+# 실제 스크립트를 별도 프로세스로 돌리되 API 주소만 로컬 모의 서버로 바꾼다.
+DRIVER = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('api_credits', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+real = mod.http_get_json
+mod.http_get_json = lambda url, headers: real(
+    url.replace('https://api.openai.com', sys.argv[2]).replace('https://api.anthropic.com', sys.argv[2]), headers)
+sys.exit(mod.main(['push']))
 """
 
 
@@ -74,7 +88,7 @@ class Server:
             def log_message(self, *args):
                 pass
 
-        server = HTTPServer(("127.0.0.1", 0), Handler)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         test.addCleanup(server.server_close)
         test.addCleanup(server.shutdown)
@@ -186,8 +200,15 @@ class SyncTests(unittest.TestCase):
                 self.assertNotIn("예상하지 못한", text)
                 self.assertEqual((self.api_urls, self.pushed()), ([], []))
 
+    def test_missing_meta_uses_defaults(self):
+        for listing in (LISTING, {**LISTING, "CREDIT_META": "{}"}):
+            self.listing(listing)
+            code, text = self.run_main("check", openai=openai_page(0), anthropic=anthropic_page("0"))
+            self.assertEqual(code, 0, text)
+            self.assertEqual({a["budgetUsd"] for a in json.loads(text)["accounts"]}, {200.0})
+
     def test_bad_meta_stops_instead_of_using_defaults(self):
-        metas = ["{", "[]", *(json.dumps({"GPT_ADMIN_KEY_A": entry}) for entry in (
+        metas = ["", "  ", "null", "{", "[]", *(json.dumps({"GPT_ADMIN_KEY_A": entry}) for entry in (
             None, {"budget": OPENAI}, {"budget": "NaN"}, {"budget": -1}, {"since": OPENAI}, {"since": "2026-02-30"}))]
         for meta in metas:
             with self.subTest(meta=metas.index(meta)):
@@ -217,15 +238,108 @@ class SyncTests(unittest.TestCase):
         self.assertIn("올리지 않았습니다", text)
         self.assertEqual(self.pushed(), [])
 
-    def test_ws_failures_are_reported(self):
-        self.ws_reply = {"ok": False, "message": "거절"}
+    def test_ws_failures_use_fixed_messages(self):
+        # 서버 오류 문구에 키나 다른 내용이 섞여도 옮기지 않는다(키 검사는 run_main 공통).
+        self.ws_reply = {"ok": False, "message": f"거절 {OPENAI} {ANTHROPIC}"}
         code, text = self.run_main("push", openai=openai_page(1), anthropic=anthropic_page("1"))
         self.assertEqual(code, 1)
-        self.assertIn("거절", text)
-        self.executable("cloudflared", "#!/bin/sh\nexit 1\n")
+        self.assertEqual(text, "오류: workspace 전송에 실패했습니다(ws 종료 코드 1). 저장됐을 수 있습니다.\n")
+        self.executable("cloudflared", f"#!/bin/sh\necho {OPENAI} >&2\nexit 1\n")
         code, text = self.run_main("push", openai=openai_page(1), anthropic=anthropic_page("1"))
         self.assertEqual(code, 1)
         self.assertIn("로그인이 필요합니다", text)
+
+    def spawn(self, api):
+        process = subprocess.Popen([sys.executable, "-I", "-c", DRIVER, str(SCRIPT), api.url], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                   env={"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin"})
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        return process
+
+    def until(self, condition):
+        deadline = time.monotonic() + 20
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, "기다리던 상태가 되지 않았다")
+            time.sleep(0.02)
+
+    def slow_api(self):
+        """OpenAI는 부를 때마다 10달러씩 늘고 Anthropic은 release 전까지 답하지 않는 API."""
+        release, spent = threading.Event(), []
+        self.addCleanup(release.set)
+
+        def respond(path):
+            if "cost_report" in path:
+                release.wait(20)
+                return 200, {}, json.dumps(anthropic_page("100"))
+            spent.append(10)
+            return 200, {}, json.dumps(openai_page(sum(spent)))
+
+        return Server(self, respond), release
+
+    def used(self):
+        return [next(a["usedUsd"] for a in body["snapshot"]["accounts"] if a["provider"] == "OpenAI") for body in self.pushed()]
+
+    def test_overlapping_push_cannot_overwrite_newer_values(self):
+        api, release = self.slow_api()
+        first = self.spawn(api)
+        self.until(lambda: len(api.requests) == 2)
+        second = self.spawn(api)
+        out, _ = second.communicate(timeout=20)
+        self.assertEqual(second.returncode, 1, out)
+        self.assertIn("다른 동기화가 실행 중", out)
+        self.assertEqual((len(api.requests), self.pushed()), (2, []))  # 조회도 전송도 하지 않는다
+        release.set()
+        out, _ = first.communicate(timeout=20)
+        self.assertEqual(first.returncode, 0, out)
+        third = self.spawn(api)
+        out, _ = third.communicate(timeout=20)
+        self.assertEqual(third.returncode, 0, out)
+        self.assertEqual(self.used(), [10.0, 20.0])
+        stamps = [body["snapshot"]["checkedAt"] for body in self.pushed()]
+        self.assertEqual(stamps, sorted(stamps))
+
+    def test_lock_is_released_after_failure_and_kill(self):
+        good = {"openai": openai_page(1), "anthropic": anthropic_page("1")}
+        self.listing("", 1)
+        self.assertEqual(self.run_main("push")[0], 1)
+        self.listing(LISTING)
+        self.assertEqual(self.run_main("push", openai=RuntimeError(), anthropic=anthropic_page("1"))[0], 1)
+        self.ws_reply = {"ok": False}
+        self.assertEqual(self.run_main("push", **good)[0], 1)
+        self.ws_reply = {"ok": True, "data": {}}
+        api, _ = self.slow_api()
+        killed = self.spawn(api)
+        self.until(lambda: len(api.requests) == 2)
+        self.assertEqual(self.run_main("push", **good)[0], 1)  # 살아 있는 동안은 잠겨 있다
+        killed.kill()
+        killed.wait()
+        code, text = self.run_main("push", **good)
+        self.assertEqual(code, 0, text)
+
+    def test_surviving_ws_child_keeps_the_lock(self):
+        api, release = self.slow_api()
+        release.set()
+        answer = threading.Event()
+        self.addCleanup(answer.set)
+
+        def respond(path):
+            answer.wait(20)
+            return 200, {"content-type": "application/json"}, json.dumps(self.ws_reply)
+
+        slow_ws = Server(self, respond)
+        (self.home / ".config/ws/url").write_text(slow_ws.url)
+        first = self.spawn(api)
+        self.until(lambda: slow_ws.requests)
+        first.kill()  # ws 자식은 남아 이전 값을 전송하는 중이다
+        first.wait()
+        code, text = self.run_main("push")
+        self.assertEqual(code, 1)
+        self.assertIn("다른 동기화가 실행 중", text)
+        answer.set()
+        (self.home / ".config/ws/url").write_text(self.ws.url)
+        self.until(lambda: self.run_main("push", openai=openai_page(1), anthropic=anthropic_page("1"))[0] == 0)
 
     def test_unexpected_error_hides_its_message(self):
         code, text = self.run_main("push", openai=RuntimeError(OPENAI), anthropic=anthropic_page("1"))
@@ -251,16 +365,36 @@ class CostTests(unittest.TestCase):
     def test_incomplete_or_malformed_costs_fail(self):
         bad = [("GPT", {}), ("GPT", []), ("GPT", {"data": None}), ("GPT", openai_page("x")), ("GPT", openai_page(float("nan"))),
                ("GPT", openai_page(-5)), ("GPT", openai_page(1, has_more=True, next_page=None)),
-               ("ANTHROPIC", {"data": [{"results": [{}]}]}), ("ANTHROPIC", anthropic_page("Infinity"))]
+               ("GPT", {"data": {}, "has_more": False}), ("GPT", {"data": "", "has_more": False}),
+               ("GPT", {"data": [{}], "has_more": False}), ("GPT", {"data": [{"results": {}}], "has_more": False}),
+               ("GPT", openai_page("")), ("GPT", openai_page(False)), ("GPT", openai_page([])),
+               ("GPT", {"data": [{"results": [{"amount": []}]}], "has_more": False}),
+               ("GPT", {"data": [{"results": [{"amount": {"value": 2}}]}]}),
+               ("GPT", {"data": [{"results": [{"amount": {"value": 2}}]}], "next_page": "more"}),
+               ("GPT", openai_page(2, next_page="more")), ("GPT", openai_page(2, has_more=None)),
+               ("GPT", openai_page(2, has_more="false")), ("GPT", openai_page(2, has_more=0)),
+               ("GPT", openai_page(2, has_more=True)), ("GPT", openai_page(2, has_more=True, next_page="")),
+               ("GPT", openai_page(2, has_more=True, next_page=2)),
+               ("ANTHROPIC", {"data": [{"results": [{}]}], "has_more": False}), ("ANTHROPIC", anthropic_page(None)),
+               ("ANTHROPIC", anthropic_page([])), ("ANTHROPIC", anthropic_page("Infinity"))]
         for tag, page in bad:
             with self.subTest(page=page), self.assertRaisesRegex(mod.AccountError, "응답 형식 오류"):
                 self.cost(tag, page)
-        endless = [openai_page(1, has_more=True, next_page="p")] * mod.MAX_PAGES
+        # 뒤 페이지가 잘못돼도 앞 페이지 합계를 쓰지 않고, 같은 페이지를 되풀이해 더하지 않는다.
+        more = openai_page(2, has_more=True, next_page="p")
+        for second in ({"data": {}, "has_more": False}, {"data": []}, more):
+            with self.subTest(second=second), self.assertRaisesRegex(mod.AccountError, "응답 형식 오류"):
+                self.cost("GPT", more, second)
+        endless = [openai_page(1, has_more=True, next_page=f"p{n}") for n in range(mod.MAX_PAGES)]
         with self.assertRaisesRegex(mod.AccountError, "끝까지"):
             self.cost("GPT", *endless)
 
     def test_openai_rows_without_amount_count_as_zero(self):
-        self.assertEqual(self.cost("GPT", {"data": [{"results": []}, {"results": [{}, {"amount": {"value": None}}]}]}), 0)
+        self.assertEqual(self.cost("GPT", {"data": [{"results": []}, {"results": [{}, {"amount": {"value": None}}]}],
+                                           "has_more": False, "next_page": None}), 0)
+
+    def test_decimal_strings_are_accepted(self):
+        self.assertEqual(self.cost("GPT", openai_page("2.50")), mod.Decimal("2.5"))
 
 
 class HttpTests(unittest.TestCase):
