@@ -4,7 +4,7 @@ import { copyFileSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, m
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { gitSource, listWithoutRevision, planPlugins, reviewedTarget, settingsDrift, settingsNotRunning, storedSettings, validate } from './paseo-plugins.mjs';
+import { gitSource, planPlugins, reviewedTarget, settingsDrift, settingsNotRunning, storedSettings, validate } from './paseo-plugins.mjs';
 
 const manifest = JSON.parse(readFileSync(new URL('../agents/paseo-plugins.json', import.meta.url), 'utf8'));
 const script = new URL('./paseo-plugins.mjs', import.meta.url).pathname;
@@ -352,8 +352,8 @@ if (args[1] === 'ls') {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('plugin.list 시간 초과: 고정 버전이 없을 때만 git을 쓰지 않는 조회로 확인하고, 실행 안 됨·조회 실패는 숨기지 않는다', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bootstrap-paseo-list-timeout-'));
+test('plugin.list 시간 초과: 일치가 온전히 확인될 때만 성공하고, 아니면 변경·동기화 기록·오류 원문 없이 실패한다', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'bootstrap-paseo-list-timeout-')));
   try {
     const home = join(dir, 'paseo');
     const resources = join(dir, 'Paseo.app/Contents/Resources');
@@ -361,94 +361,120 @@ test('plugin.list 시간 초과: 고정 버전이 없을 때만 git을 쓰지 �
     const clientModule = join(resources, 'app.asar/node_modules/@getpaseo/client/dist/node/index.js');
     const runner = join(resources, 'app.asar.unpacked/dist/daemon/node-entrypoint-runner.js');
     const calls = join(dir, 'calls');
-    for (const path of [join(resources, 'bin/paseo'), helper, clientModule, runner, join(home, 'plugins/x')]) mkdirSync(dirname(path), { recursive: true });
+    const root = join(dir, 'repo');
+    for (const path of [join(resources, 'bin/paseo'), helper, clientModule, runner, join(root, 'agents/x'), join(root, 'scripts/x')]) mkdirSync(dirname(path), { recursive: true });
     writeFileSync(runner, '');
     writeFileSync(helper, `#!/usr/bin/env node
 import(require('node:url').pathToFileURL(process.argv.at(-1)).href);
 `, { mode: 0o755 });
+    const secret = 'mock-secret-value';
     writeFileSync(clientModule, `exports.createHostClient = () => ({
-  async connect() { if (process.env.CATALOG_FAIL) throw new Error('catalog down'); },
+  async connect() { if (process.env.CATALOG_FAIL) throw new Error('rpc ${secret}'); },
   async getPluginCatalog() { return JSON.parse(process.env.RUNNING).map(id => ({ id, clientBundle: 'x' })); },
   async close() {}
 });
 `);
+    // 변경 명령은 성공하는 척한다. 부르기만 해도 calls에 남는다.
     writeFileSync(join(resources, 'bin/paseo'), `#!/usr/bin/env node
-require('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv[3] + '\\n');
+require('node:fs').appendFileSync(${JSON.stringify(calls)}, process.argv.slice(2, 4).join(' ') + '\\n');
+if (process.argv[3] !== 'ls') process.exit(0);
 console.error(JSON.stringify({ error: { code: 'DAEMON_REQUEST_TIMEOUT', message: process.env.LS_ERROR ?? 'No response to plugin.list.request after 60000ms' } }));
 process.exit(1);
 `, { mode: 0o755 });
-    writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ listen: '127.0.0.1:6767' }));
-    const fixture = { plugins: [
-      { id: 'mine', source: 'github:o/r:sub/mine', ref: 'latest' },
-      { id: 'reg', source: 'o/reg', version: 'latest' },
-      { id: 'npm', source: 'o/npm', version: 'latest' },
-      { id: 'dev', source: 'o/dev', version: 'latest' }
-    ], retired: [{ id: 'old', source: 'o/old' }] };
-    const uuid = '7ebeb308-fdfb-4261-aeac-357e405497e5';
-    const config = { pluginsEnabled: true, plugins: {
-      mine: { path: join(home, 'plugins/mine', uuid, 'checkout/sub/mine') },
-      reg: { path: join(home, 'plugins/reg', uuid, 'checkout') },
-      npm: { path: join(home, 'plugins/npm', uuid, 'node_modules/pkg') },
-      dev: { path: '/dev/reg' }
-    } };
-    const records = {
-      mine: { kind: 'git', remote: 'https://github.com/o/r.git' },
-      reg: { kind: 'git', remote: 'https://github.com/x/y.git', registry: { id: 'o/reg' } },
-      npm: { kind: 'npm', registry: { id: 'o/npm' } },
-      old: { kind: 'npm', registry: { id: 'o/old' } }
-    };
-    writeFileSync(join(home, 'config.json'), JSON.stringify(config));
-    writeFileSync(join(home, 'plugins/sources.json'), JSON.stringify(records));
-
-    // 데몬 목록과 같은 판단이 나온다: 소스 일치·개발용 폴더·꺼짐·실행 안 됨·은퇴.
-    const list = listWithoutRevision(home, { ...config, plugins: { ...config.plugins, old: { path: '/x' }, off: { path: '/off', enabled: false } } }, records, ['mine', 'reg', 'dev']);
-    const plan = planPlugins(config, fixture, list);
-    assert.deepEqual(plan.foreign, []);
-    assert.deepEqual(plan.dev, [{ id: 'dev', path: '/dev/reg' }]);
-    assert.deepEqual(plan.stopped.map(item => item.id), ['npm']);
-    assert.deepEqual(plan.remove.map(item => item.id), ['old']);
-    assert.equal(list.find(item => item.id === 'off').status, 'disabled');
-    assert.ok(listWithoutRevision(home, { ...config, pluginsEnabled: false }, records, ['mine']).every(item => item.status === 'disabled'));
-
-    const root = join(dir, 'repo');
-    mkdirSync(join(root, 'agents'), { recursive: true });
-    mkdirSync(join(root, 'scripts'));
     for (const name of ['paseo-plugins.mjs', 'paseo-skills.mjs', 'paseo-plugins-settings-client.mjs', 'paseo-app-connect.mjs']) {
       copyFileSync(new URL(name, import.meta.url), join(root, 'scripts', name));
     }
-    const manifestFile = join(root, 'agents/paseo-plugins.json');
-    writeFileSync(manifestFile, JSON.stringify(fixture));
-    const entry = realpathSync(join(root, 'scripts/paseo-plugins.mjs'));
-    const all = JSON.stringify(['mine', 'reg', 'npm', 'dev']);
-    const run = (args = [], extra = {}) => spawnSync(process.execPath, [entry, ...args], {
-      env: { ...process.env, PATH: `${join(resources, 'bin')}:${process.env.PATH}`, PASEO_HOME: home, XDG_STATE_HOME: join(dir, 'state'), DRY_RUN: '0', RUNNING: all, ...extra }, encoding: 'utf8'
+    const entry = join(root, 'scripts/paseo-plugins.mjs');
+    const uuid = '7ebeb308-fdfb-4261-aeac-357e405497e5';
+    const devPath = join(dir, 'dev/reg');
+    const otherHome = join(dir, 'other-home/plugins/npm', uuid, 'node_modules/pkg');
+    const base = () => ({
+      running: ['mine', 'reg', 'npm', 'dev', 'builtin'],
+      manifest: { plugins: [
+        { id: 'mine', source: 'github:o/r:sub/mine', ref: 'latest' },
+        { id: 'reg', source: 'o/reg', version: 'latest' },
+        { id: 'npm', source: 'o/npm', version: 'latest', settings: { main: { on: true } } },
+        { id: 'dev', source: 'o/dev', version: 'latest' }
+      ], retired: [{ id: 'agent-list', source: 'github:o/r:agent-list' }, { id: 'old', source: 'o/old' }] },
+      config: { pluginsEnabled: true, plugins: {
+        mine: { path: join(home, 'plugins/mine', uuid, 'checkout/sub/mine') },
+        reg: { path: join(home, 'plugins/reg', `0123456789ab-${uuid}`, 'checkout') },
+        npm: { path: join(home, 'plugins/npm', uuid, 'node_modules/@s/pkg') },
+        dev: { path: devPath }
+      } },
+      records: {
+        mine: { remote: 'https://github.com/o/r.git' },
+        reg: { kind: 'git', remote: 'https://github.com/x/y.git', registry: { id: 'o/reg' } },
+        npm: { kind: 'npm', registry: { id: 'o/npm' } }
+      },
+      settings: { on: true },
+      env: {}
     });
-    const ok = run();
-    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
-    assert.match(ok.stdout, /경고: .*plugin\.list.*제때 응답하지 않아/);
-    assert.match(ok.stdout, /맞출 플러그인이 없습니다/);
-    const stopped = run(['--check'], { RUNNING: JSON.stringify(['mine', 'npm', 'dev']) });
-    assert.equal(stopped.status, 1);
-    assert.match(stopped.stdout, /실행 안 됨: reg \(failed\)/);
+    // 상태를 새로 만들고 일반 실행과 --check를 각각 돌린다.
+    const scenario = change => ['', '--check'].map(flag => {
+      const state = base();
+      change(state);
+      for (const path of [home, join(dir, 'state'), calls]) rmSync(path, { recursive: true, force: true });
+      mkdirSync(join(home, 'plugin-settings/npm'), { recursive: true });
+      mkdirSync(join(home, 'plugins'));
+      for (const plugin of Object.values(state.config.plugins)) if (!state.noDirs) mkdirSync(plugin.path, { recursive: true });
+      writeFileSync(join(home, 'paseo.pid'), JSON.stringify({ listen: '127.0.0.1:6767' }));
+      writeFileSync(join(home, 'config.json'), JSON.stringify(state.config));
+      writeFileSync(join(home, 'plugin-settings/npm/main.json'), JSON.stringify({ values: state.settings }));
+      if (state.records) writeFileSync(join(home, 'plugins/sources.json'), state.rawRecords ?? JSON.stringify(state.records));
+      writeFileSync(join(root, 'agents/paseo-plugins.json'), JSON.stringify(state.manifest));
+      const result = spawnSync(process.execPath, [entry, ...(flag ? [flag] : [])], {
+        env: { ...process.env, PATH: `${join(resources, 'bin')}:${process.env.PATH}`, PASEO_HOME: home, XDG_STATE_HOME: join(dir, 'state'), DRY_RUN: '0', RUNNING: JSON.stringify(state.running), ...state.env }, encoding: 'utf8'
+      });
+      assert.equal(readFileSync(calls, 'utf8'), 'plugin ls\n', '조회 말고는 아무 명령도 부르지 않는다');
+      assert.equal(readFileSync(join(home, 'config.json'), 'utf8'), JSON.stringify(state.config));
+      return { flag, ...result, output: result.stdout + result.stderr, synced: existsSync(join(dir, 'state/bootstrap/paseo-plugins')) };
+    });
 
-    const down = run([], { CATALOG_FAIL: '1' });
-    assert.equal(down.status, 1);
-    assert.match(down.stderr, /plugin\.list 시간 초과, 대신 쓴 조회도 실패 \(catalog down\)/);
-    // 다른 오류는 대신 조회하지 않는다.
-    const other = run([], { LS_ERROR: 'Timed out waiting for connection to send message' });
-    assert.equal(other.status, 1);
-    assert.match(other.stderr, /플러그인 목록 확인 실패/);
-    // 설치할 것이 있어 여러 번 조회해도 시간 초과는 한 번만 기다린다. 실패한 설치는 실패로 남는다.
-    writeFileSync(manifestFile, JSON.stringify({ plugins: [...fixture.plugins, { id: 'new', source: 'o/new', version: 'latest' }] }));
-    rmSync(calls);
-    const install = run();
-    assert.equal(install.status, 1);
-    assert.match(install.stderr, /실패: new/);
-    assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), ['ls', 'install']);
-    // 고정 버전은 설치 커밋을 비교해야 하므로 지금처럼 실패로 남긴다.
-    writeFileSync(manifestFile, JSON.stringify({ plugins: [{ id: 'mine', source: 'github:o/r:sub/mine', ref: 'a'.repeat(40) }] }));
-    const pinned = run();
-    assert.equal(pinned.status, 1);
-    assert.match(pinned.stderr, /No response to plugin\.list\.request/);
+    for (const run of scenario(() => {})) {
+      assert.equal(run.status, 0, run.output);
+      assert.match(run.stdout, /경고: plugin\.list 시간 초과/);
+      assert.equal(run.synced, !run.flag);
+    }
+    const rejected = {
+      '카탈로그에만 있는 플러그인': s => { delete s.config.plugins.mine; },
+      '카탈로그에만 있는 은퇴 플러그인': s => { s.running.push('old'); },
+      '설치 누락': s => { delete s.config.plugins.mine; s.running.shift(); },
+      '낡은 npm 기록과 다른 홈의 개발 경로': s => { s.config.plugins.old = { path: otherHome }; s.records.old = { kind: 'npm', registry: { id: 'o/old' } }; },
+      'git 상대경로': s => { s.config.plugins['agent-list'] = { path: join(home, 'plugins/checkout/agent-list') }; s.records['agent-list'] = { kind: 'git', remote: 'https://github.com/o/r.git' }; },
+      '정규화되지 않은 경로': s => { s.config.plugins.dev.path = `${dir}/dev/../dev/reg`; },
+      '제거할 은퇴 플러그인': s => { s.config.plugins.old = { path: join(home, 'plugins/old', uuid, 'node_modules/pkg') }; s.records.old = { kind: 'npm', registry: { id: 'o/old' } }; },
+      'sources.json 누락': s => { s.records = null; },
+      '깨진 sources.json': s => { s.rawRecords = `${secret} {`; },
+      '항목이 깨진 sources.json': s => { s.records.mine = null; },
+      '빈 카탈로그': s => { s.running = []; },
+      '실행 안 됨': s => { s.running = s.running.filter(id => id !== 'reg'); },
+      '꺼진 플러그인': s => { s.config.plugins.reg.enabled = false; },
+      '플러그인 사용 꺼짐': s => { s.config.pluginsEnabled = false; },
+      '다른 소스': s => { s.records.reg.registry.id = 'z/reg'; },
+      '설치 폴더 없음': s => { s.noDirs = true; },
+      '설정 차이': s => { s.settings = { on: false }; },
+      'RPC 실패': s => { s.env.CATALOG_FAIL = '1'; }
+    };
+    for (const [name, change] of Object.entries(rejected)) {
+      for (const run of scenario(change)) {
+        const label = `${name} ${run.flag}`;
+        assert.equal(run.status, 1, label + run.output);
+        assert.match(run.stderr, /plugin\.list 시간 초과.*아무것도 바꾸지 않았습니다/, label);
+        assert.equal(run.synced, false, label);
+        assert.ok(!run.output.includes(secret), label);
+      }
+    }
+    // 고정 버전과 다른 오류는 대신 조회하지 않고 원래 실패를 남긴다.
+    for (const run of scenario(s => { s.manifest.plugins[0].ref = 'a'.repeat(40); })) {
+      assert.equal(run.status, 1);
+      assert.match(run.stderr, /No response to plugin\.list\.request/);
+      assert.equal(run.synced, false);
+    }
+    for (const run of scenario(s => { s.env.LS_ERROR = 'Timed out waiting for connection to send message'; })) {
+      assert.equal(run.status, 1);
+      assert.match(run.stderr, /Timed out waiting for connection/);
+      assert.equal(run.synced, false);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
