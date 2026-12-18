@@ -1222,6 +1222,47 @@ test('중단된 legacy 마이그레이션의 새 bootstrap이 실패하면 이�
   assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
 });
 
+test('실제 조회가 true여도 등록 전용 apply 시점에 대상이 사라지면 새 설치를 보류한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  const options = { ...f.options, laptop: false, only: 'paseo', noRestart: true, paseoExistingOnly: true };
+  assert.equal(paseoReloadPending({ ...f.options, laptop: false }), true, '조회 시점에는 기존 대상');
+  f.loaded.delete(LABELS.paseo);
+  rmSync(path);
+  f.calls.length = 0;
+  assert.equal(apply(options), 2, '파일 부재 시 보류');
+  assert.equal(existsSync(path), false, '새 파일을 만들지 않음');
+  assert.ok(!f.calls.includes('bootstrap'), '새 설치를 bootstrap하지 않음');
+});
+
+test('등록 전용 플래그에서도 마커 기반 복구와 명시적 최초 설치는 유지한다', t => {
+  const recover = fixture(t);
+  assert.equal(apply({ ...recover.options, laptop: false }), 0);
+  const recoverPath = recover.agentPath(LABELS.paseo);
+  writeFileSync(recoverPath, legacyPaseoPlist(recover.home));
+  recover.loaded.delete(LABELS.paseo);
+  const marker = join(recover.home, '.local/state/bootstrap/paseo-migration');
+  mkdirSync(join(marker, '..'), { recursive: true });
+  writeFileSync(marker, `${recoverPath}\n`);
+  assert.equal(apply({ ...recover.options, laptop: false, only: 'paseo', noRestart: true, paseoExistingOnly: true }), 0);
+  assert.equal(readFileSync(recoverPath, 'utf8'), plist(definitions({ home: recover.home, laptop: false, env: {} }).paseo));
+  assert.equal(recover.loaded.has(LABELS.paseo), true);
+  assert.equal(existsSync(marker), false);
+
+  const fresh = fixture(t);
+  assert.equal(apply({ ...fresh.options, laptop: false }), 0);
+  const freshPath = fresh.agentPath(LABELS.paseo);
+  fresh.loaded.delete(LABELS.paseo);
+  rmSync(freshPath);
+  fresh.calls.length = 0;
+  assert.equal(apply({ ...fresh.options, laptop: false, only: 'paseo', noRestart: true }), 0, '플래그 없는 명시적 최초 설치는 허용');
+  assert.equal(readFileSync(freshPath, 'utf8'), plist(definitions({ home: fresh.home, laptop: false, env: {} }).paseo));
+  assert.equal(fresh.calls.includes('bootstrap'), true);
+  assert.equal(fresh.loaded.has(LABELS.paseo), true);
+});
+
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);

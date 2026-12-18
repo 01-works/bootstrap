@@ -75,20 +75,11 @@ esac
   write(seed, {
     'scripts/doctor.sh': 'exit 0\n',
     // Paseo 등록 대기 판별·등록 재확인 대역. 기본 판별은 대상(0), 실제 등록 재확인은 아직 대기(2)를 돌려준다.
-    'scripts/launch-agents.mjs': "import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';\n" +
+    'scripts/launch-agents.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
       "const args = process.argv.slice(2);\n" +
       "appendFileSync(process.env.MOCK + '/launch-agents', args.join(' ') + '\\n');\n" +
       "const code = name => existsSync(process.env.MOCK + '/' + name) ? Number(readFileSync(process.env.MOCK + '/' + name, 'utf8')) : null;\n" +
-      "if (args.includes('--paseo-reload-pending')) {\n" +
-      "  let probe = code('paseo-reload-pending-exit') ?? 0;\n" +
-      "  if (existsSync(process.env.MOCK + '/paseo-reload-pending-second-exit')) {\n" +
-      "    const countPath = process.env.MOCK + '/paseo-reload-pending-count';\n" +
-      "    const count = existsSync(countPath) ? Number(readFileSync(countPath, 'utf8')) : 0;\n" +
-      "    writeFileSync(countPath, String(count + 1));\n" +
-      "    if (count >= 1) probe = code('paseo-reload-pending-second-exit') ?? 1;\n" +
-      "  }\n" +
-      "  process.exit(probe);\n" +
-      "}\n" +
+      "if (args.includes('--paseo-reload-pending')) process.exit(code('paseo-reload-pending-exit') ?? 0);\n" +
       "if (args.includes('--only') && args.includes('paseo')) process.exit(code('launch-agents-exit') ?? 2);\n" +
       "process.exit(1);\n",
     'scripts/paseo-plugins.mjs': "import { appendFileSync } from 'node:fs';\n" +
@@ -1096,7 +1087,7 @@ test('Paseo 등록 전용 대기만 새 커밋 없이 등록 작업만 다시 �
   assert.equal(result.status, 0, output(result));
   assert.match(result.stdout, /\[dry-run\] 실행할 단계: paseo-launch$/m);
   log = readFileSync(join(f.mock, 'launch-agents'), 'utf8');
-  assert.equal(log.split('\n').filter(line => line === '--only paseo --desktop --no-restart --auto-migrate-paseo').length, 1);
+  assert.equal(log.split('\n').filter(line => line === '--only paseo --desktop --no-restart --paseo-existing-only --auto-migrate-paseo').length, 1);
 
   writeFileSync(join(f.mock, 'launch-agents-exit'), '0');
   result = f.update('--auto');
@@ -1314,7 +1305,7 @@ test('등록 재확인 판별이 실패하면 이전 paseo-launch 실패를 다�
 });
 
 
-test('등록 전용 재시도 직전 사용자가 해제·삭제하면 실행 시점 판정으로 새 설치를 막는다', t => {
+test('등록 전용 재시도는 기존 대상만 갱신하도록 플래그를 넘긴다', t => {
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
   f.calls();
@@ -1326,10 +1317,9 @@ test('등록 전용 재시도 직전 사용자가 해제·삭제하면 실행 �
   const log = join(f.mock, 'launch-agents');
   const onlyCount = () => reads(log).split('\n').filter(line => line.startsWith('--only paseo')).length;
   const before = onlyCount();
-  writeFileSync(join(f.mock, 'paseo-reload-pending-second-exit'), '1');
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '0');
   const result = f.update('--auto');
-  assert.equal(result.status, 2, output(result));
-  assert.deepEqual(f.calls(), []);
-  assert.equal(onlyCount(), before, '실행 시점 재판정 실패로 등록 명령 미실행');
-  assert.equal(f.status().pending, 'paseo-launch');
+  assert.equal(result.status, 0, output(result));
+  assert.equal(onlyCount(), before + 1);
+  assert.match(reads(log), /--only paseo --desktop --no-restart --paseo-existing-only --auto-migrate-paseo/);
 });
