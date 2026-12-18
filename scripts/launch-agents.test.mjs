@@ -1136,6 +1136,42 @@ test('bootstrap 직전 loaded 조회 중 plist가 외부 교체되면 검증 전
   assert.equal(readFileSync(path, 'utf8'), 'user replace during inspect\\n');
 });
 
+test('미등록 원하는 plist 등록 직전에도 외부 교체를 확인해 변경된 파일을 bootstrap하지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  f.loaded.delete(LABELS.paseo);
+  f.calls.length = 0;
+  const originalRun = f.options.run;
+  let paseoPrints = 0;
+  const run = (cmd, args) => {
+    if (args[0] === 'print' && args[1].endsWith(LABELS.paseo)) {
+      paseoPrints += 1;
+      if (paseoPrints === 3) {
+        writeFileSync(path, legacyPaseoPlist(f.home));
+        return { status: 113, stdout: '' };
+      }
+    }
+    return originalRun(cmd, args);
+  };
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, run }), /plist가 외부에서 변경됨/);
+  assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home));
+  assert.ok(!f.calls.includes('bootstrap'), '변경된 legacy plist를 등록하지 않음');
+  assert.equal(f.loaded.has(LABELS.paseo), false);
+});
+
+test('미등록 원하는 plist는 외부 변경이 없으면 정상 등록된다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  f.loaded.delete(LABELS.paseo);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+  assert.equal(f.calls.includes('bootstrap'), true);
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+});
+
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);

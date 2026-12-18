@@ -278,6 +278,11 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
   const inspect = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' });
   const loaded = () => inspect().status === 0;
   const loadedFromPath = () => jobLoadedPathMatches(inspect(), path);
+  const requirePaseoPlistAtPath = () => {
+    if (def.label === LABELS.paseo && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want)) {
+      throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
+    }
+  };
   if (def.label === LABELS.paseo && current === want && hasPaseoMigrationMarker({ home, env, path })) {
     if (check) {
       if (loadedFromPath()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
@@ -301,14 +306,14 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
         console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 작업이 실행 중이거나 다른 경로라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
         return 2;
       }
-      if (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
+      requirePaseoPlistAtPath();
       const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
       if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${def.label} ${out.stderr || out.error?.message || ''}`);
     } else if (rawJob.status !== 113) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 상태를 확인하지 못해 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
-    if (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
+    requirePaseoPlistAtPath();
     const boot = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
     if (boot.error || boot.status !== 0 || !loadedFromPath() || paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) {
       throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
@@ -419,9 +424,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     }
     let bootstrappedNew = false;
     if (!loaded()) {
-      if ((staged || wroteNewPlist) && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want)) {
-        throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
-      }
+      requirePaseoPlistAtPath();
       const result = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
       if (result.error || result.status !== 0) throw new Error(`launchctl bootstrap 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
       bootstrappedNew = true;
