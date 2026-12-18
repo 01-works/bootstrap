@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Infisical /ai-admin의 Admin Key로 API 사용액을 조회해 workspace(설정 › AI › 사용량)에 올린다.
 
-  api-credits.py check   조회만 하고 올릴 JSON을 출력한다
-  api-credits.py push    조회해서 scripts/ws.mjs credits-sync로 올린다
+  api-credits.py check   조회만 하고 결과 JSON을 출력한다
+  api-credits.py push    모든 계정을 조회했을 때만 scripts/ws.mjs credits-sync로 올린다
 
 Infisical에는 쓰지 않는다. 키 등록·수정은 Infisical 화면에서 한다. 키 값은 요청 헤더로만 쓰고 출력·오류·전송에 넣지 않는다.
-종료 코드: 0 모두 조회, 2 일부 계정 조회 실패(그 계정은 오류로 표시), 1 실패(push는 올리지 못했거나 저장 여부를 모름).
+workspace는 받은 현황으로 전체를 바꾸므로, 실패하거나 빠진 계정이 하나라도 있으면 올리지 않고 기존 현황을 둔다.
+계정을 없앨 때는 키와 CREDIT_META의 그 계정 항목을 함께 지운다.
+종료 코드: 0 성공, 1 실패(push는 올리지 않았거나 저장 여부를 모름), 2 check에서 조회하지 못한 계정이 있음.
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
@@ -46,6 +48,7 @@ PROVIDERS = {
 }
 MAX_PAGES = 60
 PUSH_TIMEOUT = 60  # ws.mjs의 토큰(15초)과 HTTP(30초) 제한보다 길게
+CHILD_ENV = ("HOME", "PATH", "USER", "LOGNAME", "TMPDIR")
 
 
 class SyncError(Exception):
@@ -53,7 +56,12 @@ class SyncError(Exception):
 
 
 class AccountError(Exception):
-    """한 계정의 조회 실패. 메시지는 workspace에도 올라가므로 비밀값을 넣지 않는다."""
+    """한 계정의 조회 실패. 메시지는 그대로 출력하므로 비밀값을 넣지 않는다."""
+
+
+def child_env():
+    """자식 프로세스에 넘길 환경. 셸에 있는 다른 토큰은 넘기지 않는다."""
+    return {name: os.environ[name] for name in CHILD_ENV if name in os.environ}
 
 
 def infisical_secrets():
@@ -61,7 +69,7 @@ def infisical_secrets():
     cli = shutil.which("infisical")
     if not cli:
         raise SyncError("Infisical CLI가 없습니다.")
-    env = {k: v for k, v in os.environ.items() if k != "INFISICAL_TOKEN"}
+    env = child_env()
 
     def run(*args, timeout=10):
         return subprocess.run([cli, *args, "--silent"], cwd="/", env=env, stdin=subprocess.DEVNULL,
@@ -119,6 +127,10 @@ def accounts_of(secrets):
                          "budget": Decimal(budget), "since": since})
     if not accounts:
         raise SyncError(f"Infisical {INFISICAL_PATH}에 Admin Key가 없습니다.")
+    missing = set(meta) - {account["name"] for account in accounts}
+    if missing:
+        names = ", ".join(sorted(name if ADMIN_SECRET.fullmatch(name) else "(이름 형식이 틀린 항목)" for name in missing))
+        raise SyncError(f"{META_SECRET}에 있는 계정의 키가 목록에 없습니다: {names}. 없앤 계정이면 {META_SECRET}에서도 지우세요.")
     return accounts
 
 
@@ -220,8 +232,7 @@ def query(account):
             raise AccountError("Admin Key 형식이 아님")
         used = cost_of(account["tag"], account["key"], account["since"])
     except AccountError as error:
-        # 서버 약속: error가 있으면 잔액을 0으로 보고 쓸 수 있는 계정에서 뺀다.
-        return {**row, "usedUsd": None, "remainingUsd": 0.0, "status": f"{error} (0$ 처리)", "error": str(error)}
+        return {**row, "usedUsd": None, "remainingUsd": None, "status": "조회 실패", "error": str(error)}
     remaining = max(Decimal(0), account["budget"] - used)
     return {**row, "usedUsd": float(used), "remainingUsd": float(remaining),
             "status": status_of(remaining, account["budget"]), "error": None}
@@ -232,8 +243,9 @@ def push_lock():
     """조회부터 전송까지 이 기기에서 하나만 돌게 한다. 먼저 조회한 실행이 나중 실행의 새 값을 덮어쓰지 않게 한다.
 
     flock이라 실패·강제 종료에도 프로세스가 끝나면 풀린다. 파일은 지우지 않는다(지우면 서로 다른 파일을 잠글 수 있다).
+    셸과 launchd의 XDG_STATE_HOME이 달라도 같은 파일을 잠그도록 홈 아래로 고정한다.
     """
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "bootstrap"
+    state = Path.home() / ".local/state/bootstrap"
     state.mkdir(parents=True, exist_ok=True)
     with open(state / "api-credits.lock", "w") as lock:
         try:
@@ -251,7 +263,8 @@ def push(snapshot, lock):
         # 잠금을 자식도 쥐게 해서, 이 프로세스만 죽고 전송이 남아도 다음 실행이 앞지르지 않는다.
         code = subprocess.run([node, str(Path(__file__).with_name("ws.mjs")), "credits-sync"],
                               input=json.dumps(snapshot, ensure_ascii=False), stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, text=True, timeout=PUSH_TIMEOUT, pass_fds=[lock.fileno()]).returncode
+                              stderr=subprocess.DEVNULL, text=True, env=child_env(), timeout=PUSH_TIMEOUT,
+                              pass_fds=[lock.fileno()]).returncode
     except subprocess.TimeoutExpired:
         raise SyncError("workspace 전송 시간이 초과됐습니다. 저장됐을 수 있습니다.") from None
     # ws의 오류에는 서버가 보낸 문구가 섞이므로 옮기지 않고 종료 코드만 쓴다.
@@ -267,17 +280,15 @@ def sync(command):
         checked_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # 값은 적어도 이때보다 새것이다.
         with ThreadPoolExecutor(max_workers=8) as pool:
             rows = list(pool.map(query, accounts))
-        failed = sum(row["error"] is not None for row in rows)
+        failed = [f"{row['secretName']} {row['error']}" for row in rows if row["error"] is not None]
         snapshot = {"checkedAt": checked_at, "accounts": rows}  # 합계는 서버가 accounts에서 계산한다.
         if command == "check":
             print(json.dumps(snapshot, ensure_ascii=False, indent=2))
-        elif failed == len(rows):
-            # 네트워크 장애 등으로 모두 실패했으면 마지막 정상 현황을 0$로 덮어쓰지 않는다.
-            reasons = ", ".join(sorted({row["error"] for row in rows}))
-            raise SyncError(f"모든 계정 조회에 실패해 올리지 않았습니다: {reasons}")
+        elif failed:
+            raise SyncError(f"계정 {len(rows)}개 중 {len(failed)}개를 조회하지 못해 올리지 않았습니다(기존 현황 유지): {', '.join(failed)}")
         else:
             push(snapshot, lock)
-            print(f"{checked_at} 계정 {len(rows)}개를 올렸습니다(조회 실패 {failed}개).")
+            print(f"{checked_at} 계정 {len(rows)}개를 올렸습니다.")
         return 2 if failed else 0
 
 

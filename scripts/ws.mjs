@@ -90,6 +90,27 @@ function bodyOf(v, usage) {
   if (!text.trim()) fail(`내용이 비었습니다. ${usage}`);
   return text;
 }
+// credits-sync: the server replaces the whole snapshot, so only a complete one goes out. Every field is checked by name
+// and value, so nothing but an account name ([A-Z0-9_]) is free text and a pasted key cannot travel in it.
+const hasOnly = (v, names) => !!v && typeof v === 'object' && !Array.isArray(v)
+  && Object.keys(v).length === names.length && names.every((name) => Object.hasOwn(v, name));
+const isStamp = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(v)
+  && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString() === v.replace('Z', '.000Z');
+const isUsd = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+function isCreditAccount(a) {
+  if (!hasOnly(a, ['secretName', 'provider', 'label', 'since', 'budgetUsd', 'usedUsd', 'remainingUsd', 'status', 'error'])) return false;
+  const [, tag, label] = (typeof a.secretName === 'string' && /^(GPT|ANTHROPIC)_ADMIN_KEY_([A-Z0-9_]{1,60})$/.exec(a.secretName)) || [];
+  return !!tag && a.provider === (tag === 'GPT' ? 'OpenAI' : 'Anthropic') && a.label === label
+    && typeof a.since === 'string' && isStamp(`${a.since}T00:00:00Z`)
+    && [a.budgetUsd, a.usedUsd, a.remainingUsd].every(isUsd)
+    && Math.abs(a.remainingUsd - Math.max(0, a.budgetUsd - a.usedUsd)) < 0.01
+    && ['OK', '잔액 적음', '소진 추정'].includes(a.status) && a.error === null;
+}
+function isCreditsSnapshot(s) {
+  return hasOnly(s, ['checkedAt', 'accounts']) && isStamp(s.checkedAt)
+    && Array.isArray(s.accounts) && s.accounts.length > 0 && s.accounts.every(isCreditAccount)
+    && new Set(s.accounts.map((a) => a.secretName)).size === s.accounts.length;
+}
 function request(cmd, args) {
   switch (cmd) {
     case 'login':
@@ -159,8 +180,7 @@ function request(cmd, args) {
       if (args.length) fail('ws credits-sync (JSON은 stdin으로)');
       let snapshot;
       try { snapshot = JSON.parse(readFileSync(0, 'utf8')); } catch { /* reported below */ }
-      // An empty list must never replace the last good snapshot.
-      if (!Array.isArray(snapshot?.accounts) || !snapshot.accounts.length) fail('stdin에서 크레딧 현황 JSON(비어 있지 않은 accounts)을 읽지 못했습니다.');
+      if (!isCreditsSnapshot(snapshot)) fail('크레딧 현황이 허용된 형식이 아니거나 조회에 실패한 계정이 있어 보내지 않았습니다.'); // never echoes the input
       return { op: 'credits_sync', snapshot };
     }
     case 'comment': {
@@ -177,8 +197,8 @@ function request(cmd, args) {
   }
 }
 
-function token(url) {
-  const r = spawnSync('cloudflared', ['access', 'token', `-app=${url}`], { encoding: 'utf8', timeout: TOKEN_TIMEOUT });
+function token(url, env) {
+  const r = spawnSync('cloudflared', ['access', 'token', `-app=${url}`], { encoding: 'utf8', timeout: TOKEN_TIMEOUT, env });
   if (r.error?.code === 'ENOENT') fail(`cloudflared가 없습니다(brew install cloudflared). ${LOGIN}`, 2);
   if (r.error?.code === 'ETIMEDOUT') fail('cloudflared access token 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.');
   if (r.error) fail(`cloudflared를 실행하지 못했습니다(${r.error.code ?? r.error.message}).`);
@@ -263,11 +283,15 @@ const [cmd, ...rest] = process.argv.slice(2);
 const workOnly = cmd === 'schedule' && rest.includes('--work');
 const body = request(cmd, rest);
 const url = base();
+// credits-sync may be run from a shell that holds other tokens: cloudflared gets only what it needs.
+const childEnv = body.op === 'credits_sync'
+  ? Object.fromEntries(['HOME', 'PATH', 'USER', 'LOGNAME', 'TMPDIR'].filter((k) => k in process.env).map((k) => [k, process.env[k]]))
+  : process.env;
 let res; let text;
 try {
   res = await fetch(`${url}/api/cli`, {
     method: 'POST', redirect: 'manual',
-    headers: { 'cf-access-token': token(url), 'content-type': 'application/json', 'x-workspace-cli': '1' },
+    headers: { 'cf-access-token': token(url, childEnv), 'content-type': 'application/json', 'x-workspace-cli': '1' },
     body: JSON.stringify(body), signal: AbortSignal.timeout(HTTP_TIMEOUT),
   });
   // Access answers an ended session with a redirect to its login page, the app with 401.

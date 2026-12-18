@@ -223,7 +223,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 | `/ai` | `DEEPSEEK_API_KEY` | [Pi에 DeepSeek 등록](agents/orca.md#deepseek-가져오기-pi) |
 | `/ai` | `OPENROUTER_API_KEY` | [Pi에 OpenRouter 등록](agents/paseo.md#openrouter-모델-pi) |
 | `/ai` | `ELEVENLABS_API_KEY`, `FAL_AI_API_KEY`, `FIRECRAWL_API_KEY`, `FIREWORKS_API_KEY`, `TRIPO_API_KEY` | 각 서비스 API |
-| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 계정별 사용량 조회(`scripts/api-credits.py`, 읽기만 함). `CREDIT_META`는 계정별 기준액과 집계 시작일 |
+| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 계정별 사용량 조회(`scripts/api-credits.py`, 읽기만 함). `CREDIT_META`는 계정별 기준액과 집계 시작일이고, 계정을 없앨 때는 키와 함께 그 항목도 지운다(남아 있으면 전송하지 않음) |
 | `/cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare 계정과 API 접근 |
 | `/figma` | `ADMIN_TOKEN`, `COMMENT_READ_TOKEN` | Figma 관리와 댓글 조회 |
 | `/npm` | `NPM_TOKEN` | npm 인증 |

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -428,21 +428,22 @@ test('ws help에 새 명령·옵션·링크 안내가 있다', async (t) => {
   for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url']) assert.ok(help.stdout.includes(word), word);
 });
 
-test('credits-sync: stdin 현황을 그대로 보내고, 비었거나 깨진 입력은 보내지 않으며, 시간 초과는 저장 여부를 알린다', async (t) => {
+const creditAccount = (over = {}) => ({
+  secretName: 'GPT_ADMIN_KEY_X', provider: 'OpenAI', label: 'X', since: '2026-01-01',
+  budgetUsd: 200, usedUsd: 285.255, remainingUsd: 0, status: '소진 추정', error: null, ...over,
+});
+const creditSnapshot = (over = {}) => ({ checkedAt: '2026-12-18T00:00:00Z', accounts: [creditAccount()], ...over });
+
+test('credits-sync: 온전한 현황을 그대로 보내고 시간 초과는 저장 여부를 알린다', async (t) => {
   let hang = false;
   const { url, requests } = await withServer(t, (req, res) => { if (!hang) json(res, { ok: true, data: { count: 1 } }); });
   const home = makeHome(t);
   setUrl(home, url);
-  const snapshot = { checkedAt: '2026-12-18T00:00:00Z', accounts: [{ secretName: 'GPT_ADMIN_KEY_X', usedUsd: 1 }] };
-
+  const snapshot = creditSnapshot({ accounts: [creditAccount(), creditAccount({
+    secretName: 'ANTHROPIC_ADMIN_KEY_X', provider: 'Anthropic', budgetUsd: 0.3, usedUsd: 0.1, remainingUsd: 0.2, status: 'OK' })] });
   const sent = await runWs(['credits-sync'], { home, input: JSON.stringify(snapshot) });
   assert.equal(sent.code, 0, sent.stderr);
   assert.deepEqual(requests.map((r) => r.body), [{ op: 'credits_sync', snapshot }]);
-
-  for (const input of ['', '{', 'null', '[]', '{}', '{"accounts":[]}']) {
-    const bad = await runWs(['credits-sync'], { home, input });
-    assert.equal(bad.code, 1, input);
-  }
   assert.equal((await runWs(['credits-sync', 'x'], { home, input: JSON.stringify(snapshot) })).code, 1);
   assert.equal(requests.length, 1);
 
@@ -450,4 +451,53 @@ test('credits-sync: stdin 현황을 그대로 보내고, 비었거나 깨진 입
   const slow = await runWs(['credits-sync'], { home, input: JSON.stringify(snapshot), env: { WS_HTTP_TIMEOUT_MS: '120' } });
   assert.equal(slow.code, 1);
   assert.match(slow.stderr, /저장됐을 수 있으니/);
+});
+
+test('credits-sync: 허용하지 않은 필드·값·실패 계정은 보내지 않고 입력을 되풀이하지 않는다', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  const key = ['sk', 'admin', 'fixture-secret-0001'].join('-');
+  const account = (over) => creditSnapshot({ accounts: [creditAccount(), creditAccount({ secretName: 'GPT_ADMIN_KEY_Y', label: 'Y', ...over })] });
+  const { error: _error, ...noError } = creditAccount();
+  const cases = {
+    '빈 입력': '', '깨진 JSON': `{"${key}`, null: null, 배열: [], '빈 객체': {}, '빈 목록': creditSnapshot({ accounts: [] }),
+    '목록 아님': creditSnapshot({ accounts: { 0: creditAccount() } }), '계정이 문자열': creditSnapshot({ accounts: [key] }),
+    '계정이 null': creditSnapshot({ accounts: [null] }), '계정 중첩': creditSnapshot({ accounts: [[creditAccount()]] }),
+    '최상위 임의 필드': creditSnapshot({ key }), '계정 임의 필드': account({ key }), '빠진 필드': creditSnapshot({ accounts: [noError] }),
+    '__proto__ 필드': JSON.stringify(creditSnapshot()).replace('{', `{"__proto__":{"key":"${key}"},`),
+    '이름에 키': account({ secretName: key }), '이름 중첩': account({ secretName: ['GPT_ADMIN_KEY_Y'] }),
+    '라벨에 키': account({ label: key }), '라벨 중첩': account({ label: { key } }), '제공사 불일치': account({ provider: 'Anthropic' }),
+    '시작일에 키': account({ since: key }), '없는 날짜': account({ since: '2026-02-30' }), '시작일 중첩': account({ since: ['2026-01-01'] }),
+    '상태에 키': account({ status: key }), '상태 중첩': account({ status: ['OK'] }),
+    '조회 시각에 키': creditSnapshot({ checkedAt: key }), '조회 시각 형식': creditSnapshot({ checkedAt: '2026-12-18' }),
+    '조회 시각 중첩': creditSnapshot({ checkedAt: ['2026-12-18T00:00:00Z'] }),
+    '금액 문자열': account({ budgetUsd: '200' }), '금액 음수': account({ usedUsd: -1, remainingUsd: 200 }), '금액 중첩': account({ budgetUsd: [200] }),
+    '무한대 금액': JSON.stringify(creditSnapshot()).replace('285.255', '1e999'), '잔액 불일치': account({ remainingUsd: 200 }),
+    '실패한 계정': account({ error: '조회 실패' }), '오류에 키': account({ error: key }), '빈 오류': account({ error: '' }),
+    '사용액 없음': account({ usedUsd: null }), '모든 계정 실패': creditSnapshot({ accounts: [creditAccount({ usedUsd: null, error: 'x' })] }),
+    '같은 계정 두 번': creditSnapshot({ accounts: [creditAccount(), creditAccount()] }),
+  };
+  await Promise.all(Object.entries(cases).map(async ([name, value]) => {
+    const got = await runWs(['credits-sync'], { home, input: typeof value === 'string' ? value : JSON.stringify(value) });
+    assert.equal(got.code, 1, name);
+    assert.match(got.stderr, /보내지 않았습니다/, name);
+    assert.ok(!`${got.stdout}${got.stderr}`.includes('fixture-secret'), name);
+  }));
+  assert.equal(requests.length, 0);
+});
+
+test('credits-sync: cloudflared에 다른 토큰을 넘기지 않고, 다른 명령의 환경은 그대로 둔다', async (t) => {
+  const { url } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  writeFileSync(join(home, 'bin/cloudflared'), '#!/bin/sh\nenv > "$HOME/child-env"\nprintf test-token\n');
+  const env = { GH_TOKEN: 'planted', OPENAI_API_KEY: 'planted', HTTPS_PROXY: 'planted' };
+  const sent = await runWs(['credits-sync'], { home, env, input: JSON.stringify(creditSnapshot()) });
+  assert.equal(sent.code, 0, sent.stderr);
+  const seen = readFileSync(join(home, 'child-env'), 'utf8');
+  assert.ok(seen.includes(`HOME=${home}`));
+  assert.ok(!seen.includes('planted'), seen);
+  assert.equal((await runWs(['search', 'x'], { home, env })).code, 0);
+  assert.match(readFileSync(join(home, 'child-env'), 'utf8'), /HTTPS_PROXY=planted/);
 });

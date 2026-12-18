@@ -34,7 +34,7 @@ FAKE_INFISICAL = f"""#!{sys.executable}
 import json, os, sys
 home = os.environ['HOME']
 with open(home + '/infisical.log', 'a') as log:
-    log.write(json.dumps({{'args': sys.argv[1:], 'token': 'INFISICAL_TOKEN' in os.environ}}) + '\\n')
+    log.write(json.dumps({{'args': sys.argv[1:], 'env': dict(os.environ)}}) + '\\n')
 if sys.argv[1] == 'profile':
     print('fixture-profile')
 elif sys.argv[1] == 'secrets':
@@ -106,8 +106,8 @@ class SyncTests(unittest.TestCase):
         (self.home / ".config/ws").mkdir(parents=True)
         (self.home / ".config/ws/url").write_text(self.ws.url)
         self.executable("infisical", FAKE_INFISICAL)
-        self.executable("cloudflared", "#!/bin/sh\nprintf test-token\n")
-        os.symlink(shutil.which("node"), self.home / "bin/node")
+        self.executable("cloudflared", "#!/bin/sh\nenv > \"$HOME/cloudflared-env\"\nprintf test-token\n")
+        self.executable("node", f'#!/bin/sh\nenv > "$HOME/node-env"\nexec "{shutil.which("node")}" "$@"\n')
         self.listing(LISTING)
 
     def executable(self, name, text):
@@ -134,7 +134,8 @@ class SyncTests(unittest.TestCase):
                 raise reply
             return reply
 
-        env = {"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin", "INFISICAL_TOKEN": "stale"}
+        env = {"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin",
+               **{name: "planted" for name in ("INFISICAL_TOKEN", "INFISICAL_API_KEY", "GH_TOKEN", "OPENAI_API_KEY", "WS_HTTP_TIMEOUT_MS")}}
         out = io.StringIO()
         with patch.dict(os.environ, env, clear=True), patch.object(mod, "http_get_json", api), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -148,7 +149,10 @@ class SyncTests(unittest.TestCase):
                 self.assertNotIn(part, leaked)
         for call in calls:
             self.assertTrue(any(call["args"][:len(c)] == c for c in READ_ONLY), call)
-            self.assertFalse(call["token"])
+            self.assertEqual(call["env"]["HOME"], str(self.home))
+            self.assertNotIn("planted", call["env"].values())
+        for seen in (self.home / "node-env", self.home / "cloudflared-env"):
+            self.assertNotIn("planted", seen.read_text() if seen.exists() else "")
         return code, text
 
     def pushed(self):
@@ -218,25 +222,39 @@ class SyncTests(unittest.TestCase):
                 self.assertIn("CREDIT_META", text)
                 self.assertEqual((self.api_urls, self.pushed()), ([], []))
 
-    def test_partial_failure_is_marked_and_reported(self):
-        # 형식이 틀린 키는 목록에서 조용히 빠지지 않고 오류로 남으며, 어느 API에도 보내지 않는다.
-        self.listing({**LISTING, "GPT_ADMIN_KEY_C": ANTHROPIC})
-        code, text = self.run_main("push", openai=openai_page(10), anthropic=mod.AccountError("조회 거절 (HTTP 401)"))
-        self.assertEqual(code, 2, text)
-        self.assertIn("조회 실패 2개", text)
-        rows = {a["secretName"]: a for a in self.pushed()[0]["snapshot"]["accounts"]}
-        self.assertEqual(rows["GPT_ADMIN_KEY_A"]["remainingUsd"], 190.0)
-        self.assertEqual(rows["ANTHROPIC_ADMIN_KEY_B"]["error"], "조회 거절 (HTTP 401)")
-        self.assertEqual(rows["GPT_ADMIN_KEY_C"]["error"], "Admin Key 형식이 아님")
-        self.assertIsNone(rows["GPT_ADMIN_KEY_C"]["usedUsd"])
-        self.assertEqual(len(self.api_urls), 2)
-
-    def test_total_failure_keeps_last_snapshot(self):
-        down = mod.AccountError("네트워크 오류 또는 시간 초과")
-        code, text = self.run_main("push", openai=down, anthropic=down)
+    def test_any_account_failure_keeps_last_snapshot(self):
+        self.listing({**LISTING, "GPT_ADMIN_KEY_C": ANTHROPIC})  # 형식이 틀린 키는 어느 API에도 보내지 않는다
+        denied, down = mod.AccountError("조회 거절 (HTTP 401)"), mod.AccountError("네트워크 오류 또는 시간 초과")
+        code, text = self.run_main("push", openai=openai_page(10), anthropic=denied)
         self.assertEqual(code, 1)
-        self.assertIn("올리지 않았습니다", text)
+        self.assertEqual(text, "오류: 계정 3개 중 2개를 조회하지 못해 올리지 않았습니다(기존 현황 유지): "
+                               "ANTHROPIC_ADMIN_KEY_B 조회 거절 (HTTP 401), GPT_ADMIN_KEY_C Admin Key 형식이 아님\n")
+        self.assertEqual(len(self.api_urls), 2)
+        self.assertEqual(self.run_main("push", openai=down, anthropic=down)[0], 1)
         self.assertEqual(self.pushed(), [])
+        code, text = self.run_main("check", openai=openai_page(10), anthropic=denied)
+        self.assertEqual(code, 2)
+        rows = {a["secretName"]: (a["usedUsd"], a["remainingUsd"], a["error"]) for a in json.loads(text)["accounts"]}
+        self.assertEqual(rows["GPT_ADMIN_KEY_A"], (10.0, 190.0, None))
+        self.assertEqual(rows["ANTHROPIC_ADMIN_KEY_B"], (None, None, "조회 거절 (HTTP 401)"))
+
+    def test_account_in_meta_but_not_listed_blocks_push(self):
+        meta = json.dumps({"GPT_ADMIN_KEY_A": {}, "ANTHROPIC_ADMIN_KEY_B": {"budget": "300"}})
+        self.listing({"GPT_ADMIN_KEY_A": OPENAI, "CREDIT_META": meta})
+        code, text = self.run_main("push", openai=openai_page(1))
+        self.assertEqual(code, 1)
+        self.assertIn("ANTHROPIC_ADMIN_KEY_B", text)
+        self.listing({"GPT_ADMIN_KEY_A": OPENAI, "CREDIT_META": json.dumps({OPENAI: {}})})
+        code, text = self.run_main("push", openai=openai_page(1))  # 이름 자리에 붙여 넣은 키는 되풀이하지 않는다
+        self.assertEqual(code, 1)
+        self.assertIn("이름 형식이 틀린 항목", text)
+        self.assertEqual((self.api_urls, self.pushed()), ([], []))
+
+    def test_removing_key_and_meta_together_drops_the_account(self):
+        self.listing({"GPT_ADMIN_KEY_A": OPENAI, "CREDIT_META": json.dumps({"GPT_ADMIN_KEY_A": {}})})
+        code, text = self.run_main("push", openai=openai_page(1))
+        self.assertEqual(code, 0, text)
+        self.assertEqual([a["secretName"] for a in self.pushed()[0]["snapshot"]["accounts"]], ["GPT_ADMIN_KEY_A"])
 
     def test_ws_failures_use_fixed_messages(self):
         # 서버 오류 문구에 키나 다른 내용이 섞여도 옮기지 않는다(키 검사는 run_main 공통).
@@ -249,10 +267,10 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("로그인이 필요합니다", text)
 
-    def spawn(self, api):
+    def spawn(self, api, **env):
         process = subprocess.Popen([sys.executable, "-I", "-c", DRIVER, str(SCRIPT), api.url], stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                   env={"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin"})
+                                   env={"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin", **env})
         self.addCleanup(process.stdout.close)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
@@ -285,7 +303,7 @@ class SyncTests(unittest.TestCase):
         api, release = self.slow_api()
         first = self.spawn(api)
         self.until(lambda: len(api.requests) == 2)
-        second = self.spawn(api)
+        second = self.spawn(api, XDG_STATE_HOME=str(self.home / "other-state"))  # 상태 경로가 달라도 같은 잠금
         out, _ = second.communicate(timeout=20)
         self.assertEqual(second.returncode, 1, out)
         self.assertIn("다른 동기화가 실행 중", out)
