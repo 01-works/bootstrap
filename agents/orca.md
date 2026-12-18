@@ -74,7 +74,7 @@
 |---|---|---|---|---|
 | 작업 분해, 워커 배정, 리뷰·병합 판단 | 코디네이터 | `claude` | `claude-opus-5-5` | `medium` |
 | 범위가 분명한 구현·수정, 리뷰 반영, CI 수정 | Builder | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`, `medium` 없음)* |
-| 시각 완성도가 중요한 UI 구현 + Orca 내장 브라우저(`orca tab`·`snapshot`) 검증 | Frontend Builder | `claude` | `claude-opus-5-5` | `medium` |
+| 시각 완성도가 중요한 UI 구현 + [Orca 내장 브라우저](browser.md)(`orca tab`·`snapshot`) 검증 | Frontend Builder | `claude` | `claude-opus-5-5` | `medium` |
 | 범위 모호, 설계 판단, 돈·권한·보안, 통합 구현, 읽기 전용 탐색(로그 분석·코드 지도·복잡 탐색) | Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* |
 | 1차 코드·로직·회귀 리뷰 (매 회차 새 읽기 전용 세션) | Logic Reviewer | `codex` | `gpt-6.3-astra` | `medium` *(경미 시 `low`)* |
 | 주요 설계 결정, 중대 지적, 과설계·적대적 심층 리뷰, 돈·권한 경계 심층 리뷰(작은 권한·결제 변경 포함) | Architect / Deep Review | `codex` / `claude` | `gpt-6.3-astra` / `claude-opus-5-5` | `high` |

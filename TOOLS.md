@@ -36,12 +36,15 @@ flowchart LR
     NPM["npm · npx"]
     PNPM["pnpm"]
     VERCEL["Vercel CLI"]
+    CFCLI["Cloudflare CLI (cloudflare)<br/>API · Workers"]
   end
   FNM --> NODE
   NODE --> NPM
   PNPM --> PP["pnpm 프로젝트"]
   PNPM -->|전역 설치| VERCEL
   NODE --> VERCEL
+  PNPM -->|전역 설치| CFCLI
+  NODE --> CFCLI
   NPM --> NP["npm 프로젝트 · npx로 실행하는 MCP"]
 
   subgraph sgDocker["컨테이너"]
@@ -72,16 +75,18 @@ flowchart LR
   CODEX -.-> PASEO
 
   subgraph sgBrowser["브라우저"]
+    ORCAB["Orca 내장 브라우저<br/>기본"]
     CHROME["Google Chrome<br/>개인, 요청 시"]
-    CHROMEBETA["Chrome Beta<br/>에이전트 전용"]
+    CHROMEBETA["Chrome Beta<br/>에이전트 전용, 예비"]
     UV["uv"]
-    BU["Browser Use CLI<br/>· 공식 스킬"]
+    BU["Browser Use CLI<br/>· 공식 스킬, 예비"]
   end
   UV -->|도구 설치| BU
   CHROMEBETA -->|기본 연결| BU
   CHROME -.->|사용자 승인| BU
-  BU --> CC
-  BU --> CODEX
+  BU -.-> CC
+  BU -.-> CODEX
+  ORCA --> ORCAB
 
   subgraph sgTunnel["터널"]
     CF["cloudflared<br/>Cloudflare Tunnel"]
@@ -94,7 +99,7 @@ flowchart LR
   classDef use fill:#ffffff,stroke:#d1d5db,color:#333
 
   class BREW,CC,CODEX,PNPM script
-  class CLT,NODE,NPM,VM,VERCEL,PI,BU bundled
+  class CLT,NODE,NPM,VM,VERCEL,CFCLI,PI,BU,ORCAB bundled
   class FNM,COLIMA,DOCKER,CLAUDEAPP,CHATGPT,ORCA,PASEO,AGY,CF,GH,GL,TSAPP,CHROME,CHROMEBETA,UV brew
   class PP,NP,GIT,HOOK,LOCAL use
 ```
@@ -131,6 +136,7 @@ flowchart LR
 | Node | fnm (`runtimes` 단계) | [nodejs.org](https://nodejs.org/en/download) | fnm이 공식 권장 방법 중 하나 | 2026-10-07 |
 | pnpm | `runtimes` 단계 (공식 설치 스크립트) | [pnpm.io](https://pnpm.io/installation) | Node와 따로 설치되는 단독 실행 파일. 프로젝트의 `packageManager`에 고정된 버전은 자동으로 받아 쓴다([`pmOnFail`](https://pnpm.io/settings/cli) 기본값). 업데이트는 `pnpm self-update` | 2026-10-07 |
 | Vercel CLI | `runtimes` 단계 (pnpm 전역 설치) | [vercel.com](https://vercel.com/docs/cli) | 공식 문서의 pnpm 방법. `vercel upgrade --enable-auto`로 자동 업데이트를 켠다 ([문서](https://vercel.com/docs/cli/upgrade)). Homebrew `vercel-cli`는 공식 문서에 없다 | 2026-10-07 |
+| Cloudflare CLI (`cloudflare`) | `runtimes` 단계 (pnpm 전역 설치) | [Cloudflare](https://developers.cloudflare.com/cf/get-started/#install-cf) | Cloudflare API·Workers용. 공식 문서는 npm·yarn·pnpm 전역 설치만 안내한다(Homebrew `cf`는 타임스탬프 필터로 다른 도구). [전역 npm 패키지](development/node.md#전역-npm-패키지) 원칙대로 pnpm 전역으로 설치한다. 패키지가 `cf`·`cloudflare` 명령을 함께 설치하며, `cf` 이름이 다른 도구와 겹칠 수 있어 설치는 `cloudflare` 명령으로 확인하고 진단·인증 안내에도 `cloudflare`를 쓴다. 업데이트는 `cloudflare self-update`로, 자동 갱신이 하루에 한 번 실행한다. cloudflared(터널)와 별개다 | 2026-12-18 |
 
 ## 컨테이너
 
@@ -159,13 +165,14 @@ ripgrep은 따로 설치하지 않는다. Claude Code는 `rg`가 없으면 내�
 
 | 도구 | 우리 설치 방법 | 공식 문서 | 비고 | 확인일 |
 |---|---|---|---|---|
+| Orca 내장 브라우저 | Orca 앱에 포함 | [브라우저](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/browser/overview.mdx), [프로필](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/browser/profiles.mdx) | 브라우저 작업 기본 도구. 프로필은 기기마다 사용자가 만들고 로그인한다 → [운영 지침](agents/browser.md) | 2026-12-18 |
 | Google Chrome | `cask "google-chrome"` | [Chrome](https://www.google.com/chrome/), [승인형 직접 연결](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect) | 개인용. 사용자가 요청할 때만 에이전트가 연결하며 연결마다 사용자 승인. 원격 디버깅 허용은 처음 쓸 때 사용자가 Chrome에서 켠다 | 2026-10-18 |
-| Google Chrome Beta | `cask "google-chrome@beta"` | [Chrome Beta](https://www.google.com/chrome/beta/) | 에이전트 전용. 개인 Chrome과 앱이 달라야 Dock·링크 열기가 섞이지 않는다. 전용 프로필·고정 포트(9333)로 띄워 승인 없이 연결 | 2026-10-19 |
+| Google Chrome Beta | `cask "google-chrome@beta"` | [Chrome Beta](https://www.google.com/chrome/beta/) | 에이전트 전용(예비). 개인 Chrome과 앱이 달라야 Dock·링크 열기가 섞이지 않는다. 전용 프로필·고정 포트(9333)로 띄워 승인 없이 연결 | 2026-10-19 |
 | uv | Apple Silicon: `brew "uv"`. Intel: `homebrew` 단계의 공식 설치기 | [astral.sh](https://docs.astral.sh/uv/getting-started/installation/) | Intel은 Rust·LLVM 소스 빌드를 피하고 `~/.local/bin`에 공식 바이너리를 설치한다. 기존 CLI·셸 설정 유지. Browser Use를 Node와 독립된 도구 환경에 설치한다 | 2026-10-19 |
-| Browser Use | `browser` 단계 (`uv tool install --python 3.12 browser-use`) | [공식 CLI](https://docs.browser-use.com/open-source/browser-use-cli) | 브라우저 작업 기본 도구. 공식 스킬을 Codex·Claude에 배치 → [운영 지침](agents/browser.md) | 2026-10-19 |
+| Browser Use | `browser` 단계 (`uv tool install --python 3.12 browser-use`) | [공식 CLI](https://docs.browser-use.com/open-source/browser-use-cli) | Orca 내장 브라우저를 쓸 수 없을 때의 예비 도구. 공식 스킬을 Codex·Claude에 배치 → [운영 지침](agents/browser-use.md) | 2026-10-19 |
 
 ## 터널
 
 | 도구 | 우리 설치 방법 | 공식 문서 | 비고 | 확인일 |
 |---|---|---|---|---|
-| cloudflared | `Brewfile` | [Cloudflare](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) | Cloudflare Tunnel 연결 프로그램. Homebrew가 첫 번째 공식 방법 | 2026-10-07 |
+| cloudflared | `Brewfile` | [Cloudflare](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/) | Cloudflare Tunnel 연결 프로그램. Homebrew가 첫 번째 공식 방법. Cloudflare API·Workers용 Cloudflare CLI(`cloudflare`)와 별개다 | 2026-10-07 |

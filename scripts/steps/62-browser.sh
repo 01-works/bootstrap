@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 브라우저 작업의 기본 도구 Browser Use CLI와 공식 스킬, 에이전트 전용 Chrome(Chrome Beta) 자동 시작.
-# 개인 Chrome의 원격 디버깅은 사용자가 처음 한 번 직접 허용한다 (agents/browser.md).
+# Orca 내장 브라우저를 쓸 수 없을 때의 예비 도구 Browser Use CLI와 공식 스킬, 에이전트 전용 Chrome(Chrome Beta) 자동 시작.
+# 개인 Chrome의 원격 디버깅은 사용자가 처음 한 번 직접 허용한다 (agents/browser-use.md).
 set -euo pipefail
 source "$BOOTSTRAP_ROOT/scripts/lib.sh"
 

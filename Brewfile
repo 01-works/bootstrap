@@ -27,10 +27,10 @@ cask "stablyai/orca/orca"  # 그냥 "orca"는 다른 앱(Plotly)이다
 cask "antigravity-cli"  # agy. Orca·Paseo의 Antigravity 에이전트가 Gemini 모델을 쓴다
 cask "tailscale-app"  # 기기 간 원격 접속
 
-# 브라우저 (agents/browser.md). 에이전트는 Chrome Beta의 전용 프로필을 Browser Use CLI로 조작한다.
+# 브라우저 (agents/browser.md). 기본은 Orca 내장 브라우저. 예비로 Chrome Beta의 전용 프로필을 Browser Use CLI로 조작한다.
 # 앱이 달라야 개인 Chrome과 Dock·링크 열기가 섞이지 않는다.
-cask "google-chrome"       # 개인용. 본인 계정·실제 결제 수단·사람만 가능한 인증 인계에 연결
-cask "google-chrome@beta"  # 에이전트 전용
+cask "google-chrome"       # 개인용. 에이전트는 사용자가 요청할 때만 연결
+cask "google-chrome@beta"  # 에이전트 전용(예비)
 # Intel은 Homebrew 바이너리가 없어 Rust·LLVM까지 소스 빌드된다. homebrew 단계에서 공식 uv 바이너리를 설치한다.
 brew "uv" unless OS.mac? && Hardware::CPU.intel?
 

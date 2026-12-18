@@ -249,4 +249,4 @@ macOS에서 `paseo` 단계는 `~/Library/Application Support/Paseo/desktop-setti
 
 데스크톱에서 데몬을 계획적으로 멈출 때는 자동 복구부터 끈다. `launchctl bootout gui/$(id -u)/local.bootstrap.paseo` 후 `~/Library/LaunchAgents/local.bootstrap.paseo.plist`를 지우면 다음 로그인에도 시작하지 않는다. 노트북에는 이 등록을 만들지 않는다. 설치한 스킬이 현재 세션에 보이지 않으면 새 에이전트를 연다.
 
-작업자의 브라우저 작업은 [브라우저 작업](browser.md)의 운영 규칙(Chrome 선택과 인계, 작업자별 owner·창, 탭 반납)을, 네이티브 GUI 작업은 [기기 GUI 작업](computer-use.md)을 따른다. Paseo 작업자의 Computer Use 지원은 확인되지 않았으므로 GUI 작업을 기본으로 배정하지 않는다.
+작업자의 브라우저 작업은 [브라우저 작업](browser.md)을 따르고, Orca가 없는 기기에서는 [Browser Use](browser-use.md)의 운영 규칙(작업자별 owner·창, 탭 반납)을 따른다. 네이티브 GUI 작업은 [기기 GUI 작업](computer-use.md)을 따른다. Paseo 작업자의 Computer Use 지원은 확인되지 않았으므로 GUI 작업을 기본으로 배정하지 않는다.

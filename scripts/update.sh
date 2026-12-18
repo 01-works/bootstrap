@@ -8,7 +8,7 @@
 #      터미널에서 ./bootstrap.sh update를 실행하면 대기로 남은 단계까지 다시 실행한다.
 #   4. 결과를 상태 파일에 남기고, --auto는 결과가 바뀔 때만 알린다 (macOS 알림, 설정했으면 휴대폰).
 #   5. 실패해도 적용 기록은 앞으로 옮기고, 실패한 단계만 이어서 다시 시도한다 (같은 커밋은 한 시간 뒤).
-#   6. 저장소와 별개로 에이전트 CLI(Claude Code·Codex)를 단계보다 먼저 올린다. --auto는 하루에 한 번, 터미널에서는 매번 확인한다.
+#   6. 저장소와 별개로 CLI(Claude Code·Codex·Cloudflare CLI)를 단계보다 먼저 올린다. --auto는 하루에 한 번, 터미널에서는 매번 확인한다.
 #   7. 받은 뒤 매번 개인 Mac의 01 Sites CLI 연결을 확인한다. Paseo가 없어도 한다 (scripts/sites-cli.mjs).
 #      Paseo가 있으면 저장소 밖 개인 배치표로 Paseo Tailscale 연결과 host의 work 값을 맞춘다 (scripts/paseo-tailnet.mjs, scripts/paseo-host-work.mjs).
 #      Infisical /ai의 GPT 키로 Paseo 음성 키도 맞추고, 예전 Paseo API provider·프로필을 지운다 (scripts/paseo-api-key.py --infisical).
@@ -135,9 +135,12 @@ header() {
   printf '\n[%s]\n' "$(date '+%F %T')"
 }
 
-# 에이전트 CLI를 공식 업데이트 명령으로 올린다. 공식 설치 스크립트의 자체 업데이트는 CLI를 직접 실행할 때 돌아서,
+# 자체 업데이트 명령이 있는 CLI를 올린다. 공식 설치 스크립트의 자체 업데이트는 CLI를 직접 실행할 때 돌아서,
 # Paseo·exec로만 쓰는 기기에서는 오래 멈춰 있을 수 있다. 새 모델은 최신 CLI에서만 열리기도 한다 (agents/codex.md).
-# 새 버전은 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 둔다. 실패해도 저장소 반영은 계속하고 기록만 남긴다.
+# Cloudflare CLI(cloudflare)는 공식 업데이트 명령 self-update가 있어 여기서 하루에 한 번 올린다 (TOOLS.md).
+# cf 이름은 다른 도구와 겹칠 수 있어 cloudflare 명령을 쓴다.
+# Claude Code·Codex는 새 버전을 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 둔다.
+# 실패해도 저장소 반영은 계속하고 기록만 남긴다.
 CLI_UPDATE_HOURS=24
 # 한 CLI를 올리는 데 쓰는 최대 시간(초). 멈추면 잠금을 계속 잡아 저장소 반영까지 막히므로 끝내고 넘어간다.
 CLI_UPDATE_TIMEOUT="${BOOTSTRAP_CLI_UPDATE_TIMEOUT:-600}"
@@ -189,11 +192,12 @@ update_clis() {
   if [[ "$AUTO" == 1 && -n "$(find "$STATE/cli-updated" -mmin -$((CLI_UPDATE_HOURS * 60)) 2>/dev/null)" ]]; then
     return 0
   fi
-  local cli sub before after st out='' failed=0
+  local spec cli sub before after st out='' failed=0
   local -a cmd
-  for cli in claude codex; do
+  for spec in claude:update codex:update cloudflare:self-update; do
+    cli="${spec%%:*}"
+    sub="${spec#*:}"
     has "$cli" || continue
-    sub=update
     if [[ "$DRY_RUN" == 1 ]]; then
       info "[dry-run] $cli $sub"
       continue

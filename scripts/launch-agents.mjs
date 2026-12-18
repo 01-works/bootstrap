@@ -194,7 +194,7 @@ export function definitions({ home, laptop, env = {}, root = REPO_ROOT, roles = 
     ? { ...stateEnv, PASEO_HOME: env.PASEO_HOME } : stateEnv;
   const riskState = join(stateHome, 'risk-review');
   const defs = {
-    // 여러 에이전트가 각자 창을 쓰므로, 가려진 창의 렌더링과 백그라운드 타이머를 멈추지 않게 한다 (측정: agents/browser.md).
+    // 여러 에이전트가 각자 창을 쓰므로, 가려진 창의 렌더링과 백그라운드 타이머를 멈추지 않게 한다 (측정: agents/browser-use.md).
     'agent-chrome': {
       label: LABELS['agent-chrome'],
       args: [CHROME_BETA, `--user-data-dir=${profile}`, `--remote-debugging-port=${AGENT_CHROME_PORT}`,

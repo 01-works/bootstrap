@@ -19,7 +19,7 @@ export function skillPlan({ home, env, official }) {
   return { plan: destinations.filter(path => !present(path)), paths: destinations.filter(present) };
 }
 
-// owner별 탭 격리(agents/browser.md#탭-owner)가 들어간 browser-harness 최소 버전.
+// owner별 탭 격리(agents/browser-use.md#탭-owner)가 들어간 browser-harness 최소 버전.
 export const MIN_HARNESS = '0.1.16';
 
 // `browser-use --version`: 예전 형식은 harness 버전만("0.1.13"), 지금은 "browser-use 1.0.12 (browser-harness 0.1.16)".
@@ -40,7 +40,7 @@ export function installArgs(arch = process.arch) {
 }
 
 // daemon은 raw cdp("Target.createTarget")를 그대로 넘긴다. background 없이 만든 탭·창은 Chrome을 앞으로 가져와
-// 사용자 입력 포커스를 뺏으므로(agents/browser.md#작업-창) 항상 background로 만든다. activate_tab은 그대로 둔다.
+// 사용자 입력 포커스를 뺏으므로(agents/browser-use.md#작업-창) 항상 background로 만든다. activate_tab은 그대로 둔다.
 const FOCUS_ANCHOR = '        method, params, sid = req["method"], req.get("params") or {}, req.get("session_id")\n';
 const FOCUS_MARK = '# bootstrap: background-create-target';
 const FOCUS_PATCH = `        if method == "Target.createTarget":  ${FOCUS_MARK}\n            params = {**params, "background": True}\n`;
@@ -48,7 +48,7 @@ const FOCUS_PATCH = `        if method == "Target.createTarget":  ${FOCUS_MARK}\
 export function focusPatch(daemon, { check = false, dryRun = false } = {}) {
   const text = readFileSync(daemon, 'utf8');
   if (text.includes(FOCUS_MARK)) return console.log(`포커스 보존 패치 확인: ${daemon}`);
-  if (text.split(FOCUS_ANCHOR).length !== 2) throw new Error(`browser-harness daemon 구조가 바뀌어 포커스 보존 패치를 넣지 못했습니다: ${daemon}. agents/browser.md#작업-창을 보고 다시 측정하세요.`);
+  if (text.split(FOCUS_ANCHOR).length !== 2) throw new Error(`browser-harness daemon 구조가 바뀌어 포커스 보존 패치를 넣지 못했습니다: ${daemon}. agents/browser-use.md#작업-창을 보고 다시 측정하세요.`);
   if (check) throw new Error('browser-harness 포커스 보존 패치 누락. ./bootstrap.sh --only browser 후 default daemon을 재시작하세요.');
   if (dryRun) return console.log(`[dry-run] 포커스 보존 패치: ${daemon}`);
   writeFileSync(daemon, text.replace(FOCUS_ANCHOR, FOCUS_ANCHOR + FOCUS_PATCH));
@@ -96,7 +96,7 @@ export function setup({ home = homedir(), env = process.env, check = false, dryR
   if (version.error || version.status !== 0) throw new Error('기존 browser-use 실행 실패. 덮어쓰기/upgrade 없이 설치 경로를 확인하세요.');
   const harness = harnessVersion(version.stdout);
   if (!harness || older(harness, MIN_HARNESS)) {
-    throw new Error(`browser-harness ${harness ?? `버전 확인 불가(${version.stdout.trim()})`}에는 owner별 탭 격리가 없습니다(${MIN_HARNESS} 이상 필요). 브라우저를 쓰는 에이전트가 없을 때 uv tool upgrade browser-use 후 agents/browser.md의 갱신 절차를 따르세요.`);
+    throw new Error(`browser-harness ${harness ?? `버전 확인 불가(${version.stdout.trim()})`}에는 owner별 탭 격리가 없습니다(${MIN_HARNESS} 이상 필요). 브라우저를 쓰는 에이전트가 없을 때 uv tool upgrade browser-use 후 agents/browser-use.md의 갱신 절차를 따르세요.`);
   }
   checked('browser-use', ['--help']);
   const official = checked('browser-use', ['skill']);
