@@ -415,6 +415,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     }
     if (current !== want) {
       if (interrupted && loaded()) throw new Error(`등록 작업이 다시 로드됨: ${def.label}`);
+      if (interrupted) bootoutAttempted = true;
       if (temp) {
         if (staged && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== current)) {
           throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
@@ -514,7 +515,7 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       }
       console.error(`자동 시작 ${restored ? '이전 등록 복구됨' : '이전 등록 복구 실패'}: ${def.label}`);
     }
-    if (markerStarted && def.label === LABELS.paseo) {
+    if (def.label === LABELS.paseo && (markerStarted || (interrupted && restored))) {
       let keepMarker = false;
       try {
         if (paseoFileState(path) === 'file') {

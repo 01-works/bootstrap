@@ -1201,6 +1201,27 @@ test('bootout 성공 뒤 지연 해제로 작업이 남아 있어도 표시를 �
   assert.equal(existsSync(marker), false);
 });
 
+test('중단된 legacy 마이그레이션의 새 bootstrap이 실패하면 이전 등록을 복구한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.loaded.delete(LABELS.paseo);
+  const marker = join(f.home, '.local/state/bootstrap/paseo-migration');
+  mkdirSync(join(marker, '..'), { recursive: true });
+  writeFileSync(marker, `${path}\n`);
+  f.calls.length = 0;
+  f.failBootstrap(1);
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home), '옛 plist 복구');
+  assert.equal(f.loaded.has(LABELS.paseo), true, '옛 등록 복구');
+  assert.equal(f.calls.filter(call => call === 'bootstrap').length, 2);
+  assert.equal(existsSync(marker), false, '복구 성공 뒤 표시 정리');
+  f.failBootstrap(0);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+});
+
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);

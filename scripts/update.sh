@@ -531,7 +531,11 @@ main() {
     st=0
     migrate=''
     if [[ "$AUTO" == 1 && -z "${PASEO_AGENT_ID:-}" ]]; then migrate=--auto-migrate-paseo; fi
-    node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" --no-restart $migrate || st=$?
+    if [[ "$AUTO" == 1 ]] && ! node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --paseo-reload-pending "$(device_flag)" >/dev/null 2>&1; then
+      st=2
+    else
+      node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" --no-restart $migrate || st=$?
+    fi
     printf 'paseo-launch %s\n' "$st" >>"$results"
   fi
 
