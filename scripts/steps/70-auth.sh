@@ -56,6 +56,7 @@ printf '      %s\n' \
   'codex           터미널에서 처음 실행하면 "Sign in with ChatGPT"' \
   'agy             터미널에서 처음 실행하면 Google 로그인 (Antigravity 에이전트)' \
   'vercel          vercel login' \
+  'cf              Cloudflare CLI를 쓸 때 cf auth login' \
   'cloudflared     고정 이름 터널을 쓸 때 cloudflared tunnel login' \
   'Claude·ChatGPT·Orca 앱, Tailscale 앱'
 

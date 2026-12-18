@@ -57,6 +57,7 @@ for cmd in claude codex uv; do
 done
 if sites --help >/dev/null 2>&1; then pass "sites 실행"; else miss "sites 실행 안 됨 (./bootstrap.sh --only agents)"; fi
 if vercel --version >/dev/null 2>&1; then pass "vercel"; else miss "vercel 실행 안 됨 (./bootstrap.sh --only runtimes)"; fi
+if cf --version >/dev/null 2>&1; then pass "cf"; else miss "cf 실행 안 됨 (./bootstrap.sh --only runtimes)"; fi
 if has node; then
   major="$(node --version | sed -E 's/^v([0-9]+).*/\1/')"
   if [[ "$major" == "$NODE_VERSION" ]]; then pass "Node 기본 버전 $NODE_VERSION"; else miss "Node 기본 버전이 $major (./bootstrap.sh --only runtimes)"; fi

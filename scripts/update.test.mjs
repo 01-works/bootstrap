@@ -43,12 +43,12 @@ function fixture(t, { paseo = true, env: extraEnv = {} } = {}) {
   // Paseo가 있는 기기를 흉내 낸다. 없는 기기는 Paseo 기기 연결 맞춤을 건너뛴다 (agents/orca.md).
   if (paseo) writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   else symlinkSync(process.execPath, join(bin, 'node'));
-  // 에이전트 CLI 대역: update·upgrade 호출을 남긴다. opencode는 설치된 기기에서도 올리지 않는지 보려고 둔다. $MOCK/next-<이름>이 있으면 그 버전으로 올리고, $MOCK/exit-cli-<이름>의 코드로 끝난다.
-  for (const name of ['claude', 'codex', 'opencode']) {
+  // CLI 대역: update·upgrade·self-update 호출을 남긴다. opencode는 설치된 기기에서도 올리지 않는지 보려고 둔다. $MOCK/next-<이름>이 있으면 그 버전으로 올리고, $MOCK/exit-cli-<이름>의 코드로 끝난다.
+  for (const [name, sub] of [['claude', 'update'], ['codex', 'update'], ['opencode', 'update|upgrade'], ['cf', 'self-update']]) {
     writeFileSync(join(bin, name), `#!/bin/sh
 case "$1" in
   --version) cat "$MOCK/version-${name}" 2>/dev/null || echo '${name} 1.0' ;;
-  update|upgrade)
+  ${sub})
     printf '%s\\n' "${name} $1" >> "$MOCK/cli"
     if [ "${name}" = codex ] && [ "$1" = update ]; then printf '%s\\n' "\${CODEX_HOME-<unset>}" >> "$MOCK/codex-home"; fi
     if [ -f "$MOCK/hang-${name}" ]; then echo $$ > "$MOCK/hang-pid"; trap '' TERM; while :; do sleep 1; done; fi
@@ -915,13 +915,15 @@ test('dry-run은 host work 맞춤을 실행하지 않는다', t => {
   assert.equal(existsSync(join(f.mock, 'host-work')), false);
 });
 
-test('에이전트 CLI는 자동 갱신에서 하루에 한 번, 터미널에서는 매번 올리고 바뀐 버전만 기록한다', t => {
+test('CLI는 자동 갱신에서 하루에 한 번, 터미널에서는 매번 올리고 바뀐 버전만 기록한다', t => {
   const f = fixture(t);
   writeFileSync(join(f.mock, 'next-codex'), 'codex 2.0\n');
+  writeFileSync(join(f.mock, 'next-cf'), '1.1.0\n');
   let result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update']);
   assert.match(result.stdout, /codex 업데이트: codex 1\.0 → codex 2\.0/);
+  assert.match(result.stdout, /cf 업데이트: cf 1\.0 → 1\.1\.0/);
   assert.doesNotMatch(output(result), /claude 업데이트|claude 최신/, '바뀌지 않은 CLI는 자동 갱신 기록에 남기지 않음');
   f.calls();
 
@@ -933,17 +935,18 @@ test('에이전트 CLI는 자동 갱신에서 하루에 한 번, 터미널에서
   const stamp = join(f.state, 'cli-updated');
   utimesSync(stamp, new Date(Date.now() - 25 * 3600e3), new Date(Date.now() - 25 * 3600e3));
   assert.equal(f.update('--auto').status, 0);
-  assert.deepEqual(f.cli(), ['claude update', 'codex update'], '하루가 지나면 다시 확인');
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update'], '하루가 지나면 다시 확인');
 
   result = f.update();
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update'], '터미널에서는 매번 확인');
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update'], '터미널에서는 매번 확인');
   assert.match(result.stdout, /claude 최신 \(claude 1\.0\)/);
 
   result = f.update('--dry-run');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.cli(), []);
   assert.match(result.stdout, /\[dry-run\] claude update/);
+  assert.match(result.stdout, /\[dry-run\] cf self-update/);
 });
 
 test('CODEX_HOME이 Orca 계정 홈이어도 기본 홈 standalone 링크면 CODEX_HOME을 지워 업데이트한다', t => {
@@ -951,7 +954,7 @@ test('CODEX_HOME이 Orca 계정 홈이어도 기본 홈 standalone 링크면 COD
   installStandaloneCodex(f, join(f.root, 'home/.codex'));
   const result = f.update();
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update']);
   assert.equal(readFileSync(join(f.mock, 'codex-home'), 'utf8').trim(), '<unset>');
 });
 
@@ -963,16 +966,16 @@ test('CODEX_HOME 아래 따로 설치한 standalone은 CODEX_HOME을 유지해 �
   installStandaloneCodex(f, customHome);
   const result = f.update();
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update']);
   assert.equal(readFileSync(join(f.mock, 'codex-home'), 'utf8').trim(), customHome);
 });
 
-test('에이전트 CLI 업데이트가 실패해도 기록만 남기고 저장소 반영은 계속하며, 보류 중에도 올린다', t => {
+test('CLI 업데이트가 실패해도 기록만 남기고 저장소 반영은 계속하며, 보류 중에도 올린다', t => {
   const f = fixture(t);
   writeFileSync(join(f.mock, 'exit-cli-claude'), '1');
   let result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update'], '한 CLI가 실패해도 다음 CLI를 올림');
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update'], '한 CLI가 실패해도 다음 CLI를 올림');
   assert.match(result.stderr, /claude update 실패: download failed/);
   assert.equal(f.status().result, 'ok');
   assert.equal(f.calls().length, 5);
@@ -987,7 +990,7 @@ test('에이전트 CLI 업데이트가 실패해도 기록만 남기고 저장�
   const hourAgo = (Date.now() - 23 * 3600e3 - 61 * 60e3) / 1000;
   utimesSync(stamp, hourAgo, hourAgo);
   assert.equal(f.update('--auto').status, 0);
-  assert.deepEqual(f.cli(), ['claude update', 'codex update'], '한 시간 뒤 다시 시도');
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update'], '한 시간 뒤 다시 시도');
   assert.equal(f.update('--auto').status, 0);
   assert.deepEqual(f.cli(), [], '성공하면 다시 하루 간격');
 
@@ -996,10 +999,10 @@ test('에이전트 CLI 업데이트가 실패해도 기록만 남기고 저장�
   result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.equal(f.status().result, 'held');
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update']);
 });
 
-test('멈춘 에이전트 CLI 업데이트는 시간 제한 뒤 끝내고 저장소 반영을 계속한다', t => {
+test('멈춘 CLI 업데이트는 시간 제한 뒤 끝내고 저장소 반영을 계속한다', t => {
   const f = fixture(t);
   writeFileSync(join(f.mock, 'hang-claude'), '');
   mkdirSync(f.state, { recursive: true });
@@ -1008,7 +1011,7 @@ test('멈춘 에이전트 CLI 업데이트는 시간 제한 뒤 끝내고 저장
   const result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.ok(Date.now() - started < 30e3, 'TERM을 무시해도 시간 제한 안에 끝남');
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update']);
   assert.match(result.stderr, /claude update 시간 초과\(3초\)/);
   assert.equal(f.status().result, 'ok');
   assert.equal(f.calls().length, 5);
@@ -1017,7 +1020,7 @@ test('멈춘 에이전트 CLI 업데이트는 시간 제한 뒤 끝내고 저장
   assert.deepEqual(readdirSync(f.state).filter(name => name.startsWith('cli-update.')), ['cli-update.keep'], '자기 임시 파일만 지움');
 });
 
-test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, 단계보다 먼저 올린다', t => {
+test('새 커밋을 받아 다시 시작해도 CLI는 한 번만, 단계보다 먼저 올린다', t => {
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
   f.calls();
@@ -1027,7 +1030,7 @@ test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, �
   f.push({ 'home/zsh/.zshrc': '# changed\n' });
   let result = f.update();
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update']);
   assert.deepEqual(f.calls(), ['dotfiles 0']);
 
   // 이 함수가 없던 update.sh가 받아서 다시 시작한 경우: 다시 시작한 실행이 단계보다 먼저 올린다.
@@ -1040,7 +1043,7 @@ test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, �
   f.git(f.work, 'merge', '-q', '--ff-only', '@{u}');
   result = spawnSync('/bin/bash', [join(f.work, 'scripts/update.sh'), '--auto'], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cf self-update']);
   assert.deepEqual(f.calls(), ['dotfiles 1']);
 });
 
