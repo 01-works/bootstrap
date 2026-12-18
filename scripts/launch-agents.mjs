@@ -285,6 +285,10 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
       console.log(`자동 시작 등록됨: ${def.label}`);
       return 0;
     }
+    if (!autoMigratePaseo || env.PASEO_AGENT_ID || (env.PASEO_HOME && env.PASEO_HOME !== join(home, '.paseo'))) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션 재등록 조건이 아니어서 대기 → 터미널에서 ./bootstrap.sh update`);
+      return 2;
+    }
     const job = inspectPaseoJob(inspect(), path);
     if (!job.loaded || !job.idle) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 작업이 실행 중이라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
@@ -403,8 +407,8 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     return 0;
   } catch (error) {
     if (temp) rmSync(temp, { force: true });
+    let restored = false;
     if (bootoutAttempted && (bootedOut || !loaded())) {
-      let restored = false;
       const externalEdit = current !== null &&
         (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== diskExpected);
       if (current === null) {
