@@ -57,7 +57,8 @@ function fixture(t) {
     }
     throw new Error(`예상하지 못한 호출: ${args.join(' ')}`);
   };
-  const options = { home, env: {}, run, uid: 501, chromeBinary, paseoBinary };
+  // 기존 테스트는 자동 갱신 문맥(명시적 opt-in)으로 실행하고, 수동 보호는 별도로 확인한다.
+  const options = { home, env: {}, run, uid: 501, chromeBinary, paseoBinary, autoMigratePaseo: true };
   const agentPath = label => join(home, 'Library/LaunchAgents', `${label}.plist`);
   // 기기 역할 켜기·끄기 (scripts/role.sh의 상태 파일).
   const roleFile = join(home, '.config/bootstrap/roles/verifier');
@@ -390,6 +391,20 @@ test('위험 경로 리뷰 실행 명령: 확인한 전용 clone을 origin/main�
 });
 
 
+test('수동 --no-restart는 자동 마이그레이션 opt-in 없이 legacy Paseo 등록을 교체하지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false, autoMigratePaseo: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, autoMigratePaseo: false }), 2);
+  assert.ok(f.calls.every(call => call === 'print'));
+  assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home));
+  // opt-in이 있어도 Paseo 에이전트 안에서는 자동 교체하지 않는다.
+  assert.equal(apply({ ...f.options, env: { PASEO_AGENT_ID: 'agent-1' }, laptop: false, only: 'paseo', noRestart: true, autoMigratePaseo: true }), 2);
+  assert.equal(readFileSync(path, 'utf8'), legacyPaseoPlist(f.home));
+});
+
 test('자동 갱신은 #263 이전 legacy Paseo 등록만 분리된 데몬을 건드리지 않고 교체한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
@@ -643,6 +658,54 @@ test('staging·bootout 중 외부에서 바뀐 plist를 덮어쓰거나 되돌�
   assert.equal(readFileSync(midPath, 'utf8'), 'user mid edit\n');
   assert.equal(mid.calls.filter(call => call === 'bootout').length, 1);
   assert.ok(!mid.calls.includes('bootstrap'));
+
+  // 복구 bootstrap 중 외부 편집·심볼릭 링크 교체가 일어나면 새 plist 쓰기도 하지 않는다.
+  const rollback = fixture(t);
+  assert.equal(apply({ ...rollback.options, laptop: false }), 0);
+  const rollbackPath = rollback.agentPath(LABELS.paseo);
+  writeFileSync(rollbackPath, legacyPaseoPlist(rollback.home));
+  rollback.calls.length = 0;
+  rollback.failBootstrap(2);
+  const originalRollbackRun = rollback.options.run;
+  let rollbackEdited = false;
+  const rollbackRun = (cmd, args) => {
+    const result = originalRollbackRun(cmd, args);
+    if (!rollbackEdited && args[0] === 'bootstrap' && result.status !== 0 && args[2] === rollbackPath) {
+      rollbackEdited = true;
+      writeFileSync(rollbackPath, 'user rollback edit\n');
+    }
+    return result;
+  };
+  assert.throws(() => apply({ ...rollback.options, laptop: false, only: 'paseo', noRestart: true, run: rollbackRun }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(rollbackPath, 'utf8'), 'user rollback edit\n', '복구 중 외부 편집 보존');
+  assert.equal(rollback.calls.filter(call => call === 'bootout').length, 1);
+
+  const linkedReset = fixture(t);
+  assert.equal(apply({ ...linkedReset.options, laptop: false }), 0);
+  const linkedPath = linkedReset.agentPath(LABELS.paseo);
+  writeFileSync(linkedPath, legacyPaseoPlist(linkedReset.home));
+  linkedReset.calls.length = 0;
+  linkedReset.failBootstrap(2);
+  const originalLinkedRun = linkedReset.options.run;
+  const victim = join(linkedReset.home, 'victim-reset.txt');
+  writeFileSync(victim, 'keep');
+  let linkedReplaced = false;
+  let linkedBootstrapCalls = 0;
+  const linkedRun = (cmd, args) => {
+    const result = originalLinkedRun(cmd, args);
+    if (args[0] === 'bootstrap' && args[2] === linkedPath) {
+      linkedBootstrapCalls += 1;
+      if (!linkedReplaced && linkedBootstrapCalls === 2) {
+        linkedReplaced = true;
+        rmSync(linkedPath);
+        symlinkSync(victim, linkedPath);
+      }
+    }
+    return result;
+  };
+  assert.throws(() => apply({ ...linkedReset.options, laptop: false, only: 'paseo', noRestart: true, run: linkedRun }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(victim, 'utf8'), 'keep', '복구 중 링크 교체 대상 유지');
+  assert.ok(lstatSync(linkedPath).isSymbolicLink());
 });
 
 test('새 등록과 복구 등록이 모두 실패해도 다음 자동 재시도가 정상 등록으로 복구한다', t => {

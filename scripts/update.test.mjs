@@ -1033,7 +1033,7 @@ test('Paseo 등록 전용 대기만 새 커밋 없이 등록 작업만 다시 �
   assert.equal(result.status, 0, output(result));
   assert.match(result.stdout, /\[dry-run\] 실행할 단계: paseo-launch$/m);
   log = readFileSync(join(f.mock, 'launch-agents'), 'utf8');
-  assert.equal(log.split('\n').filter(line => line === '--only paseo --desktop --no-restart').length, 1);
+  assert.equal(log.split('\n').filter(line => line === '--only paseo --desktop --no-restart --auto-migrate-paseo').length, 1);
 
   writeFileSync(join(f.mock, 'launch-agents-exit'), '0');
   result = f.update('--auto');

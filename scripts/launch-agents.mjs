@@ -121,6 +121,24 @@ const jobLoadedPathMatches = (job, path) => {
   return !!match && samePath(match[1], path);
 };
 
+function writeExclusiveStaging(staging, content) {
+  let fd;
+  try {
+    fd = openSync(staging, 'wx');
+  } catch (error) {
+    throw error;
+  }
+  try {
+    writeFileSync(fd, content);
+    closeSync(fd);
+  } catch (error) {
+    try { closeSync(fd); } catch {}
+    rmSync(staging, { force: true });
+    throw error;
+  }
+  return staging;
+}
+
 // launchctl print 성공만으로 유휴라고 보지 않는다. 명시적으로 원본 경로의 not running 상태이고 PID가 없을 때만 유휴다.
 function inspectPaseoJob(job, path) {
   const stdout = typeof job?.stdout === 'string' ? job.stdout : '';
@@ -220,7 +238,7 @@ function ensureHarnessEnv({ home, env, check, dryRun }) {
 
 // noRestart: 자동 갱신 중에는 실행 중인 등록을 내렸다 올리지 않는다. 에이전트 Chrome·Paseo 데몬·자동 갱신 자신이
 // 작업 도중에 끝나기 때문이다. 내용이 바뀌었으면 수동 작업 대기(2)로 알린다. 등록이 없을 때는 그대로 올린다.
-function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
+function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePaseo, run, uid }) {
   const path = join(home, 'Library/LaunchAgents', `${def.label}.plist`);
   const want = plist(def);
   if (def.label === LABELS.paseo && paseoFileState(path) === 'blocked') {
@@ -245,8 +263,9 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
     // 이전 일회성 작업의 CLI가 데몬을 띄우는 중일 수 있다.
     const paseoStarting = def.label === LABELS.paseo && /^\s*pid = \d+/m.test(job.stdout || '');
     const legacy = def.label === LABELS.paseo && isLegacyPaseoPlist({ home, env, path, current });
+    const autoLegacy = legacy && autoMigratePaseo && !env.PASEO_AGENT_ID;
     const paseoJob = def.label === LABELS.paseo ? inspectPaseoJob(job, path) : null;
-    if (replaceLoaded && (paseoStarting || (noRestart && !(legacy && paseoJob.idle)))) {
+    if (replaceLoaded && (paseoStarting || (noRestart && !(autoLegacy && paseoJob.idle)))) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
@@ -265,27 +284,11 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
   const staged = replaceLoaded && current !== null && current !== want && def.label === LABELS.paseo;
   let temp = null;
   if (staged) {
-    const staging = `${path}.tmp.${process.pid}`;
-    let fd;
     try {
-      fd = openSync(staging, 'wx');
+      temp = writeExclusiveStaging(`${path}.tmp.${process.pid}`, want);
     } catch (error) {
       throw new Error(`plist 쓰기 준비 실패: ${def.label} ${error.message}`);
     }
-    try {
-      writeFileSync(fd, want);
-    } catch (error) {
-      try { closeSync(fd); } catch {}
-      rmSync(staging, { force: true });
-      throw new Error(`plist 쓰기 준비 실패: ${def.label} ${error.message}`);
-    }
-    try {
-      closeSync(fd);
-    } catch (error) {
-      rmSync(staging, { force: true });
-      throw new Error(`plist 쓰기 준비 실패: ${def.label} ${error.message}`);
-    }
-    temp = staging;
   }
   let bootoutAttempted = false;
   let bootedOut = false;
@@ -358,7 +361,25 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid }) {
           console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
         }
         if (!restored && wroteOld && !oldBootstrapped && def.label === LABELS.paseo && staged) {
-          try { writeFileSync(path, want); } catch (resetError) {
+          let resetTemp = null;
+          try {
+            const unchanged = paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === current;
+            if (!unchanged) {
+              console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} plist가 외부에서 변경됨`);
+            } else {
+              resetTemp = writeExclusiveStaging(`${path}.reset.${process.pid}`, want);
+              const stillUnchanged = paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === current;
+              if (!stillUnchanged) {
+                rmSync(resetTemp, { force: true });
+                resetTemp = null;
+                console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} plist가 외부에서 변경됨`);
+              } else {
+                renameSync(resetTemp, path);
+                resetTemp = null;
+              }
+            }
+          } catch (resetError) {
+            if (resetTemp) rmSync(resetTemp, { force: true });
             console.error(`자동 시작 복구 실패 후 새 plist 유지 오류: ${def.label} ${resetError.message}`);
           }
         }
@@ -421,7 +442,8 @@ export function paseoReloadPending({ home = homedir(), env = process.env, laptop
 // 결과: 0 완료, 1 실패, 2 수동 작업 대기(noRestart, 역할이 끈 등록이 실행 중). 실패가 대기보다 우선한다.
 // roles: 켠 역할을 상태 파일 대신 정한다. role.sh의 dry-run이 상태 파일을 바꾸기 전에 바꾼 뒤의 결과를 미리 보여 줄 때 쓴다.
 export function apply({ home = homedir(), env = process.env, laptop, only, check = false, dryRun = false, noRestart = false,
-  run = spawnSync, uid = process.getuid(), chromeBinary = CHROME_BETA, paseoBinary = PASEO_CLI, roles: forcedRoles } = {}) {
+  autoMigratePaseo = false, run = spawnSync, uid = process.getuid(), chromeBinary = CHROME_BETA, paseoBinary = PASEO_CLI,
+  roles: forcedRoles } = {}) {
   if (typeof laptop !== 'boolean') throw new Error('--laptop 또는 --desktop이 필요합니다');
   for (const role of forcedRoles || []) if (!(role in ROLE_DISABLED)) throw new Error(`알 수 없는 역할: ${role}`);
   const roles = forcedRoles || activeRoles({ home, env });
@@ -453,7 +475,7 @@ export function apply({ home = homedir(), env = process.env, laptop, only, check
       }
       status = Math.max(status, ensureHarnessEnv({ home, env, check, dryRun }));
     }
-    const result = ensureAgent(def, { home, env, check, dryRun, noRestart, run, uid });
+    const result = ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePaseo, run, uid });
     if (result === 2) pending = true;
     else status = Math.max(status, result);
   }
@@ -467,13 +489,14 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (let i = 0; i < args.length; i++) {
       if (args[i] === '--only' && args[i + 1]) only = args[++i];
       else if (args[i] === '--roles' && args[i + 1]) roles = args[++i] === 'none' ? [] : args[i].split(',');
-      else if (!['--check', '--dry-run', '--no-restart', '--paseo-reload-pending', '--laptop', '--desktop'].includes(args[i])) throw new Error(`알 수 없는 인자: ${args[i]}`);
+      else if (!['--check', '--dry-run', '--no-restart', '--auto-migrate-paseo', '--paseo-reload-pending', '--laptop', '--desktop'].includes(args[i])) throw new Error(`알 수 없는 인자: ${args[i]}`);
     }
     const laptop = args.includes('--laptop') ? true : args.includes('--desktop') ? false : undefined;
     if (args.includes('--paseo-reload-pending')) {
       process.exitCode = paseoReloadPending({ laptop, roles }) ? 0 : 1;
     } else {
       process.exitCode = apply({ laptop, only, roles, check: args.includes('--check'), noRestart: args.includes('--no-restart'),
+        autoMigratePaseo: args.includes('--auto-migrate-paseo'),
         dryRun: args.includes('--dry-run') || process.env.DRY_RUN === '1' });
     }
   } catch (error) { console.error(`자동 시작: ${error.message}`); process.exitCode = 1; }

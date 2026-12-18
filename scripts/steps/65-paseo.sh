@@ -64,8 +64,11 @@ if [[ -z "$daemon_restart" && "$DRY_RUN" != 1 ]] && ! is_laptop; then
   fi
 fi
 autostart=0
+# 자동 갱신에서만 legacy Paseo 등록 교체를 허용한다. Paseo 에이전트 안이나 수동 실행에는 넘기지 않는다.
+paseo_migrate=''
+if unattended && [[ -z "${PASEO_AGENT_ID:-}" ]]; then paseo_migrate=--auto-migrate-paseo; fi
 # shellcheck disable=SC2086
-node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" $daemon_restart || autostart=$?
+node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" $daemon_restart $paseo_migrate || autostart=$?
 if [[ "$autostart" == 2 ]]; then
   warn 'Paseo 데몬 자동 복구 등록 대기. 데몬이 멈춘 상태에서 터미널로 ./bootstrap.sh --only paseo'
 fi

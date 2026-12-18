@@ -243,6 +243,7 @@ test('Paseo 단계는 Desktop 설정을 적용하고 로컬 데몬을 보존한�
     ['not_ready', '0', '', true],
     ['', '0', '', true],
     ['stopped', '1', '', true],
+    ['stopped', '1', 'test-agent', true],
     ['stopped', '0', 'test-agent', true],
     ['stopped', '0', '', false],
   ]) {
@@ -270,7 +271,8 @@ paseo() {
     if (pending) assert.match(result.stderr, /Paseo 데몬 자동 복구 등록 대기/);
     const calls = readFileSync(join(root, 'calls'), 'utf8').split('\n');
     assert.ok(calls.includes('paseo-desktop-settings.mjs '));
-    assert.ok(calls.includes(`launch-agents.mjs --only paseo --desktop${pending ? ' --no-restart' : ''}`));
+    const migrate = unattended === '1' && !agent ? ' --auto-migrate-paseo' : '';
+    assert.ok(calls.includes(`launch-agents.mjs --only paseo --desktop${pending ? ' --no-restart' : ''}${migrate}`));
   }
 });
 

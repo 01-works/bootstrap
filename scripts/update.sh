@@ -497,7 +497,9 @@ main() {
   fi
   if contains paseo-launch $steps; then
     st=0
-    node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" --no-restart || st=$?
+    migrate=''
+    if [[ "$AUTO" == 1 && -z "${PASEO_AGENT_ID:-}" ]]; then migrate=--auto-migrate-paseo; fi
+    node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" --no-restart $migrate || st=$?
     printf 'paseo-launch %s\n' "$st" >>"$results"
   fi
 
