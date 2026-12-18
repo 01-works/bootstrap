@@ -1,0 +1,350 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const script = fileURLToPath(new URL('./ws.mjs', import.meta.url));
+const json = (res, value) => {
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(value));
+};
+const localDay = (offset = 0) => {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+async function withServer(t, handler) {
+  const requests = [];
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      let body;
+      try { body = JSON.parse(raw); } catch { body = raw; }
+      const entry = { headers: req.headers, body };
+      requests.push(entry);
+      handler(entry, res, req);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+  return { url, requests };
+}
+
+function makeHome(t, { cloudflared = 'ok' } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'ws-test-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const bin = join(home, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const cf = join(bin, 'cloudflared');
+  const scripts = {
+    ok: '#!/bin/sh\nif [ "$1" = "access" ] && [ "$2" = "token" ]; then printf test-token; exit 0; fi\nexit 1\n',
+    login: '#!/bin/sh\nexit 1\n',
+    timeout: '#!/bin/sh\nexec sleep 5\n',
+  };
+  writeFileSync(cf, scripts[cloudflared]);
+  chmodSync(cf, 0o755);
+  mkdirSync(join(home, '.config/ws'), { recursive: true });
+  return home;
+}
+const setUrl = (home, url) => writeFileSync(join(home, '.config/ws/url'), `${url}\n`);
+
+function runWs(args, { home, env = {}, input, tty = false } = {}) {
+  const nodeArgs = [];
+  if (tty) {
+    const preload = join(home, 'tty-preload.cjs');
+    writeFileSync(preload, "Object.defineProperty(process.stdout, 'isTTY', { value: true, configurable: true });\n");
+    nodeArgs.push('-r', preload);
+  }
+  nodeArgs.push(script, ...args);
+  const child = spawn(process.execPath, nodeArgs, {
+    env: { ...process.env, HOME: home, PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}`, ...env },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  child.stdin.end(input ?? '');
+  return new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
+  });
+}
+
+test('tasks: --due today/week 변환, 필터 요청 본문, 결과 web_url과 파이프 compact JSON', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => {
+    json(res, { ok: true, data: { status: req.body.status ?? 'open', count: 1, tasks: [{ id: 11, project_id: 7, title: '할 일' }] } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const today = await runWs(['tasks', '--due', 'today', '--project', '7', '--assignee', '철수', '--status', 'doing', '--limit', '5'], { home });
+  assert.equal(today.code, 0, today.stderr);
+  assert.deepEqual(requests[0].body, {
+    op: 'tasks', status: 'doing', due_by: localDay(), project_id: '7', assignee: '철수', limit: '5',
+  });
+  assert.equal(requests[0].headers['cf-access-token'], 'test-token');
+  assert.equal(requests[0].headers['x-workspace-cli'], '1');
+  const expected = {
+    status: 'doing', count: 1, tasks: [{ id: 11, project_id: 7, title: '할 일', web_url: `${url}/?m=tasks&id=11` }],
+  };
+  assert.equal(today.stdout, `${JSON.stringify(expected)}\n`);
+
+  const week = await runWs(['tasks', '--due', 'week'], { home });
+  assert.equal(week.code, 0, week.stderr);
+  assert.deepEqual(requests[1].body, { op: 'tasks', due_by: localDay(7) });
+
+  const plain = await runWs(['tasks'], { home });
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.deepEqual(requests[2].body, { op: 'tasks' });
+});
+
+test('edit-task: --status 요청, 끝이 잘린 내용 거절과 본문 중간 …(잘림) 인용 허용', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => {
+    json(res, { ok: true, data: { id: 8, title: '할 일', due_date: null, status: req.body.status ?? 'todo', labels: [] } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const done = await runWs(['edit-task', '8', '--status', 'done'], { home });
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(requests[0].body, { op: 'task_edit', task_id: '8', status: 'done' });
+  const data = JSON.parse(done.stdout);
+  assert.equal(data.status, 'done');
+  assert.equal(data.web_url, `${url}/?m=tasks&id=8`);
+
+  const quotedBody = '설명에 …(잘림) 표식을 인용한 본문';
+  const quoted = await runWs(['edit-task', '8', '--body', quotedBody], { home });
+  assert.equal(quoted.code, 0, quoted.stderr);
+  assert.deepEqual(requests.at(-1).body, { op: 'task_edit', task_id: '8', replace_body: quotedBody });
+
+  const count = requests.length;
+  const cut = await runWs(['edit-task', '8', '--body', '앞은 저장됨…(잘림)'], { home });
+  assert.equal(cut.code, 1);
+  assert.match(cut.stderr, /잘림/);
+  const cutStdin = await runWs(['edit-task', '8', '--body', '-'], { home, input: '본문…(잘림)\n' });
+  assert.equal(cutStdin.code, 1);
+  assert.match(cutStdin.stderr, /잘림/);
+  assert.equal(requests.length, count, '끝이 잘린 내용은 서버로 보내지 않는다');
+});
+
+test('schedule --work: Google 캘린더 항목을 빼고 업무 항목에만 web_url을 붙인다', async (t) => {
+  const items = [
+    { date: '2026-12-18', kind: '할 일 마감', title: '할 일', record_kind: 'task', record_id: '21', url: null },
+    { date: '2026-12-18', kind: 'Google 캘린더', title: '새 Google 일정', record_kind: 'google', record_id: 'cal/e1', url: 'https://calendar.google.com/e1' },
+    { date: '2026-12-18', kind: 'Google 캘린더', title: '예전 Google 일정', record_id: 'cal/e2', url: 'https://calendar.google.com/e2' },
+    { date: '2026-12-19', kind: '프로젝트 종료', title: '프로젝트', record_kind: 'project', record_id: '31' },
+    { date: '2026-12-20', kind: '계약 시작', title: '계약', record_kind: 'contract', record_id: '41' },
+    { date: '2026-12-21', kind: '마감', title: '공고', record_kind: 'notice', record_id: '공고/1' },
+    { date: '2026-12-22', kind: '마일스톤', title: '마일스톤', record_kind: 'milestone', record_id: '51' },
+    { date: '2026-12-23', kind: '입금 예정', title: '결제', record_kind: 'payment', record_id: '61' },
+  ];
+  const { url, requests } = await withServer(t, (req, res) => {
+    json(res, { ok: true, data: { from: '2026-12-01', to: '2026-12-31', count: items.length, items } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const work = await runWs(['schedule', '2026-12-01', '2026-12-31', '자료', '--work'], { home });
+  assert.equal(work.code, 0, work.stderr);
+  assert.deepEqual(requests[0].body, { op: 'schedule', from: '2026-12-01', to: '2026-12-31', query: '자료' });
+  const data = JSON.parse(work.stdout);
+  assert.equal(data.count, 6);
+  assert.deepEqual(data.items.map((i) => i.record_kind), ['task', 'project', 'contract', 'notice', 'milestone', 'payment']);
+  const by = Object.fromEntries(data.items.map((i) => [i.record_kind, i]));
+  assert.equal(by.task.web_url, `${url}/?m=tasks&id=21`);
+  assert.equal(by.project.web_url, `${url}/?m=projects&id=31`);
+  assert.equal(by.contract.web_url, `${url}/?m=contracts&id=41`);
+  assert.equal(by.notice.web_url, `${url}/?m=notices&id=${encodeURIComponent('공고/1')}`);
+  assert.equal('web_url' in by.milestone, false);
+  assert.equal('web_url' in by.payment, false);
+
+  const all = await runWs(['schedule'], { home });
+  assert.equal(all.code, 0, all.stderr);
+  assert.deepEqual(requests[1].body, { op: 'schedule' });
+  const allData = JSON.parse(all.stdout);
+  assert.equal(allData.items.length, items.length);
+  assert.equal(allData.count, items.length);
+  assert.ok(allData.items.some((i) => i.record_kind === 'google' && i.url === 'https://calendar.google.com/e1'));
+});
+
+test('schedule --work: 서버가 잘라 보낸 응답이면 count를 필터 후 건수로 덮어쓰지 않는다', async (t) => {
+  const items = [
+    { date: '2026-12-18', kind: 'Google 캘린더', title: 'g1', record_kind: 'google', record_id: 'cal/e1' },
+    { date: '2026-12-18', kind: 'Google 캘린더', title: 'g2', record_kind: 'google', record_id: 'cal/e2' },
+  ];
+  const { url } = await withServer(t, (req, res) => {
+    json(res, { ok: true, data: { from: '2026-12-01', to: '2026-12-31', count: 301, items, truncated: true } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const work = await runWs(['schedule', '--work'], { home });
+  assert.equal(work.code, 0, work.stderr);
+  const data = JSON.parse(work.stdout);
+  assert.deepEqual(data.items, []);
+  assert.equal(data.count, 301, '잘린 응답의 전체 건수를 필터 후 건수로 단정하지 않는다');
+  assert.equal(data.truncated, true);
+});
+
+test('잘못된 옵션은 요청하지 않고 종료 코드 1로 거절한다', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  const bad = [
+    ['tasks', '--status', 'closed'],
+    ['tasks', '--due', 'someday'],
+    ['tasks', '--limit', '0'],
+    ['tasks', '--limit', 'abc'],
+    ['tasks', '--project'],
+    ['tasks', 'extra'],
+    ['edit-task', '8', '--status', 'closed'],
+  ];
+  for (const args of bad) {
+    const got = await runWs(args, { home });
+    assert.equal(got.code, 1, `${args.join(' ')}: ${got.stderr}`);
+    assert.ok(got.stderr.startsWith('ws: '), got.stderr);
+  }
+  assert.equal(requests.length, 0);
+});
+
+test('search·get·task 결과의 레코드 종류별 web_url', async (t) => {
+  const records = {
+    project: { id: 9 }, task: { id: 10 }, contract: { id: 11 }, notice: { id: 'n 12' }, org: { id: 13 },
+    milestone: { id: 14, project_id: 90 }, payment: { id: 15, contract_id: 91 },
+  };
+  const { url, requests } = await withServer(t, (req, res) => {
+    if (req.body.op === 'search') {
+      json(res, {
+        ok: true,
+        data: {
+          query: 'x',
+          results: {
+            notices: [{ id: '공고/1', title: '공고' }],
+            projects: [{ id: 1 }],
+            contracts: [{ id: 2 }],
+            tasks: [{ id: 3 }],
+            orgs: [{ id: 4 }],
+          },
+        },
+      });
+      return;
+    }
+    if (req.body.op === 'get') {
+      json(res, { ok: true, data: { kind: req.body.kind, record: records[req.body.kind] } });
+      return;
+    }
+    json(res, { ok: true, data: { id: 16, project_id: 7, title: '새 할 일' } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const search = await runWs(['search', 'x'], { home });
+  assert.equal(search.code, 0, search.stderr);
+  const results = JSON.parse(search.stdout).results;
+  assert.equal(results.notices[0].web_url, `${url}/?m=notices&id=${encodeURIComponent('공고/1')}`);
+  assert.equal(results.projects[0].web_url, `${url}/?m=projects&id=1`);
+  assert.equal(results.contracts[0].web_url, `${url}/?m=contracts&id=2`);
+  assert.equal(results.tasks[0].web_url, `${url}/?m=tasks&id=3`);
+  assert.equal(results.orgs[0].web_url, `${url}/?m=orgs&id=4`);
+
+  const expected = {
+    project: `${url}/?m=projects&id=9`,
+    task: `${url}/?m=tasks&id=10`,
+    contract: `${url}/?m=contracts&id=11`,
+    notice: `${url}/?m=notices&id=${encodeURIComponent('n 12')}`,
+    org: `${url}/?m=orgs&id=13`,
+    milestone: `${url}/?m=projects&id=90`,
+    payment: `${url}/?m=contracts&id=91`,
+  };
+  for (const [kind, link] of Object.entries(expected)) {
+    const got = await runWs(['get', kind, kind === 'notice' ? 'n 12' : '1'], { home });
+    assert.equal(got.code, 0, `${kind}: ${got.stderr}`);
+    assert.equal(JSON.parse(got.stdout).record.web_url, link, kind);
+  }
+
+  const task = await runWs(['task', '7', '새 할 일'], { home });
+  assert.equal(task.code, 0, task.stderr);
+  assert.deepEqual(requests.at(-1).body, { op: 'task', project_id: '7', title: '새 할 일' });
+  assert.equal(JSON.parse(task.stdout).web_url, `${url}/?m=tasks&id=16`);
+});
+
+test('출력 형식: 파이프는 들여쓰기 없는 JSON, TTY는 들여쓰기 JSON', async (t) => {
+  const { url } = await withServer(t, (req, res) => {
+    json(res, { ok: true, data: { status: 'open', count: 1, tasks: [{ id: 1, title: 'x' }] } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const expected = { status: 'open', count: 1, tasks: [{ id: 1, title: 'x', web_url: `${url}/?m=tasks&id=1` }] };
+
+  const piped = await runWs(['tasks'], { home });
+  assert.equal(piped.code, 0, piped.stderr);
+  assert.equal(piped.stdout, `${JSON.stringify(expected)}\n`);
+  const tty = await runWs(['tasks'], { home, tty: true });
+  assert.equal(tty.code, 0, tty.stderr);
+  assert.equal(tty.stdout, `${JSON.stringify(expected, null, 2)}\n`);
+});
+
+test('cloudflared 시간 초과는 종료 코드 1, 로그인 필요는 종료 코드 2', async (t) => {
+  const timedHome = makeHome(t, { cloudflared: 'timeout' });
+  setUrl(timedHome, 'https://workspace.invalid');
+  const started = Date.now();
+  const timed = await runWs(['search', 'x'], { home: timedHome, env: { WS_CLOUDFLARED_TIMEOUT_MS: '150' } });
+  assert.equal(timed.code, 1, timed.stderr);
+  assert.match(timed.stderr, /시간.*초과/);
+  assert.doesNotMatch(timed.stderr, /로그인이 필요합니다/);
+  assert.ok(Date.now() - started < 3000);
+
+  const loginHome = makeHome(t, { cloudflared: 'login' });
+  setUrl(loginHome, 'https://workspace.invalid');
+  const login = await runWs(['search', 'x'], { home: loginHome });
+  assert.equal(login.code, 2, login.stderr);
+  assert.match(login.stderr, /로그인이 필요합니다/);
+});
+
+test('쓰기 명령의 HTTP 응답 시간 초과는 저장 여부 안내, 읽기는 일반 시간 초과', async (t) => {
+  const { url, requests } = await withServer(t, () => { /* 응답하지 않고 시간 초과를 기다린다 */ });
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const writes = [
+    ['note', '1', '메모'],
+    ['milestone', '1', '마일스톤', '2026-12-20'],
+    ['task', '1', '할 일'],
+    ['edit-task', '9', '--status', 'done'],
+    ['comment', '9', '댓글'],
+  ];
+  for (const args of writes) {
+    const got = await runWs(args, { home, env: { WS_HTTP_TIMEOUT_MS: '120' } });
+    assert.equal(got.code, 1, `${args[0]}: ${got.stderr}`);
+    assert.match(got.stderr, /저장됐을 수 있으니 조회 후 재시도/, args[0]);
+  }
+  assert.deepEqual(requests.map((r) => r.body.op), ['note', 'milestone', 'task', 'task_edit', 'comment']);
+
+  const read = await runWs(['search', 'x'], { home, env: { WS_HTTP_TIMEOUT_MS: '120' } });
+  assert.equal(read.code, 1, read.stderr);
+  assert.match(read.stderr, /시간이 초과/);
+  assert.doesNotMatch(read.stderr, /저장됐을 수 있으니/);
+  assert.equal(requests.at(-1).body.op, 'search');
+});
+
+test('ws help에 새 명령·옵션·링크 안내가 있다', async (t) => {
+  const home = makeHome(t);
+  const help = await runWs(['help'], { home });
+  assert.equal(help.code, 0, help.stderr);
+  for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url']) assert.ok(help.stdout.includes(word), word);
+});
