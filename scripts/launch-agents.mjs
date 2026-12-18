@@ -325,6 +325,10 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     console.error(`자동 시작 ${current === null ? '없음' : current === want ? '미등록' : '내용 다름'}: ${def.label}`);
     return 1;
   }
+  if (current === want && loaded()) {
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 같은 레이블의 다른 경로 등록이 있어 수동 대기 → 터미널에서 ./bootstrap.sh update`);
+    return 2;
+  }
   let replaceLoaded = false;
   let legacy = false;
   let interrupted = false;
@@ -415,6 +419,9 @@ function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePase
     }
     let bootstrappedNew = false;
     if (!loaded()) {
+      if ((staged || wroteNewPlist) && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want)) {
+        throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
+      }
       const result = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
       if (result.error || result.status !== 0) throw new Error(`launchctl bootstrap 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
       bootstrappedNew = true;

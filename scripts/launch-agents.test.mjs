@@ -1096,6 +1096,46 @@ test('복구가 불가능해 새 plist와 외부 로드 작업이 남으면 마�
   assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
 });
 
+test('원하는 plist가 다른 경로의 같은 레이블 작업과 충돌하면 실패 반복 대신 수동 대기로 남긴다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  f.printOverride(LABELS.paseo, `gui/501/${LABELS.paseo} = {\\n\\tpath = /tmp/other-paseo.plist\\n\\tstate = not running\\n}\\n`);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true }), 2);
+  assert.ok(!f.calls.includes('bootout'));
+  assert.equal(f.loaded.has(LABELS.paseo), true);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, check: true }), 1, '--check 거짓 성공 금지');
+  assert.equal(apply({ ...f.options, laptop: false, only: 'paseo' }), 2, '수동도 다른 작업을 건드리지 않고 대기');
+  assert.ok(!f.calls.includes('bootout'));
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).paseo));
+});
+
+test('bootstrap 직전 loaded 조회 중 plist가 외부 교체되면 검증 전에 로드하지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.paseo);
+  writeFileSync(path, legacyPaseoPlist(f.home));
+  f.calls.length = 0;
+  const originalRun = f.options.run;
+  let afterBootout = false;
+  let edited = false;
+  const run = (cmd, args) => {
+    const result = originalRun(cmd, args);
+    if (args[0] === 'bootout') afterBootout = true;
+    if (args[0] === 'print' && afterBootout && !edited) {
+      edited = true;
+      writeFileSync(path, 'user replace during inspect\\n');
+      return { status: 113, stdout: '' };
+    }
+    return result;
+  };
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'paseo', noRestart: true, run }), /plist가 외부에서 변경됨/);
+  assert.equal(edited, true);
+  assert.ok(!f.calls.includes('bootstrap'), '변경된 파일을 bootstrap하지 않음');
+  assert.equal(readFileSync(path, 'utf8'), 'user replace during inspect\\n');
+});
+
 test('Paseo 등록 판별과 교체는 FIFO·링크 같은 비정규 파일을 읽지 않고 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
