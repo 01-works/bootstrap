@@ -11,21 +11,35 @@ const CONFIG = join(homedir(), '.config', 'ws', 'url');
 const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 기록과 일정을 찾고 남긴다.
   ws search <검색어…>                          제목·거래처 등으로 찾기. 결과의 id가 번호
   ws get <kind> <id>                           kind: project task contract notice org payment milestone
-  ws schedule [시작일 [끝일]] [검색어…]          날짜순 업무 일정(마일스톤·할 일 마감·계약·결제·캘린더 일정). 기본 오늘부터 30일
+  ws tasks [--due today|week|YYYY-MM-DD] [--project <번호>] [--assignee <이름>] [--status open|all|todo|doing|done|canceled] [--limit <건수>]
+                                               할 일 목록(기본 열린 할 일, 50건까지). --due week는 오늘+7일
+  ws schedule [시작일 [끝일]] [검색어…] [--work] 날짜순 업무 일정(마일스톤·할 일 마감·계약·결제·캘린더 일정). 기본 오늘부터 30일
+                                               --work는 Google 캘린더 일정을 빼고 업무 항목만
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
   ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>]
-  ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--body <내용>]
-                                               제목·마감일(""는 지움)·라벨 전체·내용 전체를 새 값으로
+  ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용>]
+                                               제목·마감일(""는 지움)·라벨 전체·상태·내용 전체를 새 값으로
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
                                                task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
   ws style                                     보낼 문구(메일·슬랙·카톡)에 쓸 사용자 말투 안내(workspace 서버의 Hermes 파일)
 날짜는 YYYY-MM-DD.
-결과는 stdout의 JSON. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
+결과는 stdout의 JSON(파이프면 들여쓰기 없는 한 줄, 터미널이면 보기 좋게). 레코드 번호가 있는 결과에는
+workspace 웹 링크(web_url)가 붙는다. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
   ws login <workspace 주소>                    사람이 기기마다 한 번(세션이 끝나면 다시) 브라우저로 로그인`;
 const fail = (message, code = 1) => { process.stderr.write(`ws: ${message}\n`); process.exit(code); };
 // Exit 2: only a person can fix it (a browser sign-in), so an agent asks the user instead of retrying.
 const LOGIN = '로그인이 필요합니다. 사람이 이 기기에서 `ws login <workspace 주소>`를 실행해 브라우저로 로그인해야 합니다.';
+const envMs = (name, fallback) => {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
+const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
+const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment']);
+const TASK_STATUSES = ['todo', 'doing', 'done', 'canceled'];
+const TASK_FILTERS = ['open', 'all', ...TASK_STATUSES];
+const URL_MODULE = { project: 'projects', task: 'tasks', contract: 'contracts', notice: 'notices', org: 'orgs' };
 
 function base() {
   let url = '';
@@ -47,6 +61,12 @@ function login(url) {
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const localDay = (offset = 0) => {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 // Options after the positional arguments, one `--name value` pair at a time from the left (so a value may look like
 // an option), and the arguments left over. A named option with no value, or an empty one, is a usage error
 // (`--due ""` is allowed: it clears the date). A name in `many` may repeat and collects a list.
@@ -79,6 +99,22 @@ function request(cmd, args) {
     case 'get':
       if (args.length !== 2) fail('ws get <kind> <id>');
       return { op: 'get', kind: args[0], id: /^\d+$/.test(args[1]) ? Number(args[1]) : args[1] };
+    case 'tasks': {
+      const usage = 'ws tasks [--due today|week|YYYY-MM-DD] [--project <번호>] [--assignee <이름>] [--status open|all|todo|doing|done|canceled] [--limit <건수>]';
+      const { opts, left } = options(args, ['--due', '--project', '--assignee', '--status', '--limit'], usage);
+      if (left.length) fail(usage);
+      if (opts.status !== undefined && !TASK_FILTERS.includes(opts.status)) fail(usage);
+      if (opts.limit !== undefined && (!/^\d+$/.test(opts.limit) || Number(opts.limit) < 1)) fail(usage);
+      let dueBy = opts.due;
+      if (dueBy === 'today') dueBy = localDay();
+      else if (dueBy === 'week') dueBy = localDay(7);
+      else if (dueBy !== undefined && !DAY.test(dueBy)) fail(usage);
+      return {
+        op: 'tasks', ...(opts.status ? { status: opts.status } : {}), ...(dueBy ? { due_by: dueBy } : {}),
+        ...(opts.project ? { project_id: opts.project } : {}), ...(opts.assignee ? { assignee: opts.assignee } : {}),
+        ...(opts.limit ? { limit: opts.limit } : {}),
+      };
+    }
     case 'note':
       if (args.length < 2) fail('ws note <프로젝트 번호> <내용…>');
       return { op: 'note', project_id: args[0], text: args.slice(1).join(' ') };
@@ -87,6 +123,7 @@ function request(cmd, args) {
       return { op: 'milestone', project_id: args[0], title: args[1], date: args[2] };
     case 'schedule': {
       // Up to two leading dates, then the query: in `ws schedule 납품 2026-12-18` the date is part of the query.
+      args = args.filter((a) => a !== '--work');
       const dates = [];
       while (dates.length < 2 && DAY.test(args[0] ?? '')) dates.push(args.shift());
       const [from, to] = dates;
@@ -104,12 +141,15 @@ function request(cmd, args) {
       return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(labels ? { labels } : {}), ...(body ? { body } : {}) };
     }
     case 'edit-task': {
-      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--body <내용 또는 ->] (라벨은 전체를 바꿈)';
-      const { opts, left } = options(args.slice(1), ['--title', '--due', '--label', '--body'], usage, ['--label']);
-      const { title, due, label: labels } = opts;
-      if (args.length < 1 || left.length || [title, due, labels, opts.body].every((v) => v === undefined)) fail(usage); // before stdin is read
+      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용 또는 ->] (라벨은 전체를 바꿈)';
+      const { opts, left } = options(args.slice(1), ['--title', '--due', '--label', '--status', '--body'], usage, ['--label']);
+      const { title, due, label: labels, status } = opts;
+      if (status !== undefined && !TASK_STATUSES.includes(status)) fail(usage);
+      if (args.length < 1 || left.length || [title, due, labels, status, opts.body].every((v) => v === undefined)) fail(usage); // before stdin is read
       const body = bodyOf(opts.body, usage);
-      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(body ? { replace_body: body } : {}) };
+      // A truncated read (`ws get task` from an older server) must not be saved back over the whole body.
+      if (body?.includes('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
+      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body } : {}) };
     }
     case 'style':
       if (args.length) fail('ws style');
@@ -129,25 +169,85 @@ function request(cmd, args) {
 }
 
 function token(url) {
-  const r = spawnSync('cloudflared', ['access', 'token', `-app=${url}`], { encoding: 'utf8', timeout: 15_000 });
+  const r = spawnSync('cloudflared', ['access', 'token', `-app=${url}`], { encoding: 'utf8', timeout: TOKEN_TIMEOUT });
   if (r.error?.code === 'ENOENT') fail(`cloudflared가 없습니다(brew install cloudflared). ${LOGIN}`, 2);
+  if (r.error?.code === 'ETIMEDOUT') fail('cloudflared access token 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.');
+  if (r.error) fail(`cloudflared를 실행하지 못했습니다(${r.error.code ?? r.error.message}).`);
   const t = r.status === 0 ? r.stdout.trim() : '';
   if (!t) fail(LOGIN, 2);
   return t;
 }
 
+const page = (baseUrl, module, id) => (id === undefined || id === null || id === ''
+  ? undefined
+  : `${baseUrl}/?m=${module}&id=${encodeURIComponent(String(id))}`);
+function recordLink(baseUrl, kind, record) {
+  if (!record) return undefined;
+  if (URL_MODULE[kind]) return page(baseUrl, URL_MODULE[kind], record.id);
+  if (kind === 'milestone') return page(baseUrl, 'projects', record.project_id);
+  if (kind === 'payment') return page(baseUrl, 'contracts', record.contract_id);
+  return undefined;
+}
+function withLink(baseUrl, kind, record) {
+  const web_url = recordLink(baseUrl, kind, record);
+  return web_url ? { ...record, web_url } : record;
+}
+const isGoogleItem = (i) => i?.record_kind === 'google' || (typeof i?.kind === 'string' && i.kind.toLowerCase().includes('google'));
+// Adds workspace web links (`web_url`) to records with a known route and filters `schedule --work` on the server's response.
+function decorate(baseUrl, body, data, workOnly) {
+  if (!data || typeof data !== 'object') return data;
+  if (body.op === 'search' && data.results && typeof data.results === 'object') {
+    const kindOf = { notices: 'notice', projects: 'project', contracts: 'contract', tasks: 'task', orgs: 'org' };
+    const results = {};
+    for (const [key, items] of Object.entries(data.results)) {
+      const kind = kindOf[key];
+      results[key] = Array.isArray(items) && kind ? items.map((r) => withLink(baseUrl, kind, r)) : items;
+    }
+    return { ...data, results };
+  }
+  if (body.op === 'get' && data.record && typeof data.record === 'object') {
+    return { ...data, record: withLink(baseUrl, data.kind ?? body.kind, data.record) };
+  }
+  if (body.op === 'tasks' && Array.isArray(data.tasks)) {
+    return { ...data, tasks: data.tasks.map((t) => withLink(baseUrl, 'task', t)) };
+  }
+  if (body.op === 'task' || body.op === 'task_edit') return withLink(baseUrl, 'task', data);
+  if (body.op === 'schedule' && Array.isArray(data.items)) {
+    const items = (workOnly ? data.items.filter((i) => !isGoogleItem(i)) : data.items).map((i) => {
+      const mod = URL_MODULE[i?.record_kind];
+      const web_url = mod ? page(baseUrl, mod, i.record_id) : undefined;
+      return web_url ? { ...i, web_url } : i;
+    });
+    return { ...data, ...(workOnly ? { count: items.length } : {}), items };
+  }
+  return data;
+}
+
+const isTimeout = (e) => e?.name === 'TimeoutError'
+  || [e?.code, e?.cause?.code].some((c) => c === 'UND_ERR_CONNECT_TIMEOUT' || c === 'UND_ERR_HEADERS_TIMEOUT' || c === 'UND_ERR_BODY_TIMEOUT');
+
 const [cmd, ...rest] = process.argv.slice(2);
+const workOnly = cmd === 'schedule' && rest.includes('--work');
 const body = request(cmd, rest);
 const url = base();
-const res = await fetch(`${url}/api/cli`, {
-  method: 'POST', redirect: 'manual',
-  headers: { 'cf-access-token': token(url), 'content-type': 'application/json', 'x-workspace-cli': '1' },
-  body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
-}).catch((e) => fail(`연결하지 못했습니다: ${e.cause?.code ?? e.message}`));
-// Access answers an ended session with a redirect to its login page, the app with 401.
-if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
-const text = await res.text();
+let res; let text;
+try {
+  res = await fetch(`${url}/api/cli`, {
+    method: 'POST', redirect: 'manual',
+    headers: { 'cf-access-token': token(url), 'content-type': 'application/json', 'x-workspace-cli': '1' },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(HTTP_TIMEOUT),
+  });
+  // Access answers an ended session with a redirect to its login page, the app with 401.
+  if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
+  text = await res.text();
+} catch (e) {
+  if (isTimeout(e)) {
+    if (WRITE_OPS.has(body.op)) fail('응답이 시간 초과되었습니다. 저장됐을 수 있으니 조회 후 재시도하세요.');
+    fail('응답 시간이 초과되었습니다.');
+  }
+  fail(`연결하지 못했습니다: ${e.cause?.code ?? e.message}`);
+}
 let out;
 try { out = JSON.parse(text); } catch { fail(res.status === 403 ? '이 계정은 workspace 관리자가 아닙니다(403).' : `응답을 읽지 못했습니다(${res.status}).`); }
 if (!out?.ok) fail(out?.message ?? `실패했습니다(${res.status}).`);
-process.stdout.write(`${JSON.stringify(out.data, null, 2)}\n`);
+process.stdout.write(`${JSON.stringify(decorate(url, body, out.data, workOnly), null, process.stdout.isTTY ? 2 : 0)}\n`);
