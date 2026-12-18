@@ -6,7 +6,8 @@
 
 Infisical에는 쓰지 않는다. 키 등록·수정은 Infisical 화면에서 한다. 키 값은 요청 헤더로만 쓰고 출력·오류·전송에 넣지 않는다.
 workspace는 받은 현황으로 전체를 바꾸므로, 실패하거나 빠진 계정이 하나라도 있으면 올리지 않고 기존 현황을 둔다.
-push하려면 모든 계정의 기준액과 시작일이 CREDIT_META에 있어야 한다. 없으면 check만 기본값으로 계산해 보여 준다.
+push하려면 모든 계정의 기준액과 시작일이 CREDIT_META에 있어야 한다. 없으면 check만 기본값으로 계산해
+"checkOnly": true를 붙여 보여 준다(ws credits-sync는 이 출력을 거절한다).
 계정을 없앨 때는 키와 CREDIT_META의 그 계정 항목을 함께 지운다.
 종료 코드: 0 성공, 1 실패(push는 올리지 않았거나 저장 여부를 모름), 2 check에서 조회하지 못한 계정이 있음.
 """
@@ -158,6 +159,8 @@ def http_get_json(url, headers):
     for last in (False, True):
         try:
             with opener.open(urllib.request.Request(url, headers=headers), timeout=30) as response:
+                if response.status != 200:  # 202·206 등은 본문이 온전해 보여도 다 계산된 값이 아닐 수 있다.
+                    raise AccountError(f"조회 미완료 (HTTP {response.status})")
                 return json.loads(response.read(), parse_float=Decimal, parse_int=Decimal)  # 숫자 원문 그대로
         except urllib.error.HTTPError as error:
             raise AccountError(f"조회 거절 (HTTP {error.code})") from None
@@ -310,6 +313,8 @@ def sync(command):
         failed = [f"{row['secretName']} {row['error']}" for row in rows if row["error"] is not None]
         snapshot = {"checkedAt": checked_at, "accounts": rows}  # 합계는 서버가 accounts에서 계산한다.
         if command == "check":
+            if defaulted:
+                snapshot["checkOnly"] = True
             print(json.dumps(snapshot, ensure_ascii=False, indent=2, allow_nan=False))
             if defaulted:
                 print(f"참고: {META_SECRET}에 없는 값은 기본값(${DEFAULT_BUDGET}, {DEFAULT_SINCE})으로 계산했습니다. "

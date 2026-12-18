@@ -144,8 +144,9 @@ class SyncTests(unittest.TestCase):
             reply = reply.pop(0) if isinstance(reply, list) else reply
             if isinstance(reply, Exception):
                 raise reply
-            if isinstance(reply, str):  # 응답 원문은 루프백 서버를 거쳐 실제 HTTP 코드로 읽는다
-                return REAL_HTTP(Server(self, lambda path: (200, {}, reply)).url, headers)
+            if isinstance(reply, (str, tuple)):  # 응답 원문(또는 상태와 원문)은 루프백 서버를 거쳐 실제 HTTP 코드로 읽는다
+                status, text = reply if isinstance(reply, tuple) else (200, reply)
+                return REAL_HTTP(Server(self, lambda path: (status, {}, text)).url, headers)
             return reply
 
         env = {"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin",
@@ -243,7 +244,42 @@ class SyncTests(unittest.TestCase):
                 code, text = self.run_main("check", **good)
                 self.assertEqual(code, 0, text)
                 self.assertIn("이대로는 push하지 않습니다", text)
+                shown = text[:text.index("참고:")]
+                self.assertIs(json.loads(shown)["checkOnly"], True)
+                self.assertEqual(self.ws_sync(shown), 1)
                 self.assertEqual(self.pushed(), saved)
+        self.listing(with_meta(KEYS, GPT_ADMIN_KEY_A=own))
+        code, text = self.run_main("check", **good)  # 기준값이 모두 있으면 출력 형식이 그대로라 ws가 받는다
+        self.assertEqual((code, set(json.loads(text))), (0, {"checkedAt", "accounts"}))
+        self.assertEqual(self.ws_sync(text), 0)
+        self.assertEqual(self.pushed()[-1]["snapshot"], json.loads(text))
+
+    def ws_sync(self, text):
+        """check 출력을 사람이 ws credits-sync에 그대로 넣은 경우의 종료 코드."""
+        return subprocess.run([shutil.which("node"), str(SCRIPT.with_name("ws.mjs")), "credits-sync"], input=text, text=True,
+                              capture_output=True, env={"HOME": str(self.home), "PATH": f"{self.home}/bin:/usr/bin:/bin"}).returncode
+
+    def test_only_http_200_counts_as_a_complete_answer(self):
+        done = {"openai": openai_page(20), "anthropic": anthropic_page("0")}
+        self.assertEqual(self.run_main("push", **done)[0], 0)
+        saved = self.pushed()
+        empty = '{"data":[],"has_more":false}'
+        more = {"openai": json.dumps(openai_page(1, has_more=True, next_page="p1")),
+                "anthropic": json.dumps(anthropic_page("1", has_more=True, next_page="p1"))}
+        for provider in done:
+            for status in (201, 202, 203, 206):
+                for body in (empty, f'{{"data":[],"has_more":false,"note":"{OPENAI}"}}'):
+                    for pages in ([(status, body)], [more[provider], (status, body)]):
+                        with self.subTest(provider=provider, status=status, pages=len(pages)):
+                            code, text = self.run_main("push", **{**done, provider: list(pages)})
+                            self.assertEqual((code, self.pushed()), (1, saved))
+                            self.assertIn(f"조회 미완료 (HTTP {status})", text)
+            code, text = self.run_main("check", **{**done, provider: [more[provider], (202, empty)]})
+            self.assertEqual(code, 2)
+            self.assertEqual(sum(a["error"] == "조회 미완료 (HTTP 202)" for a in json.loads(text)["accounts"]), 1)
+        code, text = self.run_main("push", openai=empty, anthropic=[more["anthropic"], empty])  # 200이면 0달러도 정상이다
+        self.assertEqual(code, 0, text)
+        self.assertEqual([a["usedUsd"] for a in self.pushed()[-1]["snapshot"]["accounts"]], [0.01, 0.0])
 
     def test_bad_meta_stops_instead_of_using_defaults(self):
         metas = ["", "  ", "null", "{", "[]", *(json.dumps({"GPT_ADMIN_KEY_A": entry}) for entry in (
@@ -585,6 +621,7 @@ class HttpTests(unittest.TestCase):
 
     def test_network_error_retries_once(self):
         ok = io.BytesIO(b'{"ok": true}')
+        ok.status = 200
         for replies, calls in (([TimeoutError(), ok], 2), ([urllib.error.URLError("down")] * 2, 2)):
             opener = unittest.mock.Mock()
             opener.open.side_effect = replies
