@@ -37,7 +37,8 @@
 
 `agents/` 경로는 이 지침 파일의 실제 링크 대상이 속한 bootstrap 저장소 기준이다. 찾지 못하면 추측하지 않는다.
 
-- 브라우저 작업 전 공식 `browser-use` 스킬과 `agents/browser.md` 처음부터 ‘운영 규칙’ 끝까지를 함께 읽고 따른다. Claude Code는 ‘Claude Code 명령 권한’도 읽는다. Browser Use CLI가 기본이고 로컬 지침이 우선한다.
-- 사용자 본인의 실제 계정·결제 수단과 사람만 할 수 있는 인증·동의 인계는 ‘개인 Chrome 사용’ 전체까지 이어서 읽고 개인 Chrome을 쓴다. 비인증 작업과 테스트 전용 계정 로그인은 에이전트 Chrome을 쓴다. 설치·갱신·이전 전에는 ‘설치와 확인’부터 끝까지도 읽는다.
+- 브라우저 작업은 Orca 내장 브라우저(`orca tab`·`goto`·`snapshot`)가 기본이다. 작업 전 `agents/browser.md`와 `orca skills get orca-cli --reference references/browser.md`를 읽고 따른다. 로컬 지침이 우선한다.
+- 탭을 열 때 프로필을 항상 명시한다. 사용자 계정 작업은 지시받은 계정의 기기별 인증 프로필(`auth-<계정 메일>`)에서만 하고, 로그인·MFA·본인 확인은 그 탭을 띄워 사용자에게 넘긴다.
+- `browser-use` 스킬과 개인 Chrome 연결은 예비다. `agents/browser.md`가 정한 예외에만 `agents/browser-use.md`를 읽고 쓴다.
 - 네이티브 GUI 작업 전에는 `agents/computer-use.md`를 읽고 따른다.
 - Chrome Allow·macOS 권한·앱 접근 승인 등 도구 자신의 권한을 GUI로 대신 승인하지 않는다.

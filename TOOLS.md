@@ -72,16 +72,18 @@ flowchart LR
   CODEX -.-> PASEO
 
   subgraph sgBrowser["브라우저"]
+    ORCAB["Orca 내장 브라우저<br/>기본"]
     CHROME["Google Chrome<br/>개인, 요청 시"]
-    CHROMEBETA["Chrome Beta<br/>에이전트 전용"]
+    CHROMEBETA["Chrome Beta<br/>에이전트 전용, 예비"]
     UV["uv"]
-    BU["Browser Use CLI<br/>· 공식 스킬"]
+    BU["Browser Use CLI<br/>· 공식 스킬, 예비"]
   end
   UV -->|도구 설치| BU
   CHROMEBETA -->|기본 연결| BU
   CHROME -.->|사용자 승인| BU
-  BU --> CC
-  BU --> CODEX
+  BU -.-> CC
+  BU -.-> CODEX
+  ORCA --> ORCAB
 
   subgraph sgTunnel["터널"]
     CF["cloudflared<br/>Cloudflare Tunnel"]
@@ -94,7 +96,7 @@ flowchart LR
   classDef use fill:#ffffff,stroke:#d1d5db,color:#333
 
   class BREW,CC,CODEX,PNPM script
-  class CLT,NODE,NPM,VM,VERCEL,PI,BU bundled
+  class CLT,NODE,NPM,VM,VERCEL,PI,BU,ORCAB bundled
   class FNM,COLIMA,DOCKER,CLAUDEAPP,CHATGPT,ORCA,PASEO,AGY,CF,GH,GL,TSAPP,CHROME,CHROMEBETA,UV brew
   class PP,NP,GIT,HOOK,LOCAL use
 ```
@@ -159,10 +161,11 @@ ripgrep은 따로 설치하지 않는다. Claude Code는 `rg`가 없으면 내�
 
 | 도구 | 우리 설치 방법 | 공식 문서 | 비고 | 확인일 |
 |---|---|---|---|---|
+| Orca 내장 브라우저 | Orca 앱에 포함 | [브라우저](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/browser/overview.mdx), [프로필](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/browser/profiles.mdx) | 브라우저 작업 기본 도구. 프로필은 기기마다 사용자가 만들고 로그인한다 → [운영 지침](agents/browser.md) | 2026-12-18 |
 | Google Chrome | `cask "google-chrome"` | [Chrome](https://www.google.com/chrome/), [승인형 직접 연결](https://developer.chrome.com/docs/devtools/agents/use-cases/auto-connect) | 개인용. 사용자가 요청할 때만 에이전트가 연결하며 연결마다 사용자 승인. 원격 디버깅 허용은 처음 쓸 때 사용자가 Chrome에서 켠다 | 2026-10-18 |
-| Google Chrome Beta | `cask "google-chrome@beta"` | [Chrome Beta](https://www.google.com/chrome/beta/) | 에이전트 전용. 개인 Chrome과 앱이 달라야 Dock·링크 열기가 섞이지 않는다. 전용 프로필·고정 포트(9333)로 띄워 승인 없이 연결 | 2026-10-19 |
+| Google Chrome Beta | `cask "google-chrome@beta"` | [Chrome Beta](https://www.google.com/chrome/beta/) | 에이전트 전용(예비). 개인 Chrome과 앱이 달라야 Dock·링크 열기가 섞이지 않는다. 전용 프로필·고정 포트(9333)로 띄워 승인 없이 연결 | 2026-10-19 |
 | uv | Apple Silicon: `brew "uv"`. Intel: `homebrew` 단계의 공식 설치기 | [astral.sh](https://docs.astral.sh/uv/getting-started/installation/) | Intel은 Rust·LLVM 소스 빌드를 피하고 `~/.local/bin`에 공식 바이너리를 설치한다. 기존 CLI·셸 설정 유지. Browser Use를 Node와 독립된 도구 환경에 설치한다 | 2026-10-19 |
-| Browser Use | `browser` 단계 (`uv tool install --python 3.12 browser-use`) | [공식 CLI](https://docs.browser-use.com/open-source/browser-use-cli) | 브라우저 작업 기본 도구. 공식 스킬을 Codex·Claude에 배치 → [운영 지침](agents/browser.md) | 2026-10-19 |
+| Browser Use | `browser` 단계 (`uv tool install --python 3.12 browser-use`) | [공식 CLI](https://docs.browser-use.com/open-source/browser-use-cli) | Orca 내장 브라우저를 쓸 수 없을 때의 예비 도구. 공식 스킬을 Codex·Claude에 배치 → [운영 지침](agents/browser-use.md) | 2026-10-19 |
 
 ## 터널
 

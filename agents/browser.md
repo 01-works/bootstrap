@@ -1,133 +1,66 @@
 # 브라우저 작업
 
-공개 정보는 HTTP fetch도 가능하다. 브라우저는 uv의 [Browser Use CLI](https://docs.browser-use.com/open-source/browser-use-cli)를 쓴다(ChatGPT Browser와 구분). 이 문서가 공식 스킬보다 우선한다. 도구 변경은 이유를 설명하고 사용자와 조율한다. 네이티브 GUI는 [Computer Use](computer-use.md)를 따른다.
+공개 정보는 HTTP fetch도 가능하다. 브라우저는 [Orca](orca.md) 내장 브라우저를 기본으로 쓴다. 사용자 로그인이 필요한 작업도 연결할 때마다 Allow를 누를 필요가 없다. 명령은 `orca skills get orca-cli --reference references/browser.md`로 읽는다. 프로필 선택과 인계는 이 문서가 우선한다. 네이티브 GUI는 [Computer Use](computer-use.md)를 따른다.
 
-## 두 개의 Chrome
+[Browser Use](browser-use.md)는 예비다. 다음 경우에만 쓰고 이유를 보고한다.
 
-- 기본은 개인 탭과 분리된 Google Chrome Beta(`http://127.0.0.1:9333`)다. 로컬에서 승인 없이 제어하므로 전용 프로필 `${XDG_DATA_HOME:-~/.local/share}/bootstrap/agent-chrome`과 기본 context에는 로그인 상태를 남기지 않는다. 로그인은 에이전트가 테스트용으로 만들었거나 테스트 전용으로 지정된 계정(로컬·staging·sandbox, 테스트 tenant, 테스트 결제 모드)만 작업마다 [별도 context](#별도-context)에서 한다. 비밀번호는 비밀 저장소나 실행 중 생성값에서 읽고 Chrome에 저장하거나 출력·로그·기록에 남기지 않는다.
-- 사용자 본인의 실제 계정·결제 수단과 사람만 할 수 있는 MFA·본인 확인·동의는 [개인 Chrome](#개인-chrome-사용)의 기존 로그인과 사용자 Allow 승인을 쓴다.
+- 기기에 Orca가 없거나 `orca status`가 실패할 때(기존 Paseo 기기 등): 비인증 작업·테스트 계정만 에이전트 Chrome에서 한다.
+- 로그인이 필요한 작업을 내장 브라우저로 할 수 없을 때(사이트가 내장 브라우저를 거부하거나 macOS 패스키만 받는 경우 등): 사용자에게 알리고, 사용자가 개인 Chrome을 쓰라고 한 작업만 개인 Chrome에서 한다. 스스로 전환하지 않는다.
+
+## 프로필
+
+기기별 설정은 그 기기의 Orca 프로필 목록이다. 실제 계정은 기기의 프로필 라벨에만 두고, 이 저장소에는 아래 라벨 형식만 둔다. 따로 설정 파일을 만들지 않는다.
+
+| 라벨 | 용도 |
+|---|---|
+| `auth-<계정 메일>` (예: `auth-user@example.com`) | 그 계정으로 로그인한 작업. 계정마다 하나씩 여러 개 둘 수 있다 |
+| `Default` (id `default`) | 로그인이 필요 없는 작업. 사용자 계정으로 로그인해 두지 않는다 |
+| `test-<작업>` | 테스트 계정 로그인이나 저장소 격리가 필요한 작업. 작업마다 만들고 끝나면 지운다 |
+
+- 인증 프로필 하나에는 라벨의 계정만 로그인하고 다른 계정을 추가하지 않는다. 프로필끼리는 쿠키·저장소가 분리된다.
+- 프로필과 id는 Orca 호스트마다 따로다. id를 문서나 스크립트에 고정하지 않고 작업할 호스트의 `orca tab profile list --json`에서 라벨로 찾는다. 맞는 라벨이 없거나 둘 이상이면 로그인 작업을 멈추고 사용자에게 알린다.
+- 어느 계정을 쓸지 작업 지시에서 정해지지 않으면, 인증 프로필이 하나뿐이어도 묻는다. 다른 계정으로 대신 시도하지 않는다.
+- `orca repo set --browser-profile`에 인증 프로필을 지정하지 않는다. 프로필을 빠뜨린 탭까지 로그인 상태로 열린다.
 
 ## 운영 규칙
 
-### 탭 owner
+1. 탭은 항상 `--profile`을 명시해 새로 열고, 받은 `browserPageId`의 프로필을 확인한다. 생략하면 그 저장소나 앱 설정의 프로필로 열린다.
 
-공유 daemon은 `BH_OWNER`별로 탭·current tab을 기억한다. 모든 호출에 작업별로 같은 고유 값을 쓴다. Paseo는 `"$PASEO_AGENT_ID"`, 동시 하위 작업은 부모가 지정한 `"$PASEO_AGENT_ID-<접미사>"`, 그 외는 세션별 고유 이름이다.
+   ```sh
+   orca tab profile list --json
+   orca tab create --profile <id> --url <url> --json       # 비인증은 --profile default
+   orca tab profile show --page <browserPageId> --json     # profileLabel 확인
+   ```
 
-생략 시 부모 탭 오조작, Paseo Claude 경고·닫기·반납 거부가 생긴다. 타 owner는 URL·제목이 숨겨지며 전환·닫기·활성화가 막힌다(`tab-taken`).
+2. 로그인 작업은 시작할 때와 인계에서 돌아왔을 때 화면에 표시된 계정이 라벨의 계정과 같은지 확인한다. 다르거나 확인할 수 없으면 조작하지 않고 보고한다. `Default`에서 사용자 계정이 로그인돼 보여도 멈추고 알린다.
+3. 모든 페이지 명령에 `--page`를 붙이고 직접 연 탭과 거기서 열린 팝업만 조작한다. 사용자나 다른 에이전트의 탭은 이동·닫기·프로필 변경(`tab profile set`)을 하지 않는다. 전송·저장·삭제처럼 되돌리기 어려운 조작에는 `--expect-url`도 붙인다.
+4. 결제·외부 전송·삭제·권한 부여·약관 동의는 사용자가 그 작업에서 지시한 범위만 한다. 로그인돼 있다는 것이 승인은 아니다.
+5. 끝나면 직접 연 탭을 `orca tab close --page <browserPageId>`로 닫는다. 인증 프로필에서 로그아웃하거나 쿠키를 지우지 않는다. 같은 계정을 쓰는 다른 작업도 끊긴다.
 
-- 에이전트 Chrome에서는 `BU_NAME`과 공유 daemon의 `--reload`를 쓰지 않는다.
-- `capture_screenshot()`에는 작업별 경로를 준다. 기본 `shot.png`는 다른 작업과 겹친다.
+테스트 계정은 에이전트가 테스트용으로 만들었거나 테스트 전용으로 지정된 계정(로컬·staging·sandbox, 테스트 결제 모드)이다. `orca tab profile create --label test-<작업> --json`으로 만든 프로필에서만 로그인하고, 끝나거나 중단되면 탭을 닫고 자기가 만든 id만 `orca tab profile delete --profile <id>`로 지운다.
 
-### 작업 창
+### 로그인·본인 확인 인계
 
-- 첫 페이지와 추가 페이지는 포커스를 뺏지 않는 별도 창으로 열고 target ID를 기록한다. 뒤쪽 탭은 hidden이라 플래그와 무관하게 `requestAnimationFrame`·지연 렌더링이 멈출 수 있다.
+로그인이 풀렸거나 비밀번호·MFA·패스키·본인 확인이 필요하면 에이전트가 사용자 계정의 값을 입력하거나 요구하지 않는다.
 
-  ```sh
-  BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
-  tid = cdp("Target.createTarget", url="about:blank", newWindow=True, background=True)["targetId"]
-  switch_tab(tid)
-  goto_url("https://example.com"); wait_for_load()
-  print(tid)
-  PY
-  ```
+1. 해당 탭을 `orca tab switch --page <browserPageId> --focus`로 띄우고, 프로필 라벨·사이트·할 일을 알린 뒤 기다린다. 인증 코드나 비밀번호를 채팅으로 받지 않는다.
+2. macOS의 Touch ID·iCloud 키체인 패스키는 내장 브라우저에서 동작하지 않는다. 결과에 `passkeyRequest`가 있으면 `orca dialog dismiss --page <browserPageId>`로 취소해 다른 로그인 방법이 나오게 한다. USB 보안 키는 쓸 수 있다.
+3. 사용자가 끝냈다고 하면 계정을 다시 확인하고 이어간다.
 
-- 다음 호출은 current tab을 재사용한다. owner가 없는 탭도 조작 가능하므로 직접 연 target만 전환·이동·닫는다. 에이전트 Chrome의 `activate_tab`은 사용자가 요청한 작업 탭에만 쓴다.
-- 종료 시 직접 연 창마다 `close_tab(tid)`를 시도하고, 이미 닫힌 창이 있어도 마지막에 `release_tabs()`한다. `release_tabs()`는 `new_tab()` 탭만 닫고 CDP 창은 남긴다. 사람만 할 수 있는 인증·동의 인계는 [개인 Chrome](#개인-chrome-사용)에 둔다. 예정된 후속 작업 창은 유지하고 owner와 창을 보고한다.
-- 미호출 30분(`BH_OWNER_IDLE`) 후 다른 owner가 모든 탭을 가져갈 수 있다. 이때 current tab 외에는 반납되고 current tab은 24시간(`BH_OWNER_FORGET`) 뒤 반납된다. 유휴 반납은 창을 닫지 않는다.
+### 비밀정보
 
-### 공유 상태
+- 쿠키·토큰·세션 값은 출력·로그·기록 어디에도 남기지 않는다. 인증 프로필에서는 `orca cookie get`, `capture`, `network`와 쿠키·저장소를 읽는 `eval`·`exec`를 쓰지 않는다. 노출되면 값은 옮기지 말고 알린 뒤 세션 무효화·재로그인을 권한다.
+- 테스트 계정의 비밀번호는 비밀 저장소에서 읽어 `orca fill --value-stdin`으로 넣는다.
+- 실제 계정 메일·프로필 라벨과 로그인한 화면의 스크린샷·PDF는 공개 저장소·PR에 올리지 않는다.
+- `orca cookie import`·`refresh`는 사용자가 요청했을 때만 쓰고, 승인 창은 사용자가 누른다.
 
-- 페이지·쿠키·저장소·응답의 토큰·키·세션 값은 로컬 출력 포함 어디에도 남기지 않는다. 존재·노출 여부만 기록하고 노출 시 재발급 또는 세션 무효화·재로그인을 권한다.
-- 프로필 상태는 공유된다. 같은 origin 삭제·기본 context 설정 변경은 먼저 조율한다. 전역 삭제(`Network.clearBrowserCookies`, `Storage.clearCookies` 등)는 금지한다. 자기 작업만 URL·도메인을 지정한 `Network.deleteCookies`나 `Storage.clearDataForOrigin`으로 지운다.
-- 다운로드·권한 등 전역 설정(`Browser.setDownloadBehavior`, 대상 없는 `Browser.grantPermissions`·`Browser.resetPermissions` 등)은 별도 context로 한정한다. 쿠키·저장소 격리도 같은 방법을 쓰고, 작업이 끝나거나 중단되면 그 context를 dispose한다. 격리 전 [별도 context](#별도-context)를 확인한다.
-- 복구 시도 전에 [실패와 복구](#실패와-복구)를 읽는다. timeout은 취소를 보장하지 않는다. 결과 불명 명령 재실행, 실행 중인 Chrome 강제 종료·재시작, 임의 연결 전환은 금지한다.
-- `mac-approve` 등 자동 승인·접근성 권한 추가·보안 완화는 어떤 방식으로도 금지한다. 승인을 피하려고 `BH_OWNER`를 빼지 않는다.
+## 기기 준비 (사용자)
 
-## 개인 Chrome 사용
+로그인 작업을 할 Orca 호스트마다 한 번 한다. bootstrap과 doctor는 프로필을 만들거나 검사하지 않는다.
 
-사용자 본인의 실제 계정·결제 수단과 사람만 할 수 있는 인증·동의에는 개인 Chrome의 [선택한 프로필](#chrome-프로필-선택과-확인)을 쓴다. 넘길 화면은 이 프로필의 작업 탭에서 열고, `activate_tab`으로 화면 맨 앞에 띄운 채 넘긴다.
+1. 설정 → Browser → Profiles에서 쓸 계정마다 `auth-<계정 메일>` 프로필을 추가한다. 명령으로는 `orca tab profile create --label 'auth-<계정 메일>'`이다.
+2. 각 프로필로 연 탭에서 그 계정으로 직접 로그인한다. Google 쿠키 일부는 기기에 묶여 가져오기(import)로 옮겨지지 않고, 여러 계정이 있는 Chrome 프로필을 통째로 가져오면 계정이 섞인다.
+3. 인증 프로필의 로그인을 모두 확인한 뒤 `Default`에 남은 로그인을 지운다. 설정 → Browser → Session & Cookies에서 호스트와 `Default`를 고르고 **Clear cookies…**를 누른다. 그 프로필의 모든 사이트에서 로그아웃된다.
+4. 설정 → Browser의 새 탭 프로필 범위는 기본값(Shared)으로 두고, Session & Cookies의 기본 프로필은 `Default`로 둔다.
 
-- 처음 한 번: 사용자가 개인 Chrome 주소창에 `chrome://inspect/#remote-debugging`을 열고 원격 디버깅 허용을 켠다. 켠 상태는 유지된다. 에이전트가 대신 켜지 않는다.
-- 에이전트 Chrome의 기본 연결과 섞이지 않게 이름 있는 daemon `personal`을 쓰고, 개인 Chrome이 연 포트에 `BU_CDP_WS`로 바로 붙는다. 포트는 아래 첫 명령으로 찾는다. 보통 9222지만 충돌하면 Chrome이 다른 포트를 고른다. 출력이 없으면 원격 디버깅이 꺼진 것이므로 사용자에게 위의 허용을 요청한다. `Google Chrome`이 아닌 프로그램의 포트로는 붙지 않는다. 모든 호출에 같은 접두어를 쓴다.
-
-  ```sh
-  lsof -nP -iTCP -sTCP:LISTEN -Fcn | awk '/^c/{c=substr($0,2)} /^n/ && c=="Google Chrome"{sub(/^n/,""); print}'   # 예: 127.0.0.1:9222
-  BU_CDP_URL= BU_CDP_WS=ws://127.0.0.1:9222/devtools/browser BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 BH_OWNER="$PASEO_AGENT_ID" browser-use <<'PY'
-  print(page_info())
-  PY
-  ```
-
-- 주소를 직접 주면 browser-harness가 Chrome 데이터 폴더의 `DevToolsActivePort`를 읽지 않는다. macOS가 에이전트 실행 주체의 이 폴더 접근을 막으면 browser-harness는 '원격 디버깅 꺼짐'으로 오진하고 임시 Chromium을 띄운다. 이 차단은 실행 주체를 바꿔 가며 두 기기에서 반복됐다(2026-12-11~17).
-- 개인 Chrome에서는 daemon을 하나 연결할 때마다 사용자가 Allow를 승인해야 한다. 그래서 `personal` daemon은 하나만 두고, 여러 에이전트가 각자의 `BH_OWNER`와 own 창으로 동시에 쓴다. 주소로 붙은 daemon은 쉬어도 내려가지 않는다. 그래서 한 번 승인하면 Chrome이나 daemon이 끝날 때까지 다른 에이전트도 추가 Allow 없이 쓴다. 순번·반납을 기다리지 않고, 같은 사이트의 로그인 상태를 바꾸는 작업처럼 실제로 겹칠 때만 조율한다. 이미 떠 있으면 새로 연결하지 않고 그대로 쓴다(`BH_REQUIRE_EXISTING_DAEMON=1`을 붙이면 새 연결·Allow 없이 기존 daemon만 쓴다).
-- `browser-mismatch`에서 기존 `personal`이 `local`로 나오면 주소 없이 연결한 이전 방식의 daemon이다. 같은 개인 Chrome이므로 끊지 않는다. 그 daemon이 끝날 때까지는 `BU_CDP_WS`를 빼고 `BH_REQUIRE_EXISTING_DAEMON=1`을 붙여 쓴다.
-- 새로 연결하기 전에 Allow 창이 곧 뜬다고 사용자에게 알린다. 에이전트가 대신 누르지 않는다. 주소로 붙을 때는 승인 대기가 약 10초뿐이다(websockets 기본 연결 제한). 그 안에 못 누르면 `CDP WS handshake failed`로 끝난다. 이때는 남은 승인 창을 닫아 달라고 하고, 바로 누를 준비를 부탁한 뒤 한 번만 다시 연결한다. 개인 Chrome을 강제 종료·재실행하지 않는다.
-- 사용자 탭은 탐색·이동·닫기·자동 전면 전환하지 않는다. 작업이 끝나면 확인용으로 만든 own 탭만 닫는다. `BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`는 모든 에이전트의 연결을 끊고 다음 연결에 Allow가 다시 필요하다. 그래서 다른 에이전트가 쓰지 않고 사용자가 연결을 끊으라고 할 때만 한다.
-
-### Chrome 프로필 선택과 확인
-
-개인 Chrome에서 로그인 상태가 필요하거나 사용자가 프로필을 지정한 경우에 적용한다.
-
-- 우선순위는 **이번 작업에 명시한 프로필 → 기기별 기본값**이다. 둘 다 없으면 확인한다. 현재 연결이나 Chrome의 최근 사용 기록을 기본값으로 삼지 않는다.
-- 기본값은 `${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap/browser-profile.json`에 둔다. 필수 문자열은 `user_data_dir`(Chrome 사용자 데이터 폴더의 절대 경로), `profile_directory`(그 아래 프로필 폴더 이름), 선택 값은 `display_name`이다. 표시명은 바뀔 수 있으므로 경로로 식별한다.
-- "이 프로필을 기본으로 해줘"처럼 명시적으로 요청받았을 때만 경로를 확인하고 파일을 저장한다. "이번에는 이 프로필로"는 이번 작업에만 적용한다. 모호하면 영구 변경으로 해석하지 않는다.
-- 파일이 없거나 읽기·경로 확인에 실패하면 추측하지 않고 보고한다. bootstrap은 이 파일을 만들거나 검사하지 않는다. 인증 정보·endpoint·PID·target은 넣지 않는다. 이 파일은 에이전트가 읽는 선호이며 Browser Use가 자동 적용하지 않는다.
-
-확인과 전환:
-
-1. Chrome `Local State`의 프로필 목록은 후보 이름·폴더 확인에만 쓴다. macOS가 막아 읽을 수 없으면 연결한 own 탭에서 `chrome://profile-internals/`를 읽는다. `last_used`나 탭 목록은 작업 탭의 프로필 증거가 아니다.
-2. 새 own 탭에서 `chrome://version/`의 프로필 경로를 읽어 선택한 `user_data_dir/profile_directory`와 대조한 뒤, **같은 탭**에서 작업 URL로 이동한다. 다른 탭에서 읽은 값으로 기존 탭의 프로필을 추정하지 않는다.
-3. 일치하지 않거나 확인할 수 없으면 그 프로필에 의존하는 작업을 멈추고 보고한다. 사용자와 실제 전환을 조율한 뒤 다시 대조한다. 창 선택이나 프로필 이름 지정만으로 연결 대상이 바뀌었다고 보지 않는다.
-4. 프로필을 확인한 뒤 사이트의 로그인 상태를 확인한다. 개인 프로필의 로그인·로그아웃을 바꾸기 전에 사용자와 조율하고, 비밀번호·MFA·동의가 필요하면 화면을 넘긴다.
-
-## Claude Code 명령 권한
-
-`Bash(browser-use:*)`는 파일·셸·네트워크에 접근하는 stdin Python까지 허용한다. `Bash(browser-use mac-approve:*)` deny는 해당 명령만 막는다. [Claude 권한](https://code.claude.com/docs/en/permissions)상 안전 목록 밖 환경변수 접두어는 allow와 일치하지 않아 매번 확인할 수 있다(Paseo `full-access`·`bypassPermissions` 제외).
-
-## 별도 context
-
-```python
-# disposeOnDetach: daemon이 내려가면 context와 그 창도 함께 사라진다. daemon은 같이 쓰므로 끝나면 직접 정리한다.
-ctx = cdp("Target.createBrowserContext", disposeOnDetach=True)["browserContextId"]
-tid = cdp("Target.createTarget", url="about:blank", browserContextId=ctx, newWindow=True, background=True)["targetId"]
-switch_tab(tid)
-# ... 작업이 끝나거나 중단되면 반드시: cdp("Target.disposeBrowserContext", browserContextId=ctx)
-```
-
-## 실패와 복구
-
-- `curl -fsS http://127.0.0.1:9333/json/version` 실패 시 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome` 한 번 후 재확인한다.
-- `daemon-outdated`는 [이전 구성](#이전-구성을-쓰던-기기)의 갱신 조건을 확인한다. `tab-closed`면 같은 context에 새 창을 연다. CDP 단절 시 daemon은 자동 종료되고 다음 호출에서 owner·탭 정보를 유지하며 재시작한다. 사라진 자기 창만 다시 연다.
-- 개인 Chrome 작업에서 '원격 디버깅 꺼짐'·`DevToolsActivePort not found`·임시 Chromium이 나오면 `BU_CDP_WS` 없이 호출한 것이다. [개인 Chrome 사용](#개인-chrome-사용)의 접두어로 다시 호출한다. 임시 Chromium은 별도 daemon(`personal-chromium`)이라 공유 연결에 끼어들지 않는다. 이를 닫는 `--reload`는 공유 `personal`도 끊으므로 다른 에이전트가 쓰지 않을 때만 한다. 체크박스는 `Google Chrome`이 듣는 포트가 없을 때만 요청한다. macOS 파일 접근 권한 변경이나 Chrome 데이터 파일을 복사하는 우회는 하지 않는다.
-- daemon 무응답·한 번의 복구 실패 시 원인과 미확인 항목을 보고한다. 재연결 반복·공유 daemon 재시작·다른 daemon/개인 Chrome/cloud로 임의 전환하지 않는다.
-
-## 설치와 확인
-
-```sh
-./bootstrap.sh --only homebrew,browser
-node scripts/browser-use-setup.mjs --check
-node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트북은 --laptop
-```
-
-- uv는 Apple Silicon에서는 Brewfile, Intel에서는 `homebrew` 단계의 공식 바이너리 설치기로 준비한다 (`~/.local/bin`, 기존 CLI·셸 설정 유지).
-- Browser Use가 없을 때만 `uv tool install --python 3.12 browser-use`로 설치한다. Intel Mac은 `--with 'cryptography<51'`을 붙인다. cryptography 51부터 x86_64 휠이 없어 OpenSSL 소스 빌드로 실패하기 때문이다. 이 고정은 uv에 기록되어 이후 `uv tool upgrade`에도 유지된다. 기존 CLI는 갱신하지 않는다. 다만 browser-harness가 0.1.16 미만이면(`browser-use --version`) [탭 owner](#탭-owner) 격리가 없으므로 설치·doctor가 실패로 알린다. ([공식 CLI](https://docs.browser-use.com/open-source/browser-use-cli))
-- 공식 스킬(`browser-use skill` 출력)을 Codex용 `~/.agents/skills/browser-use`와 Claude용 `~/.claude/skills/browser-use`에 둔다. 다른 내용의 같은 이름 스킬이 있으면 덮어쓰지 않고 중단한다. Codex 이전 경로 `~/.codex/skills/browser-use`가 있으면 중복으로 보이므로 중단한다. 내용을 확인하고 지우거나 `~/.agents/skills`로 옮긴다.
-- **에이전트 Chrome**: LaunchAgent `local.bootstrap.agent-chrome`으로 등록한다. 늘 켜두는 기기(배터리 없음)는 로그인할 때 시작하고 비정상 종료 시 다시 띄운다. 노트북은 필요할 때 시작한다. 시작 명령은 `launchctl kickstart gui/$(id -u)/local.bootstrap.agent-chrome`. 자동 시작을 없애려면 `launchctl bootout gui/$(id -u)/local.bootstrap.agent-chrome` 후 `~/Library/LaunchAgents/local.bootstrap.agent-chrome.plist`를 지운다(doctor는 실패로 표시한다).
-- **실행 플래그**: `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling`을 붙인다. 에이전트마다 창을 따로 쓰면 창이 서로 겹치기 때문이다. 플래그 없이 측정했을 때, 다른 창 뒤에 가려진 창은 1~2초 뒤 hidden으로 바뀌어 `requestAnimationFrame`이 멈췄다. 백그라운드 탭의 10ms 타이머는 초당 2회로 줄었다. 플래그를 넣고 같은 창 3개를 겹쳐 띄우자 모두 visible로 60fps를 유지했고 백그라운드 탭 타이머도 정상이었다. 다만 백그라운드 탭의 `requestAnimationFrame`은 플래그가 있어도 돌지 않는다. 2026-12-01, Chrome Beta 159에서 측정했다.
-- **창 숨기기(선택, 수동)**: 에이전트 창이 작업 화면을 가리면 Chrome Beta를 다른 데스크탑(Space)에 둔다.
-  - Mission Control에서 주 디스플레이에 데스크탑을 하나 추가하고, 그 데스크탑에서 Dock의 Chrome Beta 아이콘 → 옵션 → 할당 대상 "이 데스크탑"을 고른다. 데스크탑이 하나뿐이면 할당 메뉴가 나오지 않는다. 보조 모니터의 데스크탑은 늘 보이므로 숨김 대상이 아니다.
-  - 에이전트가 창을 열 때 화면이 그 데스크탑으로 넘어가면 `defaults write com.apple.dock workspaces-auto-swoosh -bool false && killall Dock`으로 앱 전환 시 Space 이동을 끈다(모든 앱에 적용된다).
-  - 다른 데스크탑에 있는 창도 visible로 약 60fps를 유지했고 스크린샷도 정상이었다(2026-12-09 측정).
-- **기본 연결**: Browser Use의 `.env`(`~/.config/browser-harness/agent-workspace/.env`)에 `BU_CDP_URL=http://127.0.0.1:9333`을 넣는다. 그래서 별도 설정 없이 실행하면 에이전트 Chrome에 연결된다. 같은 파일의 다른 값은 보존하고, 다른 `BU_CDP_URL`이 있으면 덮어쓰지 않는다.
-- **개인 Chrome**: bootstrap은 건드리지 않는다. 개인 Chrome의 설정 파일을 밖에서 쓰면 macOS가 막거나 Chrome 업데이트로 형식이 바뀔 수 있어서다. 처음 사용할 때 한 번 직접 켠다 ([개인 Chrome 사용](#개인-chrome-사용)).
-- **포커스 보존 패치**: 설치 단계가 browser-harness daemon에 한 줄을 넣는다. 그래서 raw `cdp("Target.createTarget")` 탭·창은 늘 `background=True`로 만들어진다. 측정해 보니 `background` 없이 만든 탭·창은 사용자 앱의 포커스를 Chrome으로 가져갔다. `background=True`로 만들면 가져가지 않았다(2026-12-09, Chrome Beta 160, 경우마다 2회). `activate_tab`과 `switch_tab(activate=True)`는 그대로 앞으로 띄운다. upstream 갱신으로 패치가 빠지면 doctor가 실패로 알린다. 패치는 daemon이 새로 뜰 때 적용된다.
-- 설치·doctor 검사는 사이트 로그인을 확인하지 않는다.
-
-갱신: `uv tool upgrade browser-use` 뒤에는 `./bootstrap.sh --only browser`로 [포커스 보존 패치](#설치와-확인)를 다시 넣는다. daemon 구조가 바뀌어 패치가 실패하면 위 측정을 새 버전에서 다시 한다. `browser-use skill` 내용이 바뀌면 `node scripts/browser-use-setup.mjs --check`가 불일치한 스킬 폴더를 알린다. 그 폴더만 지우고(직접 고친 내용이 있으면 다른 곳으로 옮겨 보존한다) `./bootstrap.sh --only browser`로 다시 배치한다. Intel Mac에서 고정 없이(또는 `browser-use==버전`으로) 설치돼 upgrade가 실패하거나 멈춰 있으면 `uv tool install --force --python 3.12 browser-use --with 'cryptography<51'`로 다시 설치한다.
-
-### 이전 구성을 쓰던 기기
-
-- 에이전트 Chrome 프로필에 남은 로그인은 그 프로필을 쓰는 작업이 없을 때 사용자가 수동으로 로그아웃한다.
-- 예전 bootstrap은 agent-browser와 그 스킬을 설치하고 Paseo Browser(`daemon.browserTools.enabled`)를 켰다. `brew uninstall agent-browser`, 스킬 폴더 `~/.agents/skills/agent-browser`와 `~/.claude/skills/agent-browser`를 지우고, Paseo Browser가 필요 없으면 Paseo 설정에서 끈다.
-- 개인 Chrome에 붙어 있던 기본 daemon은 설정을 바꿔도 그대로 재사용된다. 그 daemon을 쓰던 작업이 끝난 뒤 `browser-use --reload`로 내리면 다음 실행부터 에이전트 Chrome에 연결된다.
-- 에이전트마다 이름 있는 daemon(`BU_NAME="$PASEO_AGENT_ID"`)을 띄우던 방식에서 넘어올 때: 브라우저를 쓰는 에이전트가 없을 때 위의 갱신 절차로 browser-use를 올린다. 이전 버전의 default daemon이 남아 있으면 첫 호출이 `daemon-outdated`로 거부되므로, 그때 한 번만 `browser-use --reload`한다. 그 뒤 작업부터 [탭 owner](#탭-owner)를 쓴다. 남은 이름 있는 daemon은 [yw-paseo-cleanup](skills/yw-paseo-cleanup/SKILL.md)으로 정리한다.
-- 실행 플래그가 추가되면 plist가 바뀐다. 자동 갱신은 실행 중인 에이전트 Chrome을 다시 시작하지 않고 수동 작업 대기로 알린다. 브라우저를 쓰는 에이전트가 없을 때 터미널에서 `./bootstrap.sh --only browser`를 실행하면 에이전트 Chrome이 다시 시작된다. 이때 열린 탭은 닫힌다. 노트북은 자동으로 다시 뜨지 않으므로 위의 `launchctl kickstart`로 시작한다.
+근거: [Orca 프로필](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/browser/profiles.mdx), Orca 1.4.313 CLI(2026-12-18 확인).
