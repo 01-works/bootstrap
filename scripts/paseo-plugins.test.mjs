@@ -463,6 +463,11 @@ process.exit(1);
       assert.equal(run.status, 0, run.output);
       assert.equal(run.synced, !run.flag);
     }
+    // kind를 생략한 기록은 git이다(레지스트리 설치 포함). 명시한 git도 같다.
+    for (const run of scenario(s => { delete s.records.reg.kind; s.records.mine.kind = 'git'; })) {
+      assert.equal(run.status, 0, run.output);
+      assert.equal(run.synced, !run.flag);
+    }
     // 관리 루트 전체가 링크여도 그 아래 ID·설치 ID가 같으면 정상 설치다.
     for (const run of scenario(s => { s.links = { [join(home, 'plugins')]: join(dir, 'moved/plugins') }; })) {
       assert.equal(run.status, 0, run.output);
@@ -507,6 +512,9 @@ process.exit(1);
       'sources.json 누락': s => { s.records = null; },
       '깨진 sources.json': s => { s.rawRecords = `${secret} {`; },
       '항목이 깨진 sources.json': s => { s.records.mine = null; },
+      ...Object.fromEntries([null, '', ' ', 'GIT', secret, 0, false, {}, ['git']].map(kind => [`기록의 kind가 ${JSON.stringify(kind)}`, s => { s.records.mine.kind = kind; }])),
+      ...Object.fromEntries([undefined, null, '', ' \t\n', 0, true, {}, [secret]].map(remote => [`레지스트리 git 기록의 remote가 ${JSON.stringify(remote)}`, s => { s.records.reg.remote = remote; }])),
+      'kind를 생략한 git 기록의 빈 remote': s => { s.records.reg = { remote: '', registry: { id: 'o/reg' } }; },
       '빈 카탈로그': s => { s.running = []; },
       '실행 안 됨': s => { s.running = s.running.filter(id => id !== 'reg'); },
       'git 플러그인 경로가 일반 파일': s => { s.files = [s.config.plugins.mine.path]; },
