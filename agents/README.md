@@ -28,3 +28,4 @@ Claude Code 자동 메모리와 Codex 메모리는 모든 기기에서 끈다. �
 - ZeroSub 계정 홈: `settings.json`은 `~/.claude/settings.json`에서 생성되고 Codex `config.toml`은 링크라 따로 고치지 않는다. 계정별 설정(`settings.account.json`)에서 켠 값은 우선하므로 켜지 않는다.
 - 적용 시점: 새 세션부터. 다시 켜진 기기는 `doctor`가 알리고 `./bootstrap.sh --only agents`로 끈다.
 - 기존 메모리 파일은 지우지 않는다. 필요한 내용은 확인해서 저장소로 옮긴다.
+- Orca 봇: 봇의 `MEMORY.md`와 `memory/`도 쓰지 않는다. 새로 기록하지 않고 남은 내용을 근거로 삼지 않는다. Orca에는 이 기능을 끄는 설정이 없어 공통 지침(`CLAUDE.md`)으로 막는다. 봇 설정의 자동 정리(Tidy-up)는 봇마다 끈다. Orca가 스스로 쓰는 `memory/journal/`은 그대로 둔다.
