@@ -62,7 +62,7 @@
 
 - Orca는 기기마다 계정을 따로 저장한다. Claude·Codex 계정은 Orca를 쓸 기기(서버 포함)에서 `orca account add --agent claude|codex`로 로그인한다(브라우저 로그인은 사람). 등록하지 않으면 그 기기의 기본 로그인을 쓴다. Paseo의 [ZeroSub](paseo.md#플러그인) 계정은 가져올 수 없다.
 - Claude 관리형 계정을 등록할 때는 `Orca.app`을 Paseo·ZeroSub나 Claude 래퍼 셸 안에서 띄우지 않고, Finder·Spotlight 또는 `CLAUDE_CONFIG_DIR`·`CLAUDE_SECURESTORAGE_CONFIG_DIR`이 비어 있는 일반 셸에서 실행한다. `CLAUDE_SECURESTORAGE_CONFIG_DIR`이 상속된 상태로 Claude 계정을 추가하면 프로필별 키체인 대신 상속된 경로의 키체인을 덮어써 관리형 계정이 인증 유실(`Sign in again`) 상태가 된다.
-- 이미 등록된 Codex 계정을 다시 추가하면(`orca account add` 등) 기존 항목을 갱신하지 않고 새 항목으로 중복 등록하며 활성 계정을 즉시 바꾼다. 계정을 전환할 때는 재추가 대신 `orca account select`나 UI에서 기존 계정을 고른다.
+- 이미 등록된 Codex 계정을 다시 추가하면(`orca account add --agent codex` 등) 기존 항목을 갱신하지 않고 새 항목으로 중복 등록하며 활성 계정을 즉시 바꾼다. 계정을 전환할 때는 재추가 대신 `orca account select --agent codex --account <id|email|label>`나 UI에서 기존 계정을 고른다.
 - 설정 → AI 공급자 계정 → 계정 자동 전환(베타)을 켠다. 사용 통계는 앱의 설정 → 개인정보 및 텔레메트리에서 끈다(서버는 위 2단계). 나머지 설정은 Orca 기본값을 쓴다. 오른쪽 위 기기 선택기로 서버마다 켠다. 공식 문서는 Codex만 적지만 Claude도 동작한다: 한도에 걸린 대화가 다음 계정으로 넘어가 "Continue where you left off" 메시지와 함께 이어진다.
 - 상주 운영·조율 역할(예: `Fleet Ops`, `Release Ops`, 필요 시 코디네이터 봇 1개)만 기기에서 Orca bot으로 직접 만든다(봇 설정은 저장소에 두지 않는다). 실행 역할(구현·프론트엔드·리뷰·설계)은 봇으로 만들지 않고 아래 역할표를 기준으로 `orca orchestration worker-start` 일회성 워커로 띄운다.
 
