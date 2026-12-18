@@ -443,6 +443,7 @@ test('credits-sync: 온전한 현황을 그대로 보내고 시간 초과는 저
     secretName: 'ANTHROPIC_ADMIN_KEY_X', provider: 'Anthropic', budgetUsd: 0.3, usedUsd: 0.1, remainingUsd: 0.2, status: 'OK' })] });
   const sent = await runWs(['credits-sync'], { home, input: JSON.stringify(snapshot) });
   assert.equal(sent.code, 0, sent.stderr);
+  assert.equal(sent.stdout, '{"checkedAt":"2026-12-18T00:00:00Z","count":2}\n');
   assert.deepEqual(requests.map((r) => r.body), [{ op: 'credits_sync', snapshot }]);
   assert.equal((await runWs(['credits-sync', 'x'], { home, input: JSON.stringify(snapshot) })).code, 1);
   assert.equal(requests.length, 1);
@@ -474,6 +475,8 @@ test('credits-sync: 허용하지 않은 필드·값·실패 계정은 보내지 
     '조회 시각 중첩': creditSnapshot({ checkedAt: ['2026-12-18T00:00:00Z'] }),
     '금액 문자열': account({ budgetUsd: '200' }), '금액 음수': account({ usedUsd: -1, remainingUsd: 200 }), '금액 중첩': account({ budgetUsd: [200] }),
     '무한대 금액': JSON.stringify(creditSnapshot()).replace('285.255', '1e999'), '잔액 불일치': account({ remainingUsd: 200 }),
+    '1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.01 }), '1센트 작은 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 379.99 }),
+    '0.1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.001 }),
     '실패한 계정': account({ error: '조회 실패' }), '오류에 키': account({ error: key }), '빈 오류': account({ error: '' }),
     '사용액 없음': account({ usedUsd: null }), '모든 계정 실패': creditSnapshot({ accounts: [creditAccount({ usedUsd: null, error: 'x' })] }),
     '같은 계정 두 번': creditSnapshot({ accounts: [creditAccount(), creditAccount()] }),
@@ -485,6 +488,72 @@ test('credits-sync: 허용하지 않은 필드·값·실패 계정은 보내지 
     assert.ok(!`${got.stdout}${got.stderr}`.includes('fixture-secret'), name);
   }));
   assert.equal(requests.length, 0);
+});
+
+test('credits-sync: 소수 금액의 부동소수점 오차는 받는다', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  // api-credits.py가 십진수로 계산해 보내는 값(JS의 뺄셈과 마지막 자리가 다를 수 있다).
+  const amounts = [[400, 20, 380], [0.3, 0.1, 0.2], [300, 285.255, 14.745], [200, 0.0000123, 199.9999877], [1.1, 1, 0.1],
+    [999999999.99, 0.07, 999999999.92], [999999999.99, 123456789.123456, 876543210.866544], [200, 200.004, 0], [200, 199.995, 0.005]];
+  const accounts = amounts.map(([budgetUsd, usedUsd, remainingUsd], i) => creditAccount({
+    secretName: `GPT_ADMIN_KEY_${i}`, label: String(i), budgetUsd, usedUsd, remainingUsd }));
+  assert.ok(amounts.some(([b, u, r]) => b > u && b - u !== r));
+  const sent = await runWs(['credits-sync'], { home, input: JSON.stringify(creditSnapshot({ accounts })) });
+  assert.equal(sent.code, 0, sent.stderr);
+  assert.deepEqual(requests[0].body.snapshot.accounts, accounts);
+});
+
+test('credits-sync: HTTP 200과 ok:true만 성공이고, 서버 문구를 옮기거나 다시 보내지 않는다', async (t) => {
+  let reply;
+  const { url, requests } = await withServer(t, (req, res) => {
+    if (!reply) return res.destroy();
+    res.writeHead(reply[0], { 'content-type': 'application/json' });
+    res.end(typeof reply[1] === 'string' ? reply[1] : JSON.stringify(reply[1]));
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const leak = 'server-echo-0001';
+  const input = JSON.stringify(creditSnapshot());
+  const replies = [[422, { ok: true, data: { leak } }], [422, { ok: false, message: leak }], [200, { ok: false, message: leak }],
+    [200, { ok: leak }], [200, leak], [200, 'null'], [201, { ok: true }], [403, leak], [500, { ok: true }], [503, leak], null];
+  for (reply of replies) {
+    const before = requests.length;
+    const got = await runWs(['credits-sync'], { home, input });
+    assert.equal(got.code, 1, JSON.stringify(reply));
+    assert.equal(got.stdout, '');
+    assert.match(got.stderr, /^ws: (크레딧 현황이 저장됐는지 확인하지 못했습니다\(HTTP \d+\)|연결하지 못했습니다\. 저장됐을 수 있습니다)\.\n$/);
+    assert.equal(requests.length, before + 1, '한 번만 보낸다');
+  }
+  for (const status of [302, 401]) {
+    reply = [status, { ok: true, message: leak }];
+    const got = await runWs(['credits-sync'], { home, input });
+    assert.equal(got.code, 2);
+    assert.ok(!`${got.stdout}${got.stderr}`.includes(leak));
+  }
+  reply = [200, { ok: true, data: { leak, count: leak } }];
+  const ok = await runWs(['credits-sync'], { home, input });
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(ok.stdout, '{"checkedAt":"2026-12-18T00:00:00Z","count":1}\n');
+
+  writeFileSync(join(home, 'bin/cloudflared'), `#!/bin/sh\nprintf '${leak}\\n${leak}'\n`); // a token fetch refuses and quotes
+  const bad = await runWs(['credits-sync'], { home, input });
+  assert.equal(bad.code, 1);
+  assert.ok(!bad.stderr.includes(leak), bad.stderr);
+});
+
+test('다른 명령은 서버 message와 상태 코드 처리를 그대로 둔다', async (t) => {
+  let reply;
+  const { url } = await withServer(t, (req, res) => { res.writeHead(reply[0]); res.end(JSON.stringify(reply[1])); });
+  const home = makeHome(t);
+  setUrl(home, url);
+  reply = [422, { ok: false, message: '서버 안내' }];
+  const refused = await runWs(['note', '1', '메모'], { home });
+  assert.deepEqual([refused.code, refused.stderr], [1, 'ws: 서버 안내\n']);
+  reply = [422, { ok: true, data: { id: 1 } }];
+  const kept = await runWs(['note', '1', '메모'], { home });
+  assert.deepEqual([kept.code, kept.stdout], [0, '{"id":1}\n']);
 });
 
 test('credits-sync: cloudflared에 다른 토큰을 넘기지 않고, 다른 명령의 환경은 그대로 둔다', async (t) => {

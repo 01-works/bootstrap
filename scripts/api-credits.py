@@ -6,6 +6,7 @@
 
 Infisical에는 쓰지 않는다. 키 등록·수정은 Infisical 화면에서 한다. 키 값은 요청 헤더로만 쓰고 출력·오류·전송에 넣지 않는다.
 workspace는 받은 현황으로 전체를 바꾸므로, 실패하거나 빠진 계정이 하나라도 있으면 올리지 않고 기존 현황을 둔다.
+push하려면 모든 계정의 기준액과 시작일이 CREDIT_META에 있어야 한다. 없으면 check만 기본값으로 계산해 보여 준다.
 계정을 없앨 때는 키와 CREDIT_META의 그 계정 항목을 함께 지운다.
 종료 코드: 0 성공, 1 실패(push는 올리지 않았거나 저장 여부를 모름), 2 check에서 조회하지 못한 계정이 있음.
 """
@@ -34,7 +35,8 @@ INFISICAL_PATH = "/ai-admin"
 # 오프라인이면 CLI가 마지막 백업을 내고 stderr에만 알린다(scripts/infisical.mjs와 같은 판정).
 OFFLINE_BACKUP = re.compile(r"serving secrets from last successful fetch|Unable to fetch the latest secret", re.I)
 
-# 계정별 기준액·집계 시작일: {"GPT_ADMIN_KEY_<계정>": {"budget": "200", "since": "2026-01-01"}}. 없으면 기본값.
+# 계정별 기준액·집계 시작일: {"GPT_ADMIN_KEY_<계정>": {"budget": "200", "since": "2026-01-01"}}.
+# 기본값은 check에서만 쓴다. push에 쓰면 항목이 지워졌을 때 틀린 잔액이 맞는 값을 덮어쓴다.
 META_SECRET = "CREDIT_META"
 DEFAULT_BUDGET = "200"
 DEFAULT_SINCE = "2026-01-01"
@@ -102,9 +104,9 @@ def infisical_secrets():
 
 
 def accounts_of(secrets):
-    """조회할 계정 목록. 기준값이 잘못됐으면 기본값으로 바꿔 올리지 않고 멈춘다."""
+    """조회할 계정 목록. 기준값이 잘못됐으면 멈추고, 없으면 기본값을 넣고 defaulted로 표시한다."""
     try:
-        meta = json.loads(secrets.get(META_SECRET, "{}"))  # 없을 때만 기본값. 빈 값은 오류다.
+        meta = json.loads(secrets.get(META_SECRET, "{}"))  # 시크릿이 없는 것과 달리 빈 값은 오류다.
     except ValueError:
         meta = None
     if not isinstance(meta, dict):
@@ -124,7 +126,7 @@ def accounts_of(secrets):
         if not valid:
             raise SyncError(f"{META_SECRET}의 {name} 기준액(budget)이나 시작일(since)이 올바르지 않습니다.")
         accounts.append({"name": name, "tag": match[1], "label": match[2], "key": secrets[name].strip(),
-                         "budget": Decimal(budget), "since": since})
+                         "budget": Decimal(budget), "since": since, "defaulted": not {"budget", "since"} <= set(entry)})
     if not accounts:
         raise SyncError(f"Infisical {INFISICAL_PATH}에 Admin Key가 없습니다.")
     missing = set(meta) - {account["name"] for account in accounts}
@@ -277,6 +279,9 @@ def push(snapshot, lock):
 def sync(command):
     with push_lock() if command == "push" else nullcontext() as lock:
         accounts = accounts_of(infisical_secrets())
+        defaulted = ", ".join(account["name"] for account in accounts if account["defaulted"])
+        if defaulted and command == "push":
+            raise SyncError(f"{META_SECRET}에 기준액(budget)이나 시작일(since)이 없는 계정이 있어 올리지 않았습니다(기존 현황 유지): {defaulted}")
         checked_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # 값은 적어도 이때보다 새것이다.
         with ThreadPoolExecutor(max_workers=8) as pool:
             rows = list(pool.map(query, accounts))
@@ -284,6 +289,9 @@ def sync(command):
         snapshot = {"checkedAt": checked_at, "accounts": rows}  # 합계는 서버가 accounts에서 계산한다.
         if command == "check":
             print(json.dumps(snapshot, ensure_ascii=False, indent=2))
+            if defaulted:
+                print(f"참고: {META_SECRET}에 없는 값은 기본값(${DEFAULT_BUDGET}, {DEFAULT_SINCE})으로 계산했습니다. "
+                      f"이대로는 push하지 않습니다: {defaulted}", file=sys.stderr)
         elif failed:
             raise SyncError(f"계정 {len(rows)}개 중 {len(failed)}개를 조회하지 못해 올리지 않았습니다(기존 현황 유지): {', '.join(failed)}")
         else:

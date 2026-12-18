@@ -103,7 +103,7 @@ function isCreditAccount(a) {
   return !!tag && a.provider === (tag === 'GPT' ? 'OpenAI' : 'Anthropic') && a.label === label
     && typeof a.since === 'string' && isStamp(`${a.since}T00:00:00Z`)
     && [a.budgetUsd, a.usedUsd, a.remainingUsd].every(isUsd)
-    && Math.abs(a.remainingUsd - Math.max(0, a.budgetUsd - a.usedUsd)) < 0.01
+    && Math.abs(a.remainingUsd - Math.max(0, a.budgetUsd - a.usedUsd)) < 1e-6 // float error only, never a cent
     && ['OK', '잔액 적음', '소진 추정'].includes(a.status) && a.error === null;
 }
 function isCreditsSnapshot(s) {
@@ -302,9 +302,18 @@ try {
     if (WRITE_OPS.has(body.op)) fail('응답이 시간 초과되었습니다. 저장됐을 수 있으니 조회 후 재시도하세요.');
     fail('응답 시간이 초과되었습니다.');
   }
+  // fetch quotes a malformed token in its message.
+  if (body.op === 'credits_sync') fail('연결하지 못했습니다. 저장됐을 수 있습니다.');
   fail(`연결하지 못했습니다: ${e.cause?.code ?? e.message}`);
 }
 let out;
+if (body.op === 'credits_sync') {
+  // Only HTTP 200 with ok:true is a save. Nothing the server wrote is printed, and nothing is sent again.
+  try { out = JSON.parse(text); } catch { /* reported below */ }
+  if (res.status !== 200 || out?.ok !== true) fail(`크레딧 현황이 저장됐는지 확인하지 못했습니다(HTTP ${res.status}).`);
+  process.stdout.write(`${JSON.stringify({ checkedAt: body.snapshot.checkedAt, count: body.snapshot.accounts.length })}\n`);
+  process.exit(0);
+}
 try { out = JSON.parse(text); } catch { fail(res.status === 403 ? '이 계정은 workspace 관리자가 아닙니다(403).' : `응답을 읽지 못했습니다(${res.status}).`); }
 if (!out?.ok) fail(out?.message ?? `실패했습니다(${res.status}).`);
 process.stdout.write(`${JSON.stringify(decorate(url, body, out.data, workOnly), null, process.stdout.isTTY ? 2 : 0)}\n`);

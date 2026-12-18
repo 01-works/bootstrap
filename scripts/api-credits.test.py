@@ -26,7 +26,16 @@ spec.loader.exec_module(mod)
 # 접두사를 나눠 비밀값 검사(gitleaks)에 걸리지 않게 한다.
 OPENAI = "sk-" + "admin-" + "fixture-openai-0001"
 ANTHROPIC = "sk-" + "ant-admin01-" + "fixture-anthropic-0002"
-LISTING = {"GPT_ADMIN_KEY_A": OPENAI, "ANTHROPIC_ADMIN_KEY_B": ANTHROPIC}
+KEYS = {"GPT_ADMIN_KEY_A": OPENAI, "ANTHROPIC_ADMIN_KEY_B": ANTHROPIC}
+BASIS = {"budget": "200", "since": "2026-01-01"}
+
+
+def with_meta(keys, **over):
+    """모든 계정의 기준값이 CREDIT_META에 있는 목록. over로 일부 계정만 바꾼다."""
+    return {**keys, "CREDIT_META": json.dumps({name: over.get(name, BASIS) for name in keys})}
+
+
+LISTING = with_meta(KEYS)
 READ_ONLY = [["profile", "current"], ["login", "status"], ["secrets-manager", "projects", "get"], ["secrets", "--profile"]]
 
 # 받은 인자를 남기고, LISTING_MODE에 따라 목록 조회만 실패시키는 가짜 infisical.
@@ -100,8 +109,8 @@ class SyncTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = Path(temporary.name)
-        self.ws_reply = {"ok": True, "data": {"count": 2}}
-        self.ws = Server(self, lambda path: (200, {"content-type": "application/json"}, json.dumps(self.ws_reply)))
+        self.ws_status, self.ws_reply = 200, {"ok": True, "data": {"count": 2}}
+        self.ws = Server(self, lambda path: (self.ws_status, {"content-type": "application/json"}, json.dumps(self.ws_reply)))
         (self.home / "bin").mkdir()
         (self.home / ".config/ws").mkdir(parents=True)
         (self.home / ".config/ws/url").write_text(self.ws.url)
@@ -159,8 +168,7 @@ class SyncTests(unittest.TestCase):
         return [json.loads(r["body"]) for r in self.ws.requests]
 
     def test_push_sends_costs_through_ws(self):
-        self.listing({**LISTING, "OTHER": "x", "CREDIT_META": json.dumps(
-            {"ANTHROPIC_ADMIN_KEY_B": {"budget": "300", "since": "2026-02-01"}})})
+        self.listing({**with_meta(KEYS, ANTHROPIC_ADMIN_KEY_B={"budget": "300", "since": "2026-02-01"}), "OTHER": "x"})
         code, text = self.run_main("push", openai=[openai_page(12.5, has_more=True, next_page="p2"), openai_page(7.5)],
                                    anthropic=anthropic_page("28525.5"))
         self.assertEqual(code, 0, text)
@@ -204,12 +212,33 @@ class SyncTests(unittest.TestCase):
                 self.assertNotIn("예상하지 못한", text)
                 self.assertEqual((self.api_urls, self.pushed()), ([], []))
 
-    def test_missing_meta_uses_defaults(self):
-        for listing in (LISTING, {**LISTING, "CREDIT_META": "{}"}):
-            self.listing(listing)
-            code, text = self.run_main("check", openai=openai_page(0), anthropic=anthropic_page("0"))
-            self.assertEqual(code, 0, text)
-            self.assertEqual({a["budgetUsd"] for a in json.loads(text)["accounts"]}, {200.0})
+    def test_missing_basis_blocks_push_but_not_check(self):
+        own = {"budget": "400", "since": "2026-02-01"}
+        good = {"openai": openai_page(20), "anthropic": anthropic_page("0")}
+        self.listing(with_meta(KEYS, GPT_ADMIN_KEY_A=own))
+        self.assertEqual(self.run_main("push", **good)[0], 0)
+        saved = self.pushed()
+        self.assertEqual(saved[0]["snapshot"]["accounts"][1]["remainingUsd"], 380.0)
+        lost = {
+            "CREDIT_META 없음": KEYS,
+            "빈 객체": {**KEYS, "CREDIT_META": "{}"},
+            "A 항목 없음": {**KEYS, "CREDIT_META": json.dumps({"ANTHROPIC_ADMIN_KEY_B": BASIS})},
+            "A 항목이 빈 객체": with_meta(KEYS, GPT_ADMIN_KEY_A={}),
+            "기준액 없음": with_meta(KEYS, GPT_ADMIN_KEY_A={"since": "2026-02-01"}),
+            "시작일 없음": with_meta(KEYS, GPT_ADMIN_KEY_A={"budget": "400"}),
+        }
+        for name, listing in lost.items():
+            with self.subTest(name):
+                self.listing(listing)
+                code, text = self.run_main("push", **good)
+                self.assertEqual(code, 1)
+                self.assertIn("기존 현황 유지", text)
+                self.assertIn("GPT_ADMIN_KEY_A", text)
+                self.assertEqual((self.api_urls, self.pushed()), ([], saved))
+                code, text = self.run_main("check", **good)
+                self.assertEqual(code, 0, text)
+                self.assertIn("이대로는 push하지 않습니다", text)
+                self.assertEqual(self.pushed(), saved)
 
     def test_bad_meta_stops_instead_of_using_defaults(self):
         metas = ["", "  ", "null", "{", "[]", *(json.dumps({"GPT_ADMIN_KEY_A": entry}) for entry in (
@@ -223,7 +252,7 @@ class SyncTests(unittest.TestCase):
                 self.assertEqual((self.api_urls, self.pushed()), ([], []))
 
     def test_any_account_failure_keeps_last_snapshot(self):
-        self.listing({**LISTING, "GPT_ADMIN_KEY_C": ANTHROPIC})  # 형식이 틀린 키는 어느 API에도 보내지 않는다
+        self.listing(with_meta({**KEYS, "GPT_ADMIN_KEY_C": ANTHROPIC}))  # 형식이 틀린 키는 어느 API에도 보내지 않는다
         denied, down = mod.AccountError("조회 거절 (HTTP 401)"), mod.AccountError("네트워크 오류 또는 시간 초과")
         code, text = self.run_main("push", openai=openai_page(10), anthropic=denied)
         self.assertEqual(code, 1)
@@ -251,7 +280,7 @@ class SyncTests(unittest.TestCase):
         self.assertEqual((self.api_urls, self.pushed()), ([], []))
 
     def test_removing_key_and_meta_together_drops_the_account(self):
-        self.listing({"GPT_ADMIN_KEY_A": OPENAI, "CREDIT_META": json.dumps({"GPT_ADMIN_KEY_A": {}})})
+        self.listing(with_meta({"GPT_ADMIN_KEY_A": OPENAI}))
         code, text = self.run_main("push", openai=openai_page(1))
         self.assertEqual(code, 0, text)
         self.assertEqual([a["secretName"] for a in self.pushed()[0]["snapshot"]["accounts"]], ["GPT_ADMIN_KEY_A"])
@@ -262,6 +291,10 @@ class SyncTests(unittest.TestCase):
         code, text = self.run_main("push", openai=openai_page(1), anthropic=anthropic_page("1"))
         self.assertEqual(code, 1)
         self.assertEqual(text, "오류: workspace 전송에 실패했습니다(ws 종료 코드 1). 저장됐을 수 있습니다.\n")
+        self.ws_status, self.ws_reply = 422, {"ok": True, "data": {}}  # 본문이 성공이라 해도 실패이고 다시 보내지 않는다
+        code, text = self.run_main("push", openai=openai_page(1), anthropic=anthropic_page("1"))
+        self.assertEqual((code, len(self.pushed())), (1, 2))
+        self.assertIn("workspace 전송에 실패했습니다", text)
         self.executable("cloudflared", f"#!/bin/sh\necho {OPENAI} >&2\nexit 1\n")
         code, text = self.run_main("push", openai=openai_page(1), anthropic=anthropic_page("1"))
         self.assertEqual(code, 1)
