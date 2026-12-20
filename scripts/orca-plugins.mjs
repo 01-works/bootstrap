@@ -1,7 +1,7 @@
 // Orca 플러그인 목록(agents/orca-plugins.json)을 기기 역할(공통·호스팅)에 맞춰 멱등적으로 확인·설치한다 (agents/orca.md#플러그인).
 // 이미 설치된 플러그인은 건너뛰고, orca CLI가 없거나 Orca 런타임이 꺼져 있으면 실패로 bootstrap을 깨지 않고 안내 후 건너뛴다.
 // trusted-worker 플러그인은 자동 승인하지 않고, orca plugin install의 approval_required(종료 3) 결과를 보여 준 뒤 수동 작업 대기(2)로 남긴다.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -15,6 +15,7 @@ export const INSTALL_TIMEOUT_MS = 60_000;
 
 const VALID_KINDS = new Set(['marketplace', 'git']);
 const VALID_SCOPES = new Set(['all', 'hosting']);
+const RUNTIME_OFF_RE = /econnrefused|econnreset|enotfound|not running|cannot connect|failed to connect|connect\s|socket|offline|unavailable|unreachable|no local orca|start orca/i;
 
 export function validateManifest(manifest) {
   if (!manifest || !Array.isArray(manifest.plugins)) {
@@ -38,7 +39,7 @@ export function validateManifest(manifest) {
 
 // 호스팅 기기 판별: 명시적 표시 파일(~/.config/bootstrap/hosting)이 있거나
 // ~/.cloudflared/에 Cloudflare Tunnel 설정 파일(*.yml, *.yaml)이 있으면 호스팅 기기로 본다.
-// Cloudflare Access 클라이언트 토큰(*-jwks, *-token)은 터널 호스팅 설정이 아니므로 제외한다.
+// 디렉터리와 Cloudflare Access 클라이언트 토큰(*-jwks, *-token)은 제외한다.
 export function isHostingMachine({
   home = homedir(),
   configHome = process.env.XDG_CONFIG_HOME || join(home, '.config'),
@@ -47,7 +48,14 @@ export function isHostingMachine({
   const cloudflaredDir = join(home, '.cloudflared');
   if (!existsSync(cloudflaredDir)) return false;
   try {
-    return readdirSync(cloudflaredDir).some(name => /\.ya?ml$/i.test(name));
+    return readdirSync(cloudflaredDir, { withFileTypes: true }).some(entry => {
+      if (!/\.ya?ml$/i.test(entry.name)) return false;
+      if (entry.isFile()) return true;
+      if (entry.isSymbolicLink()) {
+        try { return statSync(join(cloudflaredDir, entry.name)).isFile(); } catch { return false; }
+      }
+      return false;
+    });
   } catch {
     return false;
   }
@@ -71,6 +79,38 @@ export function parseInstalledPlugins(stdout) {
   return new Map(parsed.result.plugins.map(plugin => [plugin.pluginKey, plugin]));
 }
 
+function formatGrantItems(items) {
+  if (!items) return [];
+  if (Array.isArray(items)) {
+    return items.map(item => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') {
+        const label = item.kind || item.id || item.name || item.type;
+        if (label && item.description) return `${label} (${item.description})`;
+        return label || item.title || item.description || null;
+      }
+      return null;
+    }).filter(Boolean);
+  }
+  if (typeof items === 'object') {
+    const out = [];
+    for (const [group, value] of Object.entries(items)) {
+      if (Array.isArray(value) && value.length > 0) {
+        const names = formatGrantItems(value);
+        out.push(names.length > 0 ? `${group}: ${names.join(', ')}` : `${group}(${value.length})`);
+      } else if (typeof value === 'number' && value > 0) {
+        out.push(`${group}(${value})`);
+      } else if (typeof value === 'string' && value.trim()) {
+        out.push(`${group}: ${value.trim()}`);
+      } else if (value === true) {
+        out.push(group);
+      }
+    }
+    return out;
+  }
+  return [];
+}
+
 export function parseApprovalDetails(stdout, stderr, source) {
   const combined = [stdout, stderr].filter(Boolean).join('\n').trim();
   let parsed = null;
@@ -82,13 +122,30 @@ export function parseApprovalDetails(stdout, stderr, source) {
     } catch {}
   }
   const data = parsed?.error?.data ?? parsed?.data ?? parsed?.result ?? parsed ?? {};
-  const fingerprint = data?.fingerprint ?? data?.approvalFingerprint ?? data?.consentFingerprint ?? null;
+  const grants = data?.grants && typeof data.grants === 'object' ? data.grants : null;
+  const execution = grants?.execution ?? data?.execution ?? null;
+  const capabilities = formatGrantItems(grants?.capabilities ?? data?.capabilities);
+  const contributions = formatGrantItems(grants?.contributions ?? data?.contributions);
+  const fingerprint = data?.approvalFingerprint ?? data?.fingerprint ?? data?.consentFingerprint ?? null;
   const command = data?.command ?? data?.approveCommand ?? data?.retryCommand
-    ?? (fingerprint ? `orca plugin install ${source} --approve ${fingerprint}` : `orca plugin install ${source}`);
+    ?? (fingerprint
+      ? `orca plugin install ${source} --environment local --approve ${fingerprint}`
+      : `orca plugin install ${source} --environment local`);
   const code = parsed?.error?.code ?? parsed?.code ?? 'approval_required';
-  const message = parsed?.error?.message ?? parsed?.message ?? '';
-  const capabilities = Array.isArray(data?.capabilities) ? data.capabilities : [];
-  return { code, fingerprint, command, message, capabilities, raw: combined };
+  const message = (parsed?.error?.message ?? parsed?.message ?? '').trim();
+  return { code, fingerprint, command, message, execution, capabilities, contributions, raw: combined };
+}
+
+function isListRuntimeUnavailable(listed) {
+  if (listed.error?.code === 'ETIMEDOUT') return true;
+  const text = `${listed.error?.message || ''}\n${listed.stderr || ''}\n${listed.stdout || ''}`;
+  if (RUNTIME_OFF_RE.test(text)) return true;
+  try {
+    const parsed = JSON.parse(listed.stdout || '');
+    const code = `${parsed?.error?.code ?? ''}`;
+    if (/unavailable|offline|connect|not_running|daemon|runtime/i.test(code)) return true;
+  } catch {}
+  return false;
 }
 
 function runOrca(run, { orcaCommand, fallbackCli = ORCA_CLI }, args, timeout) {
@@ -123,16 +180,20 @@ export function syncPlugins({
     return { status: check ? 3 : 0, skipped: 'no-cli', wanted };
   }
   if (listed.error || listed.status !== 0) {
-    const detail = (listed.error?.message || listed.stderr || '').trim().split('\n')[0] || '';
+    const detail = (listed.error?.message || listed.stderr || listed.stdout || '').trim().split('\n')[0] || '';
     const suffix = detail ? ` (${detail})` : '';
-    log(`Orca 런타임이 꺼져 있거나 응답하지 않아 플러그인 동기화를 건너뜁니다${suffix}. Orca를 실행한 뒤 ./bootstrap.sh --only orca로 다시 확인하세요`);
-    return { status: check ? 3 : 0, skipped: 'runtime-unavailable', wanted };
+    if (isListRuntimeUnavailable(listed)) {
+      log(`Orca 런타임이 꺼져 있거나 응답하지 않아 플러그인 동기화를 건너뜁니다${suffix}. Orca를 실행한 뒤 ./bootstrap.sh --only orca로 다시 확인하세요`);
+      return { status: check ? 3 : 0, skipped: 'runtime-unavailable', wanted };
+    }
+    warn(`Orca 플러그인 목록 조회 실패${suffix}`);
+    return { status: 1, skipped: null, wanted };
   }
 
   const installed = parseInstalledPlugins(listed.stdout || '');
   if (!installed) {
-    log('Orca 플러그인 목록 응답을 해석할 수 없어 동기화를 건너뜁니다. Orca를 실행한 뒤 ./bootstrap.sh --only orca로 다시 확인하세요');
-    return { status: check ? 3 : 0, skipped: 'invalid-list-output', wanted };
+    warn('Orca 플러그인 목록 응답 형식이 올바르지 않습니다 (orca plugin list --environment local --json 확인 필요)');
+    return { status: 1, skipped: null, wanted };
   }
 
   let pending = false;
@@ -143,11 +204,11 @@ export function syncPlugins({
     const current = installed.get(plugin.key);
     if (current) {
       if (current.needsReconsent || current.status === 'pending') {
-        warn(`Orca 플러그인 승인 필요: ${plugin.key} (상태: ${current.status ?? 'pending'}) → orca plugin enable ${plugin.key}`);
+        warn(`Orca 플러그인 승인 필요: ${plugin.key} (상태: ${current.status ?? 'pending'}) → orca plugin enable ${plugin.key} --environment local`);
         pending = true;
         actions.push({ key: plugin.key, action: 'reconsent' });
       } else if (current.status === 'disabled') {
-        log(`Orca 플러그인 설치됨(비활성): ${plugin.key} (켜기: orca plugin enable ${plugin.key})`);
+        log(`Orca 플러그인 설치됨(비활성): ${plugin.key} (켜기: orca plugin enable ${plugin.key} --environment local)`);
         actions.push({ key: plugin.key, action: 'disabled' });
       } else {
         log(`Orca 플러그인 설치됨: ${plugin.key} (${current.status ?? 'ok'})`);
@@ -183,9 +244,21 @@ export function syncPlugins({
     if (!res.error && res.status === 3) {
       const details = parseApprovalDetails(res.stdout || '', res.stderr || '', plugin.source);
       warn(`Orca 플러그인 승인 필요(${details.code}): ${plugin.key} (${plugin.repository})`);
+      let showedGrant = false;
+      if (details.execution) {
+        warn(`  실행 수준: ${details.execution}`);
+        showedGrant = true;
+      }
       if (details.capabilities.length > 0) {
-        const caps = details.capabilities.map(c => (typeof c === 'string' ? c : c.kind || c.description)).filter(Boolean);
-        if (caps.length > 0) warn(`  요청 권한: ${caps.join(', ')}`);
+        warn(`  요청 권한: ${details.capabilities.join(', ')}`);
+        showedGrant = true;
+      }
+      if (details.contributions.length > 0) {
+        warn(`  기여 항목: ${details.contributions.join(', ')}`);
+        showedGrant = true;
+      }
+      if (!showedGrant && details.message) {
+        warn(`  안내: ${details.message}`);
       }
       warn(`  권한 확인 후 실행: ${details.command}`);
       pending = true;
@@ -193,9 +266,10 @@ export function syncPlugins({
       continue;
     }
 
-    if (res.error?.code === 'ENOENT' || res.error?.code === 'ETIMEDOUT') {
-      log(`Orca 런타임 응답 없음으로 ${plugin.key} 설치를 건너뜁니다 (${res.error.code})`);
-      actions.push({ key: plugin.key, action: 'skipped' });
+    if (res.error?.code === 'ETIMEDOUT') {
+      warn(`Orca 플러그인 설치 시간 초과: ${plugin.key} (${installTimeoutMs}ms)`);
+      failed = true;
+      actions.push({ key: plugin.key, action: 'failed', detail: 'ETIMEDOUT' });
       continue;
     }
 

@@ -135,8 +135,8 @@ pi update --models
 
 ### 설치·승인·업데이트
 
-- **멱등적 동기화:** `orca` 단계가 `orca plugin list --environment local --json`으로 로컬 Orca의 설치 목록을 먼저 확인해 이미 설치된 플러그인은 건너뛴다. `orca` CLI가 없거나 Orca 런타임이 꺼져 있으면 전체 bootstrap을 실패시키지 않고 안내 후 안전하게 건너뛴다.
-- **`trusted-worker` 권한 승인:** 세 플러그인 모두 코드를 실행하는 `trusted-worker` 플러그인이다. `orca plugin install`은 승인 없이 설치할 때 종료 코드 `3`(`approval_required` 또는 `approval_stale`)으로 멈추고 요청 권한·저장소·`--approve <fingerprint>` 명령을 출력한다. `bootstrap`은 코드 실행 플러그인을 자동 승인하지 않고 수동 작업 대기(`2`)로 남긴다. 권한을 확인한 뒤 안내된 `--approve <fingerprint>` 명령을 직접 실행한다(또는 `node scripts/orca-plugins.mjs --approve <플러그인 키>=<fingerprint>`).
+- **멱등적 동기화:** `orca` 단계가 `orca plugin list --environment local --json`으로 로컬 Orca의 설치 목록을 먼저 확인해 이미 설치된 플러그인은 건너뛴다. `orca` 단계(`scripts/steps/64-orca.sh`) 자체는 `orca` CLI가 설치돼 있지 않으면 기존처럼 실패(`1`, `--dry-run`은 제외)로 알리고, `scripts/orca-plugins.mjs`는 단독 실행 시 `orca` CLI가 없거나 Orca 런타임이 꺼져 있는 환경에서 전체 bootstrap을 실패시키지 않고 안내 후 안전하게 건너뛴다.
+- **`trusted-worker` 권한 승인:** 세 플러그인 모두 코드를 실행하는 `trusted-worker` 플러그인이다. `orca plugin install`은 승인 없이 설치할 때 종료 코드 `3`(`approval_required` 또는 `approval_stale`)으로 멈추고 요청 권한(`grants`: 실행 수준·권한·기여 항목)·저장소·`--approve <fingerprint>` 명령을 출력한다. `bootstrap`은 코드 실행 플러그인을 자동 승인하지 않고 수동 작업 대기(`2`)로 남긴다. 권한을 확인한 뒤 안내된 `--approve <fingerprint>` 명령을 직접 실행한다(또는 `node scripts/orca-plugins.mjs --approve <플러그인 키>=<fingerprint>`).
 - **수동 설치:** 첫 명령에서 권한과 fingerprint를 확인하고, 출력된 `--approve <fingerprint>` 포함 명령을 다시 실행한다.
 
   ```sh

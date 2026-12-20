@@ -54,23 +54,23 @@ test('validateManifest는 중복 키·잘못된 scope/kind·필수 필드 누락
   }), /scope/);
 });
 
-test('isHostingMachine은 ~/.config/bootstrap/hosting 또는 ~/.cloudflared/*.yml(yaml)으로 호스팅 기기를 판별한다', t => {
+test('isHostingMachine은 ~/.config/bootstrap/hosting 또는 ~/.cloudflared/*.yml(yaml) 파일로 호스팅 기기를 판별하고 디렉터리는 제외한다', t => {
   const home = mkdtempSync(join(tmpdir(), 'bootstrap-orca-hosting-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const configHome = join(home, '.config');
 
   assert.equal(isHostingMachine({ home, configHome }), false, '빈 홈은 일반 기기');
 
-  // Cloudflare Access 클라이언트 토큰만 있으면 호스팅 기기가 아니다.
-  mkdirSync(join(home, '.cloudflared'), { recursive: true });
+  // Cloudflare Access 클라이언트 토큰과 .yml 이름의 디렉터리만 있으면 호스팅 기기가 아니다.
+  mkdirSync(join(home, '.cloudflared/not-a-file.yml'), { recursive: true });
   writeFileSync(join(home, '.cloudflared/01works.cloudflareaccess.com-jwks'), '{}');
   writeFileSync(join(home, '.cloudflared/example-token'), 'tok');
   writeFileSync(join(home, '.cloudflared/tunnel-id.json'), '{}');
-  assert.equal(isHostingMachine({ home, configHome }), false, 'Access 토큰·자격증명만으로는 호스팅 기기로 보지 않음');
+  assert.equal(isHostingMachine({ home, configHome }), false, 'Access 토큰·자격증명·디렉터리만으로는 호스팅 기기로 보지 않음');
 
-  // 터널 설정 yml이 있으면 호스팅 기기.
+  // 터널 설정 yml 일반 파일이 있으면 호스팅 기기.
   writeFileSync(join(home, '.cloudflared/ui-review.yml'), 'tunnel: test\n');
-  assert.equal(isHostingMachine({ home, configHome }), true, '~/.cloudflared/*.yml 존재 시 호스팅 기기');
+  assert.equal(isHostingMachine({ home, configHome }), true, '~/.cloudflared/*.yml 일반 파일 존재 시 호스팅 기기');
 
   // 명시적 마커 파일만 있어도 호스팅 기기.
   const home2 = mkdtempSync(join(tmpdir(), 'bootstrap-orca-hosting-marker-'));
@@ -100,7 +100,7 @@ test('이미 설치된 플러그인은 멱등적으로 건너뛰고 install을 �
   assert.deepEqual(res.actions.map(a => a.action), ['present', 'present', 'present']);
 });
 
-test('orca CLI가 없거나 Orca 런타임이 꺼져 있으면 실패하지 않고 안내 후 안전하게 건너뛴다', () => {
+test('orca CLI 부재·런타임 꺼짐은 안전하게 건너뛰고, 목록 JSON 형식 오류·알 수 없는 실패는 실패(1)로 구분한다', () => {
   const noCliLogs = [];
   const noCli = syncPlugins({
     manifest,
@@ -137,9 +137,31 @@ test('orca CLI가 없거나 Orca 런타임이 꺼져 있으면 실패하지 않�
   assert.equal(runtimeOff.status, 0);
   assert.equal(runtimeOff.skipped, 'runtime-unavailable');
   assert.match(offLogs.join('\n'), /Orca 런타임이 꺼져 있거나 응답하지 않아/);
+
+  const invalidJsonWarns = [];
+  const invalidJson = syncPlugins({
+    manifest,
+    hosting: false,
+    fallbackCli: null,
+    run: () => ({ status: 0, stdout: 'not-valid-json', stderr: '' }),
+    log: () => {},
+    warn: m => invalidJsonWarns.push(m),
+  });
+  assert.equal(invalidJson.status, 1, '목록 응답 JSON 형식 오류는 실패(1)로 보고한다');
+  assert.match(invalidJsonWarns.join('\n'), /응답 형식이 올바르지 않습니다/);
+
+  const unknownListError = syncPlugins({
+    manifest,
+    hosting: false,
+    fallbackCli: null,
+    run: () => ({ status: 1, stdout: '', stderr: 'unknown flag --environment' }),
+    log: () => {},
+    warn: () => {},
+  });
+  assert.equal(unknownListError.status, 1, '런타임 꺼짐이 아닌 목록 조회 오류는 실패(1)로 보고한다');
 });
 
-test('trusted-worker 플러그인이 approval_required(종료 3)를 반환하면 자동 승인하지 않고 --approve 명령을 안내하며 대기(2)를 돌려준다', () => {
+test('trusted-worker 플러그인이 approval_required(종료 3)를 반환하면 error.data.grants 권한 정보와 --approve 명령을 안내하며 대기(2)를 돌려준다', () => {
   const calls = [];
   const warns = [];
   const run = (cmd, args) => {
@@ -155,9 +177,18 @@ test('trusted-worker 플러그인이 approval_required(종료 3)를 반환하면
           code: 'approval_required',
           message: 'Plugin requires approval',
           data: {
-            fingerprint: 'ap1-test-fingerprint',
-            command: 'orca plugin install https://github.com/01-works/orca-fleet-jobs --approve ap1-test-fingerprint',
-            capabilities: [{ kind: 'storage:own' }, { kind: 'notifications:show' }],
+            approvalFingerprint: 'ap1-test-fingerprint',
+            grants: {
+              execution: 'trusted-worker',
+              capabilities: [
+                { kind: 'storage:own', description: 'Own storage' },
+                { kind: 'notifications:show' },
+              ],
+              contributions: {
+                panels: [{ id: 'fleet-jobs' }],
+                commands: ['fleet-jobs.open'],
+              },
+            },
           },
         },
       }),
@@ -171,8 +202,46 @@ test('trusted-worker 플러그인이 approval_required(종료 3)를 반환하면
   assert.deepEqual(calls[1], ['orca', 'plugin', 'install', 'https://github.com/01-works/orca-fleet-jobs', '--environment', 'local', '--json']);
   const output = warns.join('\n');
   assert.match(output, /approval_required/);
-  assert.match(output, /--approve ap1-test-fingerprint/);
-  assert.match(output, /storage:own, notifications:show/);
+  assert.match(output, /실행 수준: trusted-worker/);
+  assert.match(output, /요청 권한: storage:own \(Own storage\), notifications:show/);
+  assert.match(output, /기여 항목: panels: fleet-jobs, commands: fleet-jobs\.open/);
+  assert.match(output, /orca plugin install https:\/\/github\.com\/01-works\/orca-fleet-jobs --environment local --approve ap1-test-fingerprint/);
+});
+
+test('approval_required 응답에 grants가 없으면 error.message를 폴백으로 표시한다', () => {
+  const warns = [];
+  const run = (_cmd, args) => {
+    if (args[1] === 'list') return okList([{ pluginKey: 'mswdev.fleet-monitor', status: 'running', needsReconsent: false }]);
+    return {
+      status: 3,
+      stdout: JSON.stringify({
+        ok: false,
+        error: {
+          code: 'approval_required',
+          message: 'Runs trusted-worker code and adds a sidebar panel',
+          data: { approvalFingerprint: 'ap1-fallback' },
+        },
+      }),
+      stderr: '',
+    };
+  };
+
+  const res = syncPlugins({ manifest, hosting: false, run, log: () => {}, warn: m => warns.push(m), fallbackCli: null });
+  assert.equal(res.status, 2);
+  const output = warns.join('\n');
+  assert.match(output, /안내: Runs trusted-worker code and adds a sidebar panel/);
+  assert.match(output, /--approve ap1-fallback/);
+});
+
+test('설치 시간 초과(ETIMEDOUT)는 건너뛰지 않고 실패(1)로 보고한다', () => {
+  const warns = [];
+  const run = (_cmd, args) => {
+    if (args[1] === 'list') return okList([{ pluginKey: 'mswdev.fleet-monitor', status: 'running', needsReconsent: false }]);
+    return { error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }), status: null, stdout: '', stderr: '' };
+  };
+  const res = syncPlugins({ manifest, hosting: false, run, log: () => {}, warn: m => warns.push(m), fallbackCli: null });
+  assert.equal(res.status, 1);
+  assert.match(warns.join('\n'), /설치 시간 초과/);
 });
 
 test('--approve <key>=<fingerprint>를 명시하면 install에 --approve를 전달해 설치한다', () => {
@@ -206,8 +275,9 @@ test('--dry-run은 미설치 플러그인에 대해 install을 실행하지 않�
   assert.match(logs.join('\n'), /\[dry-run\] orca plugin install https:\/\/github\.com\/01-works\/orca-hosted-domains --environment local/);
 });
 
-test('재승인이 필요한 기존 플러그인은 재설치하지 않고 대기(2)로 안내하며, 비활성 플러그인은 건너뛴다', () => {
+test('재승인이 필요한 기존 플러그인과 비활성 플러그인 안내에 --environment local을 명시한다', () => {
   const calls = [];
+  const logs = [];
   const warns = [];
   const run = (cmd, args) => {
     calls.push([cmd, ...args]);
@@ -216,10 +286,11 @@ test('재승인이 필요한 기존 플러그인은 재설치하지 않고 대�
       { pluginKey: '01-works.fleet-jobs', status: 'pending', needsReconsent: true },
     ]);
   };
-  const res = syncPlugins({ manifest, hosting: false, run, log: () => {}, warn: m => warns.push(m), fallbackCli: null });
+  const res = syncPlugins({ manifest, hosting: false, run, log: m => logs.push(m), warn: m => warns.push(m), fallbackCli: null });
   assert.equal(res.status, 2);
   assert.equal(calls.length, 1);
-  assert.match(warns.join('\n'), /orca plugin enable 01-works\.fleet-jobs/);
+  assert.match(logs.join('\n'), /orca plugin enable mswdev\.fleet-monitor --environment local/);
+  assert.match(warns.join('\n'), /orca plugin enable 01-works\.fleet-jobs --environment local/);
 });
 
 test('parseCliArgs와 parseApprovalDetails·parseInstalledPlugins 경계 케이스를 처리한다', () => {
@@ -234,7 +305,7 @@ test('parseCliArgs와 parseApprovalDetails·parseInstalledPlugins 경계 케이�
   assert.equal(parseInstalledPlugins(JSON.stringify({ ok: false })), null);
 
   const fallbackDetails = parseApprovalDetails('', 'approval required', 'mswdev.fleet-monitor');
-  assert.equal(fallbackDetails.command, 'orca plugin install mswdev.fleet-monitor');
+  assert.equal(fallbackDetails.command, 'orca plugin install mswdev.fleet-monitor --environment local');
 });
 
 test('모의 orca CLI로 스크립트를 직접 실행해 dry-run·approval_required·--approve 흐름을 검증한다', t => {
@@ -256,7 +327,7 @@ if [[ "$1" == plugin && "$2" == install ]]; then
     printf '%s\\n' '{"ok":true}'
     exit 0
   fi
-  printf '%s\\n' '{"ok":false,"error":{"code":"approval_required","data":{"fingerprint":"ap1-ok","command":"orca plugin install https://github.com/01-works/orca-fleet-jobs --approve ap1-ok"}}}'
+  printf '%s\\n' '{"ok":false,"error":{"code":"approval_required","message":"Approval needed","data":{"approvalFingerprint":"ap1-ok","grants":{"execution":"trusted-worker","capabilities":[{"kind":"storage:own"}],"contributions":{"panels":[{"id":"fleet-jobs"}]}}}}}'
   exit 3
 fi
 exit 1
@@ -271,6 +342,7 @@ exit 1
 
   const pending = spawnSync(process.execPath, [scriptPath, '--no-hosting'], { env, encoding: 'utf8' });
   assert.equal(pending.status, 2, pending.stdout + pending.stderr);
+  assert.match(pending.stderr, /실행 수준: trusted-worker/);
   assert.match(pending.stderr, /--approve ap1-ok/);
 
   const approved = spawnSync(process.execPath, [scriptPath, '--no-hosting', '--approve', '01-works.fleet-jobs=ap1-ok'], { env, encoding: 'utf8' });
