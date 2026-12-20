@@ -231,3 +231,51 @@ test('원본 스킬 폴더가 링크이거나 폴더 링크(자기·상위 순�
     assert.deepEqual(readdirSync(f.tmp), [], name);
   }
 });
+
+test('되돌리기 중 수동 폴더가 생겨 복원하지 못한 예전 폴더는 지우지 않고 경로를 알린다', t => {
+  const f = fixture(t, ['v1', 'v2']);
+  const [codex, claude] = paths(f.home);
+  setup(f.opts({ sha: f.shas[0] }));
+  // 두 번째 경로를 백업으로 옮긴 직후 같은 자리에 수동 폴더가 생긴다 → 새 폴더 넣기와 복원 모두 ENOTEMPTY.
+  const rename = (from, to) => {
+    renameSync(from, to);
+    if (from === claude) { mkdirSync(claude); writeFileSync(join(claude, 'SKILL.md'), 'mine'); }
+  };
+  let message = '';
+  assert.throws(() => setup(f.opts({ sha: f.shas[1], rename })), error => { message = error.message; return true; });
+  const kept = message.match(/보존했습니다: (\S+)/)?.[1];
+  assert.ok(kept, message);
+  assert.match(readFileSync(join(kept, 'SKILL.md'), 'utf8'), /description: v1/, '복원 못한 예전 폴더 보존');
+  assert.equal(readFileSync(join(claude, 'SKILL.md'), 'utf8'), 'mine', '수동 폴더는 그대로');
+  assert.match(readFileSync(join(codex, 'SKILL.md'), 'utf8'), /description: v1/, '첫 경로는 예전 내용으로 복구');
+  assert.deepEqual(readdirSync(join(f.home, '.agents/skills')), ['security-audit']);
+});
+
+test('첫 경로가 되돌리기 전에 사라져도(ENOENT) 예전 폴더를 제자리로 복원한다', t => {
+  const f = fixture(t, ['v1', 'v2']);
+  const [codex, claude] = paths(f.home);
+  setup(f.opts({ sha: f.shas[0] }));
+  const rename = (from, to) => {
+    if (to === claude && from.endsWith('/security-audit')) {
+      rmSync(codex, { recursive: true, force: true });
+      throw Object.assign(new Error('injected rename failure'), { code: 'EIO' });
+    }
+    return renameSync(from, to);
+  };
+  assert.throws(() => setup(f.opts({ sha: f.shas[1], rename })), error => /injected/.test(error.message) && !/보존/.test(error.message));
+  for (const dst of [codex, claude]) assert.match(readFileSync(join(dst, 'SKILL.md'), 'utf8'), /description: v1/);
+  assert.deepEqual(readdirSync(join(f.home, '.agents/skills')), ['security-audit']);
+  assert.deepEqual(readdirSync(join(f.home, '.claude/skills')), ['security-audit']);
+});
+
+test('원본에 .bootstrap-source 폴더가 있어 마커 쓰기가 실패하면 스테이징 폴더를 남기지 않는다', t => {
+  const f = fixture(t);
+  mkdirSync(join(f.repo, 'skills/security-audit', MARKER));
+  writeFileSync(join(f.repo, 'skills/security-audit', MARKER, 'x'), 'x');
+  git(f.repo, 'add', '-A');
+  git(f.repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'marker dir');
+  assert.throws(() => setup(f.opts({ sha: git(f.repo, 'rev-parse', 'HEAD') })), /EISDIR|illegal operation/);
+  assert.deepEqual(readdirSync(join(f.home, '.agents/skills')), []);
+  assert.equal(existsSync(join(f.home, '.claude/skills')) ? readdirSync(join(f.home, '.claude/skills')).length : 0, 0);
+  assert.deepEqual(readdirSync(f.tmp), []);
+});

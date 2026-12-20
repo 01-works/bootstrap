@@ -105,17 +105,30 @@ function stage(source, dst, { repo, sha }) {
   mkdirSync(dirname(dst), { recursive: true });
   const dir = mkdtempSync(join(dirname(dst), `.${NAME}.`));
   const fresh = join(dir, NAME);
-  const copied = spawnSync('cp', ['-RL', source, fresh], { encoding: 'utf8' });
-  if (copied.error || copied.status !== 0) {
+  try {
+    const copied = spawnSync('cp', ['-RL', source, fresh], { encoding: 'utf8' });
+    if (copied.error || copied.status !== 0) throw new Error(`복사 실패: ${(copied.error?.message || copied.stderr).trim()}`);
+    writeFileSync(join(fresh, MARKER), markerText(repo, sha));
+  } catch (error) {
     rmSync(dir, { recursive: true, force: true });
-    throw new Error(`복사 실패: ${(copied.error?.message || copied.stderr).trim()}`);
+    throw error;
   }
-  writeFileSync(join(fresh, MARKER), markerText(repo, sha));
-  return { dir, fresh, old: join(dir, 'old') };
+  return { dir, fresh, old: join(dir, 'old'), keep: false };
+}
+
+// 이미 바꾼 경로에서 새 폴더를 빼고 예전 폴더(old)를 제자리로 되돌린다. 되돌리지 못한 예전 폴더는 지우지 않게 표시한다.
+function restore(item) {
+  try {
+    if (present(item.path)) renameSync(item.path, join(item.staged.dir, 'rolled-back'));
+    if (item.state === 'outdated') renameSync(item.staged.old, item.path);
+  } catch {
+    if (item.state === 'outdated' && present(item.staged.old)) item.staged.keep = true;
+  }
 }
 
 // 준비가 끝난 뒤 하나씩 rename으로 바꿔 넣는다. 바꾸기 직전 상태를 다시 확인해 그 사이 생긴 폴더·링크는 건드리지 않는다.
-// 하나라도 실패하면 이미 바꾼 경로를 역순으로 되돌린다. 예전 폴더는 모두 성공한 뒤에 지운다.
+// 하나라도 실패하면 이미 바꾼 경로를 역순으로 하나씩 되돌린다. 예전 폴더는 모두 성공한 뒤에만 지우고,
+// 되돌리지 못한 예전 폴더는 지우지 않고 그 경로를 오류에 적는다.
 function commit(items, { repo, sha, rename }) {
   const done = [];
   try {
@@ -124,16 +137,20 @@ function commit(items, { repo, sha, rename }) {
       if (now !== item.state) throw new Error(`설치 중 상태가 바뀌었습니다: ${item.path} (${item.state} → ${now}). 덮어쓰지 않았습니다.`);
       if (item.state === 'outdated') rename(item.path, item.staged.old);
       try { rename(item.staged.fresh, item.path); } catch (error) {
-        if (item.state === 'outdated' && !present(item.path)) renameSync(item.staged.old, item.path);
+        if (item.state === 'outdated') {
+          try {
+            if (present(item.path)) throw error;
+            renameSync(item.staged.old, item.path);
+          } catch { item.staged.keep = true; }
+        }
         throw error;
       }
       done.push(item);
     }
   } catch (error) {
-    for (const item of done.reverse()) {
-      renameSync(item.path, join(item.staged.dir, 'rolled-back'));
-      if (item.state === 'outdated') renameSync(item.staged.old, item.path);
-    }
+    for (const item of done.reverse()) restore(item);
+    const kept = items.filter(item => item.staged.keep).map(item => item.staged.old);
+    if (kept.length) error.message += ` 되돌리지 못한 예전 폴더를 보존했습니다: ${kept.join(', ')}`;
     throw error;
   }
 }
@@ -157,7 +174,7 @@ export function setup({ home = homedir(), env = process.env, check = false, dryR
     for (const item of todo) items.push({ ...item, staged: stage(fetched.source, item.path, { repo, sha }) });
     commit(items, { repo, sha, rename });
   } finally {
-    for (const { staged } of items) rmSync(staged.dir, { recursive: true, force: true });
+    for (const { staged } of items) if (!staged.keep) rmSync(staged.dir, { recursive: true, force: true });
     rmSync(fetched.dir, { recursive: true, force: true });
   }
   return { changed: true };
