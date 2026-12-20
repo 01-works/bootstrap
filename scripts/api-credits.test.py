@@ -389,13 +389,19 @@ class SyncTests(unittest.TestCase):
         self.assertEqual([a["secretName"] for a in self.pushed()[0]["snapshot"]["accounts"]], ["GPT_ADMIN_KEY_A"])
 
     def test_sent_amounts_and_status_agree_at_rounding_edges(self):
-        """서버는 상태를 다시 계산하지 않는다. 정확한 합계가 보낼 실수로 반올림돼도 보내는 세 값과 상태가 맞아야 ws가 받는다."""
+        """서버는 금액을 센트로 저장하고 상태는 다시 계산하지 않는다. 정확한 합계가 보낼 실수로 반올림돼도 보내는 세 값이 서로 맞고,
+        상태는 저장될 센트와 맞아야 ws가 받는다(199.99999999999999가 잔액 0·잔액 적음으로 저장되던 경우)."""
         cases = [  # (기준액, 사용액 원문) -> 보내는 (기준액, 사용액, 잔액, 상태)
             ("200", "179.999999999999999", (200.0, 180.0, 20.0, "잔액 적음")),
             ("200", "199.99999999999999", (200.0, 200.0, 0.0, "소진 추정")),
             ("100", "89.9999999999999995", (100.0, 90.0, 10.0, "잔액 적음")),
             ("0.7", "0.63", (0.7, 0.63, 0.07, "잔액 적음")),
-            ("200", "199.9999999", (200.0, 199.9999999, 1e-07, "잔액 적음")),
+            ("200", "199.9999999", (200.0, 199.9999999, 1e-07, "소진 추정")),  # 0센트로 저장된다
+            ("200", "199.996", (200.0, 199.996, 0.004, "소진 추정")),
+            ("200", "199.995", (200.0, 199.995, 0.005, "잔액 적음")),  # 반 센트는 올려 1센트
+            ("1000", "979.996", (1000.0, 979.996, 20.004, "잔액 적음")),  # $20.00으로 저장된다
+            ("1000", "979.995", (1000.0, 979.995, 20.005, "OK")),  # $20.01로 저장된다
+            ("100", "89.995", (100.0, 89.995, 10.005, "OK")),  # 10%를 넘는 $10.01로 저장된다
             ("200", "179.99", (200.0, 179.99, 20.01, "OK")),
             ("0", "0", (0.0, 0.0, 0.0, "소진 추정")),
         ]
@@ -409,12 +415,13 @@ class SyncTests(unittest.TestCase):
                 self.assertEqual((row["budgetUsd"], row["usedUsd"], row["remainingUsd"], row["status"]), expected)
 
     def test_status_rule_matches_ws_on_every_cent_budget(self):
-        """기준액 $0~$200 모든 센트에서 10% 경계 안팎과 반올림 경계를 만들고, 보내는 값으로 정한 상태를 ws가 그대로 받는지 본다."""
+        """기준액 $0~$200 모든 센트에서 10% 경계 안팎과 반올림·반 센트 경계를 만들고, 저장될 센트로 정한 상태를 ws가 그대로 받는지 본다."""
         rows = []
         for cents in range(20001):
             budget = Fraction(cents, 100)
             for used in (budget * 9 / 10, budget * 9 / 10 - Fraction(1, 10**30), budget * 9 / 10 + Fraction(1, 10**30),
-                         budget * 89 / 100, budget - Fraction(1, 10**18), budget, budget + 1):
+                         budget * 89 / 100, budget - Fraction(1, 10**18), budget - Fraction(4, 1000), budget - Fraction(5, 1000),
+                         budget * 9 / 10 - Fraction(4, 1000), budget * 9 / 10 - Fraction(6, 1000), budget, budget + 1):
                 if used < 0:  # cost_of가 음수 합계를 거절한다
                     continue
                 with patch.object(mod, "cost_of", lambda tag, key, since, used=used: used):
@@ -422,12 +429,16 @@ class SyncTests(unittest.TestCase):
                                      "budget": budget, "key": OPENAI})
                 b, u, r = row["budgetUsd"], row["usedUsd"], row["remainingUsd"]
                 self.assertEqual(r == 0, u >= b, row)
-                tenth = mod.Decimal(cents) / 1000  # 정확한 10%
-                expected = "소진 추정" if r == 0 else "잔액 적음" if mod.Decimal(repr(r)) <= min(20, tenth) else "OK"
-                self.assertEqual(row["status"], expected, row)
+                # 저장될 센트(반 센트 근처는 실수 곱의 반올림을 따르므로 아래 ws 대조로 본다)
+                left = mod.Decimal(repr(r)) * 100
+                if abs(left % 1 - mod.Decimal("0.5")) > mod.Decimal("1e-6"):
+                    left = int(left.quantize(1, rounding="ROUND_HALF_UP"))
+                    expected = "소진 추정" if left == 0 else "잔액 적음" if left <= 2000 and left * 10 <= cents else "OK"
+                    self.assertEqual(row["status"], expected, row)
                 rows.append(row)
-        # 직접 나눗셈(0.7 / 10)으로는 틀리는 기준액과 반올림 경계 행을 실제 ws.mjs credits-sync에 넣는다.
-        edges = [r for r in rows if r["budgetUsd"] / 10 != float(mod.Decimal(repr(r["budgetUsd"])) / 10) or 0 < r["remainingUsd"] < 1e-6]
+        # 직접 나눗셈(0.7 / 10)으로는 틀리는 기준액, 반 센트, 0센트로 저장될 잔액 행을 실제 ws.mjs credits-sync에 넣는다.
+        edges = [r for r in rows if r["budgetUsd"] / 10 != float(mod.Decimal(repr(r["budgetUsd"])) / 10)
+                 or 0 < r["remainingUsd"] < 0.01 or mod.Decimal(repr(r["remainingUsd"])) * 1000 % 10 == 5]
         self.assertGreater(len(edges), 1000)
         for start in range(0, 1000, 100):
             batch = [{**r, "secretName": f"GPT_ADMIN_KEY_{n}", "label": str(n)} for n, r in enumerate(edges[start:start + 100])]

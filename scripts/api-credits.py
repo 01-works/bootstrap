@@ -19,6 +19,7 @@ import fcntl
 from fractions import Fraction
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -250,14 +251,22 @@ def cost_of(tag, key, since):
     raise AccountError("사용 내역이 너무 길어 끝까지 읽지 못함")
 
 
-def status_of(remaining, budget):
-    """전송하는 배정밀도 값으로 판정한다. 서버는 상태를 다시 계산하지 않고, ws.mjs credits-sync가 같은 규칙으로 검사한다.
+def cents_of(usd):
+    """workspace가 저장하는 센트. ai-credits.ts의 Math.round(n * 100)과 같은 값이다(곱은 같은 실수 연산, 0.5는 올림)."""
+    scaled = usd * 100
+    whole = math.floor(scaled)
+    return whole + (scaled - whole >= 0.5)
 
-    기준액의 10%는 기준액의 십진 표기(repr)를 10으로 나눈 수에 가장 가까운 배정밀도 값이다(0.7 / 10은 0.07보다 작다).
+
+def status_of(remaining, budget):
+    """workspace가 저장할 센트로 판정한다. 서버는 상태를 다시 계산하지 않고, ws.mjs credits-sync가 같은 규칙으로 검사한다.
+
+    센트끼리 정수로 비교해 0.7 / 10 같은 나눗셈 오차가 없다.
     """
-    if remaining == 0:
+    left = cents_of(remaining)
+    if left == 0:
         return "소진 추정"
-    return "잔액 적음" if remaining <= min(20.0, float(Decimal(repr(budget)) / 10)) else "OK"
+    return "잔액 적음" if left <= 2000 and left * 10 <= cents_of(budget) else "OK"
 
 
 def query(account):
