@@ -45,7 +45,9 @@ DEFAULT_SINCE = "2026-01-01"
 BUDGET = re.compile(r"[0-9]+(?:\.[0-9]{1,2})?")
 DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
-ADMIN_SECRET = re.compile(r"(GPT|ANTHROPIC)_ADMIN_KEY_([A-Z0-9_]+)")
+# 라벨 규칙은 ws.mjs credits-sync와 같다. 이 접두사로 시작하는데 규칙에 어긋나면 버리지 않고 멈춘다.
+ADMIN_PREFIXES = ("GPT_ADMIN_KEY_", "ANTHROPIC_ADMIN_KEY_")
+ADMIN_SECRET = re.compile(r"(GPT|ANTHROPIC)_ADMIN_KEY_([A-Z0-9_]{1,60})")
 PROVIDERS = {
     "GPT": ("OpenAI", re.compile(r"sk-admin-[A-Za-z0-9_-]{10,}")),
     "ANTHROPIC": ("Anthropic", re.compile(r"sk-ant-admin[A-Za-z0-9_-]{10,}")),
@@ -120,6 +122,10 @@ def accounts_of(secrets):
         meta = None
     if not isinstance(meta, dict):
         raise SyncError(f"{META_SECRET}가 비었거나 JSON 객체가 아닙니다.")
+    # 틀린 이름을 버리면 그 계정만 빠진 현황이 전체를 덮는다. 이름에 키를 붙여 넣었을 수 있어 이름은 되풀이하지 않는다.
+    if any(name.startswith(ADMIN_PREFIXES) and not ADMIN_SECRET.fullmatch(name) for name in secrets):
+        raise SyncError(f"Infisical {INFISICAL_PATH}에 이름 형식이 틀린 Admin Key가 있어 조회하지 않았습니다(기존 현황 유지). "
+                        "이름은 GPT_ADMIN_KEY_ 또는 ANTHROPIC_ADMIN_KEY_ 뒤에 대문자·숫자·밑줄 1~60자여야 합니다.")
     accounts = []
     for name in sorted(secrets):
         match = ADMIN_SECRET.fullmatch(name)

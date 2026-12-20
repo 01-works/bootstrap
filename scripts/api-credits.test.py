@@ -358,6 +358,30 @@ class SyncTests(unittest.TestCase):
         self.assertIn("이름 형식이 틀린 항목", text)
         self.assertEqual((self.api_urls, self.pushed()), ([], []))
 
+    def test_malformed_admin_key_name_stops_before_any_query(self):
+        # 지원 접두사로 시작하면 ws와 같은 라벨 규칙(대문자·숫자·밑줄 1~60자)을 지켜야 한다. 틀린 이름을 버리면 그 계정만 빠진 현황이 전체를 덮는다.
+        bad = ["GPT_ADMIN_KEY_", "ANTHROPIC_ADMIN_KEY_", "GPT_ADMIN_KEY_lower", "ANTHROPIC_ADMIN_KEY_B-2", "GPT_ADMIN_KEY_A.B",
+               "GPT_ADMIN_KEY_other", "ANTHROPIC_ADMIN_KEY_" + "X" * 61, "GPT_ADMIN_KEY_" + "Y" * 61, "GPT_ADMIN_KEY_" + OPENAI]
+        for name, command, in_meta in itertools.product(bad, ("push", "check"), (False, True)):
+            with self.subTest(name=name, command=command, in_meta=in_meta):
+                keys = {"GPT_ADMIN_KEY_A": OPENAI, name: ANTHROPIC if name.startswith("ANTHROPIC") else OPENAI}
+                listing = with_meta(keys) if in_meta else {**keys, "CREDIT_META": json.dumps({"GPT_ADMIN_KEY_A": BASIS})}
+                self.listing(listing)
+                self.ws.requests.clear()
+                code, text = self.run_main(command, openai=openai_page(1), anthropic=anthropic_page("100"))
+                self.assertEqual((code, self.api_urls, self.ws.requests), (1, [], []), text)
+                self.assertEqual(text, "오류: Infisical /ai-admin에 이름 형식이 틀린 Admin Key가 있어 조회하지 않았습니다(기존 현황 유지). "
+                                       "이름은 GPT_ADMIN_KEY_ 또는 ANTHROPIC_ADMIN_KEY_ 뒤에 대문자·숫자·밑줄 1~60자여야 합니다.\n")
+        # 접두사가 다른 이름은 그대로 무시하고, 60자 라벨은 정상 계정이다.
+        longest = "ANTHROPIC_ADMIN_KEY_" + "Z" * 60
+        self.listing({**with_meta({"GPT_ADMIN_KEY_A": OPENAI, longest: ANTHROPIC}), "OTHER": "x", "GPT_API_KEY_a-b": "x",
+                      "gpt_admin_key_a": "x", "GPT_ADMIN_KEYS": "x"})
+        self.ws.requests.clear()
+        code, text = self.run_main("push", openai=openai_page(1), anthropic=anthropic_page("100"))
+        self.assertEqual((code, len(self.api_urls)), (0, 2), text)
+        self.assertEqual([(a["secretName"], a["label"]) for a in self.pushed()[0]["snapshot"]["accounts"]],
+                         [(longest, "Z" * 60), ("GPT_ADMIN_KEY_A", "A")])
+
     def test_removing_key_and_meta_together_drops_the_account(self):
         self.listing(with_meta({"GPT_ADMIN_KEY_A": OPENAI}))
         code, text = self.run_main("push", openai=openai_page(1))
