@@ -9,7 +9,7 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 
 ## 상황별 선택
 
-역할은 특수 역할(Frontend Builder / Advanced Builder)을 먼저 고르고, 그 밖의 일반 구현은 파일 수보다 문맥 필요도를 우선해 고르고, 구독 모델을 먼저 쓰며 사용량 요금제인 `deepseek/deepseek-flash`는 Codex 소진이 느리지 않을 때의 보조로 둔다. 긴 문맥 파악이 필요한 구현은 `gpt-6.3-astra`를 쓰고, `gemini-4-neon`은 Astra가 문맥 한도로 실패하거나 압축한 초장문 작업에만 쓴다.
+역할은 특수 역할(Frontend Builder / Advanced Builder)을 먼저 고르고, 그 밖의 일반 구현은 파일 수보다 문맥 필요도를 우선해 고르고, 구독 모델을 먼저 쓰며 사용량 요금제인 `deepseek/deepseek-flash`는 Codex 소진이 느리지 않을 때의 보조로 둔다. 긴 문맥 파악이 필요한 구현은 `gpt-6.3-astra`를 쓰고, `gemini-4-neon`은 Astra가 문맥 한도로 실패한 초장문 작업에만 쓴다.
 
 | 상황 | 역할 | `--agent` | `--model` | `--effort` |
 |---|---|---|---|---|
@@ -17,7 +17,7 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 | 문맥 파악 부담이 적은 단순 구현·수정, 리뷰 반영, CI 수정 (Codex 소진이 느릴 때) | Builder | `codex` | `gpt-6.3-astra` | `medium` *(단순 작업 `low`)* |
 | 문맥 파악 부담이 적은 단순 구현·수정, 리뷰 반영, CI 수정 (그 밖) | Builder | `pi` | `deepseek/deepseek-flash` | `high` *(단순 수정 `low`, `medium` 없음)* |
 | 긴 문맥 파악이 중요한 일반 구현·수정, 리뷰 반영, CI 수정 | Builder | `codex` | `gpt-6.3-astra` | `medium` *(복잡 시 `high`)* |
-| Astra가 문맥 한도로 실패하거나 압축한 초장문 구현·수정·탐색의 재배정 | Builder / Explorer | `antigravity` | `gemini-4-neon` | `medium` *(복잡 시 `high`)* |
+| Codex 소진이 빠를 때의 조사·긴 문맥 구현, 또는 Astra가 문맥 한도로 실패한 초장문 작업 | Builder / Explorer | `antigravity` | `gemini-4-neon` | `medium` *(복잡 시 `high`)* |
 | 시각 완성도가 중요한 UI 구현 + Orca 내장 브라우저(`orca tab`·`snapshot`) 검증 | Frontend Builder | `claude` | `claude-opus-5-5` | `medium` |
 | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안, 통합 구현 | Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* |
 | Advanced Builder 대상 중 테스트로 검증 가능한 로직·백엔드 구현(설계 판단·돈·권한·보안 경계 아님), Claude 한도가 부족하거나 Codex 소진이 느릴 때 | Advanced Builder (Astra) | `codex` | `gpt-6.3-astra` | `medium` |
