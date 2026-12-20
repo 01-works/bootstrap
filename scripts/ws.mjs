@@ -376,7 +376,11 @@ async function driveRequest(url, tok, body, chunk) {
   }
   let out;
   try { out = JSON.parse(text); } catch { /* proxy error page */ }
-  if (res.ok && out?.ok === true && out.data) return { data: out.data };
+  if (res.ok && out?.ok === true && out.data) {
+    const { name, late, warning } = out.data;
+    if (late || warning) note(`경고: ${name ? name + ': ' : ''}${warning || 'Drive 변경 사항을 workspace에 기록하지 못했습니다.'}`);
+    return { data: out.data };
+  }
   const message = out?.message ?? `서버 응답 오류(${res.status})`;
   if (chunk && res.status === 409 && Number.isSafeInteger(out?.offset) && out.retry !== false) return { retry: true, message, offset: out.offset };
   if (out?.retry !== false && ([408, 429, 500, 502, 503, 504].includes(res.status)
@@ -400,7 +404,6 @@ async function drivePlan(url, tok, target, files) {
       || !rows.every((row) => expected.delete(row?.name) && ['missing', 'present', 'conflict'].includes(row.status))) {
       fail('서버 확인 목록의 파일 이름·건수 또는 상태가 요청과 맞지 않습니다.');
     }
-    if (r.data.late) note('경고: Drive 변경 사항을 workspace에 기록하지 못했습니다.');
     return r.data;
   }
 }
@@ -457,8 +460,8 @@ async function uploadOne(url, tok, target, f) {
       if (d.status === 'upload') continue;
       if (d.status !== 'done' && d.status !== 'present') fail(`${f.name}: 알 수 없는 업로드 상태입니다.`);
       if (d.size !== f.size || d.md5 !== f.md5 || d.verified !== true) fail(`${f.name}: 서버가 확인한 크기·MD5가 원본과 다릅니다.`);
-      if (d.late) note(`경고: ${f.name}을 Drive에 올렸지만 workspace 색인·감사 기록에 실패했습니다.`);
-      return { name: f.name, size: f.size, md5: f.md5, id: d.id, status: d.status === 'done' ? 'uploaded' : 'present', ...(d.late ? { late: true } : {}) };
+      return { name: f.name, size: f.size, md5: f.md5, id: d.id, status: d.status === 'done' ? 'uploaded' : 'present', ...(d.late ? { late: true } : {}),
+        ...(d.warning ? { warning: d.warning } : {}) };
     }
   } finally { await handle?.close(); }
 }

@@ -469,7 +469,7 @@ test('credits: 로그인이 끝났으면 종료 코드 2', async (t) => {
 // ---- drive-upload ------------------------------------------------------------------------------------------------
 // A fake workspace for the Drive upload: drive_plan / drive_upload on /api/cli and raw chunks on /api/cli/drive-chunk,
 // with a tiny chunk size so a small file takes several chunks. `faults` injects one-off failures by chunk number.
-async function withDriveServer(t, { existing = {}, faults = {}, free = 1e12, plan, start, late } = {}) {
+async function withDriveServer(t, { existing = {}, faults = {}, free = 1e12, plan, start, late, warning } = {}) {
   const md5 = (b) => createHash('md5').update(b).digest('hex');
   const stored = new Map(Object.entries(existing)); // name -> Buffer already in the folder
   const uploads = new Map();
@@ -500,7 +500,7 @@ async function withDriveServer(t, { existing = {}, faults = {}, free = 1e12, pla
         up.got = Buffer.concat([up.got, raw]);
         if (up.got.length < up.size) return send(200, { ok: true, data: { status: 'upload', upload: up.id, offset: up.got.length, size: up.size } });
         stored.set(up.name, up.got);
-        return send(200, { ok: true, data: { status: 'done', id: `id-${up.name}`, name: up.name, size: up.size, md5: md5(up.got), verified: true, late } });
+        return send(200, { ok: true, data: { status: 'done', id: `id-${up.name}`, name: up.name, size: up.size, md5: md5(up.got), verified: true, late, warning } });
       }
       const body = JSON.parse(raw.toString('utf8'));
       log.push({ kind: body.op, body, headers: req.headers });
@@ -568,7 +568,7 @@ test('drive-upload: 계정·경로 없이는 요청하지 않고, 폴더 안 파
 });
 
 test('drive-upload: 끊긴 조각·바쁨·위치 어긋남은 서버가 알려 준 위치에서 이어 보낸다', async (t) => {
-  const { url, log, stored } = await withDriveServer(t, { faults: { 2: 'drop', 3: 'busy' } });
+  const { url, log, stored } = await withDriveServer(t, { faults: { 2: 'drop', 3: 'busy' }, late: true });
   const home = makeHome(t);
   setUrl(home, url);
   const data = pattern(4000, 5);
@@ -578,6 +578,7 @@ test('drive-upload: 끊긴 조각·바쁨·위치 어긋남은 서버가 알려 
   assert.equal(stored.get('C.MOV').equals(data), true);
   assert.ok(log.filter((l) => l.kind === 'drive_upload').length >= 3, 'each failure asks the server where the upload stands');
   assert.match(r.stderr, /이어 올립니다/);
+  assert.match(r.stderr, /경고.*workspace에 기록하지 못했습니다/);
 });
 
 test('drive-upload: --dry-run은 폴더를 만들지 않고 올리지 않으며, 내용이 다른 같은 이름 파일은 올리기 전에 멈춘다', async (t) => {
@@ -719,7 +720,7 @@ test('drive-upload: 일부만 받은 조각·409·503·429·응답 본문 시간
   const dir = mediaDir(home, { x: data });
   let starts = 0;
   const { url, log, stored } = await withDriveServer(t, {
-    late: true,
+    late: true, warning: '서버 색인 기록 지연',
     start(send) {
       if (++starts > 1) return false;
       send(503, { ok: false, retry: true });
@@ -750,7 +751,8 @@ test('drive-upload: 일부만 받은 조각·409·503·429·응답 본문 시간
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(stored.get('x'), data);
   assert.deepEqual(log.filter((l) => l.kind === 'chunk').map((l) => l.offset), [0, 512, 768, 768, 768, 768, 768, 1792]);
-  assert.match(r.stderr, /경고.*기록/);
+  assert.match(r.stderr, /경고.*서버 색인 기록 지연/);
+  assert.equal(JSON.parse(r.stdout).files[0].warning, '서버 색인 기록 지연');
   assert.equal(JSON.parse(r.stdout).files[0].late, true);
 });
 
