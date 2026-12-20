@@ -17,3 +17,16 @@ docker ps
 ## 메모리 주의
 
 VM에 준 메모리는 macOS에서 그만큼 빠진다. 16GB 기기에서 8GB VM을 돌리면 스왑을 많이 쓴다.
+
+## 열린 파일 누수 주의
+
+Colima VM(VZ·virtiofs)의 공유 폴더에서 `pnpm install` 등으로 파일을 대량으로 다루면 폴더를 지운 뒤에도 게스트 캐시 때문에 macOS 파일 핸들이 열린 채로 남을 수 있다. 열린 파일 수가 시스템 한도(`kern.maxfiles`)에 도달하면 `ENFILE` 오류로 새 프로세스 실행이 실패하고, Orca 데몬이 종료돼 모든 에이전트의 연결이 끊길 수 있다.
+
+평소 `kern.num_files`는 `kern.maxfiles`의 몇 % 수준이다. VM을 중단하지 않고 파일 핸들을 반환하려면 두 번째 명령으로 게스트 캐시를 비운다. 다른 프로필을 쓰면 `default`를 해당 프로필 이름으로 바꾼다.
+
+```sh
+sysctl kern.num_files kern.maxfiles
+colima ssh -p default -- sudo sh -c 'sync; echo 2 > /proc/sys/vm/drop_caches'
+```
+
+Resource Ops 자동화는 15분마다 열린 파일 수를 확인하고 한도의 20%를 초과하면 위 명령으로 게스트 캐시를 비운다.
