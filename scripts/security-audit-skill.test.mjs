@@ -279,3 +279,25 @@ test('원본에 .bootstrap-source 폴더가 있어 마커 쓰기가 실패하면
   assert.equal(existsSync(join(f.home, '.claude/skills')) ? readdirSync(join(f.home, '.claude/skills')).length : 0, 0);
   assert.deepEqual(readdirSync(f.tmp), []);
 });
+
+test('첫 경로가 설치 직후 수동 폴더로 바뀌면 되돌리기에서 그 폴더를 건드리지 않고 예전 폴더를 보존한다', t => {
+  const f = fixture(t, ['v1', 'v2']);
+  const [codex, claude] = paths(f.home);
+  setup(f.opts({ sha: f.shas[0] }));
+  const rename = (from, to) => {
+    if (to === claude && from.endsWith('/security-audit')) {
+      rmSync(codex, { recursive: true, force: true });
+      mkdirSync(codex);
+      writeFileSync(join(codex, 'manual.txt'), 'mine');
+      throw Object.assign(new Error('injected rename failure'), { code: 'EIO' });
+    }
+    return renameSync(from, to);
+  };
+  let message = '';
+  assert.throws(() => setup(f.opts({ sha: f.shas[1], rename })), error => { message = error.message; return true; });
+  assert.equal(readFileSync(join(codex, 'manual.txt'), 'utf8'), 'mine', '수동 폴더 유지');
+  const kept = message.match(/보존했습니다: (\S+)/)?.[1];
+  assert.ok(kept?.startsWith(join(f.home, '.agents/skills/')), message);
+  assert.match(readFileSync(join(kept, 'SKILL.md'), 'utf8'), /description: v1/);
+  assert.match(readFileSync(join(claude, 'SKILL.md'), 'utf8'), /description: v1/, '두 번째 경로는 예전 내용으로 복구');
+});

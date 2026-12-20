@@ -113,13 +113,20 @@ function stage(source, dst, { repo, sha }) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
   }
-  return { dir, fresh, old: join(dir, 'old'), keep: false };
+  // 되돌릴 때 대상 경로가 아직 이 폴더인지 확인하려고 dev·ino를 적어 둔다 (rename은 둘 다 유지한다).
+  const { dev, ino } = lstatSync(fresh);
+  return { dir, fresh, old: join(dir, 'old'), keep: false, dev, ino };
 }
 
 // 이미 바꾼 경로에서 새 폴더를 빼고 예전 폴더(old)를 제자리로 되돌린다. 되돌리지 못한 예전 폴더는 지우지 않게 표시한다.
+// 대상 경로가 그 사이 다른 폴더로 바뀌었으면 그것을 건드리지 않는다.
 function restore(item) {
   try {
-    if (present(item.path)) renameSync(item.path, join(item.staged.dir, 'rolled-back'));
+    if (present(item.path)) {
+      const now = lstatSync(item.path);
+      if (now.dev !== item.staged.dev || now.ino !== item.staged.ino) throw new Error('대상 경로가 바뀜');
+      renameSync(item.path, join(item.staged.dir, 'rolled-back'));
+    }
     if (item.state === 'outdated') renameSync(item.staged.old, item.path);
   } catch {
     if (item.state === 'outdated' && present(item.staged.old)) item.staged.keep = true;
