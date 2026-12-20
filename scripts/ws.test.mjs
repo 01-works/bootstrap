@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -462,4 +463,143 @@ test('credits: 로그인이 끝났으면 종료 코드 2', async (t) => {
   const r = await runWs(['credits'], { home });
   assert.equal(r.code, 2);
   assert.match(r.stderr, /로그인/);
+});
+
+// ---- drive-upload ------------------------------------------------------------------------------------------------
+// A fake workspace for the Drive upload: drive_plan / drive_upload on /api/cli and raw chunks on /api/cli/drive-chunk,
+// with a tiny chunk size so a small file takes several chunks. `faults` injects one-off failures by chunk number.
+async function withDriveServer(t, { existing = {}, faults = {}, free = 1e12 } = {}) {
+  const md5 = (b) => createHash('md5').update(b).digest('hex');
+  const stored = new Map(Object.entries(existing)); // name -> Buffer already in the folder
+  const uploads = new Map();
+  const log = [];
+  let chunkNo = 0;
+  const status = (want) => {
+    const have = stored.get(want.name);
+    if (!have) return { status: 'missing' };
+    return have.length === want.size && md5(have) === want.md5 ? { status: 'present', id: `id-${want.name}` } : { status: 'conflict', id: `id-${want.name}` };
+  };
+  const server = createServer((req, res) => {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () => {
+      const raw = Buffer.concat(parts);
+      const u = new URL(req.url, 'http://x');
+      const send = (code, value) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+      if (u.pathname === '/api/cli/drive-chunk') {
+        chunkNo += 1;
+        log.push({ kind: 'chunk', offset: Number(u.searchParams.get('offset')), length: raw.length, headers: req.headers });
+        const fault = faults[chunkNo];
+        if (fault === 'drop') { req.socket.destroy(); return; }
+        if (fault === 'busy') return send(503, { ok: false, message: '다른 조각을 처리 중입니다.', retry: true });
+        const up = uploads.get(u.searchParams.get('u'));
+        const offset = Number(u.searchParams.get('offset'));
+        if (offset !== up.got.length) return send(409, { ok: false, message: '조각 위치', offset: up.got.length });
+        up.got = Buffer.concat([up.got, raw]);
+        if (up.got.length < up.size) return send(200, { ok: true, data: { status: 'upload', upload: up.id, offset: up.got.length, size: up.size } });
+        stored.set(up.name, up.got);
+        return send(200, { ok: true, data: { status: 'done', id: `id-${up.name}`, name: up.name, size: up.size, md5: md5(up.got), verified: true } });
+      }
+      const body = JSON.parse(raw.toString('utf8'));
+      log.push({ kind: body.op, body, headers: req.headers });
+      if (body.op === 'drive_plan') {
+        const files = body.files.map((f) => ({ name: f.name, size: f.size, ...status(f) }));
+        const need = files.filter((f) => f.status === 'missing').reduce((n, f) => n + f.size, 0);
+        return send(200, { ok: true, data: { account: body.account, path: body.path, folder: { id: 'folder0001', private: true }, quota: { limit: free, usage: 0, free }, need_bytes: need, fits: need <= free, files } });
+      }
+      if (body.op === 'drive_upload') {
+        const s = status(body);
+        if (s.status === 'present') return send(200, { ok: true, data: { status: 'present', id: s.id, name: body.name, size: body.size, md5: body.md5, verified: true } });
+        const id = md5(`${body.name}|${body.md5}`);
+        if (!uploads.has(id)) uploads.set(id, { id, name: body.name, size: body.size, got: Buffer.alloc(0) });
+        return send(200, { ok: true, data: { status: 'upload', upload: id, offset: uploads.get(id).got.length, size: body.size, chunk: 1024 } });
+      }
+      return send(422, { ok: false, message: 'op' });
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); });
+  return { url: `http://127.0.0.1:${server.address().port}`, log, stored };
+}
+const driveEnv = { WS_DRIVE_RETRY_MS: '10' };
+function mediaDir(home, files) {
+  const dir = join(home, 'media');
+  mkdirSync(dir, { recursive: true });
+  for (const [name, data] of Object.entries(files)) writeFileSync(join(dir, name), data);
+  writeFileSync(join(dir, '.DS_Store'), 'x');
+  return dir;
+}
+const pattern = (len, seed) => Buffer.from(Array.from({ length: len }, (_, i) => (i * 7 + seed) & 0xff));
+
+test('drive-upload: 계정·경로 없이는 요청하지 않고, 폴더 안 파일을 조각으로 올린 뒤 서버 목록으로 검증한다', async (t) => {
+  const { url, log, stored } = await withDriveServer(t, { existing: { 'B.jpg': pattern(500, 2) } });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const dir = mediaDir(home, { 'A.MOV': pattern(3000, 1), 'B.jpg': pattern(500, 2) });
+
+  for (const args of [['drive-upload', '--to', '코드크랍/포토부스', dir], ['drive-upload', '--account', 'me@example.com', dir], ['drive-upload', '--account', 'me@example.com', '--to', 'x']]) {
+    const r = await runWs(args, { home });
+    assert.equal(r.code, 1, args.join(' '));
+  }
+  assert.equal(log.length, 0, 'no request without an account, a path and files');
+
+  const r = await runWs(['drive-upload', '--account', 'me@example.com', '--to', '코드크랍/포토부스/2026-12-19/영상 및 사진', dir], { home, env: driveEnv });
+  assert.equal(r.code, 0, r.stderr);
+  const plan = log.find((l) => l.kind === 'drive_plan');
+  assert.deepEqual(plan.body.files.map((f) => f.name), ['A.MOV', 'B.jpg'], 'hidden files are left out');
+  assert.equal(plan.body.create, true);
+  assert.equal(plan.body.account, 'me@example.com');
+  const chunks = log.filter((l) => l.kind === 'chunk');
+  assert.deepEqual(chunks.map((c) => [c.offset, c.length]), [[0, 1024], [1024, 1024], [2048, 952]]);
+  assert.equal(chunks[0].headers['x-workspace-cli'], '1');
+  assert.equal(chunks[0].headers['content-type'], 'application/octet-stream');
+  assert.equal(chunks[0].headers['cf-access-token'], 'test-token');
+  assert.equal(log.filter((l) => l.kind === 'drive_upload').length, 1, 'the present file is not started again');
+  assert.equal(stored.get('A.MOV').equals(pattern(3000, 1)), true);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.verified, true);
+  assert.deepEqual(out.files.map((f) => [f.name, f.status]), [['A.MOV', 'uploaded'], ['B.jpg', 'present']]);
+  assert.equal(log.at(-1).kind, 'drive_plan', 'a final listing checks the result');
+  assert.equal(log.at(-1).body.create, undefined);
+});
+
+test('drive-upload: 끊긴 조각·바쁨·위치 어긋남은 서버가 알려 준 위치에서 이어 보낸다', async (t) => {
+  const { url, log, stored } = await withDriveServer(t, { faults: { 2: 'drop', 3: 'busy' } });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const data = pattern(4000, 5);
+  const dir = mediaDir(home, { 'C.MOV': data });
+  const r = await runWs(['drive-upload', '--account', 'me@example.com', '--to', 'a/b', join(dir, 'C.MOV')], { home, env: driveEnv });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(stored.get('C.MOV').equals(data), true);
+  assert.ok(log.filter((l) => l.kind === 'drive_upload').length >= 3, 'each failure asks the server where the upload stands');
+  assert.match(r.stderr, /이어 올립니다/);
+});
+
+test('drive-upload: --dry-run은 폴더를 만들지 않고 올리지 않으며, 내용이 다른 같은 이름 파일은 올리기 전에 멈춘다', async (t) => {
+  const { url, log } = await withDriveServer(t, { existing: { 'D.MOV': pattern(10, 9) } });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const dir = mediaDir(home, { 'D.MOV': pattern(2000, 1), 'E.MOV': pattern(100, 3) });
+  const dry = await runWs(['drive-upload', '--dry-run', '--account', 'me@example.com', '--to', 'a', dir], { home });
+  assert.equal(dry.code, 1, 'a conflict fails the dry run too');
+  const out = JSON.parse(dry.stdout);
+  assert.equal(out.dry_run, true);
+  assert.deepEqual(out.files.map((f) => f.status), ['conflict', 'missing']);
+  assert.equal(log[0].body.create, false);
+  const real = await runWs(['drive-upload', '--account', 'me@example.com', '--to', 'a', dir], { home });
+  assert.equal(real.code, 1);
+  assert.match(real.stderr, /이름이 같고 내용이 다른 파일.*D\.MOV/);
+  assert.equal(log.filter((l) => l.kind === 'drive_upload' || l.kind === 'chunk').length, 0);
+});
+
+test('drive-upload: 용량이 모자라면 아무것도 올리지 않는다', async (t) => {
+  const { url, log } = await withDriveServer(t, { free: 100 });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const dir = mediaDir(home, { 'F.MOV': pattern(2000, 1) });
+  const r = await runWs(['drive-upload', '--account', 'me@example.com', '--to', 'a', dir], { home });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /남은 용량/);
+  assert.equal(log.filter((l) => l.kind !== 'drive_plan').length, 0);
 });

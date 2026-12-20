@@ -3,9 +3,11 @@
 // workspace 주소는 공개 저장소에 두지 않고, 사람이 `ws login <주소>`로 이 기기에 한 번 저장한다(~/.config/ws/url).
 // 인증은 이 기기에서 Cloudflare Access에 로그인한 사람의 토큰(`cloudflared access token`)이다. 패키지 없음, Node 18+.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createReadStream, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const CONFIG = join(homedir(), '.config', 'ws', 'url');
 const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 기록과 일정을 찾고 남긴다.
@@ -26,6 +28,11 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws credits [--provider openai|anthropic] [--usable]
                                                AI API 키별 크레딧(예산·사용·추정 잔액, 마지막 동기화 시각). 키 값은 없음
                                                --usable은 조회 오류 없이 잔액이 남은 키만 잔액 큰 순으로
+  ws drive-upload --account <Drive 계정 이메일> --to "<폴더/경로>" [--dry-run] <파일 또는 폴더…>
+                                               workspace에 연결된 Drive 계정의 내 드라이브 비공개 폴더로 큰 파일을 나눠 올림.
+                                               폴더 인자는 그 안의 파일(숨김 제외, 하위 폴더 제외). 경로는 없으면 만듦.
+                                               같은 이름·내용이 이미 있으면 건너뛰고, 끊기면 같은 명령을 다시 실행해 이어 올림.
+                                               --dry-run은 계정·폴더·용량·파일 상태만 확인(아무것도 만들거나 올리지 않음)
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON(파이프면 들여쓰기 없는 한 줄, 터미널이면 보기 좋게). 레코드 번호가 있는 결과에는
 workspace 웹 링크(web_url)가 붙는다. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
@@ -260,7 +267,199 @@ function decorate(baseUrl, body, data, workOnly) {
 const isTimeout = (e) => e?.name === 'TimeoutError'
   || [e?.code, e?.cause?.code].some((c) => c === 'UND_ERR_CONNECT_TIMEOUT' || c === 'UND_ERR_HEADERS_TIMEOUT' || c === 'UND_ERR_BODY_TIMEOUT');
 
+// ---- drive-upload ----------------------------------------------------------------------------------------------
+// The server (workspace docs/workspace/drive.md §7.1) checks the account, the private folder, the quota and duplicates,
+// and holds Google's upload session; this side hashes the files, sends one chunk at a time from a single reused buffer,
+// and resumes from the offset the server reports. The session address never comes here.
+const DRIVE_USAGE = 'ws drive-upload --account <Drive 계정 이메일> --to "<폴더/경로>" [--dry-run] <파일 또는 폴더…>';
+const DRIVE_TIMEOUT = envMs('WS_DRIVE_TIMEOUT_MS', 120_000);
+const CHUNK_TIMEOUT = envMs('WS_DRIVE_CHUNK_TIMEOUT_MS', 300_000);
+const RETRY_MS = envMs('WS_DRIVE_RETRY_MS', 5_000);
+const RETRIES = 8;
+const MIME = {
+  mov: 'video/quicktime', mp4: 'video/mp4', m4v: 'video/x-m4v', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
+  heic: 'image/heic', heif: 'image/heif', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', zip: 'application/zip',
+};
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const gb = (n) => `${(n / 1e9).toFixed(2)} GB`;
+const note = (line) => process.stderr.write(`${line}\n`);
+/** Writes the JSON result and exits once it is flushed (a pipe on macOS is written asynchronously). */
+const finishWith = (value, code) => process.stdout.write(`${JSON.stringify(value, null, process.stdout.isTTY ? 2 : 0)}\n`, () => process.exit(code));
+
+/** The files to send: each argument, or a folder's own regular, non-hidden files in name order. */
+function driveFiles(paths) {
+  const out = [];
+  for (const p of paths) {
+    let st;
+    try { st = statSync(p); } catch { fail(`파일을 찾지 못했습니다: ${p}`); }
+    const list = st.isDirectory()
+      ? readdirSync(p).filter((n) => !n.startsWith('.')).sort().map((n) => join(p, n)).filter((f) => statSync(f).isFile())
+      : [p];
+    for (const f of list) {
+      const s = statSync(f);
+      if (!s.isFile()) fail(`일반 파일이 아닙니다: ${f}`);
+      if (s.size === 0) fail(`빈 파일은 올리지 않습니다: ${f}`);
+      const name = basename(f).normalize('NFC');
+      const ext = name.split('.').pop().toLowerCase();
+      out.push({ path: f, name, size: s.size, mtime: s.mtimeMs, mime: MIME[ext] ?? 'application/octet-stream' });
+    }
+  }
+  if (!out.length) fail(`올릴 파일이 없습니다. ${DRIVE_USAGE}`);
+  const names = out.map((f) => f.name);
+  const twice = names.find((n, i) => names.indexOf(n) !== i);
+  if (twice) fail(`같은 이름의 파일이 둘 이상입니다: ${twice}`);
+  return out;
+}
+
+async function md5File(path) {
+  const h = createHash('md5');
+  for await (const chunk of createReadStream(path, { highWaterMark: 4 * 1024 * 1024 })) h.update(chunk);
+  return h.digest('hex');
+}
+
+/** A workspace token, read again every 10 minutes during a long upload. */
+function tokenSource(url) {
+  let t = ''; let at = 0;
+  return () => { if (!t || Date.now() - at > 600_000) { t = token(url); at = Date.now(); } return t; };
+}
+
+/** One /api/cli request: its data, or the failure (exit 2 when a person must log in). `soft` returns errors instead. */
+async function cli(url, tok, body, { soft = false } = {}) {
+  let res;
+  try {
+    res = await fetch(`${url}/api/cli`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'cf-access-token': tok(), 'content-type': 'application/json', 'x-workspace-cli': '1' },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(DRIVE_TIMEOUT),
+    });
+  } catch (e) {
+    if (soft) return { retry: true, message: isTimeout(e) ? '응답 시간 초과' : `연결 실패(${e.cause?.code ?? e.message})` };
+    fail(isTimeout(e) ? '응답 시간이 초과되었습니다. 같은 명령을 다시 실행하면 이어 올립니다.' : `연결하지 못했습니다: ${e.cause?.code ?? e.message}`);
+  }
+  if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
+  let out;
+  try { out = JSON.parse(await res.text()); } catch {
+    if (res.status === 403) fail('이 계정은 workspace 관리자가 아닙니다(403).');
+    if (soft && res.status >= 500) return { retry: true, message: `서버 응답 ${res.status}` };
+    fail(`응답을 읽지 못했습니다(${res.status}).`);
+  }
+  if (!out?.ok) {
+    if (soft && res.status >= 500) return { retry: true, message: out?.message ?? `서버 응답 ${res.status}` };
+    fail(out?.message ?? `실패했습니다(${res.status}).`);
+  }
+  return { data: out.data };
+}
+
+/** One chunk: the server's answer as {status, body}, or a network failure as {retry}. */
+async function sendChunk(url, tok, upload, offset, bytes) {
+  let res;
+  try {
+    res = await fetch(`${url}/api/cli/drive-chunk?u=${encodeURIComponent(upload)}&offset=${offset}`, {
+      method: 'PUT', redirect: 'manual',
+      headers: { 'cf-access-token': tok(), 'content-type': 'application/octet-stream', 'x-workspace-cli': '1' },
+      body: bytes, signal: AbortSignal.timeout(CHUNK_TIMEOUT),
+    });
+  } catch (e) { return { retry: true, message: isTimeout(e) ? '조각 전송 시간 초과' : `연결 실패(${e.cause?.code ?? e.message})` }; }
+  if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
+  let body = {};
+  try { body = JSON.parse(await res.text()); } catch { /* a proxy page */ }
+  return { status: res.status, body };
+}
+
+async function readAt(handle, buf, len, offset) {
+  let got = 0;
+  while (got < len) {
+    const { bytesRead } = await handle.read(buf, got, len - got, offset + got);
+    if (!bytesRead) fail('파일이 올리는 중에 짧아졌습니다. 파일을 확인하고 다시 실행해 주세요.');
+    got += bytesRead;
+  }
+  return buf.subarray(0, len);
+}
+
+/** Uploads one file, resuming where the server says; returns the verified result. */
+async function uploadOne(url, tok, target, f) {
+  const now = statSync(f.path);
+  if (now.size !== f.size || now.mtimeMs !== f.mtime) fail(`올리기 전에 파일이 바뀌었습니다: ${f.name}. 다시 실행해 주세요.`);
+  const start = { op: 'drive_upload', account: target.account, path: target.path, name: f.name, size: f.size, md5: f.md5, mime: f.mime };
+  let handle; let buf; let failures = 0; let shown = 0;
+  try {
+    for (;;) {
+      const s = await cli(url, tok, start, { soft: true });
+      if (s.retry) {
+        if (++failures > RETRIES) fail(`${f.name}: ${s.message}. 같은 명령을 다시 실행하면 이어 올립니다.`);
+        await sleep(RETRY_MS * failures); continue;
+      }
+      let d = s.data;
+      while (d.status === 'upload') {
+        handle ??= await open(f.path, 'r');
+        buf ??= Buffer.allocUnsafe(d.chunk);
+        const len = Math.min(d.chunk, f.size - d.offset);
+        const r = await sendChunk(url, tok, d.upload, d.offset, await readAt(handle, buf, len, d.offset));
+        if (r.status === 200 && r.body?.ok) {
+          failures = 0;
+          d = { ...d, ...r.body.data };
+          if (Date.now() - shown > 2000 || d.status !== 'upload') {
+            shown = Date.now();
+            note(`${f.name} ${gb(d.status === 'upload' ? d.offset : f.size)} / ${gb(f.size)} (${Math.floor(((d.status === 'upload' ? d.offset : f.size) / f.size) * 100)}%)`);
+          }
+          continue;
+        }
+        if (r.status === 409 && Number.isSafeInteger(r.body?.offset)) { d = { ...d, offset: r.body.offset }; continue; }
+        if (r.status === 403) fail('이 계정은 workspace 관리자가 아닙니다(403).');
+        if (r.status === 422 || r.status === 413 || (r.status === 400 && !r.body?.retry)) fail(`${f.name}: ${r.body?.message ?? `실패했습니다(${r.status}).`}`);
+        // Busy, a lost connection, Google's own error, or an ended session: wait, then ask the server where it stands.
+        if (++failures > RETRIES) fail(`${f.name}: ${r.body?.message ?? r.message ?? `실패(${r.status})`}. 같은 명령을 다시 실행하면 이어 올립니다.`);
+        note(`${f.name}: ${r.body?.message ?? r.message ?? `응답 ${r.status}`} — 잠시 뒤 이어 올립니다(${failures}/${RETRIES}).`);
+        await sleep(RETRY_MS * failures);
+        break;
+      }
+      if (d.status === 'done' || d.status === 'present') {
+        if (d.size !== f.size || d.md5 !== f.md5 || d.verified !== true) fail(`${f.name}: 서버가 확인한 크기·MD5가 원본과 다릅니다.`);
+        return { name: f.name, size: f.size, md5: f.md5, id: d.id, status: d.status === 'done' ? 'uploaded' : 'present' };
+      }
+    }
+  } finally { await handle?.close(); }
+}
+
+async function driveUpload(args) {
+  const { opts, left } = options(args.filter((a) => a !== '--dry-run'), ['--account', '--to'], DRIVE_USAGE);
+  const dryRun = args.includes('--dry-run');
+  if (!opts.account) fail(`올릴 Drive 계정을 --account로 명시해 주세요. ${DRIVE_USAGE}`);
+  if (!opts.to) fail(`올릴 폴더 경로를 --to로 명시해 주세요(내 드라이브 최상위부터, 예: 상위/하위). ${DRIVE_USAGE}`);
+  if (!left.length || left.some((a) => a.startsWith('--'))) fail(DRIVE_USAGE);
+  const url = base();
+  const tok = tokenSource(url);
+  const files = driveFiles(left);
+  const total = files.reduce((n, f) => n + f.size, 0);
+  note(`${files.length}개 파일 ${gb(total)}의 MD5를 계산합니다.`);
+  for (const f of files) f.md5 = await md5File(f.path);
+  const want = files.map(({ name, size, md5 }) => ({ name, size, md5 }));
+  const plan = (await cli(url, tok, { op: 'drive_plan', account: opts.account, path: opts.to, create: !dryRun, files: want })).data;
+  const conflicts = plan.files.filter((f) => f.status === 'conflict').map((f) => f.name);
+  const report = { account: plan.account, path: plan.path, folder: plan.folder, quota: plan.quota, need_bytes: plan.need_bytes, fits: plan.fits };
+  if (dryRun) {
+    return finishWith({ dry_run: true, ...report, ...(plan.missing_folders ? { missing_folders: plan.missing_folders } : {}), files: plan.files }, conflicts.length || !plan.fits ? 1 : 0);
+  }
+  if (conflicts.length) fail(`폴더에 이름이 같고 내용이 다른 파일이 있어 올리지 않았습니다: ${conflicts.join(', ')}`);
+  if (!plan.fits) fail(`Drive 남은 용량(${gb(plan.quota.free)})이 올릴 파일(${gb(plan.need_bytes)})보다 작습니다.`);
+  if (plan.created_folders?.length) note(`폴더를 만들었습니다: ${plan.created_folders.join(', ')}`);
+  const target = { account: plan.account, path: plan.path };
+  const results = [];
+  for (const f of files) {
+    const before = plan.files.find((p) => p.name === f.name);
+    if (before?.status === 'present') { results.push({ name: f.name, size: f.size, md5: f.md5, id: before.id, status: 'present' }); continue; }
+    results.push(await uploadOne(url, tok, target, f));
+  }
+  // The server's own listing, once everything is sent: every file there with the same size and MD5.
+  const check = (await cli(url, tok, { op: 'drive_plan', account: target.account, path: target.path, files: want })).data;
+  const missing = check.files.filter((f) => f.status !== 'present').map((f) => f.name);
+  if (missing.length) fail(`올린 뒤 확인에서 빠졌거나 다른 파일이 있습니다: ${missing.join(', ')}`);
+  return finishWith({ ...report, folder: check.folder, quota: check.quota, verified: true, files: results }, 0);
+}
+
 const [cmd, ...rest] = process.argv.slice(2);
+// drive-upload ends the process itself once its result is written; it never reaches the single request below.
+if (cmd === 'drive-upload') { await driveUpload(rest); await new Promise(() => {}); }
 const workOnly = cmd === 'schedule' && rest.includes('--work');
 const body = request(cmd, rest);
 const url = base();
