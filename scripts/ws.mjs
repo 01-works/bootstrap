@@ -23,6 +23,9 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
                                                task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
   ws style                                     보낼 문구(메일·슬랙·카톡)에 쓸 사용자 말투 안내(workspace 서버의 Hermes 파일)
+  ws credits [--provider openai|anthropic] [--usable]
+                                               AI API 키별 크레딧(예산·사용·추정 잔액, 마지막 동기화 시각). 키 값은 없음
+                                               --usable은 조회 오류 없이 잔액이 남은 키만 잔액 큰 순으로
   ws credits-sync                              stdin의 API 크레딧 현황 JSON을 workspace(설정 › AI › 사용량)에 반영(scripts/api-credits.py가 씀)
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON(파이프면 들여쓰기 없는 한 줄, 터미널이면 보기 좋게). 레코드 번호가 있는 결과에는
@@ -179,6 +182,13 @@ function request(cmd, args) {
     case 'style':
       if (args.length) fail('ws style');
       return { op: 'style' };
+    case 'credits': {
+      const usage = 'ws credits [--provider openai|anthropic] [--usable]';
+      const usable = args.includes('--usable');
+      const { opts, left } = options(args.filter((a) => a !== '--usable'), ['--provider'], usage);
+      if (left.length || (opts.provider !== undefined && !['openai', 'anthropic'].includes(opts.provider))) fail(usage);
+      return { op: 'credits', ...(opts.provider ? { provider: opts.provider } : {}), ...(usable ? { usable: true } : {}) };
+    }
     case 'credits-sync': {
       if (args.length) fail('ws credits-sync (JSON은 stdin으로)');
       let snapshot;

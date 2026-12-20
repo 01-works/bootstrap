@@ -13,7 +13,7 @@
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/01-works/bootstrap/main/install.sh)"
    ```
 
-3. **로그인**: 설치가 끝나며 열어 준 앱(Orca·Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 `claude`·`codex` 첫 실행, [Orca](agents/orca.md) 계정 등록(`orca account add --agent claude|codex`). 늘 켜두는 데스크톱은 Tailscale 로그인 후 `~/dev/bootstrap/bootstrap.sh --only orca`로 Remote Orca Server를 등록한다. 새 클라이언트는 이미 연결된 기기의 `node scripts/orca-invite.mjs issue`와 새 기기의 `join`으로 서버 전체에 연결한다([Orca](agents/orca.md)). [Infisical](#infisical-변수-찾기)이 필요한 기기는 `infisical login`(이미 Paseo가 설치된 기기는 `~/dev/bootstrap/bootstrap.sh --only paseo`), Antigravity 에이전트를 쓸 기기는 `agy` 첫 실행, Pi를 쓸 기기는 Pi 설치와 [DeepSeek 가져오기](agents/orca.md#deepseek-가져오기-pi)(기존 Paseo `Builder`는 [OpenRouter 가져오기](agents/paseo.md#openrouter-모델-pi)), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
+3. **로그인**: 설치가 끝나며 열어 준 앱(Orca·Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 `claude`·`codex` 첫 실행, [Orca](agents/orca.md) 계정 등록(`orca account add --agent claude|codex`). 늘 켜두는 데스크톱은 Tailscale 로그인 후 `~/dev/bootstrap/bootstrap.sh --only orca`로 Remote Orca Server를 등록한다. 새 클라이언트는 이미 연결된 기기의 `node scripts/orca-invite.mjs issue`와 새 기기의 `join`으로 서버 전체에 연결한다([Orca](agents/orca.md)). [Infisical](#infisical-변수-찾기)이 필요한 기기는 `infisical login`(이미 Paseo가 설치된 기기는 `~/dev/bootstrap/bootstrap.sh --only paseo`), Antigravity 에이전트를 쓸 기기는 `agy` 첫 실행, Pi를 쓸 기기는 Pi 설치와 [DeepSeek 가져오기](agents/orca.md#deepseek-가져오기-pi), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
 4. **화면 설정**: 새 터미널에서 `~/dev/bootstrap/bootstrap.sh doctor`. 실패·대기를 해결하고 마지막의 "직접 확인할 것"을 처리한다 (5분)
 
 한 줄 설치는 Xcode 명령줄 도구(설치 창 없이)부터 저장소 받기(`~/dev/bootstrap`), 모든 단계, 최종 doctor까지 이어서 한다. 중간에 멈추면 같은 한 줄을 다시 실행한다. 이미 받은 기기에서는 저장소를 갱신(fast-forward)한 뒤 실행한다. 할 일만 보려면 끝에 ` install --dry-run`, 다른 위치에 받으려면 앞에 `BOOTSTRAP_DIR=<경로>`를 붙인다.
@@ -30,7 +30,7 @@
 
 도구별 공식 문서와 설치 방법을 고른 이유는 [TOOLS.md](TOOLS.md). 설치가 실패하면 여기부터 본다.
 
-브라우저 작업은 [Browser Use](agents/browser.md), 네이티브 앱 GUI 작업은 [Computer Use](agents/computer-use.md)를 쓴다. Computer Use는 앱 설치와 별개로 기기마다 활성화·권한 설정이 필요하다.
+브라우저 작업은 [Orca 내장 브라우저](agents/browser.md), 네이티브 앱 GUI 작업은 [Computer Use](agents/computer-use.md)를 쓴다. Computer Use는 앱 설치와 별개로 기기마다 활성화·권한 설정이 필요하다.
 
 ## 모든 기기가 같은 세팅
 
@@ -60,10 +60,10 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 | macos | 키보드, 다크 모드, Dock(크기·고정 항목), 트랙패드 세 손가락 드래그, 검정 배경화면, 화면 보호기 끄기 | [macos/system-settings.md](macos/system-settings.md) |
 | power | 노트북: 충전 중 잠자기 안 함. 데스크톱: 늘 켜두기(화면은 10분 뒤 끔), 정전 후 자동 켜기, 원격 접속 확인 | [macos/system-settings.md](macos/system-settings.md) |
 | dotfiles | `home/`의 설정 파일을 `~`에 연결 | 아래 "설정 파일" |
-| runtimes | Node(fnm) 기본 버전, pnpm, Vercel CLI | [development/node.md](development/node.md) |
+| runtimes | Node(fnm) 기본 버전, pnpm, Vercel CLI, Cloudflare CLI(`cloudflare`) | [development/node.md](development/node.md) |
 | agents | Claude Code, Codex CLI, Sites CLI(`sites`) 설치 | [agents/](agents/README.md) |
-| browser | Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser.md](agents/browser.md) |
-| orca | 사용자 스킬 연결, Orca orchestration 스킬 설치, Orca CLI 연결, 데스크톱은 Tailscale 주소로 Remote Orca Server 자동 등록과 사용 통계 전송 끄기 | [agents/orca.md](agents/orca.md) |
+| browser | 예비 브라우저 도구: Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser-use.md](agents/browser-use.md) |
+| orca | 사용자 스킬 연결, Orca orchestration 스킬 설치, Orca CLI 연결, Orca 플러그인 확인·설치, 데스크톱은 Tailscale 주소로 Remote Orca Server 자동 등록과 사용 통계 전송 끄기 | [agents/orca.md](agents/orca.md) |
 | paseo | 이미 Paseo가 설치된 기기만 유지 (새 기기에서는 건너뛰고 남은 Paseo 자동 시작만 정리). 사용자 스킬 연결, Paseo 데몬·프로필·플러그인·음성 키·Tailscale 연결 | [agents/paseo.md](agents/paseo.md) |
 | auth | GitHub 로그인, 데스크톱 자동 로그인, 남은 로그인 안내와 로그인할 앱 열기 | [development/git.md](development/git.md) |
 | autoupdate | 저장소 자동 갱신 등록 (로그인할 때와 10분마다) | 아래 "변경 전파" |
@@ -94,9 +94,10 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 - 적용: 이 기기에 마지막으로 적용한 커밋부터 바뀐 파일을 쓰는 단계만 실행한다. 예: `home/` → dotfiles, `Brewfile` → homebrew(없는 것만 설치, 업그레이드 안 함), `scripts/steps/<번호>-<이름>.sh` → 그 단계, `bootstrap.sh`·`scripts/lib.sh` → 전 단계. 문서·테스트만 바뀌면 실행하지 않는다. 전체 대응은 `scripts/update.sh`의 `steps_for_paths`. 적용 기록이 없으면 전 단계를 확인하고, 전체 설치가 실패 없이 끝나면 기록을 남긴다.
 - 사람이 필요한 일: 자동 갱신은 관리자 비밀번호(전원 설정·자동 로그인·Homebrew 설치), 설치 창(Xcode 명령줄 도구), GitHub 로그인, 배경화면 제어 허용 창을 띄우지 않고 "수동 작업 대기"로 남긴다. 터미널에서 `./bootstrap.sh update`를 실행하면 대기 단계까지 다시 실행한다. 관리자 비밀번호가 필요한 cask는 자동 갱신에서 실패로 표시된다.
 - 실패: 적용 기록은 앞으로 옮기고, 실패한 단계만 `status`의 `failed`에 남겨 다음 실행 때 다시 실행한다. 자동 갱신은 같은 커밋이면 한 시간 뒤, 새 커밋이 오면 바로 다시 시도한다. 전체 설치(`./bootstrap.sh`)의 실패·대기도 같은 상태에 남아 `./bootstrap.sh update`가 이어서 실행한다. 전체 설치는 실패가 있으면 적용 기록을 옮기지 않는다.
-- 에이전트 CLI: 저장소와 별개로 Claude Code·Codex CLI를 공식 업데이트 명령(`claude update`, `codex update`)으로 올린다. 자동 갱신은 하루에 한 번, 터미널의 `./bootstrap.sh update`는 매번 확인한다. 저장소가 보류 상태여도 올리고, 네트워크가 없으면 건너뛴다. 새 버전은 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 쓴다. 실패해도 저장소 반영은 계속하고 `update.log`에 남기며, 한 시간 뒤 다시 시도한다. 단계보다 먼저 올리므로 새 CLI가 필요한 프로필 변경도 같은 실행에서 적용된다. 버전이 바뀐 때만 기록한다.
+- CLI: 저장소와 별개로 Claude Code·Codex CLI·Cloudflare CLI(`cloudflare`)를 공식 업데이트 명령(`claude update`, `codex update`, `cloudflare self-update`)으로 올린다. 자동 갱신은 하루에 한 번, 터미널의 `./bootstrap.sh update`는 매번 확인한다. 저장소가 보류 상태여도 올리고, 네트워크가 없으면 건너뛴다. Claude Code·Codex는 새 버전을 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 쓴다. 실패해도 저장소 반영은 계속하고 `update.log`에 남기며, 한 시간 뒤 다시 시도한다. 단계보다 먼저 올리므로 새 CLI가 필요한 프로필 변경도 같은 실행에서 적용된다. 버전이 바뀐 때만 기록한다.
 - Infisical 배치표로 Paseo [Tailscale 연결](agents/paseo.md#tailscale-연결)과 host의 `work`도 매 주기 맞춘다([작업 배치](agents/paseo.md#작업-배치) 참조).
 - [01 Sites](#새-mac에서) CLI 연결은 Paseo가 없는 기기에서도 매 주기 확인한다.
+- Paseo 자동 시작 갱신: 자동 갱신 중 `local.bootstrap.paseo` 내용이 바뀌면 `#263` 이전 bootstrap이 만든 기존 등록과 현재 home 기준으로 정확히 같은 일반 파일이고 `launchctl print`가 그 경로의 명시적 `not running`·PID 없음을 확인하며 기본 `PASEO_HOME`이고 자동 갱신의 명시적 opt-in일 때만 등록을 내렸다 올린다. 이 갱신은 분리된 Paseo 데몬을 멈추거나 재시작하지 않으므로 PID와 세션을 보존한다. 실행 중 등록 작업·빈 출력·경로 불일치·사용자 수정본·링크(끊어진 링크 포함)·비정규 파일·미등록·별도 `PASEO_HOME`은 보류하며, 등록만 대기한 `paseo-launch`만 새 커밋 없이 다음 자동 주기에 등록 작업만 다시 확인한다. `paseo` 대기는 upgrade 등 다른 사유와 섞일 수 있어 자동 반복하지 않고 전체 paseo 단계가 예정되면 `paseo-launch`를 중복 예약하지 않으며, 교체·복구 실패 시 외부 편집을 덮지 않고 이전 등록 복구를 검증해 기존 재시도에 맡긴다.
 - Paseo 플러그인: 처음 설치할 때 최신본을 받는다. 이후에는 `paseo plugin update --all`에서 후보 버전을 확인하고 승인해 갱신한다. [플러그인 갱신](agents/paseo.md#플러그인-갱신)
 - 알림: 결과가 바뀔 때 한 번 macOS 알림을 띄운다. 새 터미널은 실패·대기·보류이거나 하루 넘게 저장소를 확인하지 못했을 때 한 줄 보여 주고, `doctor`도 같은 상태를 검사한다. 기록은 `~/.local/state/bootstrap/update/` (`update.log`, `status`, `applied`).
 - 휴대폰 알림(선택): `~/.config/bootstrap/notify-url`에 주소 한 줄(예: [ntfy](https://docs.ntfy.sh/publish/)의 `https://ntfy.sh/<추측하기 어려운 주제>`)을 두면 실패·대기·보류를 보낸다. 기기 이름과 단계 이름이 그 서비스로 나간다. 주제는 아는 사람 누구나 구독할 수 있으므로 비밀값처럼 다루고(권한 600) 저장소에 넣지 않는다.
@@ -221,7 +222,6 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 |---|---|---|
 | `/ai` | `GPT_API_KEY_*`, `ANTHROPIC_API_KEY_*` | 일반 API 호출, [Paseo 음성](agents/paseo.md#음성-키)은 GPT 키 사용. GPT 키는 Codex에서 거절되는 계정이 있어 Pi 등 일반 API로 부른다([risk-review](agents/risk-review.md)) |
 | `/ai` | `DEEPSEEK_API_KEY` | [Pi에 DeepSeek 등록](agents/orca.md#deepseek-가져오기-pi) |
-| `/ai` | `OPENROUTER_API_KEY` | [Pi에 OpenRouter 등록](agents/paseo.md#openrouter-모델-pi) |
 | `/ai` | `ELEVENLABS_API_KEY`, `FAL_AI_API_KEY`, `FIRECRAWL_API_KEY`, `FIREWORKS_API_KEY`, `TRIPO_API_KEY` | 각 서비스 API |
 | `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 계정별 사용량 조회(`scripts/api-credits.py`, 읽기만 함). `CREDIT_META`는 계정별 기준액과 집계 시작일이다. 모든 계정에 둘 다 있어야 전송하고, 계정을 없앨 때는 키와 함께 그 항목도 지운다(남아 있으면 전송하지 않음) |
 | `/cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare 계정과 API 접근 |
@@ -234,7 +234,6 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 | 경로 | 변수 | 용도 |
 |---|---|---|
-| `/openrouter` | `OPENROUTER_API_KEY` | 기기 설정용으로 별도 보관. Pi가 읽는 `services`의 `/ai` 키와 값이 다르다. |
 | `/paseo-hosts` | `HOST_WORK`, `PASEO_HOST_*`, `PASEO_DAEMON_PASSWORD` | [기기 배치](agents/paseo.md#작업-배치)와 [데몬 연결](agents/paseo.md#tailscale-연결) |
 | `/paseo-hosts` | `SITES_CLI_ENROLLMENT` | 01 Sites 개인 Mac 등록용 override |
 | `/slack` | `HERMES_SLACK_BOT_TOKEN` | Hermes의 Slack 봇 |
@@ -253,9 +252,11 @@ scripts/steps/        단계별 스크립트
 scripts/*.mjs         설정 병합·스킬 배치 (같은 이름의 *.test.mjs가 테스트)
 scripts/update.sh     변경 전파 (./bootstrap.sh update)
 scripts/orca-serve.mjs  데스크톱 Remote Orca Server 자동 등록·텔레메트리 차단·검사 (orca 단계·doctor)
+scripts/orca-plugins.mjs  Orca 플러그인(agents/orca-plugins.json) 멱등적 확인·설치 (orca 단계·doctor)
 scripts/paseo-upgrade.sh  데스크톱 Paseo 새 버전 올리기 (./bootstrap.sh paseo-upgrade, 기존 Paseo 기기)
+scripts/security-audit-skill.mjs  외부 security-audit 스킬을 고정 커밋으로 설치 (orca 단계·doctor)
 scripts/sites-cli.mjs  개인 Mac의 01 Sites CLI 자동 연결 (자동 갱신이 매번 실행)
-scripts/pi-api-key.py  Infisical의 DeepSeek·OpenRouter 키를 Pi에 등록
+scripts/pi-api-key.py  Infisical의 DeepSeek 키를 Pi에 등록
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
 scripts/api-credits.py  API 사용액을 조회해 workspace 설정 › AI › 사용량에 반영 (check는 조회만, push는 반영까지)
 scripts/ui-review-deliver.mjs  결정의 새 답을 물어본 Paseo 에이전트에게 알림 (Sites·검토함 서버가 실행)

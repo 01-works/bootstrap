@@ -2,7 +2,7 @@
 // (설정 파일이 있는 기기) 위험 경로 PR 리뷰.
 // plist에는 이 기기의 절대 경로가 들어가므로 저장소에 두지 않고 여기서 만든다.
 // 기기 역할(scripts/role.sh)이 끈 등록은 만들지 않고, 있으면 내린다.
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +89,98 @@ export function plist({ label, args, runAtLoad, keepAlive, processType, startInt
   return lines.join('\n');
 }
 
+// #263 이전 bootstrap이 만들던 Paseo LaunchAgent. 사용자 수정을 구분하기 위해 지금 home 기준 생성본과 바이트 단위로 비교한다.
+function legacyPaseoPlist(home) {
+  return plist({
+    label: LABELS.paseo, args: [PASEO_CLI, 'daemon', 'start'], runAtLoad: true, keepAlive: false,
+    env: { PATH: [join(home, '.local/share/fnm/aliases/default/bin'), join(home, '.local/bin'), join(home, '.opencode/bin'), join(home, 'Library/pnpm/bin'),
+      '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':') },
+  });
+}
+
+function paseoFileState(path) {
+  try { return lstatSync(path).isFile() ? 'file' : 'blocked'; } catch (error) {
+    return error?.code === 'ENOENT' ? 'missing' : 'blocked';
+  }
+}
+
+function isLegacyPaseoPlist({ home, env, path, current }) {
+  if (env.PASEO_HOME && env.PASEO_HOME !== join(home, '.paseo')) return false;
+  if (paseoFileState(path) !== 'file') return false;
+  return current === legacyPaseoPlist(home);
+}
+
+const samePath = (a, b) => {
+  const canonical = value => { try { return realpathSync(value); } catch { return resolve(value); } };
+  return canonical(a) === canonical(b);
+};
+
+const jobLoadedPathMatches = (job, path) => {
+  if (!job || job.status !== 0) return false;
+  const match = (job.stdout || '').match(/^\s*path = (.+?)\s*$/m);
+  return !!match && samePath(match[1], path);
+};
+
+function writeExclusiveStaging(staging, content) {
+  let fd;
+  try {
+    fd = openSync(staging, 'wx');
+  } catch (error) {
+    throw error;
+  }
+  try {
+    writeFileSync(fd, content);
+    closeSync(fd);
+  } catch (error) {
+    try { closeSync(fd); } catch {}
+    rmSync(staging, { force: true });
+    throw error;
+  }
+  return staging;
+}
+
+function paseoMigrationMarker({ home, env, path }) {
+  return { file: join(env.XDG_STATE_HOME || join(home, '.local/state'), 'bootstrap', 'paseo-migration'), path };
+}
+
+function hasPaseoMigrationMarker({ home, env, path }) {
+  const marker = paseoMigrationMarker({ home, env, path });
+  try { return readFileSync(marker.file, 'utf8').trim() === marker.path; } catch { return false; }
+}
+
+function writePaseoMigrationMarker({ home, env, path }) {
+  const marker = paseoMigrationMarker({ home, env, path });
+  mkdirSync(dirname(marker.file), { recursive: true, mode: 0o700 });
+  const fd = openSync(marker.file, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW, 0o600);
+  try {
+    writeFileSync(fd, `${marker.path}\n`);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function clearPaseoMigrationMarker({ home, env, path }) {
+  const marker = paseoMigrationMarker({ home, env, path });
+  try {
+    if (readFileSync(marker.file, 'utf8').trim() === marker.path) rmSync(marker.file, { force: true });
+  } catch {}
+}
+
+// launchctl print 성공만으로 유휴라고 보지 않는다. 명시적으로 원본 경로의 not running 상태이고 PID가 없을 때만 유휴다.
+function inspectPaseoJob(job, path) {
+  const stdout = typeof job?.stdout === 'string' ? job.stdout : '';
+  if (!job || job.status !== 0 || !stdout.trim()) return { loaded: false, idle: false, recognized: false };
+  const pathMatch = stdout.match(/^\s*path = (.+?)\s*$/m);
+  if (!pathMatch || !samePath(pathMatch[1], path)) return { loaded: false, idle: false, recognized: false };
+  const stateMatch = stdout.match(/^\s*state = (.+?)\s*$/m);
+  const hasPid = /^\s*pid = \d+\s*$/m.test(stdout);
+  if (!stateMatch) return { loaded: true, idle: false, recognized: false };
+  const state = stateMatch[1].trim();
+  if (state === 'not running' && !hasPid) return { loaded: true, idle: true, recognized: true };
+  if (state === 'running' && hasPid) return { loaded: true, idle: false, recognized: true };
+  return { loaded: true, idle: false, recognized: false };
+}
+
 // 노트북은 필요할 때 시작하고(launchctl kickstart), 늘 켜두는 기기는 로그인할 때 시작한다.
 // roles: 켠 역할. 역할이 끈 등록은 null이다.
 export function definitions({ home, laptop, env = {}, root = REPO_ROOT, roles = [] }) {
@@ -102,7 +194,7 @@ export function definitions({ home, laptop, env = {}, root = REPO_ROOT, roles = 
     ? { ...stateEnv, PASEO_HOME: env.PASEO_HOME } : stateEnv;
   const riskState = join(stateHome, 'risk-review');
   const defs = {
-    // 여러 에이전트가 각자 창을 쓰므로, 가려진 창의 렌더링과 백그라운드 타이머를 멈추지 않게 한다 (측정: agents/browser.md).
+    // 여러 에이전트가 각자 창을 쓰므로, 가려진 창의 렌더링과 백그라운드 타이머를 멈추지 않게 한다 (측정: agents/browser-use.md).
     'agent-chrome': {
       label: LABELS['agent-chrome'],
       args: [CHROME_BETA, `--user-data-dir=${profile}`, `--remote-debugging-port=${AGENT_CHROME_PORT}`,
@@ -173,26 +265,146 @@ function ensureHarnessEnv({ home, env, check, dryRun }) {
 
 // noRestart: 자동 갱신 중에는 실행 중인 등록을 내렸다 올리지 않는다. 에이전트 Chrome·Paseo 데몬·자동 갱신 자신이
 // 작업 도중에 끝나기 때문이다. 내용이 바뀌었으면 수동 작업 대기(2)로 알린다. 등록이 없을 때는 그대로 올린다.
-function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
+function ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePaseo, paseoExistingOnly, run, uid }) {
   const path = join(home, 'Library/LaunchAgents', `${def.label}.plist`);
   const want = plist(def);
+  const defaultPaseoHome = !env.PASEO_HOME || env.PASEO_HOME === join(home, '.paseo');
+  if (def.label === LABELS.paseo && paseoFileState(path) === 'blocked') {
+    if (check) { console.error(`자동 시작 링크·비정규 파일: ${def.label}`); return 1; }
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 링크·비정규 파일이라 자동 갱신에서는 건드리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
+    return 2;
+  }
   const current = existsSync(path) ? readFileSync(path, 'utf8') : null;
   const domain = `gui/${uid}`;
   const inspect = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' });
   const loaded = () => inspect().status === 0;
-  if (current === want && loaded()) { console.log(`자동 시작 등록됨: ${def.label}`); return 0; }
+  const loadedFromPath = () => jobLoadedPathMatches(inspect(), path);
+  const requirePaseoPlistAtPath = () => {
+    if (def.label === LABELS.paseo && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want)) {
+      throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
+    }
+  };
+  // 실패한 최초 등록 뒤 사용자가 plist를 지웠으면 자동으로 다시 만들지 않고 표시를 정리한다.
+  if (def.label === LABELS.paseo && current === null && noRestart && !check && !dryRun &&
+    hasPaseoMigrationMarker({ home, env, path })) {
+    clearPaseoMigrationMarker({ home, env, path });
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 복구 표시 뒤 plist가 삭제되어 자동 등록 보류 → 터미널에서 ./bootstrap.sh update`);
+    return 2;
+  }
+  if (def.label === LABELS.paseo && current === want && hasPaseoMigrationMarker({ home, env, path })) {
+    if (check) {
+      console.error(`자동 시작 중단된 마이그레이션 복구 필요: ${def.label}`);
+      return 1;
+    }
+    if (dryRun) {
+      console.log(`[dry-run] 자동 시작 등록: ${path}`);
+      return 0;
+    }
+    const markerReloadAllowed = !env.PASEO_AGENT_ID && defaultPaseoHome && (autoMigratePaseo || !noRestart);
+    if (!markerReloadAllowed) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션 재등록 조건이 아니어서 대기 → 터미널에서 ./bootstrap.sh update`);
+      return 2;
+    }
+    const rawJob = inspect();
+    const job = inspectPaseoJob(rawJob, path);
+    let bootedOutMarker = false;
+    if (rawJob.status === 0) {
+      if (!job.loaded || !job.idle) {
+        console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 작업이 실행 중이거나 다른 경로라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+        return 2;
+      }
+      requirePaseoPlistAtPath();
+      const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
+      if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${def.label} ${out.stderr || out.error?.message || ''}`);
+      bootedOutMarker = true;
+    } else if (rawJob.status !== 113) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. 중단된 마이그레이션의 등록 상태를 확인하지 못해 대기 → 터미널에서 ./bootstrap.sh update`);
+      return 2;
+    }
+    let bootFailed = null;
+    try {
+      requirePaseoPlistAtPath();
+      const boot = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
+      if (boot.error || boot.status !== 0 || !loadedFromPath() || paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) {
+        throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
+      }
+    } catch (error) {
+      bootFailed = error;
+    }
+    if (bootFailed) {
+      let restored = false;
+      if (bootedOutMarker) {
+        try {
+          if (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== want) {
+            console.error(`자동 시작 이전 등록 복구 보류: ${def.label} plist가 외부에서 변경됨`);
+          } else {
+            const retry = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
+            restored = !retry.error && retry.status === 0 && loadedFromPath() &&
+              paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === want;
+          }
+        } catch (restoreError) {
+          console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
+        }
+        console.error(`자동 시작 ${restored ? '이전 등록 복구됨' : '이전 등록 복구 실패'}: ${def.label}`);
+      }
+      if (restored) clearPaseoMigrationMarker({ home, env, path });
+      throw bootFailed;
+    }
+    clearPaseoMigrationMarker({ home, env, path });
+    console.log(`자동 시작 등록 갱신됨: ${def.label}`);
+    return 0;
+  }
+  if (current === want && loadedFromPath()) {
+    console.log(`자동 시작 등록됨: ${def.label}`);
+    return 0;
+  }
   if (check) {
     console.error(`자동 시작 ${current === null ? '없음' : current === want ? '미등록' : '내용 다름'}: ${def.label}`);
     return 1;
   }
+  if (paseoExistingOnly && def.label === LABELS.paseo && current === null) {
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 기존 등록 대상이 없어 등록 전용 재시도를 보류 → 터미널에서 ./bootstrap.sh update`);
+    return 2;
+  }
+  if (current === want && loaded()) {
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 같은 레이블의 다른 경로 등록이 있어 수동 대기 → 터미널에서 ./bootstrap.sh update`);
+    return 2;
+  }
+  if (def.label === LABELS.paseo && current === want && (paseoExistingOnly || noRestart)) {
+    console.error(`자동 시작 내용이 바뀜: ${def.label}. 미등록 상태라 자동 갱신에서는 다시 올리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
+    return 2;
+  }
   let replaceLoaded = false;
+  let keepLoadedMissingPlist = false;
+  let legacy = false;
+  let interrupted = false;
+  if (current === null && loaded()) {
+    if (noRestart || !loadedFromPath()) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. plist 없이 다른 경로이거나 자동 갱신이라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+      return 2;
+    }
+    // Paseo는 유휴 데몬 등록만 다시 맞춘다. 다른 실행 중인 작업은 plist만 다시 만들고 내리지 않는다.
+    if (def.label === LABELS.paseo) replaceLoaded = true;
+    else keepLoadedMissingPlist = true;
+  }
   if (current !== null && current !== want) {
     const job = inspect();
     replaceLoaded = job.status === 0;
     // 이전 일회성 작업의 CLI가 데몬을 띄우는 중일 수 있다.
     const paseoStarting = def.label === LABELS.paseo && /^\s*pid = \d+/m.test(job.stdout || '');
-    if (replaceLoaded && (noRestart || paseoStarting)) {
+    legacy = def.label === LABELS.paseo && current !== null && isLegacyPaseoPlist({ home, env, path, current });
+    interrupted = def.label === LABELS.paseo && legacy && job.status === 113 && autoMigratePaseo &&
+      !env.PASEO_AGENT_ID && hasPaseoMigrationMarker({ home, env, path });
+    const autoLegacy = legacy && autoMigratePaseo && !env.PASEO_AGENT_ID;
+    const paseoJob = def.label === LABELS.paseo ? inspectPaseoJob(job, path) : null;
+    const canAutoReplace = autoMigratePaseo && !env.PASEO_AGENT_ID && paseoJob?.idle && legacy;
+    if (replaceLoaded && (paseoStarting || (noRestart && !canAutoReplace))) {
       console.error(`자동 시작 내용이 바뀜: ${def.label}. 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+      return 2;
+    }
+    // 등록이 내려진 Paseo 파일은 의도적 비활성일 수 있어 자동 갱신에서 다시 올리거나 덮어쓰지 않는다.
+    if (def.label === LABELS.paseo && current !== null && noRestart && !replaceLoaded && !interrupted) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. 미등록 상태라 자동 갱신에서는 다시 올리지 않습니다 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
   }
@@ -202,18 +414,212 @@ function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
   mkdirSync(dirname(path), { recursive: true });
   // 내용이 바뀐 경우에만 내렸다 올린다. 에이전트 Chrome이 실행 중이면 이때 다시 시작된다.
   // 내리지 못했으면 plist를 쓰기 전에 실패로 끝낸다. 새 파일만 남으면 다음 실행이 옛 등록을 "등록됨"으로 본다.
-  if (replaceLoaded) {
-    const result = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
-    if (result.error || result.status !== 0 || loaded()) {
-      throw new Error(`launchctl bootout 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
+  const staged = (replaceLoaded || interrupted) && current !== null && current !== want && def.label === LABELS.paseo;
+  let temp = null;
+  if (staged) {
+    try {
+      temp = writeExclusiveStaging(`${path}.tmp.${process.pid}`, want);
+    } catch (error) {
+      throw new Error(`plist 쓰기 준비 실패: ${def.label} ${error.message}`);
     }
   }
-  if (current !== want) writeFileSync(path, want);
-  if (!loaded()) {
-    const result = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
-    if (result.error || result.status !== 0) throw new Error(`launchctl bootstrap 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
+  let bootoutAttempted = false;
+  let bootoutAccepted = false;
+  let bootedOut = false;
+  let markerStarted = false;
+  let wroteNewPlist = false;
+  let diskExpected = current;
+  try {
+    if (replaceLoaded) {
+      if (def.label === LABELS.paseo) {
+        const job = inspectPaseoJob(inspect(), path);
+        if (!job.loaded || !job.idle) {
+          if (temp) { rmSync(temp, { force: true }); temp = null; }
+          console.error(`자동 시작 내용이 바뀜: ${def.label}. 등록 작업이 실행 중이거나 다른 경로라 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+          return 2;
+        }
+        if (staged && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== current)) {
+          if (temp) { rmSync(temp, { force: true }); temp = null; }
+          console.error(`자동 시작 내용이 바뀜: ${def.label}. plist가 외부에서 변경되어 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+          return 2;
+        }
+      }
+      if (def.label === LABELS.paseo && autoMigratePaseo && !env.PASEO_AGENT_ID && legacy) {
+        writePaseoMigrationMarker({ home, env, path });
+        markerStarted = true;
+      }
+      bootoutAttempted = true;
+      const result = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
+      if (result.error || result.status !== 0) {
+        throw new Error(`launchctl bootout 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
+      }
+      bootoutAccepted = true;
+      if (loaded()) throw new Error(`launchctl bootout 실패: ${def.label} 아직 내려지지 않음`);
+      bootedOut = true;
+    }
+    if (current !== want) {
+      if (interrupted && loaded()) throw new Error(`등록 작업이 다시 로드됨: ${def.label}`);
+      if (interrupted) bootoutAttempted = true;
+      if (temp) {
+        if (staged && (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== current)) {
+          throw new Error(`plist가 외부에서 변경됨: ${def.label}`);
+        }
+        if (staged && (paseoFileState(temp) !== 'file' || readFileSync(temp, 'utf8') !== want)) {
+          throw new Error(`plist 준비 파일이 외부에서 변경됨: ${def.label}`);
+        }
+        renameSync(temp, path); temp = null; wroteNewPlist = true; diskExpected = want;
+      } else if (current === null) {
+        // 처음 없던 plist는 배타적으로 만든다. 그사이 다른 파일·링크가 생겼으면 덮어쓰지 않고 보류한다.
+        let fd;
+        try {
+          fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o666);
+        } catch (error) {
+          if (error?.code === 'EEXIST') {
+            console.error(`자동 시작 내용이 바뀜: ${def.label}. plist가 그사이 생겨 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+            return 2;
+          }
+          throw new Error(`plist 쓰기 실패: ${def.label} ${error.message}`);
+        }
+        let writeError = null;
+        try { writeFileSync(fd, want); } catch (error) { writeError = error; }
+        let createdIdentity = null;
+        try {
+          const own = fstatSync(fd);
+          const now = lstatSync(path);
+          if (own.dev === now.dev && own.ino === now.ino) createdIdentity = { dev: own.dev, ino: own.ino };
+        } catch {}
+        closeSync(fd);
+        if (writeError) {
+          if (createdIdentity) rmSync(path, { force: true });
+          throw new Error(`plist 쓰기 실패: ${def.label} ${writeError.message}`);
+        }
+        wroteNewPlist = true; diskExpected = want;
+        // 무인 최초 설치가 bootstrap에서 일시 실패하면 기존 마이그레이션 복구 구조로 다음 주기에 재시도한다.
+        if (def.label === LABELS.paseo && autoMigratePaseo && noRestart && !env.PASEO_AGENT_ID && defaultPaseoHome) {
+          try {
+            writePaseoMigrationMarker({ home, env, path });
+            markerStarted = true;
+          } catch (error) {
+            let stillCreated = false;
+            try {
+              const now = lstatSync(path);
+              stillCreated = !!createdIdentity && now.dev === createdIdentity.dev && now.ino === createdIdentity.ino &&
+                readFileSync(path, 'utf8') === want;
+            } catch {}
+            if (stillCreated) rmSync(path, { force: true });
+            throw new Error(`마이그레이션 표시 쓰기 실패: ${def.label} ${error.message}`);
+          }
+        }
+      } else {
+        writeFileSync(path, want); wroteNewPlist = true; diskExpected = want;
+      }
+    }
+    let bootstrappedNew = false;
+    if (!loaded()) {
+      requirePaseoPlistAtPath();
+      const result = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
+      if (result.error || result.status !== 0) throw new Error(`launchctl bootstrap 실패: ${def.label} ${result.stderr || result.error?.message || ''}`);
+      bootstrappedNew = true;
+    }
+    if (wroteNewPlist && !bootstrappedNew && !keepLoadedMissingPlist) throw new Error(`launchctl bootstrap 확인 실패: ${def.label} 등록 작업이 이미 로드됨`);
+    if (!loadedFromPath() || readFileSync(path, 'utf8') !== want) throw new Error(`launchctl bootstrap 확인 실패: ${def.label}`);
+    if (temp) { rmSync(temp, { force: true }); temp = null; }
+    if (def.label === LABELS.paseo) clearPaseoMigrationMarker({ home, env, path });
+    return 0;
+  } catch (error) {
+    if (temp) rmSync(temp, { force: true });
+    let restored = false;
+    if (bootoutAttempted && (bootedOut || !loaded())) {
+      const externalEdit = current !== null &&
+        (paseoFileState(path) !== 'file' || readFileSync(path, 'utf8') !== diskExpected);
+      if (current === null) {
+        console.error(`자동 시작 복구 보류: ${def.label} 이전 plist 없음`);
+      } else if (externalEdit) {
+        console.error(`자동 시작 복구 보류: ${def.label} plist가 외부에서 변경됨`);
+      } else {
+        let wroteOld = false;
+        let oldBootstrapped = false;
+        let restoreTemp = null;
+        const unchangedOnDisk = expected => paseoFileState(path) === 'file' && readFileSync(path, 'utf8') === expected;
+        try {
+          const rollbackJob = inspect();
+          if (rollbackJob.status === 0) {
+            if (/^\s*pid = \d+\s*$/m.test(rollbackJob.stdout || '')) throw new Error('등록 작업이 실행 중이거나 다른 경로임');
+            if (def.label === LABELS.paseo) {
+              const job = inspectPaseoJob(rollbackJob, path);
+              if (!job.loaded || !job.idle) throw new Error('등록 작업이 실행 중이거나 다른 경로임');
+            } else if (!jobLoadedPathMatches(rollbackJob, path)) {
+              throw new Error('등록 작업이 실행 중이거나 다른 경로임');
+            }
+            const out = run('/bin/launchctl', ['bootout', `${domain}/${def.label}`], { encoding: 'utf8' });
+            if (out.error || out.status !== 0 || loaded()) throw new Error(`launchctl bootout 실패: ${out.stderr || out.error?.message || ''}`);
+          }
+          if (current !== null && !unchangedOnDisk(diskExpected)) {
+            throw new Error('plist가 외부에서 변경됨');
+          }
+          if (current !== null && unchangedOnDisk(current)) {
+            wroteOld = true;
+            diskExpected = current;
+          } else {
+            restoreTemp = writeExclusiveStaging(`${path}.restore.${process.pid}`, current);
+            if (current !== null && !unchangedOnDisk(diskExpected)) {
+              throw new Error('plist가 외부에서 변경됨');
+            }
+            renameSync(restoreTemp, path);
+            restoreTemp = null;
+            wroteOld = true;
+            diskExpected = current;
+          }
+          const out = run('/bin/launchctl', ['bootstrap', domain, path], { encoding: 'utf8' });
+          oldBootstrapped = !out.error && out.status === 0;
+          restored = oldBootstrapped && loadedFromPath() && readFileSync(path, 'utf8') === current;
+        } catch (restoreError) {
+          if (restoreTemp) rmSync(restoreTemp, { force: true });
+          console.error(`자동 시작 복구 오류: ${def.label} ${restoreError.message}`);
+        }
+        if (!restored && wroteOld && !oldBootstrapped && def.label === LABELS.paseo && staged && legacy &&
+          autoMigratePaseo && !env.PASEO_AGENT_ID) {
+          if (loadedFromPath()) {
+            console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} 이전 등록이 로드됨`);
+          } else {
+            let resetTemp = null;
+            try {
+              if (!unchangedOnDisk(current)) {
+                console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} plist가 외부에서 변경됨`);
+              } else {
+                resetTemp = writeExclusiveStaging(`${path}.reset.${process.pid}`, want);
+                if (!unchangedOnDisk(current)) {
+                  rmSync(resetTemp, { force: true });
+                  resetTemp = null;
+                  console.error(`자동 시작 복구 실패 후 새 plist 유지 보류: ${def.label} plist가 외부에서 변경됨`);
+                } else {
+                  renameSync(resetTemp, path);
+                  resetTemp = null;
+                }
+              }
+            } catch (resetError) {
+              if (resetTemp) rmSync(resetTemp, { force: true });
+              console.error(`자동 시작 복구 실패 후 새 plist 유지 오류: ${def.label} ${resetError.message}`);
+            }
+          }
+        }
+      }
+      console.error(`자동 시작 ${restored ? '이전 등록 복구됨' : '이전 등록 복구 실패'}: ${def.label}`);
+    }
+    if (def.label === LABELS.paseo && (markerStarted || (interrupted && restored))) {
+      let keepMarker = false;
+      try {
+        if (paseoFileState(path) === 'file') {
+          const text = readFileSync(path, 'utf8');
+          if (!loaded()) keepMarker = (current !== null && text === current) || text === want;
+          else if (bootedOut && !restored && text === want) keepMarker = true;
+          else if (bootoutAccepted && !restored && current !== null && text === current) keepMarker = true;
+        }
+      } catch {}
+      if (!keepMarker) clearPaseoMigrationMarker({ home, env, path });
+    }
+    throw error;
   }
-  return 0;
 }
 
 // 역할이 끈 등록을 내리고 plist를 지운다. 실행 중인 프로세스(에이전트 Chrome)는 끄지 않는다. 내리면 함께 끝나기 때문이다.
@@ -245,10 +651,32 @@ function removeAgent(label, role, { home, check, dryRun, run, uid }) {
   return 0;
 }
 
+// 자동 갱신 대기 중인 Paseo가 #263 이전 bootstrap 생성본의 안전한 등록 변경인지 읽기만 해서 판별한다.
+// 사용자 수정본·링크·미등록·별도 PASEO_HOME·미설치·역할 비활성은 재확인 대상이 아니다.
+export function paseoReloadPending({ home = homedir(), env = process.env, laptop, run = spawnSync, uid = process.getuid(),
+  paseoBinary = PASEO_CLI, roles: forcedRoles } = {}) {
+  if (typeof laptop !== 'boolean') throw new Error('--laptop 또는 --desktop이 필요합니다');
+  const roles = forcedRoles || activeRoles({ home, env });
+  const defs = definitions({ home, laptop, env, roles });
+  if (!defs.paseo || disabledBy('paseo', roles) || !existsSync(paseoBinary)) return false;
+  const path = join(home, 'Library/LaunchAgents', `${defs.paseo.label}.plist`);
+  if (paseoFileState(path) !== 'file') return false;
+  const current = readFileSync(path, 'utf8');
+  const want = plist(defs.paseo);
+  if (current !== want && !isLegacyPaseoPlist({ home, env, path, current })) return false;
+  const job = run('/bin/launchctl', ['print', `gui/${uid}/${defs.paseo.label}`], { encoding: 'utf8' });
+  // 이미 원하는 등록으로 바뀐 경우 실제 로드 경로까지 확인해야 대기가 해소될 수 있다.
+  if (current === want) return jobLoadedPathMatches(job, path) || hasPaseoMigrationMarker({ home, env, path });
+  // legacy 교체 재확인 대상인지만 본다. 실제 교체는 ensureAgent가 경로·명시적 not running·PID 없음까지 확인한다.
+  if (job.status === 0) return true;
+  return hasPaseoMigrationMarker({ home, env, path });
+}
+
 // 결과: 0 완료, 1 실패, 2 수동 작업 대기(noRestart, 역할이 끈 등록이 실행 중). 실패가 대기보다 우선한다.
 // roles: 켠 역할을 상태 파일 대신 정한다. role.sh의 dry-run이 상태 파일을 바꾸기 전에 바꾼 뒤의 결과를 미리 보여 줄 때 쓴다.
 export function apply({ home = homedir(), env = process.env, laptop, only, check = false, dryRun = false, noRestart = false,
-  run = spawnSync, uid = process.getuid(), chromeBinary = CHROME_BETA, paseoBinary = PASEO_CLI, roles: forcedRoles } = {}) {
+  autoMigratePaseo = false, paseoExistingOnly = false, run = spawnSync, uid = process.getuid(), chromeBinary = CHROME_BETA,
+  paseoBinary = PASEO_CLI, roles: forcedRoles } = {}) {
   if (typeof laptop !== 'boolean') throw new Error('--laptop 또는 --desktop이 필요합니다');
   for (const role of forcedRoles || []) if (!(role in ROLE_DISABLED)) throw new Error(`알 수 없는 역할: ${role}`);
   const roles = forcedRoles || activeRoles({ home, env });
@@ -262,6 +690,17 @@ export function apply({ home = homedir(), env = process.env, laptop, only, check
     const role = disabledBy(name, roles) || (name === 'risk-review' && !def ? '위험 경로 리뷰(설정 없음)' : null)
       || (def && (name === 'paseo' || name === 'paseo-upgrade') && !existsSync(paseoBinary) ? 'Paseo 없음(Orca 사용)' : null);
     if (role) {
+      // 등록 전용 재시도는 기존 등록만 갱신한다. 역할 변경·CLI 부재가 겹쳐도 해제·삭제하지 않고 대기한다.
+      if (paseoExistingOnly && name === 'paseo') {
+        const path = join(home, 'Library/LaunchAgents', `${LABELS[name]}.plist`);
+        const present = existsSync(path);
+        const loaded = run('/bin/launchctl', ['print', `gui/${uid}/${LABELS[name]}`], { encoding: 'utf8' }).status === 0;
+        if (!present && !loaded) continue;
+        if (check) { console.error(`${role}: 자동 시작이 남아 있음 ${LABELS[name]}`); status = Math.max(status, 1); continue; }
+        console.error(`자동 시작 내용이 바뀜: ${LABELS[name]}. ${role}이지만 등록 전용 재시도라 기존 등록 해제를 보류 → 터미널에서 ./bootstrap.sh update`);
+        pending = true;
+        continue;
+      }
       const result = removeAgent(LABELS[name], role, { home, check, dryRun, run, uid });
       if (result === 2) pending = true;
       else status = Math.max(status, result);
@@ -280,7 +719,7 @@ export function apply({ home = homedir(), env = process.env, laptop, only, check
       }
       status = Math.max(status, ensureHarnessEnv({ home, env, check, dryRun }));
     }
-    const result = ensureAgent(def, { home, check, dryRun, noRestart, run, uid });
+    const result = ensureAgent(def, { home, env, check, dryRun, noRestart, autoMigratePaseo, paseoExistingOnly, run, uid });
     if (result === 2) pending = true;
     else status = Math.max(status, result);
   }
@@ -294,10 +733,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     for (let i = 0; i < args.length; i++) {
       if (args[i] === '--only' && args[i + 1]) only = args[++i];
       else if (args[i] === '--roles' && args[i + 1]) roles = args[++i] === 'none' ? [] : args[i].split(',');
-      else if (!['--check', '--dry-run', '--no-restart', '--laptop', '--desktop'].includes(args[i])) throw new Error(`알 수 없는 인자: ${args[i]}`);
+      else if (!['--check', '--dry-run', '--no-restart', '--auto-migrate-paseo', '--paseo-existing-only', '--paseo-reload-pending', '--laptop', '--desktop'].includes(args[i])) throw new Error(`알 수 없는 인자: ${args[i]}`);
     }
     const laptop = args.includes('--laptop') ? true : args.includes('--desktop') ? false : undefined;
-    process.exitCode = apply({ laptop, only, roles, check: args.includes('--check'), noRestart: args.includes('--no-restart'),
-      dryRun: args.includes('--dry-run') || process.env.DRY_RUN === '1' });
+    if (args.includes('--paseo-reload-pending')) {
+      process.exitCode = paseoReloadPending({ laptop, roles }) ? 0 : 1;
+    } else {
+      process.exitCode = apply({ laptop, only, roles, check: args.includes('--check'), noRestart: args.includes('--no-restart'),
+        autoMigratePaseo: args.includes('--auto-migrate-paseo'), paseoExistingOnly: args.includes('--paseo-existing-only'),
+        dryRun: args.includes('--dry-run') || process.env.DRY_RUN === '1' });
+    }
   } catch (error) { console.error(`자동 시작: ${error.message}`); process.exitCode = 1; }
 }

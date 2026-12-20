@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Node(fnm) 기본 버전, pnpm, Vercel CLI.
+# Node(fnm) 기본 버전, pnpm, Vercel CLI, Cloudflare CLI.
 set -euo pipefail
 source "$BOOTSTRAP_ROOT/scripts/lib.sh"
 
 # dry-run에서는 fnm이나 pnpm을 실행하지 않는다. 둘 다 파일을 만들거나 내려받을 수 있고, 새 Mac에서는 아직 fnm이 없다.
 if [[ "$DRY_RUN" == 1 ]]; then
-  info "[dry-run] fnm으로 Node $NODE_VERSION 설치·기본 버전 지정, pnpm 공식 설치 스크립트 실행, pnpm으로 Vercel CLI 설치"
+  info "[dry-run] fnm으로 Node $NODE_VERSION 설치·기본 버전 지정, pnpm 공식 설치 스크립트 실행, pnpm으로 Vercel CLI·Cloudflare CLI 설치"
   exit 0
 fi
 
@@ -54,4 +54,15 @@ else
   run vercel upgrade --enable-auto
   vercel --version >/dev/null 2>&1 || die "Vercel CLI가 실행되지 않습니다"
   ok "vercel 설치됨, 자동 업데이트 켬"
+fi
+
+# Cloudflare CLI: 공식 문서의 pnpm 전역 설치. cloudflared(터널)와 별개다. 패키지는 cf·cloudflare 명령을
+# 함께 설치하지만 다른 cf 도구와 겹치지 않도록 cloudflare 명령으로 확인한다. 갱신은 cloudflare self-update
+# (자동 갱신이 하루에 한 번 실행한다).
+if cloudflare --version >/dev/null 2>&1; then
+  ok "cloudflare $(cloudflare --version 2>/dev/null | head -1)"
+else
+  run pnpm add -g cf
+  cloudflare --version >/dev/null 2>&1 || die "Cloudflare CLI(cloudflare)가 실행되지 않습니다"
+  ok "cloudflare 설치됨"
 fi

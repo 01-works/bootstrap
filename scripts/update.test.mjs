@@ -17,13 +17,16 @@ exit "$(cat "$MOCK/exit-${name}" 2>/dev/null || echo 0)"
 const STEPS = ['00-preflight', '20-homebrew', '35-power', '40-dotfiles', '65-paseo', '80-autoupdate'];
 
 // 원격 저장소, 다른 기기(seed), 이 기기(work). 실제 update.sh·bootstrap.sh·lib.sh에 대역 단계를 붙인다.
-function fixture(t, { paseo = true, env: extraEnv = {} } = {}) {
+function fixture(t, { paseo = true, cloudflare = true, env: extraEnv = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'bootstrap-update-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const remote = join(root, 'remote.git'), seed = join(root, 'seed'), work = join(root, 'work');
   const mock = join(root, 'mock'), bin = join(root, 'bin'), state = join(root, 'state/bootstrap/update');
   for (const dir of [seed, mock, bin]) mkdirSync(dir, { recursive: true });
-  const basePath = paseo ? process.env.PATH : process.env.PATH.split(':').filter(dir => !existsSync(join(dir, 'paseo'))).join(':');
+  const basePath = process.env.PATH.split(':')
+    .filter(dir => paseo || !existsSync(join(dir, 'paseo')))
+    .filter(dir => cloudflare || !existsSync(join(dir, 'cloudflare')))
+    .join(':');
   const env = { ...process.env, ...gitEnv, HOME: join(root, 'home'), XDG_STATE_HOME: join(root, 'state'),
     XDG_CONFIG_HOME: join(root, 'config'), PATH: `${bin}:${basePath}`, MOCK: mock, DRY_RUN: '0', ASSUME_YES: '0',
     // lib.sh가 Homebrew 경로를 대역보다 앞에 넣지 않게 한다. Homebrew에 설치된 실제 CLI를 부르면 안 된다.
@@ -40,15 +43,25 @@ function fixture(t, { paseo = true, env: extraEnv = {} } = {}) {
   writeFileSync(join(bin, 'curl'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$MOCK/push"\n', { mode: 0o755 });
   writeFileSync(join(bin, 'ps'), '#!/bin/sh\nprintf \'%s\\n\' codex\n', { mode: 0o755 });
   writeFileSync(join(bin, 'scutil'), '#!/bin/sh\necho TestMac\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'pmset'), '#!/bin/sh\necho "AC Power"\n', { mode: 0o755 });
+  symlinkSync(process.execPath, join(bin, 'node'));
   // Paseo가 있는 기기를 흉내 낸다. 없는 기기는 Paseo 기기 연결 맞춤을 건너뛴다 (agents/orca.md).
   if (paseo) writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  else symlinkSync(process.execPath, join(bin, 'node'));
-  // 에이전트 CLI 대역: update·upgrade 호출을 남긴다. opencode는 설치된 기기에서도 올리지 않는지 보려고 둔다. $MOCK/next-<이름>이 있으면 그 버전으로 올리고, $MOCK/exit-cli-<이름>의 코드로 끝난다.
-  for (const name of ['claude', 'codex', 'opencode']) {
+  // 다른 도구의 동명 cf. Cloudflare CLI가 cf를 부르면 기록이 남는다.
+  writeFileSync(join(bin, 'cf'), `#!/bin/sh
+case "$1" in
+  --version) echo 'cf 1.0' ;;
+  *) printf '%s\\n' "$*" >> "$MOCK/cf-called" ;;
+esac
+`, { mode: 0o755 });
+  // CLI 대역: update·upgrade·self-update 호출을 남긴다. opencode는 설치된 기기에서도 올리지 않는지 보려고 둔다. $MOCK/next-<이름>이 있으면 그 버전으로 올리고, $MOCK/exit-cli-<이름>의 코드로 끝난다.
+  const cliMocks = [['claude', 'update'], ['codex', 'update'], ['opencode', 'update|upgrade']];
+  if (cloudflare) cliMocks.push(['cloudflare', 'self-update']);
+  for (const [name, sub] of cliMocks) {
     writeFileSync(join(bin, name), `#!/bin/sh
 case "$1" in
   --version) cat "$MOCK/version-${name}" 2>/dev/null || echo '${name} 1.0' ;;
-  update|upgrade)
+  ${sub})
     printf '%s\\n' "${name} $1" >> "$MOCK/cli"
     if [ "${name}" = codex ] && [ "$1" = update ]; then printf '%s\\n' "\${CODEX_HOME-<unset>}" >> "$MOCK/codex-home"; fi
     if [ -f "$MOCK/hang-${name}" ]; then echo $$ > "$MOCK/hang-pid"; trap '' TERM; while :; do sleep 1; done; fi
@@ -73,6 +86,14 @@ esac
   }
   write(seed, {
     'scripts/doctor.sh': 'exit 0\n',
+    // Paseo 등록 대기 판별·등록 재확인 대역. 기본 판별은 대상(0), 실제 등록 재확인은 아직 대기(2)를 돌려준다.
+    'scripts/launch-agents.mjs': "import { appendFileSync, existsSync, readFileSync } from 'node:fs';\n" +
+      "const args = process.argv.slice(2);\n" +
+      "appendFileSync(process.env.MOCK + '/launch-agents', args.join(' ') + '\\n');\n" +
+      "const code = name => existsSync(process.env.MOCK + '/' + name) ? Number(readFileSync(process.env.MOCK + '/' + name, 'utf8')) : null;\n" +
+      "if (args.includes('--paseo-reload-pending')) process.exit(code('paseo-reload-pending-exit') ?? 0);\n" +
+      "if (args.includes('--only') && args.includes('paseo')) process.exit(code('launch-agents-exit') ?? 2);\n" +
+      "process.exit(1);\n",
     'scripts/paseo-plugins.mjs': "import { appendFileSync } from 'node:fs';\n" +
       "appendFileSync(process.env.MOCK + '/plugins', process.argv.slice(2).join(' ') + '\\n');\n",
     // host work 맞춤 대역: 인자를 남기고, $MOCK/host-work-out이 있으면 그 내용을 출력한다.
@@ -99,7 +120,14 @@ esac
       "appendFileSync(process.env.MOCK + '/calls', `paseo-profiles ${process.argv.slice(2).join(' ')}\\n`);\n" +
       "if (existsSync(process.env.MOCK + '/paseo-profiles-exit')) process.exit(Number(readFileSync(process.env.MOCK + '/paseo-profiles-exit', 'utf8')) || 1);\n",
     'README.md': 'readme\n', 'Brewfile': 'brew "git"\n', 'home/zsh/.zshrc': '# zsh\n', 'agents/paseo-profiles.json': '[]\n',
-    ...Object.fromEntries(STEPS.map(file => [`scripts/steps/${file}.sh`, mockStep(file.replace(/^\d+-/, ''))])),
+    // paseo 단계는 등록만 대기(2)이고 다른 대기 사유가 없을 때 결과 옆에 등록 전용 대기 표시를 남긴다.
+    'scripts/steps/65-paseo.sh': `#!/usr/bin/env bash
+printf '%s %s\n' paseo "\${BOOTSTRAP_UNATTENDED:-0}" >> "$MOCK/calls"
+code="$(cat "$MOCK/exit-paseo" 2>/dev/null || echo 0)"
+if [[ "$code" == 2 && -n "\${BOOTSTRAP_RESULTS:-}" && ! -e "$MOCK/paseo-other-pending" ]]; then : >"\${BOOTSTRAP_RESULTS}.paseo-launch"; fi
+exit "$code"
+`,
+    ...Object.fromEntries(STEPS.filter(file => file !== '65-paseo').map(file => [`scripts/steps/${file}.sh`, mockStep(file.replace(/^\d+-/, ''))])),
   });
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
   git(seed, 'init', '-q', '-b', 'main');
@@ -311,7 +339,7 @@ test('새 사용자 스킬 원본이 오면 paseo 단계로 연결하고 내용 
   assert.equal(readFileSync(join(f.work, skillPath), 'utf8'), 'cleanup skill v2\n');
 });
 
-test('orca 단계가 있으면 orca-serve·스킬 변경 시 orca 단계를 실행한다', t => {
+test('orca 단계가 있으면 orca-serve·orca-plugins·스킬 변경 시 orca 단계를 실행한다', t => {
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
   f.calls();
@@ -320,6 +348,14 @@ test('orca 단계가 있으면 orca-serve·스킬 변경 시 orca 단계를 실�
     'scripts/orca-serve.mjs': '// v1\n',
   });
   let result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['orca 1']);
+  f.push({ 'agents/orca-plugins.json': '{"plugins":[]}\n' });
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), ['orca 1']);
+  f.push({ 'scripts/orca-plugins.mjs': '// v1\n' });
+  result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.calls(), ['orca 1']);
   f.push({ 'agents/skills/yw-workspace/SKILL.md': 'ws skill\n' });
@@ -915,13 +951,16 @@ test('dry-run은 host work 맞춤을 실행하지 않는다', t => {
   assert.equal(existsSync(join(f.mock, 'host-work')), false);
 });
 
-test('에이전트 CLI는 자동 갱신에서 하루에 한 번, 터미널에서는 매번 올리고 바뀐 버전만 기록한다', t => {
+test('CLI는 자동 갱신에서 하루에 한 번, 터미널에서는 매번 올리고 바뀐 버전만 기록한다', t => {
   const f = fixture(t);
   writeFileSync(join(f.mock, 'next-codex'), 'codex 2.0\n');
+  writeFileSync(join(f.mock, 'next-cloudflare'), '1.1.0\n');
   let result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update']);
   assert.match(result.stdout, /codex 업데이트: codex 1\.0 → codex 2\.0/);
+  assert.match(result.stdout, /cloudflare 업데이트: cloudflare 1\.0 → 1\.1\.0/);
+  assert.equal(existsSync(join(f.mock, 'cf-called')), false, '동명 cf를 부르지 않음');
   assert.doesNotMatch(output(result), /claude 업데이트|claude 최신/, '바뀌지 않은 CLI는 자동 갱신 기록에 남기지 않음');
   f.calls();
 
@@ -933,17 +972,26 @@ test('에이전트 CLI는 자동 갱신에서 하루에 한 번, 터미널에서
   const stamp = join(f.state, 'cli-updated');
   utimesSync(stamp, new Date(Date.now() - 25 * 3600e3), new Date(Date.now() - 25 * 3600e3));
   assert.equal(f.update('--auto').status, 0);
-  assert.deepEqual(f.cli(), ['claude update', 'codex update'], '하루가 지나면 다시 확인');
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update'], '하루가 지나면 다시 확인');
 
   result = f.update();
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update'], '터미널에서는 매번 확인');
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update'], '터미널에서는 매번 확인');
   assert.match(result.stdout, /claude 최신 \(claude 1\.0\)/);
 
   result = f.update('--dry-run');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.cli(), []);
   assert.match(result.stdout, /\[dry-run\] claude update/);
+  assert.match(result.stdout, /\[dry-run\] cloudflare self-update/);
+});
+
+test('cloudflare가 없으면 동명 cf에 self-update를 호출하지 않는다', t => {
+  const f = fixture(t, { cloudflare: false });
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.equal(existsSync(join(f.mock, 'cf-called')), false, '동명 cf에 self-update를 호출하지 않음');
 });
 
 test('CODEX_HOME이 Orca 계정 홈이어도 기본 홈 standalone 링크면 CODEX_HOME을 지워 업데이트한다', t => {
@@ -951,7 +999,7 @@ test('CODEX_HOME이 Orca 계정 홈이어도 기본 홈 standalone 링크면 COD
   installStandaloneCodex(f, join(f.root, 'home/.codex'));
   const result = f.update();
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update']);
   assert.equal(readFileSync(join(f.mock, 'codex-home'), 'utf8').trim(), '<unset>');
 });
 
@@ -963,16 +1011,16 @@ test('CODEX_HOME 아래 따로 설치한 standalone은 CODEX_HOME을 유지해 �
   installStandaloneCodex(f, customHome);
   const result = f.update();
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update']);
   assert.equal(readFileSync(join(f.mock, 'codex-home'), 'utf8').trim(), customHome);
 });
 
-test('에이전트 CLI 업데이트가 실패해도 기록만 남기고 저장소 반영은 계속하며, 보류 중에도 올린다', t => {
+test('CLI 업데이트가 실패해도 기록만 남기고 저장소 반영은 계속하며, 보류 중에도 올린다', t => {
   const f = fixture(t);
   writeFileSync(join(f.mock, 'exit-cli-claude'), '1');
   let result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update'], '한 CLI가 실패해도 다음 CLI를 올림');
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update'], '한 CLI가 실패해도 다음 CLI를 올림');
   assert.match(result.stderr, /claude update 실패: download failed/);
   assert.equal(f.status().result, 'ok');
   assert.equal(f.calls().length, 5);
@@ -987,7 +1035,7 @@ test('에이전트 CLI 업데이트가 실패해도 기록만 남기고 저장�
   const hourAgo = (Date.now() - 23 * 3600e3 - 61 * 60e3) / 1000;
   utimesSync(stamp, hourAgo, hourAgo);
   assert.equal(f.update('--auto').status, 0);
-  assert.deepEqual(f.cli(), ['claude update', 'codex update'], '한 시간 뒤 다시 시도');
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update'], '한 시간 뒤 다시 시도');
   assert.equal(f.update('--auto').status, 0);
   assert.deepEqual(f.cli(), [], '성공하면 다시 하루 간격');
 
@@ -996,10 +1044,10 @@ test('에이전트 CLI 업데이트가 실패해도 기록만 남기고 저장�
   result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.equal(f.status().result, 'held');
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update']);
 });
 
-test('멈춘 에이전트 CLI 업데이트는 시간 제한 뒤 끝내고 저장소 반영을 계속한다', t => {
+test('멈춘 CLI 업데이트는 시간 제한 뒤 끝내고 저장소 반영을 계속한다', t => {
   const f = fixture(t);
   writeFileSync(join(f.mock, 'hang-claude'), '');
   mkdirSync(f.state, { recursive: true });
@@ -1008,7 +1056,7 @@ test('멈춘 에이전트 CLI 업데이트는 시간 제한 뒤 끝내고 저장
   const result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.ok(Date.now() - started < 30e3, 'TERM을 무시해도 시간 제한 안에 끝남');
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update']);
   assert.match(result.stderr, /claude update 시간 초과\(3초\)/);
   assert.equal(f.status().result, 'ok');
   assert.equal(f.calls().length, 5);
@@ -1017,7 +1065,7 @@ test('멈춘 에이전트 CLI 업데이트는 시간 제한 뒤 끝내고 저장
   assert.deepEqual(readdirSync(f.state).filter(name => name.startsWith('cli-update.')), ['cli-update.keep'], '자기 임시 파일만 지움');
 });
 
-test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, 단계보다 먼저 올린다', t => {
+test('새 커밋을 받아 다시 시작해도 CLI는 한 번만, 단계보다 먼저 올린다', t => {
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
   f.calls();
@@ -1027,7 +1075,7 @@ test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, �
   f.push({ 'home/zsh/.zshrc': '# changed\n' });
   let result = f.update();
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update']);
   assert.deepEqual(f.calls(), ['dotfiles 0']);
 
   // 이 함수가 없던 update.sh가 받아서 다시 시작한 경우: 다시 시작한 실행이 단계보다 먼저 올린다.
@@ -1040,7 +1088,270 @@ test('새 커밋을 받아 다시 시작해도 에이전트 CLI는 한 번만, �
   f.git(f.work, 'merge', '-q', '--ff-only', '@{u}');
   result = spawnSync('/bin/bash', [join(f.work, 'scripts/update.sh'), '--auto'], { env, encoding: 'utf8' });
   assert.equal(result.status, 0, output(result));
-  assert.deepEqual(f.cli(), ['claude update', 'codex update']);
+  assert.deepEqual(f.cli(), ['claude update', 'codex update', 'cloudflare self-update']);
   assert.deepEqual(f.calls(), ['dotfiles 1']);
 });
 
+
+
+test('Paseo 등록 전용 대기만 새 커밋 없이 등록 작업만 다시 확인하고 온보딩·플러그인을 반복하지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  let result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1']);
+  assert.equal(f.status().pending, 'paseo-launch', '등록만 대기 중임을 구분');
+
+  // 다음 주기에는 paseo 단계(온보딩·프로필·플러그인·스킬 등)가 아니라 등록 작업만 다시 확인한다.
+  result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), [], 'paseo 단계를 다시 실행하지 않음');
+  assert.equal(f.status().pending, 'paseo-launch');
+  let log = readFileSync(join(f.mock, 'launch-agents'), 'utf8');
+  assert.match(log, /--paseo-reload-pending --desktop/);
+  assert.match(log, /--only paseo --desktop --no-restart/);
+
+  // dry-run은 계획만 보여 주고 등록 작업 명령은 실행하지 않는다.
+  result = f.update('--auto', '--dry-run');
+  assert.equal(result.status, 0, output(result));
+  assert.match(result.stdout, /\[dry-run\] 실행할 단계: paseo-launch$/m);
+  log = readFileSync(join(f.mock, 'launch-agents'), 'utf8');
+  assert.equal(log.split('\n').filter(line => line === '--only paseo --desktop --no-restart --paseo-existing-only --auto-migrate-paseo').length, 1);
+
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '0');
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), []);
+  assert.equal(f.status().result, 'ok');
+  assert.equal(f.status().pending, '');
+  const done = readFileSync(join(f.mock, 'launch-agents'), 'utf8');
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.equal(readFileSync(join(f.mock, 'launch-agents'), 'utf8'), done, '해소 뒤에는 다시 호출하지 않음');
+});
+
+test('Paseo 등록 갱신 실패는 성공으로 처리하지 않고 기존 실패 재시도로 등록 작업만 다시 시도한다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(f.update('--auto').status, 2);
+  f.calls();
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '1');
+  let result = f.update('--auto');
+  assert.equal(result.status, 1, output(result));
+  assert.deepEqual(f.calls(), []);
+  assert.equal(f.status().result, 'failed');
+  assert.equal(f.status().failed, 'paseo-launch');
+  assert.equal(f.status().pending, '');
+
+  assert.equal(f.update('--auto').status, 0, '같은 커밋은 기존 한 시간 재시도 규칙을 따름');
+  assert.deepEqual(f.calls(), []);
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '0');
+  f.push({ 'README.md': 'next\n' });
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), [], '재시도도 paseo 단계가 아닌 등록 작업만');
+  assert.equal(f.status().result, 'ok');
+  assert.equal(f.status().failed, '');
+});
+
+test('Paseo 등록 완료는 다른 paseo 대기·다른 단계 대기를 지우지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('power', 2);
+  f.exitWith('paseo', 2);
+  f.push({ 'scripts/steps/35-power.sh': mockStep('power') + '# changed\n', 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(f.update('--auto').status, 2);
+  assert.deepEqual(f.calls(), ['power 1', 'paseo 1']);
+  f.calls();
+  assert.equal(f.status().pending, 'power paseo-launch');
+
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '0');
+  let result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), []);
+  assert.equal(f.status().pending, 'power', '등록 대기만 해소되고 power 대기 유지');
+
+  // 등록 완료가 같은 paseo의 다른 대기 사유를 지우지 않는다.
+  const statusFile = join(f.state, 'status');
+  const status = readFileSync(statusFile, 'utf8').replace(/^pending=.*/m, 'pending=paseo paseo-launch');
+  writeFileSync(statusFile, status);
+  result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), []);
+  assert.equal(f.status().pending, 'paseo', '다른 paseo 대기 보존');
+});
+
+test('Paseo 전체 단계가 예정돼 있으면 등록 전용 예약을 중복하지 않고 모호한 paseo 대기는 보수적으로 둔다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(f.update('--auto').status, 2);
+  assert.equal(f.status().pending, 'paseo-launch');
+  f.calls();
+
+  // 새 커밋으로 전체 paseo 단계가 예정되면 paseo-launch를 중복 예약하지 않는다.
+  const launchesBefore = reads(join(f.mock, 'launch-agents'));
+  f.push({ 'agents/paseo-plugins.json': '{"changed":1}\n' });
+  const result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), ['paseo 1'], '전체 paseo만 한 번 실행');
+  assert.equal(reads(join(f.mock, 'launch-agents')), launchesBefore, '전체 paseo 예정 시 판별·등록 전용 예약 없음');
+  assert.equal(f.status().pending, 'paseo-launch', 'paseo 단계가 등록만 대기로 다시 표시');
+
+  // 반대로 등록만 대기 중 새 커밋이 문서뿐이면 다음 주기 등록 재확인은 계속한다.
+  f.exitWith('paseo', null);
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '0');
+  f.push({ 'README.md': 'trigger\n' });
+  f.calls();
+  const next = f.update('--auto');
+  assert.equal(next.status, 0, output(next));
+  assert.deepEqual(f.calls(), [], '문서 변경은 paseo 단계를 예약하지 않음');
+  assert.match(reads(join(f.mock, 'launch-agents')), /--only paseo --desktop --no-restart/);
+  assert.equal(f.status().pending, '');
+
+  // 다른 대기 사유가 섞인 모호한 paseo 대기는 자동 등록 재확인하지 않는다.
+  const other = fixture(t);
+  assert.equal(other.update('--auto').status, 0);
+  other.calls();
+  writeFileSync(join(other.mock, 'paseo-other-pending'), '1');
+  other.exitWith('paseo', 2);
+  other.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(other.update('--auto').status, 2);
+  assert.equal(other.status().pending, 'paseo', '등록 외 대기 사유는 paseo로 보수적 표시');
+  other.calls();
+  const before = reads(join(other.mock, 'launch-agents'));
+  const conservative = other.update('--auto');
+  assert.equal(conservative.status, 0, output(conservative));
+  assert.deepEqual(other.calls(), []);
+  assert.equal(reads(join(other.mock, 'launch-agents')), before, '모호한 paseo 대기는 자동 재확인하지 않음');
+  assert.equal(other.status().pending, 'paseo', '모호한 대기 유지');
+});
+
+function reads(path) { return existsSync(path) ? readFileSync(path, 'utf8') : ''; }
+
+
+test('수동 update는 paseo-launch를 paseo로 정규화해 단독·새 커밋·실패 재시도를 한 번만 실행한다', t => {
+  const createPending = () => {
+    const f = fixture(t);
+    assert.equal(f.update('--auto').status, 0);
+    f.calls();
+    f.exitWith('paseo', 2);
+    f.push({ 'agents/paseo-plugins.json': '{}\n' });
+    assert.equal(f.update('--auto').status, 2);
+    assert.equal(f.status().pending, 'paseo-launch');
+    f.calls();
+    f.exitWith('paseo', null);
+    return f;
+  };
+  // 단독 수동 재시도
+  const standalone = createPending();
+  let launches = reads(join(standalone.mock, 'launch-agents'));
+  let result = standalone.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(standalone.calls(), ['paseo 0'], '기존 paseo 단계 한 번');
+  assert.equal(reads(join(standalone.mock, 'launch-agents')), launches, '등록 전용 명령 미실행');
+  assert.equal(standalone.status().pending, '');
+
+  // 새 커밋과 이전 paseo-launch 대기 동시 처리
+  const together = createPending();
+  launches = reads(join(together.mock, 'launch-agents'));
+  together.push({ 'agents/paseo-plugins.json': '{"v":2}\n' });
+  result = together.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(together.calls(), ['paseo 0'], 'paseo 단계 한 번만');
+  assert.equal(reads(join(together.mock, 'launch-agents')), launches);
+  assert.equal(together.status().pending, '');
+
+  // 등록 갱신 실패 뒤 수동 재시도도 전체 paseo 한 번
+  const failed = fixture(t);
+  assert.equal(failed.update('--auto').status, 0);
+  failed.calls();
+  failed.exitWith('paseo', 2);
+  failed.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(failed.update('--auto').status, 2);
+  failed.calls();
+  writeFileSync(join(failed.mock, 'launch-agents-exit'), '1');
+  assert.equal(failed.update('--auto').status, 1);
+  assert.equal(failed.status().failed, 'paseo-launch');
+  failed.calls();
+  writeFileSync(join(failed.mock, 'launch-agents-exit'), '0');
+  failed.exitWith('paseo', null);
+  result = failed.update();
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(failed.calls(), ['paseo 0'], '실패 재시도도 기존 paseo 단계 한 번');
+  assert.equal(failed.status().failed, '');
+});
+
+
+test('실패한 paseo-launch 자동 재시도도 등록 재확인 대상일 때만 실행한다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(f.update('--auto').status, 2);
+  f.calls();
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '1');
+  assert.equal(f.update('--auto').status, 1);
+  assert.equal(f.status().failed, 'paseo-launch');
+  f.calls();
+  writeFileSync(join(f.mock, 'paseo-reload-pending-exit'), '1');
+  const log = join(f.mock, 'launch-agents');
+  const onlyCount = () => reads(log).split('\n').filter(line => line.startsWith('--only paseo')).length;
+  const beforeOnly = onlyCount();
+  f.push({ 'README.md': 'next\n' });
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), []);
+  assert.equal(onlyCount(), beforeOnly, '재확인 대상이 아니면 launch-agents 등록 명령을 실행하지 않음');
+});
+
+
+test('등록 재확인 판별이 실패하면 이전 paseo-launch 실패를 다른 단계 성공으로 지우지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(f.update('--auto').status, 2);
+  f.calls();
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '1');
+  assert.equal(f.update('--auto').status, 1);
+  assert.equal(f.status().failed, 'paseo-launch');
+  f.calls();
+  writeFileSync(join(f.mock, 'paseo-reload-pending-exit'), '1');
+  f.push({ 'home/zsh/.zshrc': '# changed\n' });
+  const result = f.update('--auto');
+  assert.equal(result.status, 1, output(result));
+  assert.deepEqual(f.calls(), ['dotfiles 1']);
+  assert.equal(f.status().failed, 'paseo-launch', '미해결 실패 보존');
+});
+
+
+test('등록 전용 재시도는 기존 대상만 갱신하도록 플래그를 넘긴다', t => {
+  const f = fixture(t);
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  f.exitWith('paseo', 2);
+  f.push({ 'agents/paseo-plugins.json': '{}\n' });
+  assert.equal(f.update('--auto').status, 2);
+  assert.equal(f.status().pending, 'paseo-launch');
+  f.calls();
+  const log = join(f.mock, 'launch-agents');
+  const onlyCount = () => reads(log).split('\n').filter(line => line.startsWith('--only paseo')).length;
+  const before = onlyCount();
+  writeFileSync(join(f.mock, 'launch-agents-exit'), '0');
+  const result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.equal(onlyCount(), before + 1);
+  assert.match(reads(log), /--only paseo --desktop --no-restart --paseo-existing-only --auto-migrate-paseo/);
+});

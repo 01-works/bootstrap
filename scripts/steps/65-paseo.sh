@@ -64,8 +64,11 @@ if [[ -z "$daemon_restart" && "$DRY_RUN" != 1 ]] && ! is_laptop; then
   fi
 fi
 autostart=0
+# 자동 갱신에서만 legacy Paseo 등록 교체를 허용한다. Paseo 에이전트 안이나 수동 실행에는 넘기지 않는다.
+paseo_migrate=''
+if unattended && [[ -z "${PASEO_AGENT_ID:-}" ]]; then paseo_migrate=--auto-migrate-paseo; fi
 # shellcheck disable=SC2086
-node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" $daemon_restart || autostart=$?
+node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" $daemon_restart $paseo_migrate || autostart=$?
 if [[ "$autostart" == 2 ]]; then
   warn 'Paseo 데몬 자동 복구 등록 대기. 데몬이 멈춘 상태에서 터미널로 ./bootstrap.sh --only paseo'
 fi
@@ -100,4 +103,14 @@ for s in "$links" "$desktop_settings" "$autostart" "$upgrade" "$profiles" "$plug
   [[ "$s" == 0 || "$s" == 2 ]] || exit 1
   [[ "$s" == 0 ]] || st=2
 done
+# 자동 갱신이 등록 작업만 다음 주기에 재확인할 수 있게, 대기 사유가 Paseo 자동 시작 등록 하나뿐일 때만 표시한다.
+if [[ -n "${BOOTSTRAP_RESULTS:-}" && "$DRY_RUN" != 1 ]]; then
+  marker="$BOOTSTRAP_RESULTS.paseo-launch"
+  if [[ "$autostart" == 2 && "$links" == 0 && "$desktop_settings" == 0 && "$upgrade" == 0 &&
+    "$profiles" == 0 && "$plugins" == 0 && "$skills" == 0 && "$api_keys" == 0 && "$tailnet" == 0 ]]; then
+    : >"$marker"
+  else
+    rm -f "$marker"
+  fi
+fi
 exit "$st"

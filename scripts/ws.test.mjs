@@ -425,7 +425,43 @@ test('ws help에 새 명령·옵션·링크 안내가 있다', async (t) => {
   const home = makeHome(t);
   const help = await runWs(['help'], { home });
   assert.equal(help.code, 0, help.stderr);
-  for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url']) assert.ok(help.stdout.includes(word), word);
+  for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url', 'ws credits', '--usable']) assert.ok(help.stdout.includes(word), word);
+});
+
+test('credits: 공급자·--usable 필터 요청, 서버 응답을 그대로 JSON으로, 잘못된 공급자는 요청 없이 거절', async (t) => {
+  const data = {
+    checkedAt: '2026-12-17T16:35:41Z',
+    accounts: [{ secretName: 'GPT_ADMIN_KEY_K', provider: 'OpenAI', label: 'K', since: '2026-01-01', budgetUsd: 200, usedUsd: 188.6, remainingUsd: 11.4, status: '잔액 적음', error: null }],
+    totalBudgetUsd: 200, totalUsedUsd: 188.6, totalRemainingUsd: 11.4,
+  };
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data }));
+  const home = makeHome(t);
+  setUrl(home, url);
+
+  const all = await runWs(['credits'], { home });
+  assert.equal(all.code, 0, all.stderr);
+  assert.deepEqual(requests[0].body, { op: 'credits' });
+  assert.equal(all.stdout, `${JSON.stringify(data)}\n`);
+
+  const openai = await runWs(['credits', '--usable', '--provider', 'openai'], { home });
+  assert.equal(openai.code, 0, openai.stderr);
+  assert.deepEqual(requests[1].body, { op: 'credits', provider: 'openai', usable: true });
+
+  for (const args of [['credits', '--provider', 'gemini'], ['credits', 'openai'], ['credits', '--provider']]) {
+    const bad = await runWs(args, { home });
+    assert.equal(bad.code, 1, args.join(' '));
+    assert.match(bad.stderr, /ws credits/);
+  }
+  assert.equal(requests.length, 2, '잘못된 인자는 서버로 보내지 않는다');
+});
+
+test('credits: 로그인이 끝났으면 종료 코드 2', async (t) => {
+  const { url } = await withServer(t, (_req, res) => { res.writeHead(401); res.end(); });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const r = await runWs(['credits'], { home });
+  assert.equal(r.code, 2);
+  assert.match(r.stderr, /로그인/);
 });
 
 const creditAccount = (over = {}) => ({

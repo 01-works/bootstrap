@@ -150,6 +150,7 @@ is_laptop() { return 0; }
   let calls = readFileSync(join(root, 'calls'), 'utf8');
   assert.match(calls, /gh auth login --web --clipboard --git-protocol https/);
   assert.match(calls, /open -a Claude/);
+  assert.match(result.stdout, /cloudflare\s+Cloudflare CLI를 쓸 때 cloudflare auth login/);
   assert.match(calls, /launchctl kickstart gui\/\d+\/local\.bootstrap\.agent-chrome/);
   assert.doesNotMatch(calls, /ssh-keygen/);
   rmSync(join(root, 'calls'));
@@ -175,6 +176,42 @@ sudo() { printf 'sudo %s\\n' "$*" >> "$BOOTSTRAP_ROOT/calls"; }
   assert.match(readFileSync(join(open.root, 'calls'), 'utf8'), /sudo sysadminctl -autologin set -userName \S+ -password -/);
 });
 
+
+test('Cloudflare CLI는 cloudflare 명령으로 확인하고 동명 cf를 설치로 오인하지 않는다', t => {
+  const base = `
+fake="$BOOTSTRAP_ROOT/fake-bin"
+mkdir -p "$fake"
+printf '%s\\n' '#!/bin/sh' 'echo cf-other-1.0' > "$fake/cf"
+chmod 755 "$fake/cf"
+export PATH="$fake:/usr/bin:/bin:/usr/sbin:/sbin"
+fnm() { if [[ "$1" == list ]]; then echo 'v24.23.0 default'; fi; }
+pnpm() {
+  printf 'pnpm %s\\n' "$*" >> "$BOOTSTRAP_ROOT/calls"
+  if [[ "$1 $2 $3" == 'add -g cf' ]]; then
+    printf '%s\\n' '#!/bin/sh' '[ "$1" = --version ] && echo 1.1.0' 'exit 0' > "$fake/cloudflare"
+    chmod 755 "$fake/cloudflare"
+  fi
+  [[ "$1" == --version ]] && echo '12.28.0'
+  return 0
+}
+vercel() { [[ "$1" == --version ]] && echo '68.0.0'; return 0; }
+if [[ "\${MOCK_CLOUDFLARE:-0}" == 1 ]]; then
+  printf '%s\\n' '#!/bin/sh' '[ "$1" = --version ] && echo 1.1.0' 'exit 0' > "$fake/cloudflare"
+  chmod 755 "$fake/cloudflare"
+fi
+`;
+  const installed = mockStep(t, '50-runtimes.sh', base);
+  assert.equal(installed.result.status, 0, installed.result.stderr);
+  assert.match(readFileSync(join(installed.root, 'calls'), 'utf8'), /^pnpm add -g cf$/m);
+  assert.match(installed.result.stdout, /cloudflare 설치됨/);
+  const existing = mockStep(t, '50-runtimes.sh', base, { MOCK_CLOUDFLARE: '1' });
+  assert.equal(existing.result.status, 0, existing.result.stderr);
+  assert.doesNotMatch(readFileSync(join(existing.root, 'calls'), 'utf8'), /pnpm add -g cf/);
+  assert.match(existing.result.stdout, /cloudflare 1\.1\.0/);
+  const dry = mockStep(t, '50-runtimes.sh', '', { DRY_RUN: '1' });
+  assert.equal(dry.result.status, 0, dry.result.stderr);
+  assert.match(dry.result.stdout, /\[dry-run\].*Cloudflare CLI/);
+});
 
 test('Intel uv 설치 실패는 Brewfile 설치를 막지 않고 부분 실패로 전달', t => {
   const { root, result } = mockStep(t, '20-homebrew.sh', `
@@ -243,6 +280,7 @@ test('Paseo 단계는 Desktop 설정을 적용하고 로컬 데몬을 보존한�
     ['not_ready', '0', '', true],
     ['', '0', '', true],
     ['stopped', '1', '', true],
+    ['stopped', '1', 'test-agent', true],
     ['stopped', '0', 'test-agent', true],
     ['stopped', '0', '', false],
   ]) {
@@ -270,8 +308,36 @@ paseo() {
     if (pending) assert.match(result.stderr, /Paseo 데몬 자동 복구 등록 대기/);
     const calls = readFileSync(join(root, 'calls'), 'utf8').split('\n');
     assert.ok(calls.includes('paseo-desktop-settings.mjs '));
-    assert.ok(calls.includes(`launch-agents.mjs --only paseo --desktop${pending ? ' --no-restart' : ''}`));
+    const migrate = unattended === '1' && !agent ? ' --auto-migrate-paseo' : '';
+    assert.ok(calls.includes(`launch-agents.mjs --only paseo --desktop${pending ? ' --no-restart' : ''}${migrate}`));
   }
+});
+
+test('Paseo 단계는 자동 시작 등록만 대기일 때만 등록 전용 표시를 남긴다', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'bootstrap-paseo-marker-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const results = join(dir, 'results');
+  const run = otherPending => mockStep(t, '65-paseo.sh', `
+has() { [[ "$1" == node || "$1" == paseo ]]; }
+is_laptop() { return 1; }
+uname() { echo Darwin; }
+export PASEO_HOME="$BOOTSTRAP_ROOT/paseo"
+mkdir -p "$PASEO_HOME"
+touch "$PASEO_HOME/config.json"
+node() {
+  local script="$1"
+  shift
+  if [[ "$script" == */launch-agents.mjs && "$2" == paseo ]]; then return 2; fi
+  ${otherPending ? 'if [[ "$script" == */launch-agents.mjs && "$2" == paseo-upgrade ]]; then return 2; fi' : ''}
+  return 0
+}
+paseo() { [[ "$1 $2" == 'daemon status' ]] || return 1; printf '{"localDaemon":"stopped"}\n'; }
+`, { BOOTSTRAP_UNATTENDED: '1', BOOTSTRAP_RESULTS: results }).result;
+  assert.equal(run(false).status, 2);
+  assert.ok(existsSync(`${results}.paseo-launch`), '등록만 대기');
+  rmSync(`${results}.paseo-launch`, { force: true });
+  assert.equal(run(true).status, 2);
+  assert.equal(existsSync(`${results}.paseo-launch`), false, '다른 대기 사유가 섞이면 표시하지 않음');
 });
 
 test('paseo 단계: Python이 있으면 예전 API 프로필 정리와 음성 키 맞춤을 시도한다', t => {
@@ -309,7 +375,7 @@ test('paseo 단계: 사용자 스킬 연결이 실패해도 나머지 작업을 
   assert.equal(dryRun.status, 1, 'Paseo CLI가 없는 미리보기도 스킬 충돌은 실패로 알린다');
 });
 
-test('orca 단계: 사용자 스킬·orchestration 스킬 설치와 Remote Orca Server 설정을 실행하고 대기·실패를 전달한다', t => {
+test('orca 단계: 사용자 스킬·orchestration 스킬 설치, Remote Orca Server 설정, Orca 플러그인 동기화를 실행하고 대기·실패를 전달한다', t => {
   const { root, result, rerun } = mockStep(t, '64-orca.sh', [
     'has() { [[ "$1" == node || "$1" == orca ]]; }',
     'is_laptop() { return 1; }',
@@ -318,11 +384,19 @@ test('orca 단계: 사용자 스킬·orchestration 스킬 설치와 Remote Orca 
   ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' });
   assert.equal(result.status, 2, result.stdout + result.stderr);
   const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
-  assert.deepEqual(calls, ['agent-skills.mjs ', 'orca skills install --skill orchestration', 'orca-serve.mjs --desktop --no-restart']);
+  assert.deepEqual(calls, ['agent-skills.mjs ', 'security-audit-skill.mjs ', 'orca skills install --skill orchestration', 'orca-serve.mjs --desktop --no-restart', 'orca-plugins.mjs']);
   assert.ok(!calls.some(line => line.includes('--force')), '강제 덮어쓰지 않는다');
   assert.equal(rerun().status, 2);
   const repeated = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
-  assert.deepEqual(repeated, [...calls, ...calls], '반복 실행에서도 같은 명령으로 설치를 확인한다');
+  assert.deepEqual(repeated, [...calls.slice(0, -1), 'orca-plugins.mjs ', ...calls], '반복 실행에서도 같은 명령으로 설치를 확인한다');
+
+  const pluginPending = mockStep(t, '64-orca.sh', [
+    'has() { [[ "$1" == node || "$1" == orca ]]; }',
+    'is_laptop() { return 1; }',
+    'node() { [[ "$1" == *orca-plugins.mjs ]] && return 2; return 0; }',
+    'orca() { return 0; }',
+  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' }).result;
+  assert.equal(pluginPending.status, 2, '플러그인 승인 대기(2)를 전달');
 
   const skillFailure = mockStep(t, '64-orca.sh', [
     'has() { [[ "$1" == node || "$1" == orca ]]; }',
@@ -331,6 +405,15 @@ test('orca 단계: 사용자 스킬·orchestration 스킬 설치와 Remote Orca 
     'orca() { return 1; }',
   ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' }).result;
   assert.equal(skillFailure.status, 1, '스킬 설치 실패를 전달');
+
+  const auditFailure = mockStep(t, '64-orca.sh', [
+    'has() { [[ "$1" == node || "$1" == orca ]]; }',
+    'is_laptop() { return 1; }',
+    'node() { printf "%s\\n" "${1##*/}" >>"$BOOTSTRAP_ROOT/calls"; [[ "$1" != *security-audit-skill.mjs ]]; }',
+    'orca() { return 0; }',
+  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' });
+  assert.equal(auditFailure.result.status, 1, 'security-audit 스킬을 받지 못하면 Orca 설정은 하고 실패로 알린다');
+  assert.match(readFileSync(join(auditFailure.root, 'calls'), 'utf8'), /orca-serve\.mjs/);
 
   const missing = mockStep(t, '64-orca.sh', [
     'has() { [[ "$1" == node ]]; }',

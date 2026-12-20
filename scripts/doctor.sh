@@ -57,6 +57,7 @@ for cmd in claude codex uv; do
 done
 if sites --help >/dev/null 2>&1; then pass "sites 실행"; else miss "sites 실행 안 됨 (./bootstrap.sh --only agents)"; fi
 if vercel --version >/dev/null 2>&1; then pass "vercel"; else miss "vercel 실행 안 됨 (./bootstrap.sh --only runtimes)"; fi
+if cloudflare --version >/dev/null 2>&1; then pass "cloudflare"; else miss "cloudflare 실행 안 됨 (./bootstrap.sh --only runtimes)"; fi
 if has node; then
   major="$(node --version | sed -E 's/^v([0-9]+).*/\1/')"
   if [[ "$major" == "$NODE_VERSION" ]]; then pass "Node 기본 버전 $NODE_VERSION"; else miss "Node 기본 버전이 $major (./bootstrap.sh --only runtimes)"; fi
@@ -111,6 +112,11 @@ if has node; then
   else
     miss "사용자 스킬 연결 확인 필요 (./bootstrap.sh --only orca)"
   fi
+  if node "$BOOTSTRAP_ROOT/scripts/security-audit-skill.mjs" --check; then
+    pass "security-audit 스킬 고정 커밋"
+  else
+    miss "security-audit 스킬 설치 필요 (./bootstrap.sh --only orca, agents/security-audit.md)"
+  fi
   if ! is_laptop; then
     orca_status=0
     node "$BOOTSTRAP_ROOT/scripts/orca-serve.mjs" --check --desktop || orca_status=$?
@@ -118,6 +124,16 @@ if has node; then
       0) pass "Remote Orca Server (Tailscale·텔레메트리 끔)" ;;
       2) wait_for_user "Remote Orca Server 대기: Tailscale 로그인·연결 후 ./bootstrap.sh --only orca" ;;
       *) miss "Remote Orca Server 확인 필요 (./bootstrap.sh --only orca, agents/orca.md)" ;;
+    esac
+  fi
+  if has orca; then
+    orca_plugins_status=0
+    node "$BOOTSTRAP_ROOT/scripts/orca-plugins.mjs" --check || orca_plugins_status=$?
+    case "$orca_plugins_status" in
+      0) pass "Orca 플러그인" ;;
+      2) wait_for_user "Orca 플러그인 설치·승인 대기 (./bootstrap.sh --only orca, agents/orca.md#플러그인)" ;;
+      3) info "Orca 런타임이 꺼져 있어 Orca 플러그인 확인을 건너뜁니다" ;;
+      *) warn "Orca 플러그인 확인 필요 (./bootstrap.sh --only orca, agents/orca.md#플러그인)" ;;
     esac
   fi
   if [[ "$paseo_installed" == 1 && "$(uname -s)" == Darwin ]]; then
