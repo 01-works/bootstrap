@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, KEYCHAIN_SERVICE, loadCreditSecrets, parseJsonReply, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
+import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, KEYCHAIN_SERVICE, SECURITY, loginKeychain, loadCreditSecrets, parseJsonReply, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
 
 test('glob: * stays inside a directory, ** crosses, trailing / means everything below', () => {
   assert.ok(globToRegExp('scripts/*.sh').test('scripts/a.sh'));
@@ -63,9 +63,10 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, ins
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
     if (cmd === 'codex' || cmd === 'pi' || cmd === 'claude') runs.push({ cmd, env: opts.env });
-    if (cmd === 'security') {
+    if (cmd === SECURITY) {
       const name = args[args.indexOf('-a') + 1];
-      return keychainKeys && name in keychainKeys && args[args.indexOf('-s') + 1] === KEYCHAIN_SERVICE
+      if (keychainKeys?.[name] === 'TIMEOUT') return { status: null, error: Object.assign(new Error('spawnSync /usr/bin/security ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' };
+      return keychainKeys && name in keychainKeys && args[args.indexOf('-s') + 1] === KEYCHAIN_SERVICE && args.at(-1) === loginKeychain(home)
         ? ok(`${keychainKeys[name]}\n`) : { status: 44, stdout: '', stderr: 'security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.' };
     }
     if (cmd === 'infisical' && args[0] === 'profile') return ok('default\n');
@@ -632,21 +633,25 @@ test('a private key block quoted by a reviewer never reaches the review body or 
   assert.equal(redact('a -----BEGIN PRIVATE KEY-----\nMIIcut'), 'a [redacted]', '잘린 블록도 끝까지'); // gitleaks:allow (가짜 시험 값)
 });
 
-test('keychain credits read only the named login-keychain items, never call Infisical, and keep secrets out of argv and logs', () => {
+const LONG_KEY = `sk-test-keychain-openai-${'x'.repeat(300)}`;
+
+test('keychain credits read only the named login-keychain items with /usr/bin/security, never call Infisical, keep long keys whole, and keep secrets out of argv and logs', () => {
   const f = fixture({ prs: [pr(150, '4'.repeat(40))], files: { 150: ['secure/a'] }, claude: {},
-    credits: { keychain: ['GPT_API_KEY_MAC', 'GPT_API_KEY_GONE', 'ANTHROPIC_API_KEY_MAC', 'not a name'] },
-    keychainKeys: { GPT_API_KEY_MAC: 'sk-test-keychain-openai-0', ANTHROPIC_API_KEY_MAC: 'sk-test-keychain-anthropic' },
-    codexScript: [{ status: 1, stderr: 'Quota exceeded for sk-test-keychain-openai-0' }, { status: 1, stderr: 'usage limit' }],
+    credits: { keychain: ['GPT_API_KEY_MAC', 'GPT_API_KEY_GONE', 'GPT_API_KEY_SLOW', 'ANTHROPIC_API_KEY_MAC', 'not a name'] },
+    keychainKeys: { GPT_API_KEY_MAC: LONG_KEY, GPT_API_KEY_SLOW: 'TIMEOUT', ANTHROPIC_API_KEY_MAC: 'sk-test-keychain-anthropic' },
+    codexScript: [{ status: 1, stderr: `Quota exceeded for ${LONG_KEY}` }, { status: 1, stderr: 'usage limit' }],
     claudeScript: [{ status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
   assert.equal(f.go(), 0);
-  assert.equal(f.calls.filter(c => c[0] === 'infisical').length, 0, 'Infisical을 부르지 않음');
-  const lookups = f.calls.filter(c => c[0] === 'security');
-  assert.deepEqual(lookups.map(c => c[c.indexOf('-a') + 1]), ['GPT_API_KEY_MAC', 'GPT_API_KEY_GONE', 'ANTHROPIC_API_KEY_MAC'], '형식이 맞는 이름만 한 번씩');
-  assert.ok(lookups.every(c => c.includes('-w') && c[c.indexOf('-s') + 1] === KEYCHAIN_SERVICE));
-  assert.deepEqual(f.runs.map(keyOf), ['sk-test-keychain-openai-0', 'login', 'sk-test-keychain-anthropic']);
+  assert.equal(f.calls.filter(c => c[0] === 'infisical' || c[0] === 'security').length, 0, 'Infisical도, PATH의 security도 부르지 않음');
+  const lookups = f.calls.filter(c => c[0] === SECURITY);
+  assert.deepEqual(lookups.map(c => c[c.indexOf('-a') + 1]), ['GPT_API_KEY_MAC', 'GPT_API_KEY_GONE', 'GPT_API_KEY_SLOW', 'ANTHROPIC_API_KEY_MAC'], '형식이 맞는 이름만 한 번씩');
+  assert.ok(lookups.every(c => c.includes('-w') && c[c.indexOf('-s') + 1] === KEYCHAIN_SERVICE && c.at(-1).endsWith('/Library/Keychains/login.keychain-db')), '로그인 키체인 파일만');
+  assert.deepEqual(f.runs.map(keyOf), [LONG_KEY, 'login', 'sk-test-keychain-anthropic'], '긴 키도 잘리지 않고 그대로 넘긴다');
+  assert.equal(LONG_KEY.length, 324);
   for (const c of f.calls) assert.ok(!c.join(' ').includes('sk-test-keychain'), '키 값은 인자로 넘기지 않음');
-  for (const m of f.logs) assert.ok(!m.includes('sk-test-keychain'), m);
-  assert.ok(f.logs.some(m => m.includes('GPT_API_KEY_GONE') && m.includes('건너뜀')));
+  for (const m of f.logs) assert.ok(!m.includes('sk-test-keychain') && !m.includes('SecKeychain'), m);
+  assert.ok(f.logs.some(m => m.includes('GPT_API_KEY_GONE(항목 없음)')));
+  assert.ok(f.logs.some(m => m.includes('GPT_API_KEY_SLOW(시간 초과')));
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
 });
 
@@ -654,10 +659,10 @@ test('without keychain credits the existing paths are unchanged: true reads Infi
   const f = fixture({ prs: [pr(151, '4'.repeat(39) + '1')], files: { 151: ['secure/a'] }, credits: true,
     codexScript: [{ write: { summary: 'ok', findings: [] } }] });
   assert.equal(f.go(), 0);
-  assert.equal(f.calls.filter(c => c[0] === 'security').length, 0);
+  assert.equal(f.calls.filter(c => c[0] === SECURITY).length, 0);
   assert.ok(f.calls.filter(c => c[0] === 'infisical').length > 0);
   const g = fixture({ prs: [pr(152, '4'.repeat(39) + '2')], files: { 152: ['secure/a'] }, credits: { keychain: 'GPT_API_KEY_MAC' } });
   assert.equal(g.go(), 0);
-  assert.equal(g.calls.filter(c => c[0] === 'security' || c[0] === 'infisical').length, 0, '목록이 아니면 끈 것으로 본다');
+  assert.equal(g.calls.filter(c => c[0] === SECURITY || c[0] === 'infisical').length, 0, '목록이 아니면 끈 것으로 본다');
   assert.deepEqual(g.runs.map(keyOf), ['login']);
 });

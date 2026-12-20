@@ -45,6 +45,8 @@ const INFISICAL_PROJECT_ID = '7cc30bec-94ce-45b0-b1c7-e1613de839fd';
 const KEY_PREFIX = { openai: 'GPT_API_KEY_', anthropic: 'ANTHROPIC_API_KEY_' };
 const CREDIT_NAME = /^(?:GPT_API_KEY_|ANTHROPIC_API_KEY_)[A-Z0-9_]+$/;
 export const KEYCHAIN_SERVICE = 'bootstrap.risk-review';
+export const SECURITY = '/usr/bin/security';
+export const loginKeychain = home => join(home, 'Library/Keychains/login.keychain-db');
 // 모든 시도에서 지우는 상속 API 인증·주소 환경 변수(키가 다른 주소로 가지 않게). Claude 사용자 설정의 apiKeyHelper는 지울 수 없다.
 const API_AUTH_ENV = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
@@ -59,19 +61,21 @@ export function redact(text, secrets = []) {
 }
 
 // 크레딧 키 목록을 한 번 읽는다(PR마다 한 번, 두 제공자가 같이 쓴다). 값은 이 프로세스 안에서만 다룬다.
-// keychain(키 이름 목록)을 주면 Infisical 대신 이 기기 로그인 키체인의 일반 암호(서비스 KEYCHAIN_SERVICE, 계정 = 키 이름)만 읽는다.
+// keychain(키 이름 목록)을 주면 Infisical 대신 이 기기 로그인 키체인(loginKeychain)의 일반 암호(서비스 KEYCHAIN_SERVICE, 계정 = 키 이름)만 읽는다.
+// 기본 검색 목록의 다른 키체인에 같은 이름이 있어도 쓰지 않게 키체인 파일을 지정하고, PATH의 다른 security를 부르지 않게 절대경로로 부른다.
 // 잔액 집계(ws credits)는 실제로 쓸 수 있는지를 알려 주지 못하므로 쓰지 않고, 실패하면 다음 계정으로 넘어간다.
-export function loadCreditSecrets({ exec, env = process.env, log = () => {}, keychain = null }) {
+export function loadCreditSecrets({ exec, env = process.env, log = () => {}, keychain = null, home = homedir() }) {
   const baseEnv = { ...process.env, ...env };
   if (keychain) {
     const found = [];
     for (const name of keychain) {
       if (typeof name !== 'string' || !CREDIT_NAME.test(name)) { log('키체인 키 이름이 형식에 맞지 않아 건너뜀'); continue; }
       try {
-        found.push({ key: name, value: exec('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', name, '-w'], { timeout: 10_000, env: baseEnv }) });
+        found.push({ key: name, value: exec(SECURITY, ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', name, '-w', loginKeychain(home)], { timeout: 10_000, env: baseEnv }) });
       } catch (e) {
-        // 오류 문구에 값이 섞일 수 있어 이름과 종류만 남긴다.
-        log(`키체인 키 조회 건너뜀 ${name}(${e.code || 'security 실패'})`);
+        // 오류 문구에 값이 섞일 수 있어 이름과 종류만 남긴다. 44는 항목 없음(errSecItemNotFound)이다.
+        const why = e.code === 'ETIMEDOUT' ? '시간 초과(잠김·확인 창 대기일 수 있음)' : e.status === 44 ? '항목 없음' : `security 실패${e.status != null ? ` 종료 ${e.status}` : ''}`;
+        log(`키체인 키 조회 건너뜀 ${name}(${why})`);
       }
     }
     return found;
@@ -224,6 +228,8 @@ function makeRunner(run) {
     if (r.error || r.status !== 0) {
       const e = new Error(`${cmd} ${args.slice(0, 3).join(' ')}: ${r.error?.message || (r.stderr || '').trim() || `exit ${r.status}`}`);
       e.stdout = r.stdout;
+      e.code = r.error?.code;
+      e.status = r.status;
       throw e;
     }
     return r.stdout;
@@ -457,7 +463,7 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
     const deadline = now() + REVIEW_BUDGET_MS;
     let attempt = 0;
     let creditSecrets;
-    const accounts = () => (creditSecrets ??= loadCreditSecrets({ exec, env, log, keychain }));
+    const accounts = () => (creditSecrets ??= loadCreditSecrets({ exec, env, log, keychain, home }));
     const shared = { env, log, secrets, deadline, now, credits, accounts };
     try {
       return codex(() => withCredits({ ...shared, provider: 'openai', who: 'OpenAI', run: ({ credit, timeout, authEnv }) => {
