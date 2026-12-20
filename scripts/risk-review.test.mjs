@@ -699,13 +699,14 @@ fi
 [[ $1 == find-generic-password ]] || exit 2
 acct= w=
 while (($#)); do case $1 in -a) acct=$2; shift 2;; -w) w=1; shift;; *) shift;; esac; done
+if [[ $mode == warnsame && -n $w ]]; then echo 'security: could not open keychain, using default search list' >&2; cat "$MOCK_DIR/store/$acct"; echo; exit 0; fi
 if [[ $mode == warn && -n $w ]]; then echo 'security: could not open keychain, using default search list' >&2; echo sk-test-other-keychain-0000; exit 0; fi
 [[ -e $MOCK_DIR/store/$acct ]] || exit 44
 [[ -n $w ]] && { cat "$MOCK_DIR/store/$acct"; echo; }
 exit 0
 `;
 
-function registerWithDoc({ name = 'GPT_API_KEY_MAC', key, mode = 'ok', existing = null }) {
+function registerWithDoc({ name = 'GPT_API_KEY_MAC', key, mode = 'ok', existing = null, input = `${key}\n` }) {
   const doc = readFileSync(new URL('../agents/risk-review.md', import.meta.url), 'utf8');
   const block = [...doc.matchAll(/```bash\n([\s\S]*?)```/g)].map(m => m[1]).find(b => b.includes('risk_review_add_key()'));
   assert.ok(block && block.includes('sec=/usr/bin/security'), '문서 절차는 절대경로 security를 쓴다');
@@ -719,14 +720,19 @@ function registerWithDoc({ name = 'GPT_API_KEY_MAC', key, mode = 'ok', existing 
   writeFileSync(mock, MOCK_SECURITY, { mode: 0o755 });
   const body = block.replace('sec=/usr/bin/security', `sec=${mock}`).split('\n').filter(l => !l.startsWith('risk_review_add_key ')).join('\n');
   const r = spawnSync('/bin/bash', ['--norc', '--noprofile', '-c', `${body}\nrisk_review_add_key "$1"`, 'bash', name],
-    { input: `${key}\n`, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: join(dir, 'home'), MOCK_DIR: dir } });
+    { input, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: join(dir, 'home'), MOCK_DIR: dir } });
   const stored = existsSync(join(dir, 'store', name)) ? readFileSync(join(dir, 'store', name), 'utf8') : null;
   const argv = readFileSync(join(dir, 'argv'), 'utf8');
   const out = r.stdout + r.stderr;
   if (key) assert.ok(!argv.includes(key) && !out.includes(key), '키는 인자·출력에 나오지 않음');
   assert.ok(!/delete|-U\b/.test(argv), '지우거나 덮어쓰지 않음');
   assert.ok(argv.split('\n').filter(Boolean).every(l => l === '-i' || l.endsWith(`${join(dir, 'home')}/Library/Keychains/login.keychain-db`)), '로그인 키체인만');
-  return { status: r.status, out, stored, argv };
+  const stdin = existsSync(join(dir, 'stdin')) ? readFileSync(join(dir, 'stdin'), 'utf8') : null;
+  if (stdin !== null) {
+    assert.ok(!/(^| )-U( |$)/.test(stdin), '-i 입력에 -U 없음');
+    assert.ok(stdin.trimEnd().endsWith(` ${join(dir, 'home')}/Library/Keychains/login.keychain-db`), '-i 입력도 로그인 키체인 대상');
+  }
+  return { status: r.status, out, stored, argv, stdin };
 }
 
 test('the documented keychain registration keeps a long key whole and stops without deleting or overwriting on any failure', () => {
@@ -734,6 +740,13 @@ test('the documented keychain registration keeps a long key whole and stops with
   assert.equal(ok.status, 0, ok.out);
   assert.equal(ok.stored, LONG_KEY);
   assert.match(ok.out, /등록 확인: GPT_API_KEY_MAC \(324자\)/);
+  assert.ok(ok.stdin.includes(LONG_KEY), '키는 -i 입력(파이프)으로만 간다');
+
+  const eof = registerWithDoc({ key: LONG_KEY, input: LONG_KEY });
+  assert.equal(eof.status, 1, 'Enter 없이 끝난 입력은 형식이 맞아도 등록하지 않음');
+  assert.equal(eof.stored, null);
+  assert.equal(eof.stdin, null);
+  assert.match(eof.out, /입력이 Enter로 끝나지 않음/);
 
   const existing = registerWithDoc({ key: LONG_KEY, existing: 'sk-test-old-key-000000' });
   assert.equal(existing.status, 1);
@@ -755,7 +768,7 @@ test('the documented keychain registration keeps a long key whole and stops with
   assert.equal(addFail.status, 1);
   assert.match(addFail.out, /등록 실패/);
 
-  for (const mode of ['warn', 'truncate']) {
+  for (const mode of ['warn', 'warnsame', 'truncate']) {
     const r = registerWithDoc({ key: LONG_KEY, mode });
     assert.equal(r.status, 1, mode);
     assert.match(r.out, /다시 읽은 값이 입력과 다름/);

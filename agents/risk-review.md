@@ -46,7 +46,7 @@ node scripts/risk-review.mjs tick --dry-run   # 올리지 않고 판정만 본�
 
 Infisical 대신 리뷰 기기 로그인 키체인에 둔 키만 쓰려면 `"credits": {"keychain": ["GPT_API_KEY_<계정>", "ANTHROPIC_API_KEY_<계정>"]}`로 쓴다. 적은 이름만 로그인 키체인 파일(`~/Library/Keychains/login.keychain-db`)에서 서비스 `bootstrap.risk-review`, 계정 = 키 이름인 일반 암호를 `/usr/bin/security find-generic-password -w`로 읽고 Infisical은 부르지 않는다. 순서·다음 계정·구독 전환은 위와 같다. security는 지정한 키체인을 열지 못하면 경고를 stderr에 내고 기본 검색 목록의 다른 키체인 값을 종료 0으로 돌려줄 수 있어서, stderr가 있으면 값을 버린다. 조회에 실패하면 이름과 종류(항목 없음·시간 초과·경고·종료 코드)만 로그에 남기고 건너뛰며, 하나도 못 읽으면 구독 로그인으로 한다.
 
-키는 리뷰 기기에서 소유자가 직접 등록한다. `add-generic-password`의 끝 `-w` 입력 창은 128바이트에서 잘라 저장하므로 쓰지 않는다. 아래 절차는 기록을 끈 새 Bash(`bash --norc --noprofile`)에 붙여 넣고 마지막 줄의 계정 이름만 바꿔 실행한다. 키는 화면에 보이지 않는 입력으로 받아 셸 내장 `printf`와 파이프로만 `security -i`에 넘기므로 인자·기록·파일에 남지 않는다(터미널 한 줄 한도 1024바이트 미만). 이름·키 형식, 같은 이름이 없음(항목 없음 종료 44), 등록 성공, 다시 읽기 성공(경고 없음)과 값 일치를 차례로 확인하고, 어느 하나라도 아니면 그 자리에서 멈춘다. 멈춰도 아무것도 지우거나 덮어쓰지 않는다(`-U`를 쓰지 않는다). 이미 있는 키를 바꾸거나 일치하지 않는 항목을 정리하는 일은 소유자가 키체인 접근 앱에서 직접 판단한다.
+키는 리뷰 기기에서 소유자가 직접 등록한다. `add-generic-password`의 끝 `-w` 입력 창은 128바이트에서 잘라 저장하므로 쓰지 않는다. 아래 절차는 기록을 끈 새 Bash(`bash --norc --noprofile`)에 붙여 넣고 마지막 줄의 계정 이름만 바꿔 실행한다. 키는 화면에 보이지 않는 입력으로 받아 셸 내장 `printf`와 파이프로만 `security -i`에 넘기므로 인자·기록·파일에 남지 않는다(터미널 한 줄 한도 1024바이트 미만). 이름 형식, 같은 이름이 없음(항목 없음 종료 44), Enter로 끝난 입력과 키 형식, 등록 성공, 다시 읽기 성공(경고 없음)과 값 일치를 차례로 확인하고, 어느 하나라도 아니면 그 자리에서 멈춘다. 멈춰도 아무것도 지우거나 덮어쓰지 않는다(`-U`를 쓰지 않는다). 이미 있는 키를 바꾸거나 일치하지 않는 항목을 정리하는 일은 소유자가 키체인 접근 앱에서 직접 판단한다.
 
 ```bash
 set +o history
@@ -58,7 +58,7 @@ risk_review_add_key() (
   [[ $kc != *[[:space:]]* ]] || stop '홈 경로에 공백이 있음'
   "$sec" find-generic-password -s "$svc" -a "$name" "$kc" >/dev/null 2>&1; rc=$?
   [[ $rc == 44 ]] || stop "같은 이름이 이미 있거나 확인 실패(종료 $rc)"
-  IFS= read -rs -p '키(보이지 않음): ' key; echo >&2
+  IFS= read -rs -p '키(보이지 않음): ' key || stop '입력이 Enter로 끝나지 않음'; echo >&2
   [[ $key =~ ^sk-[A-Za-z0-9_-]{10,}$ ]] || stop '키 형식이 다름'
   printf 'add-generic-password -s %s -a %s -w %s %s\n' "$svc" "$name" "$key" "$kc" | "$sec" -i >/dev/null 2>&1 || stop '등록 실패'
   got=$("$sec" find-generic-password -s "$svc" -a "$name" -w "$kc" 2>&1) || stop '다시 읽기 실패'
