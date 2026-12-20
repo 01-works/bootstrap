@@ -63,7 +63,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 | runtimes | Node(fnm) 기본 버전, pnpm, Vercel CLI, Cloudflare CLI(`cloudflare`) | [development/node.md](development/node.md) |
 | agents | Claude Code, Codex CLI, Sites CLI(`sites`) 설치 | [agents/](agents/README.md) |
 | browser | 예비 브라우저 도구: Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser-use.md](agents/browser-use.md) |
-| orca | 사용자 스킬 연결, Orca orchestration 스킬 설치, Orca CLI 연결, 데스크톱은 Tailscale 주소로 Remote Orca Server 자동 등록과 사용 통계 전송 끄기 | [agents/orca.md](agents/orca.md) |
+| orca | 사용자 스킬 연결, Orca orchestration 스킬 설치, Orca CLI 연결, Orca 플러그인 확인·설치, 데스크톱은 Tailscale 주소로 Remote Orca Server 자동 등록과 사용 통계 전송 끄기 | [agents/orca.md](agents/orca.md) |
 | paseo | 이미 Paseo가 설치된 기기만 유지 (새 기기에서는 건너뛰고 남은 Paseo 자동 시작만 정리). 사용자 스킬 연결, Paseo 데몬·프로필·플러그인·음성 키·Tailscale 연결 | [agents/paseo.md](agents/paseo.md) |
 | auth | GitHub 로그인, 데스크톱 자동 로그인, 남은 로그인 안내와 로그인할 앱 열기 | [development/git.md](development/git.md) |
 | autoupdate | 저장소 자동 갱신 등록 (로그인할 때와 10분마다) | 아래 "변경 전파" |
@@ -254,6 +254,7 @@ scripts/steps/        단계별 스크립트
 scripts/*.mjs         설정 병합·스킬 배치 (같은 이름의 *.test.mjs가 테스트)
 scripts/update.sh     변경 전파 (./bootstrap.sh update)
 scripts/orca-serve.mjs  데스크톱 Remote Orca Server 자동 등록·텔레메트리 차단·검사 (orca 단계·doctor)
+scripts/orca-plugins.mjs  Orca 플러그인(agents/orca-plugins.json) 멱등적 확인·설치 (orca 단계·doctor)
 scripts/paseo-upgrade.sh  데스크톱 Paseo 새 버전 올리기 (./bootstrap.sh paseo-upgrade, 기존 Paseo 기기)
 scripts/security-audit-skill.mjs  외부 security-audit 스킬을 고정 커밋으로 설치 (orca 단계·doctor)
 scripts/sites-cli.mjs  개인 Mac의 01 Sites CLI 자동 연결 (자동 갱신이 매번 실행)

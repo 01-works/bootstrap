@@ -46,8 +46,11 @@ serve=0
 # shellcheck disable=SC2046
 node "$BOOTSTRAP_ROOT/scripts/orca-serve.mjs" "$(device_flag)" $(no_restart_flag) || serve=$?
 
+plugins=0
+node "$BOOTSTRAP_ROOT/scripts/orca-plugins.mjs" || plugins=$?
+
 st=0
-for s in "$links" "$skills" "$serve"; do
+for s in "$links" "$skills" "$serve" "$plugins"; do
   [[ "$s" == 0 || "$s" == 2 ]] || exit 1
   [[ "$s" == 0 ]] || st=2
 done

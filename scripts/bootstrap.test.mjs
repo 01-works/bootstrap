@@ -375,7 +375,7 @@ test('paseo 단계: 사용자 스킬 연결이 실패해도 나머지 작업을 
   assert.equal(dryRun.status, 1, 'Paseo CLI가 없는 미리보기도 스킬 충돌은 실패로 알린다');
 });
 
-test('orca 단계: 사용자 스킬·orchestration 스킬 설치와 Remote Orca Server 설정을 실행하고 대기·실패를 전달한다', t => {
+test('orca 단계: 사용자 스킬·orchestration 스킬 설치, Remote Orca Server 설정, Orca 플러그인 동기화를 실행하고 대기·실패를 전달한다', t => {
   const { root, result, rerun } = mockStep(t, '64-orca.sh', [
     'has() { [[ "$1" == node || "$1" == orca ]]; }',
     'is_laptop() { return 1; }',
@@ -384,11 +384,19 @@ test('orca 단계: 사용자 스킬·orchestration 스킬 설치와 Remote Orca 
   ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' });
   assert.equal(result.status, 2, result.stdout + result.stderr);
   const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
-  assert.deepEqual(calls, ['agent-skills.mjs ', 'security-audit-skill.mjs ', 'orca skills install --skill orchestration', 'orca-serve.mjs --desktop --no-restart']);
+  assert.deepEqual(calls, ['agent-skills.mjs ', 'security-audit-skill.mjs ', 'orca skills install --skill orchestration', 'orca-serve.mjs --desktop --no-restart', 'orca-plugins.mjs']);
   assert.ok(!calls.some(line => line.includes('--force')), '강제 덮어쓰지 않는다');
   assert.equal(rerun().status, 2);
   const repeated = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
-  assert.deepEqual(repeated, [...calls, ...calls], '반복 실행에서도 같은 명령으로 설치를 확인한다');
+  assert.deepEqual(repeated, [...calls.slice(0, -1), 'orca-plugins.mjs ', ...calls], '반복 실행에서도 같은 명령으로 설치를 확인한다');
+
+  const pluginPending = mockStep(t, '64-orca.sh', [
+    'has() { [[ "$1" == node || "$1" == orca ]]; }',
+    'is_laptop() { return 1; }',
+    'node() { [[ "$1" == *orca-plugins.mjs ]] && return 2; return 0; }',
+    'orca() { return 0; }',
+  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' }).result;
+  assert.equal(pluginPending.status, 2, '플러그인 승인 대기(2)를 전달');
 
   const skillFailure = mockStep(t, '64-orca.sh', [
     'has() { [[ "$1" == node || "$1" == orca ]]; }',

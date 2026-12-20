@@ -126,6 +126,16 @@ if has node; then
       *) miss "Remote Orca Server 확인 필요 (./bootstrap.sh --only orca, agents/orca.md)" ;;
     esac
   fi
+  if has orca; then
+    orca_plugins_status=0
+    node "$BOOTSTRAP_ROOT/scripts/orca-plugins.mjs" --check || orca_plugins_status=$?
+    case "$orca_plugins_status" in
+      0) pass "Orca 플러그인" ;;
+      2) wait_for_user "Orca 플러그인 설치·승인 대기 (./bootstrap.sh --only orca, agents/orca.md#플러그인)" ;;
+      3) info "Orca 런타임이 꺼져 있어 Orca 플러그인 확인을 건너뜁니다" ;;
+      *) warn "Orca 플러그인 확인 필요 (./bootstrap.sh --only orca, agents/orca.md#플러그인)" ;;
+    esac
+  fi
   if [[ "$paseo_installed" == 1 && "$(uname -s)" == Darwin ]]; then
     if node "$BOOTSTRAP_ROOT/scripts/paseo-desktop-settings.mjs" --check; then
       pass "Paseo Desktop 종료 후 데몬 유지 설정 확인"
