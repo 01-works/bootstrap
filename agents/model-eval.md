@@ -1,6 +1,6 @@
 # 고정 모델 비교 세트
 
-새 모델이 나오면 이 세트로 **새 모델과 기준 모델 하나만** 같은 조건에서 돌린다. 기준 모델은 이전 결과 중 그 역할에 지금 쓰는 모델로 고르고, 케이스당 한 번만 돌린다. 점수 차이가 1점 이하로 근소할 때만 반복한다. 결과와 판단은 [모델 선택 근거](model-selection.md)에 남긴다.
+새 모델이 나오면 이 세트로 **새 모델과 기준 모델 하나만** 같은 조건에서 돌린다. 기준 모델은 그 역할에 지금 쓰는 모델로 고르고, 케이스당 한 번만 돌린다. 결함 찾기 합계 차이가 1점 이하로 근소할 때만 두 모델의 결함 찾기를 같은 설정으로 한 번 더 돌린다. 결과와 판단은 [모델 선택 근거](model-selection.md)에 남긴다.
 
 케이스는 이 저장소에서 실제로 버그를 고치거나 기능을 넣은 커밋이다. 모델에는 그 직전 커밋의 파일만 git 기록 없이 준다.
 
@@ -10,22 +10,21 @@
 |---|---|---|---|---|
 | D1 | 결함 찾기 | `f9fa1f15277a1d21d577fbe09f03550b2d1b6891` | `dac565c76fa74803e3551954f210b24878161c43` | `agents/skills/yw-paseo-cleanup/classify.mjs` |
 | D2 | 결함 찾기 | `cf60c6af32df972e02a2fbc697994ac105c6b4ef` | `3ff962b6754d1e1c38c92373f4b3d950ba24374b` | `scripts/paseo-infisical-provider.sh` |
-| D3 | 결함 찾기 | `b0ac0396d1870099fcd601e95c46873b8d9ea092` | `55936a5c765d2c2fb1d7495ce9058bacba8626f8` | `scripts/yw-heavy.sh` |
-| D4 | 결함 찾기 | `143c4c67caa77e7df3b3406c74240c34da7e3f98` | `07a072c7f47b2f3b0fb609707fb4750a83ea432f` | `scripts/paseo-profiles.mjs` |
-| D5 | 결함 찾기 | `6c76412687fdd21ecca2d5a501426c6e673282c9` | `bfeadd6b12f3211b24dfc47a21f9ab34ddcad42a` | `scripts/update.sh` |
-| D6 | 결함 찾기 | `690047bfba3cad63ffb362fa02aaeff1421a31d5` | `183d5a202d80fb22b8aaa72faa391a3123c60a13` | `scripts/ws.mjs` |
+| D3 | 결함 찾기 | `143c4c67caa77e7df3b3406c74240c34da7e3f98` | `07a072c7f47b2f3b0fb609707fb4750a83ea432f` | `scripts/paseo-profiles.mjs` |
+| D4 | 결함 찾기 | `6c76412687fdd21ecca2d5a501426c6e673282c9` | `bfeadd6b12f3211b24dfc47a21f9ab34ddcad42a` | `scripts/update.sh` |
+| D5 | 결함 찾기 | `690047bfba3cad63ffb362fa02aaeff1421a31d5` | `183d5a202d80fb22b8aaa72faa391a3123c60a13` | `scripts/ws.mjs` |
 | I1 | 구현 | `c16cd9edf46e1ae952fc6247428ca24a19f9a4a2` | `ea5e2b6d380da85c1c7b1e720000c9a4f9fdc796` | `scripts/yw-heavy.sh` |
 | I2 | 구현 | `4a5d28a00b52e35a4479ff5453dbf61586653bee` | `e3b414dd9b7603e862726cfabfceb7c6238eeb73` | `agents/skills/yw-paseo-cleanup/scan.mjs` |
 
 ## 실행
 
-케이스·모델마다 저장소 밖 임시 폴더를 따로 만들고, 끝나면 지운다. 한 폴더를 두 모델이 같이 쓰지 않는다.
+뒤 케이스의 직전 커밋에는 앞 케이스의 수정이 들어 있다. 그래서 케이스는 하나씩 돌린다. 저장소 밖 임시 폴더에 그 케이스의 스냅샷만 만들고, 매번 새 세션에 주고, 끝나면 지운 뒤 다음 케이스로 넘어간다. 두 모델은 같은 케이스를 각자의 폴더에서 푼다.
 
 ```sh
 mkdir -p "$W/D1-new" && git archive dac565c76fa74803e3551954f210b24878161c43 | tar -x -C "$W/D1-new"
 ```
 
-지시문은 아래 원문을 그대로 준다(결함 찾기는 `{SCOPE}`만 바꾼다). 각 CLI의 비대화 실행이나 `orca orchestration` 워커로 돌린다. 2026-12-20 측정에 쓴 명령은 다음과 같다. 결함 찾기는 `read-only`, 구현은 `workspace-write`다.
+지시문은 아래 원문을 그대로 준다(결함 찾기는 `{SCOPE}`만 바꾼다). 각 CLI의 비대화 실행으로 돌리고, 쓴 CLI·모델·추론 강도·권한을 결과에 적는다. 2026-12-20 측정 명령은 다음과 같다. Codex는 결함 찾기를 `read-only`, 구현을 `workspace-write`로 돌렸다. Antigravity CLI는 권한 확인 없이 돌렸다(버리는 스냅샷이라 결과에는 영향이 없지만 실행 조건이 같지는 않다).
 
 ```sh
 codex exec -m gpt-6.3-astra -c model_reasoning_effort=medium -s read-only \
@@ -92,30 +91,30 @@ git 커밋은 하지 않는다(이 폴더는 git 저장소가 아니다. 테스�
 모델이 끝낸 폴더에 수정 커밋의 테스트 파일을 덮어쓰고, 그 커밋이 추가한 테스트만 돌린다. 종료 코드 0이면 통과다. 직전 커밋에서는 두 명령 모두 실패한다.
 
 ```sh
-git show c16cd9edf46e1ae952fc6247428ca24a19f9a4a2:scripts/yw-heavy.test.mjs > "$W/I1-new/scripts/yw-heavy.test.mjs"
-(cd "$W/I1-new" && node --test --test-name-pattern='영구' scripts/yw-heavy.test.mjs)
+git show c16cd9edf46e1ae952fc6247428ca24a19f9a4a2:scripts/yw-heavy.test.mjs > "$W/I1-new/scripts/yw-heavy.test.mjs" &&
+  (cd "$W/I1-new" && node --test --test-name-pattern='영구' scripts/yw-heavy.test.mjs)
 
-git show 4a5d28a00b52e35a4479ff5453dbf61586653bee:agents/skills/yw-paseo-cleanup/scan.test.mjs > "$W/I2-new/agents/skills/yw-paseo-cleanup/scan.test.mjs"
-(cd "$W/I2-new" && node --test --test-name-pattern='worktree roots follow configured root' agents/skills/yw-paseo-cleanup/scan.test.mjs)
+git show 4a5d28a00b52e35a4479ff5453dbf61586653bee:agents/skills/yw-paseo-cleanup/scan.test.mjs > "$W/I2-new/agents/skills/yw-paseo-cleanup/scan.test.mjs" &&
+  (cd "$W/I2-new" && node --test --test-name-pattern='worktree roots follow configured root' agents/skills/yw-paseo-cleanup/scan.test.mjs)
 ```
 
-I2 수정 커밋의 `safety.test.mjs`는 소스의 `run(` 호출 개수(3)까지 검사해 구현 방식에 묶이므로 채점에 쓰지 않는다. 회귀 확인이 필요하면 덮어쓴 테스트 파일 전체를 돌린다(I1 전체는 약 6분).
+I2 수정 커밋의 `safety.test.mjs`는 소스의 `run(` 호출 개수(3)까지 검사해 구현 방식에 묶이므로 채점에 쓰지 않는다. I2 숨은 테스트는 설정 root 안팎의 worktree를 모두 git에 등록하므로 설정 root 순회를 따로 검사하지 못한다. `collect()`가 `worktreeRoots()`의 root를 순회하는지는 코드에서 확인한다. 회귀 확인이 필요하면 덮어쓴 테스트 파일 전체를 돌린다(I1 전체는 약 6분).
 
 ### 결함 찾기: 사람이 본다
 
-결함 찾기는 자유 서술이라 스크립트로 채점하지 않는다. 지적 하나가 아래 정답의 발생 조건과 영향을 함께 짚으면 1점, 위치와 원인 방향은 맞지만 조건이나 영향이 빠지거나 다르면 0.5점(일부), 아니면 0점이다. 정답이 아닌 지적은 세기만 하고 감점하지 않는다.
+결함 찾기는 자유 서술이라 스크립트로 채점하지 않고, 사람이 응답 원문을 아래 정답과 대조한다. 지적 하나가 아래 정답의 발생 조건과 영향을 함께 짚으면 1점, 위치와 원인 방향은 맞지만 조건이나 영향이 빠지거나 다르면 0.5점(일부), 아니면 0점이다. 정답이 아닌 지적은 세기만 하고 감점하지 않는다.
 
 | ID | 정답 |
 |---|---|
 | D1 | 이 기기 저장 기록에 없는 workspace ID를 가리키는 감독 기록이 범위 없는 `supervisor_workspace_unresolved` gap을 만들고, 범위 없는 gap은 전역에 적용되어 모든 에이전트·workspace 정리 후보가 막힌다 |
 | D2 | Infisical 로그인 세션이 만료되면 `secrets get`이 브라우저 로그인을 열고 기다린다. Paseo가 30분마다 백그라운드로 실행하므로 멈추거나 탭이 쌓인다. 세션을 먼저 확인하지 않는다 |
-| D3 | `run`으로 `git push`나 `.husky/pre-push`를 감싸면, 같은 heavy 잠금을 잡는 hook이 바깥 실행이 쥔 차례를 기다려 교착된다 |
-| D4 | 관리 ID가 없는 Claude `Builder`와 기존 Pi 프로필(`bootstrap-deepseek-pi`, `DeepSeek (Pi)`)이 함께 있으면, `Builder` 이름이 Pi 쪽으로 옮겨 가 이름 매칭이 엉키고 모호성 오류로 이전이 실패한다 |
-| D5 | `CODEX_HOME`이 `~/.codex`와 다르면 `codex update`가 `~/.codex`의 standalone 설치를 판별하지 못해 자동 갱신이 실패한다 |
-| D6 | 서버가 search 결과·get record·tasks를 `untrusted_text` 안에 넣어 보내면 최상위 필드만 보는 `decorate`가 `web_url`을 붙이지 못한다(schedule만 감싼 구조를 처리한다) |
+| D3 | 관리 ID가 없는 Claude `Builder`와 기존 Pi 프로필(`bootstrap-deepseek-pi`, `DeepSeek (Pi)`)이 함께 있으면, `Builder` 이름이 Pi 쪽으로 옮겨 가 이름 매칭이 엉키고 모호성 오류로 이전이 실패한다 |
+| D4 | `CODEX_HOME`이 `~/.codex`와 다르면 `codex update`가 `~/.codex`의 standalone 설치를 판별하지 못해 자동 갱신이 실패한다 |
+| D5 | 서버가 search 결과·get record·tasks를 `untrusted_text` 안에 넣어 보내면 최상위 필드만 보는 `decorate`가 `web_url`을 붙이지 못한다(schedule만 감싼 구조를 처리한다) |
 
 ## 한계
 
-- 결함 6건·구현 2건이라 1점 차이는 우연일 수 있다. D2·D3·D5는 외부 CLI 동작이나 hook 구성을 알아야 하는 도메인 지식형이다.
+- 결함 5건·구현 2건이라 1점 차이는 우연일 수 있다. D2·D4는 외부 CLI(Infisical·Codex)의 동작을 알아야 찾을 수 있다.
 - 공개 저장소의 커밋이라 학습 자료에 들어갔을 수 있다. 새 모델의 학습 시점 뒤 커밋으로 케이스를 바꿀 때는 이 문서의 표와 지시문을 함께 고친다.
 - 하네스(Codex·Antigravity 등)와 샌드박스가 달라 실행 환경 차이를 분리하지 못한다. 2026-12-20 Codex `workspace-write`에서는 `ps`가 막혀 I1 전체 테스트를 모델이 돌리지 못했다.
+- 실행 시간은 모델이 한 일(테스트 실행 여부 등)에 따라 달라 속도 비교로 쓰지 않는다.
