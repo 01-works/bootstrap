@@ -29,8 +29,8 @@
 
 `~/.config/next-local.py`가 있는 기기에서만 따른다. 이 제어기는 같은 환경·작업공간의 dev를 재사용하고, 같은 저장소의 build를 차례로 돌리며, 메모리 압력이 높으면 정상이 될 때까지 기다렸다 시작한다.
 
-- 앱 디렉터리에서 단일 명령으로 부른다: `/usr/bin/python3 -I "$HOME/.config/next-local.py" corepack pnpm dev`(또는 `build`), 직접 부를 때는 `<node 절대경로> <앱>/node_modules/next/dist/bin/next dev -p <포트>`를 같은 제어기 뒤에 붙인다. `--filter`·`-C`, 저장소 루트 Turbo 실행, `&&` 같은 복합 명령은 제어되지 않는다.
-- `.nvmrc`의 Node가 필요하면 `fnm exec --using "$(cat .nvmrc)"`를 제어기 앞(바깥)에 둔다. 제어기 뒤에 두면 제어를 건너뛴다.
+- 제품 문서·`package.json`이 정한 공식 명령(`corepack pnpm dev`·`build`, `predev` 검사와 `-H 127.0.0.1` 같은 옵션 포함)을 바꾸지 않고 앱 디렉터리에서 `/usr/bin/python3 -I "$HOME/.config/next-local.py"` 뒤에 붙인다. 공식 경로를 건너뛰고 `next`를 직접 부르지 않는다. 공식 명령이 `--filter`·`-C`·루트 Turbo·복합 명령이라 제어되지 않으면 그 명령을 그대로 실행한다.
+- 저장소의 Node 버전 파일(01sw는 루트 `.nvmrc`)을 따라야 하면 `fnm exec --using "$(git rev-parse --show-toplevel)/.nvmrc"`처럼 실제 경로를 주고 제어기 앞(바깥)에 둔다. 제어기 뒤에 두면 제어를 건너뛴다.
 - 제품 잠금(`SOFTWARE_HEAVY_LOCK_TOKEN`)이나 바깥 build 안에서는 끝나는 작업만 제어기로 부르고 오래 도는 dev를 띄우지 않는다. 제품 스크립트가 스스로 Next를 띄우는 경로(01sw console E2E 등)는 감싸지 않고 그대로 실행한다.
 
 ## Paseo
