@@ -58,7 +58,8 @@ jobs:
             # This includes lib.sh, doctor.sh, 40-dotfiles.sh and 62-browser.sh.
             case "$file" in
               bootstrap.sh|install.sh|Brewfile|.githooks/*|home/*|macos/*|scripts/*.sh|scripts/fixtures/*|\
-              scripts/browser-use-setup.mjs|scripts/launch-agents.mjs|scripts/orca-serve.mjs|\
+              agents/orca-plugins.json|scripts/browser-use-setup.mjs|scripts/launch-agents.mjs|\
+              scripts/orca-plugins.mjs|scripts/orca-serve.mjs|\
               scripts/skill-paths.mjs|scripts/verifier-clock.mjs|.github/workflows/test.yml)
                 macos=true ;;
             esac
