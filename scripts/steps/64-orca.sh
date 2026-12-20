@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 사용자 스킬 연결, Orca orchestration 스킬 설치와 Orca 설정 (agents/orca.md).
+# 사용자 스킬 연결, 고정 커밋 외부 스킬(security-audit) 설치, Orca orchestration 스킬 설치와 Orca 설정 (agents/orca.md).
 # Homebrew 밖에서 설치한 Orca 앱의 CLI를 연결하고, 늘 켜두는 기기(데스크톱)는 Remote Orca Server를 Tailscale 주소로 등록하며 사용 통계 전송을 끈다.
 # 기존 Paseo 설정(65-paseo.sh)은 건드리지 않는다.
 set -euo pipefail
@@ -7,7 +7,7 @@ source "$BOOTSTRAP_ROOT/scripts/lib.sh"
 
 if ! has node; then
   if [[ "$DRY_RUN" == 1 ]]; then
-    info '[dry-run] Node 설치 후 사용자 스킬 연결, Orca 설정'
+    info '[dry-run] Node 설치 후 사용자 스킬 연결, security-audit 스킬 설치, Orca 설정'
     exit 0
   fi
   die 'Node 없음. ./bootstrap.sh --only runtimes,orca 로 다시 실행하세요'
@@ -16,6 +16,8 @@ fi
 # 스킬 연결이 실패해도(경로 충돌 등) Orca 설정은 계속하고, 끝에서 실패로 알린다.
 links=0
 node "$BOOTSTRAP_ROOT/scripts/agent-skills.mjs" || links=1
+# 같은 커밋이 이미 있으면 네트워크 없이 끝난다 (agents/security-audit.md). 받지 못해도 나머지는 계속한다.
+node "$BOOTSTRAP_ROOT/scripts/security-audit-skill.mjs" || links=1
 
 # Homebrew 밖에서 설치한 앱은 CLI 연결이 없을 수 있다. 앱 안의 CLI를 ~/.local/bin(PATH에 있음)에 연결한다.
 orca_cli=/Applications/Orca.app/Contents/Resources/bin/orca
