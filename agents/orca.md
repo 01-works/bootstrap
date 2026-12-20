@@ -77,8 +77,8 @@
 | Frontend Builder | 시각 완성도가 중요한 UI 구현과 [Orca 내장 브라우저](browser.md)(`orca tab`·`snapshot`) 검증 | `claude` / `claude-opus-5-5` | `medium` | `codex` / `gpt-6.3-astra` |
 | Advanced Builder | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안 | `claude` / `claude-opus-5-5` | `medium` *(복잡 `high`)* | 기다림 |
 | Explorer | 읽기 전용 탐색(로그 분석·코드 지도·조사) | `codex` / `gpt-6.3-astra` | `medium` | `antigravity` / `gemini-4-neon` |
-| Logic Reviewer | 1차 코드·로직·회귀 리뷰(매 회차 새 읽기 전용 세션) | 구현과 다른 계열: Opus 구현은 `codex` / `gpt-6.3-astra`, 그 밖은 `claude` / `claude-opus-5-5` | `medium` | `antigravity` / `gemini-4-neon` |
-| Architect / Deep Review | 주요 설계 결정, 중대 지적, 과설계·적대적 심층 리뷰, 규모와 무관한 돈·권한 경계 리뷰 | 구현과 다른 계열(위와 같음, 구현 전 설계 결정은 `codex` / `gpt-6.3-astra`) | `high` | `antigravity` / `gemini-4-neon` |
+| Logic Reviewer | 1차 코드·로직·회귀 리뷰(매 회차 새 읽기 전용 세션) | 구현과 다른 계열: Opus 구현은 `codex` / `gpt-6.3-astra`, 그 밖은 `claude` / `claude-opus-5-5` | `medium` | `antigravity` / `gemini-4-neon`(Neon 구현은 기다림) |
+| Architect / Deep Review | 주요 설계 결정, 중대 지적, 과설계·적대적 심층 리뷰, 규모와 무관한 돈·권한 경계 리뷰 | 구현과 다른 계열(위와 같음, 구현 전 설계 결정은 `codex` / `gpt-6.3-astra`) | `high` | `antigravity` / `gemini-4-neon`(Neon 구현은 기다림) |
 | Scan Reviewer / Cross-check | 타 계열 결함 후보 스캔과 반례·누락 교차검증 | `antigravity` / `gemini-4-neon` | `high` | 생략 가능 |
 | Policy Reviewer | 워크플로·정책 변경 리뷰 | 구현과 다른 계열: `claude` / `claude-fable-5-2` 또는 `codex` / `gpt-6.3-astra` | `high` | 기다림 |
 
