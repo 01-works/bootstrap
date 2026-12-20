@@ -14,7 +14,7 @@
 |---|---|---|
 | ws | 회사 업무 앱 workspace(프로젝트·할 일·일정) | `yw-workspace` 스킬 |
 | sites | 01 Sites(웹사이트 기획·검수 편집기, 새 화면 확인, 사이트별 시트) | `sites` CLI(`sites --help`), 그 저장소 README |
-| review | 사용자 결정·화면 확인. 일반·운영 결정은 Orca 봇(`Needs you`), 화면 확인은 01 Sites(`sites candidate add`), 남은 항목만 예전 검토함 | `agents/orca.md`, `sites` CLI(남은 항목은 `ui-review`) |
+| review | 사용자 결정·화면 확인. 일반·운영 결정은 Orca 봇(`Needs you`), 화면 확인은 01 Sites(`sites candidate add`) | `agents/orca.md`, `sites` CLI |
 | media | 콘텐츠 제작 파이프라인 | 그 저장소 README |
 | 01sw, sw | 01 SOFTWARE 제품 | 그 저장소 AGENTS.md |
 

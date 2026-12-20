@@ -258,7 +258,6 @@ scripts/security-audit-skill.mjs  외부 security-audit 스킬을 고정 커밋�
 scripts/sites-cli.mjs  개인 Mac의 01 Sites CLI 자동 연결 (자동 갱신이 매번 실행)
 scripts/pi-api-key.py  Infisical의 DeepSeek 키를 Pi에 등록
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
-scripts/ui-review-deliver.mjs  결정의 새 답을 물어본 Paseo 에이전트에게 알림 (Sites·검토함 서버가 실행)
 scripts/role.sh       기기 역할 (./bootstrap.sh role, roles 단계)
 scripts/verifier-logs.sh  verifier 기기의 읽기 전용 SSH 강제 명령
 scripts/doctor.sh     검증

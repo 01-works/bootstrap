@@ -69,7 +69,7 @@ test('isHostingMachine은 ~/.config/bootstrap/hosting 또는 ~/.cloudflared/*.ym
   assert.equal(isHostingMachine({ home, configHome }), false, 'Access 토큰·자격증명·디렉터리만으로는 호스팅 기기로 보지 않음');
 
   // 터널 설정 yml 일반 파일이 있으면 호스팅 기기.
-  writeFileSync(join(home, '.cloudflared/ui-review.yml'), 'tunnel: test\n');
+  writeFileSync(join(home, '.cloudflared/example.yml'), 'tunnel: test\n');
   assert.equal(isHostingMachine({ home, configHome }), true, '~/.cloudflared/*.yml 일반 파일 존재 시 호스팅 기기');
 
   // 명시적 마커 파일만 있어도 호스팅 기기.
