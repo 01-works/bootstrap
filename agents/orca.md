@@ -77,11 +77,14 @@
 | 긴 문맥 파악이 중요한 일반 구현·수정, 리뷰 반영, CI 수정 | Builder | `antigravity` | `gemini-4-neon` | `medium` *(복잡 시 `high`)* |
 | 시각 완성도가 중요한 UI 구현 + [Orca 내장 브라우저](browser.md)(`orca tab`·`snapshot`) 검증 | Frontend Builder | `claude` | `claude-opus-5-5` | `medium` |
 | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안, 통합 구현 | Advanced Builder | `claude` | `claude-opus-5-5` | `medium` *(복잡 시 `high`)* |
+| Advanced Builder 대상 중 테스트로 검증 가능한 로직·백엔드 구현(설계 판단·돈·권한·보안 경계 아님), Claude 한도가 부족할 때 | Advanced Builder (Astra) | `codex` | `gpt-6.3-astra` | `medium` |
 | 읽기 전용 탐색(로그 분석·코드 지도·복잡 탐색) | Explorer | `antigravity` | `gemini-4-neon` | `medium` |
 | 1차 코드·로직·회귀 리뷰 (매 회차 새 읽기 전용 세션) | Logic Reviewer | `codex` | `gpt-6.3-astra` | `medium` *(경미 시 `low`)* |
 | 주요 설계 결정, 중대 지적, 과설계·적대적 심층 리뷰, 돈·권한 경계 심층 리뷰(작은 권한·결제 변경 포함) | Architect / Deep Review | `codex` / `claude` | `gpt-6.3-astra` / `claude-opus-5-5` | `high` |
 | 넓은 범위 결함 후보 스캔, 타 계열 반례·누락 교차검증 | Scan Reviewer / Cross-check | `antigravity` | `gemini-4-neon` | `high` *(가벼운 확인 `medium`)* |
 | 워크플로·정책 변경 리뷰 | Policy Reviewer | `claude` / `codex` | `claude-fable-5-2` / `gpt-6.3-astra` | `high` *(Fable 비용 주의)* |
+
+Astra Advanced Builder는 Logic Reviewer·Architect와 Codex 한도를 나눠 쓰므로, Codex 한도가 부족해지면 리뷰를 우선하고 구현은 Claude 한도가 허용할 때 Opus Advanced Builder로 되돌린다.
 
 - **일반 작업:** 특수 역할에 해당하지 않으면 `Builder`를 쓰고, 파일 수보다 문맥 필요도를 우선해 긴 문맥 파악이 필요하면 `gemini-4-neon`(`medium`, 복잡 시 `high`), 문맥 파악 부담이 적으면 `pi/deepseek-flash`(`high`, 단순 수정 `low`)를 고른다. `Builder` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Builder` 지적 반영 → PR.
 - **읽기 전용 탐색:** `Explorer(antigravity/gemini-4-neon, medium)`가 로그 분석·코드 지도·복잡 탐색을 맡고, 그 결과를 바탕으로 구현은 `Builder` 또는 `Advanced Builder`가 이어 맡는다.
