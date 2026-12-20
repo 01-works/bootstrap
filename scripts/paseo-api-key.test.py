@@ -18,7 +18,7 @@ spec.loader.exec_module(api_key)
 
 DEFAULT_LISTING = {name: f'sk-fixture-{name}' for name in (
     'ANTHROPIC_API_KEY_OFFICE', 'ANTHROPIC_API_KEY_K', 'ANTHROPIC_API_KEY_Y', 'ANTHROPIC_API_KEY_HI',
-    'GPT_API_KEY_OFFICE', 'GPT_API_KEY_K', 'OPENROUTER_API_KEY')}
+    'GPT_API_KEY_OFFICE', 'GPT_API_KEY_K', 'DEEPSEEK_API_KEY')}
 
 
 class ApiKeyTests(unittest.TestCase):
@@ -77,7 +77,6 @@ class ApiKeyTests(unittest.TestCase):
             self.output = output.getvalue()
             self.assertNotIn('old-fixture-value', self.output)
             self.assertNotIn('sk-fixture-', self.output)
-            self.assertNotIn('sk-or-', self.output)
         return result, reload
 
     def test_concurrent_edit_is_preserved_and_temp_removed(self):
@@ -290,15 +289,15 @@ class ApiKeyTests(unittest.TestCase):
         self.assertEqual(sync([applied, failure('insufficient_quota', 'Speech synthesis error')], {k}), (k, 3))
         self.assertEqual(sync([applied, spent], {'sk-fixture-voice'}), ('sk-fixture-voice', 1), '충전한 앞 키로 돌아온다')
 
-    def test_old_pi_options_still_register_and_ignore_paseo_home(self):
+    def test_old_pi_option_still_registers_and_ignores_paseo_home(self):
         # 예전 명령 호환. 등록 동작은 pi-api-key.test.py가 검사한다. Paseo 설정·PASEO_HOME은 쓰지 않는다.
         config = self.path.read_bytes()
-        for provider, secret in (('openrouter', 'sk-or-fixture-key'), ('deepseek', 'sk-fixture-deepseek-key')):
-            with self.subTest(provider=provider), patch.dict(api_key.os.environ, {'PASEO_HOME': '~nosuchuser-fixture/paseo'}):
-                result, run = self.run_script(args=(f'--{provider}',), secret=secret)
-                self.assertEqual(result, 0)
-                self.assertEqual(json.loads(self.pi_auth.read_text())[provider], {'type': 'api_key', 'key': secret})
-                self.assertFalse(any(c.args[0][1] == 'reload' for c in run.call_args_list))
+        secret = 'sk-fixture-deepseek-key'
+        with patch.dict(api_key.os.environ, {'PASEO_HOME': '~nosuchuser-fixture/paseo'}):
+            result, run = self.run_script(args=('--deepseek',), secret=secret)
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(self.pi_auth.read_text())['deepseek'], {'type': 'api_key', 'key': secret})
+        self.assertFalse(any(c.args[0][1] == 'reload' for c in run.call_args_list))
         self.assertEqual(self.path.read_bytes(), config)
 
 

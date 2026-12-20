@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Infisical /ai의 OpenRouter·DeepSeek 키를 이 기기의 Pi에 등록한다. Paseo 없이 동작한다."""
+"""Infisical /ai의 DeepSeek 키를 이 기기의 Pi에 등록한다. Paseo 없이 동작한다."""
 import argparse
 import json
 import os
@@ -14,16 +14,8 @@ import tempfile
 INFISICAL_DOMAIN = "https://app.infisical.com/api"
 INFISICAL_PROJECT_ID = "7cc30bec-94ce-45b0-b1c7-e1613de839fd"
 API_KEY = re.compile(r'sk-[A-Za-z0-9_-]+')
-OPENROUTER_SECRET = 'OPENROUTER_API_KEY'
 DEEPSEEK_SECRET = 'DEEPSEEK_API_KEY'
 PI_PROVIDERS = {
-    'openrouter': {
-        'label': 'OpenRouter',
-        'secret': OPENROUTER_SECRET,
-        'env': 'OPENROUTER_API_KEY',
-        'pattern': re.compile(r'sk-or-[A-Za-z0-9_-]+'),
-        'doc': 'agents/paseo.md의 OpenRouter 가져오기',
-    },
     'deepseek': {
         'label': 'DeepSeek',
         'secret': DEEPSEEK_SECRET,
@@ -132,7 +124,7 @@ def restore_pi_auth(path, original, data):
     return 'restored'
 
 
-def pi_restore_message(cause, result, path, provider='openrouter'):
+def pi_restore_message(cause, result, path, provider):
     if result == 'restored':
         return f'{cause} auth.json을 원래대로 되돌렸습니다.'
     if result == 'changed':

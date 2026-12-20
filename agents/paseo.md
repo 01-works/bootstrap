@@ -29,13 +29,13 @@ Gemini CLI(`gemini --acp`)를 ACP provider로 붙이는 방법은 쓰지 않는�
 
 Paseo의 **Usage → Antigravity**에서 새로고침하거나 터미널에서 `agy -p /usage`를 실행해 모델 그룹별 사용량을 확인한다. 공식 ZeroSub v1.35.0의 Antigravity 계정 추가는 Linux용이다. macOS에서는 [ZeroSub macOS 패치](zerosub-macos.md)를 쓴다.
 
-## OpenRouter 모델 (Pi)
+## DeepSeek 모델 (Pi)
 
-OpenRouter 모델은 공유 프로필 `Builder`로 Paseo 내장 Pi provider에서 쓴다. 쓸 기기만 연결하고, Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
+공유 프로필 `Builder`는 Paseo 내장 Pi provider에서 DeepSeek 공식 API(`deepseek/deepseek-flash`)를 쓴다. 쓸 기기만 연결하고, Pi는 bootstrap이 설치·갱신하지 않는다. Pi는 `dotfiles` 단계가 연결한 `~/.pi/agent/AGENTS.md`(= `~/.claude/CLAUDE.md`)를 공통 지시로 읽는다. 아래는 기기마다 한 번 한다.
 
-**OpenRouter 가져오기**는 [Infisical](../README.md#infisical-변수-찾기) `services` 프로젝트 `prod` 환경 `/ai`의 `OPENROUTER_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다. Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다).
+**DeepSeek 가져오기**는 [Infisical](../README.md#infisical-변수-찾기) `services` 프로젝트 `prod` 환경 `/ai`의 `DEEPSEEK_API_KEY`를 한 번 읽어 이 Mac의 Pi에 등록하는 작업이다([Orca의 DeepSeek 가져오기](orca.md#deepseek-가져오기-pi)와 같다). Pi가 없으면 실패한다. Paseo 설정은 바꾸지 않는다(Pi provider는 기본으로 켜져 있다).
 
-> 이 Mac에 OpenRouter 가져와 줘.
+> 이 Mac에 DeepSeek 가져와 줘.
 
 0. `Builder`를 쓸 기기만: Pi를 pnpm 전역으로 설치한다. 공식 설치 스크립트는 대화형이고, 공식 문서의 npm 전역 설치는 Node 버전마다 따로 깔려서 [전역 npm 패키지](../development/node.md#전역-npm-패키지) 원칙대로 pnpm을 쓴다. 갱신은 `pi update`가 pnpm 설치를 알아보고 같은 방식(`pnpm install -g --ignore-scripts`)으로 한다.
 
@@ -46,13 +46,13 @@ OpenRouter 모델은 공유 프로필 `Builder`로 Paseo 내장 Pi provider에�
 1. Infisical에 로그인한 뒤 bootstrap 저장소 루트에서 실행한다.
 
    ```sh
-   python3 scripts/pi-api-key.py --openrouter
+   python3 scripts/pi-api-key.py --deepseek
    ```
 
-   Pi는 `pi auth login --api-key`가 대화형 터미널을 요구해서, 스크립트가 Pi `auth.json`(`~/.pi/agent`, 권한 600)에 다른 provider 값은 두고 `openrouter`만 더해 원자적으로 바꾼 뒤 `pi auth check --provider openrouter`로 확인하고, 확인하지 못하면 되돌린다. 이 확인은 키가 저장됐는지만 보고(환경변수 `OPENROUTER_API_KEY`는 빼고 확인) OpenRouter에서 유효한지는 보지 않는다. 키는 명령 인자·환경변수·출력에 남지 않는다. 이미 `openrouter`가 있으면 건너뛰고, 키를 바꿀 때는 `pi auth logout openrouter` 후 다시 실행한다.
-2. 확인: `pi auth check --provider openrouter`, `paseo provider diagnostic pi`(Ready), `paseo provider models pi`에 쓸 모델 ID가 있는지.
+   Pi는 `pi auth login --api-key`가 대화형 터미널을 요구해서, 스크립트가 Pi `auth.json`(`~/.pi/agent`, 권한 600)에 다른 provider 값은 두고 `deepseek`만 더해 원자적으로 바꾼 뒤 `pi auth check --provider deepseek`로 확인하고, 확인하지 못하면 되돌린다. 이 확인은 키가 저장됐는지만 보고(환경변수 `DEEPSEEK_API_KEY`는 빼고 확인) DeepSeek에서 유효한지는 보지 않는다. 키는 명령 인자·환경변수·출력에 남지 않는다. 이미 `deepseek`가 있으면 건너뛰고, 키를 바꿀 때는 `pi auth logout deepseek` 후 다시 실행한다.
+2. 확인: `pi auth check --provider deepseek`, `paseo provider diagnostic pi`(Ready), `paseo provider models pi`에 `deepseek/deepseek-flash`가 있는지.
 
-새 모델이 목록에 없으면 `pi update --models` 후 `paseo reload`한다. Antigravity 프로필과 `Builder`는 로그인·키나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인, OpenRouter 가져오기 필요).
+새 모델이 목록에 없으면 `pi update --models` 후 `paseo reload`한다. Antigravity 프로필과 `Builder`는 로그인·키나 CLI가 없는 기기에도 공유 프로필로 추가되지만 실행이 실패한다(agy 로그인, DeepSeek 가져오기 필요).
 
 **OpenCode**는 쓰지 않는다. 예전 bootstrap이 설치하고 넣은 OpenCode 실행 파일·계정·데이터는 자동으로 지우지 않는다. 지우려면 Paseo 앱 Settings → 호스트 → Providers에서 OpenCode를 끈 뒤 `~/.opencode`, `~/.config/opencode`, `~/.local/share/opencode`(계정 키 포함), `~/.local/state/opencode`, `~/.cache/opencode`를 지운다. OpenCode v2를 쓴 기기는 디렉터리를 지우기 전에 `~/.opencode/bin/opencode service stop`으로 사용자별 백그라운드 서버를 먼저 멈춘다.
 
@@ -85,7 +85,7 @@ Paseo에 API 키를 직접 넣거나 Infisical 키로 실행하는 별도 provid
 | Scan Reviewer | Gemini 4 Neon (Antigravity) | high | full-access | 넓은 코드 범위의 결함 후보 탐색 |
 | Gemini Cross-check | Gemini 4 Neon (Antigravity) | high | full-access | 다른 계열에서 반례·누락 탐색 |
 | Opus (agy) | Claude Opus 5.5 (Antigravity) | high | full-access | 사용자가 직접 고를 때만 사용 |
-| Builder | DeepSeek V4.1 Flash 1214 (OpenRouter, Pi) | high | 없음(권한 확인 없이 실행) | 요구사항·범위·검증 기준이 분명한 구현·수정 |
+| Builder | DeepSeek V4.1 Flash 1214 (Pi) | high | 없음(권한 확인 없이 실행) | 요구사항·범위·검증 기준이 분명한 구현·수정 |
 
 - Claude 프로필은 모두 권한 확인 없이 실행한다(`bypassPermissions`). Claude plan 모드는 ZeroSub 계정 폴더의 공유 plans 링크 때문에 plan 파일을 쓸 때마다 권한을 묻기 때문이다. Claude 리뷰 프로필의 읽기 전용은 지시문으로만 지켜진다. Codex 리뷰·설계는 auto-review + plan을 쓴다. Policy Reviewer (Astra)는 plan을 끈다. 수정 금지 지시를 받은 검토가 plan을 마칠 때 뜨는 구현 승인이 통과된 뒤 파일을 고친 적이 있어서다.
 - 프로필 변경은 이후 선택에 적용된다. 이미 실행 중인 에이전트의 모델은 바뀌지 않는다.

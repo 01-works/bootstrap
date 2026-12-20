@@ -117,7 +117,7 @@ pi update --models
 ## 에이전트에서 쓸 때 주의
 
 - 결과 확인: `orca agent show`·`read`는 실패를 드러내지 않는다(응답 없이 `done`). `orca agent send`가 준 요청 ID로 `orca agent wait <id>`를 부르면 `outcome: "failure"`가 나온다. `agent launch`의 첫 요청은 요청 ID가 없어 `wait`로 확인할 수 없다.
-- 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model deepseek/deepseek-flash`(OpenRouter 모델은 `--model openrouter/<모델 id>`).
+- 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model deepseek/deepseek-flash`.
 - 채팅 에이전트는 30분 동안 쉬면 멈춘다(대화는 남는다).
 
 ## 플러그인
