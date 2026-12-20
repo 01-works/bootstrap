@@ -38,7 +38,7 @@ test('Opus (agy)는 역할 없이 사용자가 직접 고르는 선택용 프로
 test('Builder는 사용자가 ds로 부르는 프로필이고 Pi에 없는 모드를 지정하지 않는다', () => {
   const profile = manifest.profiles.find(p => p.name === 'Builder');
   assert.deepEqual([profile.provider, profile.model, profile.modeId, profile.thinkingOptionId],
-    ['pi', 'openrouter/deepseek/deepseek-v4.1-flash-1214', undefined, 'high']);
+    ['pi', 'deepseek/deepseek-flash', undefined, 'high']);
 });
 
 test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권한 자동 승인을 켜지 않는다', () => {
@@ -56,8 +56,8 @@ test('보조 리뷰 프로필은 수정하지 않는 모드로 실행하고 권�
     assert.ok(!manifest.profiles.some(p => p.id === id || p.name === name), name);
   }
   // 이전에 설치된 Bug Hunter·Helper는 명시적 갱신에서 지워진다.
-  const old = [{ id: 'bootstrap-bug-hunter', name: 'Bug Hunter', provider: 'opencode', model: 'openrouter/moonshotai/kimi-k3.1-pro' },
-    { id: 'bootstrap-helper', name: 'Helper', provider: 'opencode', model: 'openrouter/deepseek/deepseek-v4.1-flash-1017' }];
+  const old = [{ id: 'bootstrap-bug-hunter', name: 'Bug Hunter', provider: 'opencode', model: 'moonshotai/kimi-k3.1-pro' },
+    { id: 'bootstrap-helper', name: 'Helper', provider: 'opencode', model: 'deepseek/deepseek-v4.1-flash-1017' }];
   const updated = mergeProfiles(old, manifest, true);
   for (const { id, name } of old) {
     assert.ok(updated.changes.includes(`제거: ${name}`), name);

@@ -210,7 +210,6 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--infisical', action='store_true',
                       help='예전 Paseo API provider·프로필 정리, Infisical 키로 음성 키 맞춤')
-    mode.add_argument('--openrouter', action='store_true', help='Infisical의 OpenRouter 키를 이 기기의 Pi에 등록(Paseo 설정은 바꾸지 않음)')
     mode.add_argument('--deepseek', action='store_true', help='Infisical의 DeepSeek 키를 이 기기의 Pi에 등록(Paseo 설정은 바꾸지 않음)')
     parser.add_argument('--if-ready', action='store_true', help='Infisical 인증·프로젝트 접근이 준비된 경우에만 키를 읽는다(정리는 항상)')
     parser.add_argument('--home', type=Path, default=Path(os.environ.get('PASEO_HOME') or '~/.paseo'), help='로컬 Paseo home')
@@ -218,9 +217,8 @@ def main():
     args = parser.parse_args()
     if args.if_ready and not args.infisical:
         parser.error('--if-ready는 --infisical과 함께 사용하세요.')
-    pi_provider = 'openrouter' if args.openrouter else ('deepseek' if args.deepseek else None)
-    if pi_provider:
-        return pi_api_key.register(pi_provider)  # 예전 명령 호환. 새 안내는 pi-api-key.py를 쓴다.
+    if args.deepseek:
+        return pi_api_key.register('deepseek')  # 예전 명령 호환. 새 안내는 pi-api-key.py를 쓴다.
     config_path = (args.home.expanduser() / 'config.json').resolve(strict=True)
     original = config_path.read_bytes()
     try:

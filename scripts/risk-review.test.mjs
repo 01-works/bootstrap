@@ -372,7 +372,7 @@ test('creditKeys picks /ai keys per provider in label order, drops duplicates an
   const list = [
     { key: 'GPT_API_KEY_Y', value: 'sk-test-openai-y-000000' }, { key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' },
     { key: 'GPT_API_KEY_DUP', value: 'sk-test-openai-y-000000' }, { key: 'GPT_API_KEY_BAD', value: 'nope' },
-    { key: 'ANTHROPIC_API_KEY_CONTACT', value: 'sk-test-anthropic-contact' }, { key: 'OPENROUTER_API_KEY', value: 'sk-or-test-0000000000' },
+    { key: 'ANTHROPIC_API_KEY_CONTACT', value: 'sk-test-anthropic-contact' }, { key: 'DEEPSEEK_API_KEY', value: 'sk-test-deepseek-000000' },
   ];
   assert.deepEqual(creditKeys(list, 'openai').map(c => c.label), ['DUP', 'HI'], '이름 순, 같은 값은 한 번');
   assert.deepEqual(creditKeys(list, 'anthropic').map(c => c.label), ['CONTACT']);
