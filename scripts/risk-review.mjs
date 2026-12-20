@@ -6,6 +6,7 @@
 // 필수 체크를 그 App으로 한정하면 작성자 계정(gh 로그인)으로는 상태를 흉내 낼 수 없다. 설치되지 않은 저장소는 gh 로그인으로 올린다.
 // 설정에 "claude": {"configDir": "<CLAUDE_CONFIG_DIR, 생략 가능>"}가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(읽기 도구만)로 대신 리뷰한다.
 // 설정에 "credits": true가 있으면 Infisical /ai의 계정별 API 키를 먼저 차례로 쓰고, 모두 실패하면 구독 로그인으로 한다.
+// "credits": {"keychain": ["GPT_API_KEY_<계정>", ...]}이면 같은 차례를 Infisical 대신 이 기기 로그인 키체인의 키로 한다.
 // OpenAI API 키는 Codex에서 막히는 조직(ChatGPT 구독의 월간 API 크레딧)이 있어 Pi로 부르고, 구독 로그인은 Codex로 한다.
 // launchd는 같은 작업을 겹쳐 띄우지 않는다. 손으로는 --dry-run만 돌린다.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -42,6 +43,8 @@ export const SCHEMA = {
 const INFISICAL_DOMAIN = 'https://app.infisical.com/api';
 const INFISICAL_PROJECT_ID = '7cc30bec-94ce-45b0-b1c7-e1613de839fd';
 const KEY_PREFIX = { openai: 'GPT_API_KEY_', anthropic: 'ANTHROPIC_API_KEY_' };
+const CREDIT_NAME = /^(?:GPT_API_KEY_|ANTHROPIC_API_KEY_)[A-Z0-9_]+$/;
+export const KEYCHAIN_SERVICE = 'bootstrap.risk-review';
 // 모든 시도에서 지우는 상속 API 인증·주소 환경 변수(키가 다른 주소로 가지 않게). Claude 사용자 설정의 apiKeyHelper는 지울 수 없다.
 const API_AUTH_ENV = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
@@ -55,10 +58,24 @@ export function redact(text, secrets = []) {
   return out.replace(PEM_BLOCK, '[redacted]').replace(SECRET_PATTERN, '[redacted]');
 }
 
-// Infisical /ai의 비밀값 목록을 한 번 읽는다(PR마다 한 번, 두 제공자가 같이 쓴다). 값은 이 프로세스 안에서만 다룬다.
+// 크레딧 키 목록을 한 번 읽는다(PR마다 한 번, 두 제공자가 같이 쓴다). 값은 이 프로세스 안에서만 다룬다.
+// keychain(키 이름 목록)을 주면 Infisical 대신 이 기기 로그인 키체인의 일반 암호(서비스 KEYCHAIN_SERVICE, 계정 = 키 이름)만 읽는다.
 // 잔액 집계(ws credits)는 실제로 쓸 수 있는지를 알려 주지 못하므로 쓰지 않고, 실패하면 다음 계정으로 넘어간다.
-export function loadCreditSecrets({ exec, env = process.env, log = () => {} }) {
+export function loadCreditSecrets({ exec, env = process.env, log = () => {}, keychain = null }) {
   const baseEnv = { ...process.env, ...env };
+  if (keychain) {
+    const found = [];
+    for (const name of keychain) {
+      if (typeof name !== 'string' || !CREDIT_NAME.test(name)) { log('키체인 키 이름이 형식에 맞지 않아 건너뜀'); continue; }
+      try {
+        found.push({ key: name, value: exec('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', name, '-w'], { timeout: 10_000, env: baseEnv }) });
+      } catch (e) {
+        // 오류 문구에 값이 섞일 수 있어 이름과 종류만 남긴다.
+        log(`키체인 키 조회 건너뜀 ${name}(${e.code || 'security 실패'})`);
+      }
+    }
+    return found;
+  }
   delete baseEnv.INFISICAL_TOKEN;
   try {
     const profile = exec('infisical', ['profile', 'current', '--plain', '--silent'], { timeout: 10_000, env: baseEnv }).trim();
@@ -262,6 +279,9 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
   const config = readJson(p.config, null);
   if (!config || !Array.isArray(config.repos)) { log(`설정 없음: ${p.config}`); return 1; }
   const { exec, gh, git } = makeRunner(run);
+  // "credits": true는 Infisical, {"keychain": ["GPT_API_KEY_<계정>", ...]}는 이 기기 키체인에서만 키를 읽는다. 그 밖의 값은 끈다.
+  const keychain = Array.isArray(config.credits?.keychain) ? config.credits.keychain : null;
+  const creditsOn = config.credits === true || !!keychain;
   // 강제 종료로 남은 임시 worktree 폴더를 지운다 (등록은 worktree prune이 정리한다).
   if (!dryRun && existsSync(p.mirrors)) for (const d of readdirSync(p.mirrors)) if (d.startsWith('.review-')) rmSync(join(p.mirrors, d), { recursive: true, force: true });
   const state = readJson(p.stateFile, {});
@@ -376,7 +396,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
             const rules = reviewRules(fromBase(pr.base, 'AGENTS.md'));
             let result;
             try {
-              result = review({ mirror, base, sha, risky, rules, exec, git, claude: config.claude, credits: config.credits === true, secrets, now, home, env, log: m => log(`${tag}: ${m}`) });
+              result = review({ mirror, base, sha, risky, rules, exec, git, claude: config.claude, credits: creditsOn, keychain, secrets, now, home, env, log: m => log(`${tag}: ${m}`) });
             } catch (e) {
               // 리뷰 도구 실패(Codex와 예비 Claude, 한도 포함)만 시도 횟수로 센다. GitHub·git·네트워크 실패는 다음 주기에 그대로 다시 한다.
               if (!e.codex) throw e;
@@ -416,7 +436,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
 // PR head를 임시 worktree로 꺼내 Codex를 읽기 전용으로 돌린다. diff는 샌드박스 밖에서 만들어 파일로 넘긴다
 // (blob 없이 받은 저장소라 샌드박스 안에서는 base 쪽 내용을 받아 오지 못한다).
 // PR이 바꾼 AGENTS.md가 리뷰 지침이 되지 않게 프로젝트 문서 읽기를 끄고, 규칙은 병합 대상 브랜치에서 넣는다.
-function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = false, secrets = new Set(), now = Date.now, home, env, log }) {
+function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = false, keychain = null, secrets = new Set(), now = Date.now, home, env, log }) {
   const tmp = mkdtempSync(join(mirror, '..', '.review-'));
   const wt = join(tmp, 'wt');
   try {
@@ -437,7 +457,7 @@ function review({ mirror, base, sha, risky, rules, exec, git, claude, credits = 
     const deadline = now() + REVIEW_BUDGET_MS;
     let attempt = 0;
     let creditSecrets;
-    const accounts = () => (creditSecrets ??= loadCreditSecrets({ exec, env, log }));
+    const accounts = () => (creditSecrets ??= loadCreditSecrets({ exec, env, log, keychain }));
     const shared = { env, log, secrets, deadline, now, credits, accounts };
     try {
       return codex(() => withCredits({ ...shared, provider: 'openai', who: 'OpenAI', run: ({ credit, timeout, authEnv }) => {

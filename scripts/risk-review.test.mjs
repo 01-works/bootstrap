@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, loadCreditSecrets, parseJsonReply, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
+import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, KEYCHAIN_SERVICE, loadCreditSecrets, parseJsonReply, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
 
 test('glob: * stays inside a directory, ** crosses, trailing / means everything below', () => {
   assert.ok(globToRegExp('scripts/*.sh').test('scripts/a.sh'));
@@ -44,7 +44,7 @@ test('review rules come from the AGENTS.md section only', () => {
 });
 
 // gh·git·codex를 흉내 낸다. 호출 기록을 남기고 PR별 파일 목록과 Codex 결과를 돌려준다.
-function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head, claude, claudeOut, credits = false, codexScript = null, claudeScript = null, accountKeys = null }) {
+function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head, claude, claudeOut, credits = false, codexScript = null, claudeScript = null, accountKeys = null, keychainKeys = null }) {
   const home = mkdtempSync(join(tmpdir(), 'risk-review-'));
   const env = { XDG_CONFIG_HOME: join(home, 'c'), XDG_STATE_HOME: join(home, 's') };
   const p = paths({ home, env });
@@ -63,6 +63,11 @@ function fixture({ prs, files, riskText = 'secure/\n', agentsMd = null, app, ins
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
     if (cmd === 'codex' || cmd === 'pi' || cmd === 'claude') runs.push({ cmd, env: opts.env });
+    if (cmd === 'security') {
+      const name = args[args.indexOf('-a') + 1];
+      return keychainKeys && name in keychainKeys && args[args.indexOf('-s') + 1] === KEYCHAIN_SERVICE
+        ? ok(`${keychainKeys[name]}\n`) : { status: 44, stdout: '', stderr: 'security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.' };
+    }
     if (cmd === 'infisical' && args[0] === 'profile') return ok('default\n');
     if (cmd === 'infisical' && args[0] === 'export') {
       return ok(JSON.stringify(accountKeys ?? [
@@ -625,4 +630,34 @@ test('a private key block quoted by a reviewer never reaches the review body or 
   const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
   for (const text of [...f.logs, body]) assert.ok(!text.includes('MIIEfake'), text);
   assert.equal(redact('a -----BEGIN PRIVATE KEY-----\nMIIcut'), 'a [redacted]', '잘린 블록도 끝까지'); // gitleaks:allow (가짜 시험 값)
+});
+
+test('keychain credits read only the named login-keychain items, never call Infisical, and keep secrets out of argv and logs', () => {
+  const f = fixture({ prs: [pr(150, '4'.repeat(40))], files: { 150: ['secure/a'] }, claude: {},
+    credits: { keychain: ['GPT_API_KEY_MAC', 'GPT_API_KEY_GONE', 'ANTHROPIC_API_KEY_MAC', 'not a name'] },
+    keychainKeys: { GPT_API_KEY_MAC: 'sk-test-keychain-openai-0', ANTHROPIC_API_KEY_MAC: 'sk-test-keychain-anthropic' },
+    codexScript: [{ status: 1, stderr: 'Quota exceeded for sk-test-keychain-openai-0' }, { status: 1, stderr: 'usage limit' }],
+    claudeScript: [{ status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
+  assert.equal(f.go(), 0);
+  assert.equal(f.calls.filter(c => c[0] === 'infisical').length, 0, 'Infisical을 부르지 않음');
+  const lookups = f.calls.filter(c => c[0] === 'security');
+  assert.deepEqual(lookups.map(c => c[c.indexOf('-a') + 1]), ['GPT_API_KEY_MAC', 'GPT_API_KEY_GONE', 'ANTHROPIC_API_KEY_MAC'], '형식이 맞는 이름만 한 번씩');
+  assert.ok(lookups.every(c => c.includes('-w') && c[c.indexOf('-s') + 1] === KEYCHAIN_SERVICE));
+  assert.deepEqual(f.runs.map(keyOf), ['sk-test-keychain-openai-0', 'login', 'sk-test-keychain-anthropic']);
+  for (const c of f.calls) assert.ok(!c.join(' ').includes('sk-test-keychain'), '키 값은 인자로 넘기지 않음');
+  for (const m of f.logs) assert.ok(!m.includes('sk-test-keychain'), m);
+  assert.ok(f.logs.some(m => m.includes('GPT_API_KEY_GONE') && m.includes('건너뜀')));
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
+});
+
+test('without keychain credits the existing paths are unchanged: true reads Infisical, other values keep credits off', () => {
+  const f = fixture({ prs: [pr(151, '4'.repeat(39) + '1')], files: { 151: ['secure/a'] }, credits: true,
+    codexScript: [{ write: { summary: 'ok', findings: [] } }] });
+  assert.equal(f.go(), 0);
+  assert.equal(f.calls.filter(c => c[0] === 'security').length, 0);
+  assert.ok(f.calls.filter(c => c[0] === 'infisical').length > 0);
+  const g = fixture({ prs: [pr(152, '4'.repeat(39) + '2')], files: { 152: ['secure/a'] }, credits: { keychain: 'GPT_API_KEY_MAC' } });
+  assert.equal(g.go(), 0);
+  assert.equal(g.calls.filter(c => c[0] === 'security' || c[0] === 'infisical').length, 0, '목록이 아니면 끈 것으로 본다');
+  assert.deepEqual(g.runs.map(keyOf), ['login']);
 });
