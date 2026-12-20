@@ -171,6 +171,11 @@ function commit(items, { repo, sha, rename }) {
 
 export function setup({ home = homedir(), env = process.env, check = false, dryRun = false, repo = REPO, sha = PINNED_SHA, run = spawnSync, tmp = tmpdir(), log = console.log, rename = renameSync } = {}) {
   // 충돌은 전체 계획을 확인한 뒤 쓰기 전에 거부한다.
+  // skillDestinations는 실제 위치가 같은 경로를 하나로 줄이므로, 스킬 자리에 놓인 링크는 줄이기 전에 충돌로 본다.
+  // 상위 폴더(~/.agents/skills 등)가 링크인 것은 허용한다.
+  for (const path of [join(home, '.agents/skills', NAME), join(env.CLAUDE_CONFIG_DIR || join(home, '.claude'), 'skills', NAME)]) {
+    if (present(path) && lstatSync(path).isSymbolicLink()) throw new Error(`스킬 경로 충돌: ${path} (실폴더가 아님). 덮어쓰지 않았습니다.`);
+  }
   const plan = skillDestinations(NAME, { home, env }).map(path => ({ path, state: inspect(path, { repo, sha }) }));
   const todo = plan.filter(({ state }) => state !== 'current');
   if (!todo.length) {

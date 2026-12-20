@@ -8,8 +8,10 @@ import { spawnSync } from 'node:child_process';
 import { MARKER, PINNED_SHA, REPO, setup } from './security-audit-skill.mjs';
 
 const script = fileURLToPath(new URL('./security-audit-skill.mjs', import.meta.url));
+// 물려받은 GIT_DIR·GIT_WORK_TREE가 fixture 대신 다른 저장소를 바꾸지 않게 GIT_*를 모두 뺀다.
+const gitEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))), GIT_CONFIG_NOSYSTEM: '1' });
 const git = (cwd, ...args) => {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } });
+  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: gitEnv() });
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
 };
@@ -333,4 +335,17 @@ test('물려받은 GIT_DIR·GIT_WORK_TREE가 다른 저장소를 가리켜도 �
   assert.equal(git(other, 'symbolic-ref', '-q', 'HEAD'), 'refs/heads/' + git(other, 'branch', '--show-current'));
   assert.equal(readFileSync(join(other, 'keep.txt'), 'utf8'), 'mine\n');
   assert.equal(existsSync(join(other, 'skills')), false);
+});
+
+test('한쪽 경로가 다른 쪽 설치 폴더를 가리키는 링크면 중복 제거로 넘기지 않고 충돌로 멈춘다', t => {
+  const f = fixture(t);
+  const [codex, claude] = paths(f.home);
+  setup(f.opts());
+  rmSync(codex, { recursive: true });
+  symlinkSync(claude, codex);
+  f.calls.length = 0;
+  assert.throws(() => setup(f.opts()), /스킬 경로 충돌: .*\.agents\/skills\/security-audit \(실폴더가 아님\)/);
+  assert.throws(() => setup(f.opts({ check: true })), /스킬 경로 충돌/);
+  assert.deepEqual(f.calls, []);
+  assert.ok(lstatSync(codex).isSymbolicLink(), '링크는 그대로 둔다');
 });
