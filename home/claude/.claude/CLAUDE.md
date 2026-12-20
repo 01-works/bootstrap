@@ -25,6 +25,14 @@
 
 - `orca orchestration`으로 워커를 배정하기 전에 `orca skills get orchestration`을 읽고 따르며, 역할별 `--agent`·`--model`·`--effort`와 구현·리뷰 흐름은 `agents/orca.md`의 역할표를 우선한다.
 
+## 로컬 Next dev·build
+
+`~/.config/next-local.py`가 있는 기기에서만 따른다. 이 제어기는 같은 환경·작업공간의 dev를 재사용하고, 같은 저장소의 build를 차례로 돌리며, 메모리 압력이 높으면 정상이 될 때까지 기다렸다 시작한다.
+
+- 제품 문서·`package.json`이 정한 공식 명령(`corepack pnpm dev`·`build`, `predev` 검사와 `-H 127.0.0.1` 같은 옵션 포함)을 바꾸지 않고 앱 디렉터리에서 `/usr/bin/python3 -I "$HOME/.config/next-local.py"` 뒤에 붙인다. 공식 경로를 건너뛰고 `next`를 직접 부르지 않는다. 공식 명령이 `--filter`·`-C`·루트 Turbo·복합 명령이라 제어되지 않으면 그 명령을 그대로 실행한다.
+- 저장소의 Node 버전 파일(01sw는 루트 `.nvmrc`)을 따라야 하면 `fnm exec --using "$(git rev-parse --show-toplevel)/.nvmrc"`처럼 실제 경로를 주고 제어기 앞(바깥)에 둔다. 제어기 뒤에 두면 제어를 건너뛴다.
+- 제품 잠금(`SOFTWARE_HEAVY_LOCK_TOKEN`)이나 바깥 build 안에서는 끝나는 작업만 제어기로 부르고 오래 도는 dev를 띄우지 않는다. 제품 스크립트가 스스로 Next를 띄우는 경로(01sw console E2E 등)는 감싸지 않고 그대로 실행한다.
+
 ## Paseo
 
 - 새 workspace에는 관련 저장소의 `projectId`를 넘긴다. 저장소 밖 임시·스냅샷 폴더도 같다. 빠뜨리면 그 경로가 새 프로젝트로 등록된다.
