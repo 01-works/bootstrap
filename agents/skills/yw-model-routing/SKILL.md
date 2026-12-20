@@ -27,7 +27,7 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 | 넓은 범위 결함 후보 스캔, 타 계열 반례·누락 교차검증 | Scan Reviewer / Cross-check | `antigravity` | `gemini-4-neon` | `high` *(가벼운 확인 `medium`)* |
 | 워크플로·정책 변경 리뷰 | Policy Reviewer | `claude` / `codex` | `claude-fable-5-2` / `gpt-6.3-astra` | `high` *(Fable 비용 주의)* |
 
-소진 속도는 주간 사용률이 주간 경과율보다 30%p 이상 낮으면 느림, 20%p 이상 높으면 빠름이며, 판단은 Resource Ops가 매일 Director에게 알리는 신호를 따른다. Astra 구현·탐색(Builder·Advanced Builder·Explorer)는 Logic Reviewer·Architect와 Codex 한도를 나눠 쓰므로, Codex 소진이 빠르거나 남은 한도가 부족하면 리뷰를 우선하고, 탐색과 긴 문맥 구현은 Neon으로, 단순 구현은 DeepSeek으로, Advanced Builder는 Claude 한도가 허용할 때 Opus로 되돌린다.
+소진 속도는 주간 사용률이 주간 경과율보다 30%p 이상 낮으면 느림, 20%p 이상 높으면 빠름이며, 판단은 Resource Ops가 매일 Director에게 알리는 신호를 따른다. Astra 구현·탐색(Builder·Advanced Builder·Explorer)은 Logic Reviewer·Architect와 Codex 한도를 나눠 쓰므로, Codex 소진이 빠르거나 남은 한도가 부족하면 리뷰를 우선하고, 탐색과 긴 문맥 구현은 Neon으로, 단순 구현은 DeepSeek으로, Advanced Builder는 Claude 한도가 허용할 때 Opus로 되돌린다.
 
 ## 기본 워크플로우
 
@@ -35,7 +35,7 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 - **읽기 전용 탐색:** `Explorer(codex/gpt-6.3-astra, medium)`가 로그 분석·코드 지도·복잡 탐색을 맡고, 그 결과를 바탕으로 구현은 `Builder` 또는 `Advanced Builder`가 이어 맡는다.
 - **UI 포함 작업:** `Frontend Builder(claude/opus-5-5, medium)` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 로직 리뷰 → 수정 → PR
 - **큰 변경:** `Advanced Builder(claude/opus-5-5, medium, 복잡 시 high)` 구현 → `Logic Reviewer(codex/gpt-6.3-astra, medium)` 1차 리뷰 → `Architect / Deep Review(codex/gpt-6.3-astra 또는 claude/opus-5-5, high)` 심층 리뷰와 **별도 세션 교차검증(필수)** → 수정 → PR. 교차검증을 `Scan Reviewer / Cross-check(antigravity/gemini-4-neon, high)`로 할지는 쿼터 소진 속도를 보고 선택한다. 워크플로·정책 변경이면 `Policy Reviewer(claude/fable-5-2 또는 codex/gpt-6.3-astra, high)`를 더한다.
-- **후속 회차:** UI가 아닌 리뷰 반영·병합·배포 같은 후속 회차는 같은 일을 이어 쓰는 Orca 기본 동작보다 우선해 원래 구현 워커를 이어 쓰지 않고 역할표의 Builder로 새로 띄우며, 시각 확인이 필요한 UI 수정만 Frontend Builder를 이어 쓴다.
+- **후속 회차:** UI가 아닌 리뷰 반영·병합·배포 회차는 원래 구현 워커를 이어 쓰지 않고 역할표에서 다시 고른 워커(보통 Builder)로 새로 띄운다.
 - **1차 리뷰:** 매 회차 새 읽기 전용 세션으로 띄우고 사용자 명시 배정이 있으면 그것을 우선한다.
 - **코디네이터 봇(선택):** 작업 접수 창구로 상주 봇 1개를 둘 때는 `claude` / `claude-opus-5-5` / `medium`으로 만들고, `SOUL.md`에 직접 구현·리뷰하지 않고 이 역할표대로 `orca orchestration` 워커를 띄우도록 적는다.
 - **봇 맥락:** 기본은 무맥락이다. `SOUL.md`에 역할만 적고 프로젝트 정보는 넣지 않으며, 메모리는 쓰지 않는다고 적는다. 맥락이 필요한 기기에서만 그 봇의 `SOUL.md`에 읽을 저장소 지침의 경로를 한 줄 적는다. 내용은 복사하지 않는다.
