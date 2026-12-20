@@ -12,6 +12,11 @@ export const NAME = 'security-audit';
 export const REPO = 'https://github.com/cloudflare/security-audit-skill';
 export const PINNED_SHA = 'ff8913ca900023b4b50b7d0db54fb9c321d7d29f';
 const SUBDIR = 'skills/security-audit';
+// 감사 절차가 실행하는 파일. 하나라도 없으면 설치가 온전하지 않은 것으로 본다.
+const REQUIRED = ['SKILL.md', 'advise.cjs', 'delegate/run-agents.cjs'];
+const isFile = path => { try { return lstatSync(path).isFile(); } catch { return false; } };
+// 설치한 폴더 식별값: 폴더와 마커의 dev·ino.
+const installId = path => [path, join(path, MARKER)].map(p => { const { dev, ino } = lstatSync(p); return `${dev}:${ino}`; }).join('/');
 // 설치한 커밋을 적어 두는 파일. 이 파일이 있는 폴더만 이 설치기가 교체한다.
 export const MARKER = '.bootstrap-source';
 const markerText = (repo, sha) => `${repo}@${sha}\n`;
@@ -36,8 +41,7 @@ export function inspect(path, { repo = REPO, sha = PINNED_SHA } = {}) {
   if (!new RegExp(`^${escapeRe(repo)}@[0-9a-f]{40}\\n$`).test(marker)) {
     throw new Error(`스킬 경로 충돌: ${path} (${MARKER} 형식이 다름). 덮어쓰지 않았습니다.`);
   }
-  let skill = false;
-  try { skill = lstatSync(join(path, 'SKILL.md')).isFile(); } catch {}
+  const skill = REQUIRED.every(file => isFile(join(path, file)));
   return marker === markerText(repo, sha) && skill ? 'current' : 'outdated';
 }
 
@@ -66,13 +70,15 @@ function assertRealSource(dir, source) {
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`${relative(dir, path)}가 실폴더가 아닙니다`);
   }
   if (realpathSync(source) !== join(realpathSync(dir), SUBDIR)) throw new Error(`${SUBDIR}의 실제 위치가 다릅니다`);
-  if (!lstatSync(join(source, 'SKILL.md')).isFile()) throw new Error(`${SUBDIR}/SKILL.md가 일반 파일이 아닙니다`);
+  for (const file of REQUIRED) if (!isFile(join(source, file))) throw new Error(`${SUBDIR}/${file}가 일반 파일이 아닙니다`);
 }
 
 // 고정 커밋만 받아 실제 HEAD를 확인한다. 돌려준 폴더는 호출한 쪽이 지운다.
 export function fetchPinned({ repo = REPO, sha = PINNED_SHA, run = spawnSync, tmp = tmpdir() } = {}) {
   const dir = mkdtempSync(join(tmp, 'bootstrap-security-audit-'));
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' };
+  // 물려받은 GIT_DIR·GIT_WORK_TREE 같은 변수가 임시 폴더 대신 다른 저장소를 가리키지 않게 GIT_*를 모두 뺀다.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  Object.assign(env, { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' });
   const git = (...args) => {
     const result = run('git', ['-C', dir, ...args], { env, encoding: 'utf8', timeout: 180_000 });
     if (result.error || result.status !== 0) {
@@ -113,9 +119,9 @@ function stage(source, dst, { repo, sha }) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
   }
-  // 되돌릴 때 대상 경로가 아직 이 폴더인지 확인하려고 dev·ino를 적어 둔다 (rename은 둘 다 유지한다).
-  const { dev, ino } = lstatSync(fresh);
-  return { dir, fresh, old: join(dir, 'old'), keep: false, dev, ino };
+  // 되돌릴 때 대상 경로가 아직 이 폴더인지 확인하려고 폴더와 마커의 dev·ino를 적어 둔다 (rename은 둘 다 유지한다).
+  // 지운 폴더의 inode는 다시 쓰일 수 있어 폴더 하나만으로는 판단하지 않는다.
+  return { dir, fresh, old: join(dir, 'old'), keep: false, id: installId(fresh) };
 }
 
 // 이미 바꾼 경로에서 새 폴더를 빼고 예전 폴더(old)를 제자리로 되돌린다. 되돌리지 못한 예전 폴더는 지우지 않게 표시한다.
@@ -123,8 +129,9 @@ function stage(source, dst, { repo, sha }) {
 function restore(item) {
   try {
     if (present(item.path)) {
-      const now = lstatSync(item.path);
-      if (now.dev !== item.staged.dev || now.ino !== item.staged.ino) throw new Error('대상 경로가 바뀜');
+      let now = null;
+      try { now = installId(item.path); } catch {}
+      if (now !== item.staged.id) throw new Error('대상 경로가 바뀜');
       renameSync(item.path, join(item.staged.dir, 'rolled-back'));
     }
     if (item.state === 'outdated') renameSync(item.staged.old, item.path);

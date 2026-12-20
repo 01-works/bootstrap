@@ -22,6 +22,7 @@ function upstream(root, versions = ['v1']) {
   git(repo, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
   writeFileSync(join(repo, 'README.md'), 'not installed\n');
   writeFileSync(join(repo, 'skills/security-audit/delegate/run-agents.cjs'), '// agents\n');
+  writeFileSync(join(repo, 'skills/security-audit/advise.cjs'), '// advise\n');
   symlinkSync('delegate/run-agents.cjs', join(repo, 'skills/security-audit/run-agents.cjs'));
   const shas = versions.map(v => {
     writeFileSync(join(repo, 'skills/security-audit/SKILL.md'), `---\nname: security-audit\ndescription: ${v}\n---\n`);
@@ -300,4 +301,36 @@ test('첫 경로가 설치 직후 수동 폴더로 바뀌면 되돌리기에서 
   assert.ok(kept?.startsWith(join(f.home, '.agents/skills/')), message);
   assert.match(readFileSync(join(kept, 'SKILL.md'), 'utf8'), /description: v1/);
   assert.match(readFileSync(join(claude, 'SKILL.md'), 'utf8'), /description: v1/, '두 번째 경로는 예전 내용으로 복구');
+});
+
+test('설치한 스킬에서 감사 실행 파일이 빠지면 current로 보지 않고 다시 설치한다', t => {
+  const f = fixture(t);
+  setup(f.opts());
+  const [codex] = paths(f.home);
+  rmSync(join(codex, 'advise.cjs'));
+  assert.throws(() => setup(f.opts({ check: true })), /고정 커밋과 다릅니다/);
+  assert.deepEqual(setup(f.opts()), { changed: true });
+  assert.ok(lstatSync(join(codex, 'advise.cjs')).isFile());
+});
+
+test('물려받은 GIT_DIR·GIT_WORK_TREE가 다른 저장소를 가리켜도 그 저장소를 건드리지 않는다', t => {
+  const f = fixture(t);
+  const other = join(f.root, 'other');
+  mkdirSync(other);
+  git(other, 'init', '-q');
+  writeFileSync(join(other, 'keep.txt'), 'mine\n');
+  git(other, 'add', '-A');
+  git(other, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'other');
+  const head = git(other, 'rev-parse', 'HEAD');
+  const saved = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE };
+  process.env.GIT_DIR = join(other, '.git');
+  process.env.GIT_WORK_TREE = other;
+  try { setup(f.opts()); } finally {
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+  assert.ok(existsSync(join(paths(f.home)[0], 'SKILL.md')));
+  assert.equal(git(other, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(other, 'symbolic-ref', '-q', 'HEAD'), 'refs/heads/' + git(other, 'branch', '--show-current'));
+  assert.equal(readFileSync(join(other, 'keep.txt'), 'utf8'), 'mine\n');
+  assert.equal(existsSync(join(other, 'skills')), false);
 });
