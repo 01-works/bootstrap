@@ -73,12 +73,12 @@
 | 역할 | 하는 일 | `--agent` / `--model` | `--effort` | 한도 오류 시 대체 |
 |---|---|---|---|---|
 | 코디네이터 | 작업 분해, 워커 배정, 병합 판단 | `claude` / `claude-opus-5-5` | `medium` | 기다림 |
-| Builder | 일반 구현(로직·백엔드 포함), 리뷰 반영, CI, 병합·배포 후속, 에셋 생성(이미지·3D 모델·도트 픽셀 등) | `codex` / `gpt-6.3-astra` | `medium` *(단순 `low`, 복잡 `high`)* | 단순 → `pi` / `deepseek/deepseek-flash`(`low`), 긴 문맥 → `antigravity` / `gemini-4-neon` |
+| Builder | 일반 구현(로직·백엔드 포함), 리뷰 반영, CI, 병합·배포 후속, 에셋 생성(이미지·3D 모델·도트 픽셀 등) | `codex` / `gpt-6.3-astra` | `medium` *(단순 `low`, 복잡 `high`)* | 단순 → `pi` / `deepseek/deepseek-flash`(`low`), 그 밖 → `antigravity` / `gemini-4-neon` |
 | Frontend Builder | 시각 완성도가 중요한 UI 구현과 [Orca 내장 브라우저](browser.md)(`orca tab`·`snapshot`) 검증 | `claude` / `claude-opus-5-5` | `medium` | `codex` / `gpt-6.3-astra` |
 | Advanced Builder | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안 | `claude` / `claude-opus-5-5` | `medium` *(복잡 `high`)* | 기다림 |
 | Explorer | 읽기 전용 탐색(로그 분석·코드 지도·조사) | `codex` / `gpt-6.3-astra` | `medium` | `antigravity` / `gemini-4-neon` |
-| Logic Reviewer | 1차 코드·로직·회귀 리뷰(매 회차 새 읽기 전용 세션) | 구현과 다른 계열: Opus 구현은 `codex` / `gpt-6.3-astra`, 그 밖은 `claude` / `claude-opus-5-5` | `medium` | 다른 쪽 모델(`claude`↔`codex`) |
-| Architect / Deep Review | 주요 설계 결정, 중대 지적, 과설계·적대적 심층 리뷰, 규모와 무관한 돈·권한 경계 리뷰 | 구현과 다른 계열(위와 같음, 구현 전 설계 결정은 `codex` / `gpt-6.3-astra`) | `high` | 기다림 |
+| Logic Reviewer | 1차 코드·로직·회귀 리뷰(매 회차 새 읽기 전용 세션) | 구현과 다른 계열: Opus 구현은 `codex` / `gpt-6.3-astra`, 그 밖은 `claude` / `claude-opus-5-5` | `medium` | `antigravity` / `gemini-4-neon` |
+| Architect / Deep Review | 주요 설계 결정, 중대 지적, 과설계·적대적 심층 리뷰, 규모와 무관한 돈·권한 경계 리뷰 | 구현과 다른 계열(위와 같음, 구현 전 설계 결정은 `codex` / `gpt-6.3-astra`) | `high` | `antigravity` / `gemini-4-neon` |
 | Scan Reviewer / Cross-check | 타 계열 결함 후보 스캔과 반례·누락 교차검증 | `antigravity` / `gemini-4-neon` | `high` | 생략 가능 |
 | Policy Reviewer | 워크플로·정책 변경 리뷰 | 구현과 다른 계열: `claude` / `claude-fable-5-2` 또는 `codex` / `gpt-6.3-astra` | `high` | 기다림 |
 
