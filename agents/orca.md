@@ -73,7 +73,7 @@
 | 역할 | 하는 일 | `--agent` / `--model` | `--effort` | 한도 오류 시 대체 |
 |---|---|---|---|---|
 | 코디네이터 | 작업 분해, 워커 배정, 병합 판단 | `claude` / `claude-opus-5-5` | `medium` | 기다림 |
-| Builder | 일반 구현(로직·백엔드 포함), 리뷰 반영, CI, 병합·배포 후속, 에셋 생성(이미지·3D 모델·도트 픽셀 등) | `codex` / `gpt-6.3-astra` | `medium` *(단순 `low`, 복잡 `high`)* | 단순 → `pi` / `deepseek/deepseek-flash`, 그 밖 → `antigravity` / `gemini-4-neon` |
+| Builder | 일반 구현(로직·백엔드 포함), 리뷰 반영, CI, 병합·배포 후속, 에셋 생성(이미지·3D 모델·도트 픽셀 등) | `codex` / `gpt-6.3-astra` | `medium` *(단순 `low`, 복잡 `high`)* | 단순 → `pi` / `deepseek/deepseek-flash`(`low`), 그 밖 → `antigravity` / `gemini-4-neon` |
 | Frontend Builder | 시각 완성도가 중요한 UI 구현과 [Orca 내장 브라우저](browser.md)(`orca tab`·`snapshot`) 검증 | `claude` / `claude-opus-5-5` | `medium` | `codex` / `gpt-6.3-astra` |
 | Advanced Builder | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안 | `claude` / `claude-opus-5-5` | `medium` *(복잡 `high`)* | 기다림 |
 | Explorer | 읽기 전용 탐색(로그 분석·코드 지도·조사) | `codex` / `gpt-6.3-astra` | `medium` | `antigravity` / `gemini-4-neon` |
@@ -94,7 +94,7 @@
 
 ### 제약과 주의
 
-- `deepseek/deepseek-flash`(Builder 대체)에는 `medium`이 없어 Astra의 `low` 자리에는 `low`, 그 밖에는 `high`를 쓴다.
+- `deepseek/deepseek-flash`(Builder 대체)에는 `medium`이 없다.
 - `gemini-4-neon`은 구독 1계정이라 용량이 작다. 스캔·교차검증 결과는 결함 후보로 다룬다.
 - `claude-fable-5-2`는 작업당 비용이 커서 워크플로·정책 변경 리뷰에만 쓴다.
 - 표에 적힌 상황 밖에서 `high`나 심층 리뷰를 쓰지 않는다.
