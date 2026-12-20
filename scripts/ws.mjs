@@ -4,7 +4,7 @@
 // 인증은 이 기기에서 Cloudflare Access에 로그인한 사람의 토큰(`cloudflared access token`)이다. 패키지 없음, Node 18+.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { createReadStream, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { constants, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -30,7 +30,7 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
                                                --usable은 조회 오류 없이 잔액이 남은 키만 잔액 큰 순으로
   ws drive-upload --account <Drive 계정 이메일> --to "<폴더/경로>" [--dry-run] <파일 또는 폴더…>
                                                workspace에 연결된 Drive 계정의 내 드라이브 비공개 폴더로 큰 파일을 나눠 올림.
-                                               폴더 인자는 그 안의 파일(숨김 제외, 하위 폴더 제외). 경로는 없으면 만듦.
+                                               최대 1000개, 폴더 안의 숨김 파일·하위 폴더·심볼릭 링크 제외. 직접 지정한 링크는 거절.
                                                같은 이름·내용이 이미 있으면 건너뛰고, 끊기면 같은 명령을 다시 실행해 이어 올림.
                                                --dry-run은 계정·폴더·용량·파일 상태만 확인(아무것도 만들거나 올리지 않음)
 날짜는 YYYY-MM-DD.
@@ -289,32 +289,67 @@ const finishWith = (value, code) => process.stdout.write(`${JSON.stringify(value
 /** The files to send: each argument, or a folder's own regular, non-hidden files in name order. */
 function driveFiles(paths) {
   const out = [];
-  for (const p of paths) {
-    let st;
-    try { st = statSync(p); } catch { fail(`파일을 찾지 못했습니다: ${p}`); }
-    const list = st.isDirectory()
-      ? readdirSync(p).filter((n) => !n.startsWith('.')).sort().map((n) => join(p, n)).filter((f) => statSync(f).isFile())
-      : [p];
-    for (const f of list) {
-      const s = statSync(f);
-      if (!s.isFile()) fail(`일반 파일이 아닙니다: ${f}`);
-      if (s.size === 0) fail(`빈 파일은 올리지 않습니다: ${f}`);
-      const name = basename(f).normalize('NFC');
-      const ext = name.split('.').pop().toLowerCase();
-      out.push({ path: f, name, size: s.size, mtime: s.mtimeMs, mime: MIME[ext] ?? 'application/octet-stream' });
+  const names = new Set();
+  const inspect = (path) => {
+    try { return lstatSync(path, { bigint: true }); } catch { fail(`파일을 확인하지 못했습니다: ${path}`); }
+  };
+  function add(path, st) {
+    if (!st.isFile()) fail(`일반 파일이나 폴더만 지정해 주세요(심볼릭 링크 제외): ${path}`);
+    if (out.length >= 1000) fail('한 번에 파일을 1000개까지만 올릴 수 있습니다.');
+    const name = basename(path).normalize('NFC');
+    if (name !== name.trim() || /\p{Cc}/u.test(name)) fail('파일 이름에 앞뒤 공백이나 제어 문자를 쓸 수 없습니다.');
+    if (names.has(name)) fail(`같은 이름의 파일이 둘 이상입니다: ${name}`);
+    names.add(name);
+    if (st.size === 0n) fail(`빈 파일은 올리지 않습니다: ${path}`);
+    const ext = name.split('.').pop().toLowerCase();
+    out.push({ path, name, size: Number(st.size), st, mime: MIME[ext] ?? 'application/octet-stream' });
+  }
+  for (const arg of paths) {
+    // A trailing slash or /. would make lstat follow a link to a directory.
+    const path = arg.replace(/(?:\/\.?)+$/, '') || (arg ? '/' : '');
+    const st = inspect(path);
+    if (!st.isDirectory()) { add(path, st); continue; }
+    let entries;
+    try { entries = readdirSync(path); } catch { fail(`폴더를 읽지 못했습니다: ${path}`); }
+    for (const entry of entries.sort()) {
+      if (entry.startsWith('.')) continue;
+      const file = `${path}/${entry}`;
+      const child = inspect(file);
+      if (child.isFile()) add(file, child);
     }
+    const after = inspect(path);
+    if (after.dev !== st.dev || after.ino !== st.ino) fail(`폴더가 바뀌었습니다: ${path}`);
   }
   if (!out.length) fail(`올릴 파일이 없습니다. ${DRIVE_USAGE}`);
-  const names = out.map((f) => f.name);
-  const twice = names.find((n, i) => names.indexOf(n) !== i);
-  if (twice) fail(`같은 이름의 파일이 둘 이상입니다: ${twice}`);
   return out;
 }
 
-async function md5File(path) {
-  const h = createHash('md5');
-  for await (const chunk of createReadStream(path, { highWaterMark: 4 * 1024 * 1024 })) h.update(chunk);
-  return h.digest('hex');
+async function checkFile(handle, f) {
+  const now = await handle.stat({ bigint: true });
+  const st = f.st;
+  if (!now.isFile() || now.dev !== st.dev || now.ino !== st.ino || now.size !== st.size || now.mtimeNs !== st.mtimeNs) {
+    fail(`파일이 바뀌었습니다: ${f.name}. 다시 실행해 주세요.`);
+  }
+}
+
+async function openFile(f) {
+  let handle;
+  try {
+    // O_NONBLOCK also prevents a FIFO swapped in after lstat from hanging open().
+    handle = await open(f.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch { fail(`파일이 바뀌었거나 열 수 없습니다: ${f.name}`); }
+  await checkFile(handle, f);
+  return handle;
+}
+
+async function md5File(f) {
+  const handle = await openFile(f);
+  try {
+    const h = createHash('md5');
+    for await (const chunk of handle.createReadStream({ autoClose: false, highWaterMark: 4 * 1024 * 1024 })) h.update(chunk);
+    await checkFile(handle, f);
+    return h.digest('hex');
+  } finally { await handle.close(); }
 }
 
 /** A workspace token, read again every 10 minutes during a long upload. */
@@ -323,47 +358,51 @@ function tokenSource(url) {
   return () => { if (!t || Date.now() - at > 600_000) { t = token(url); at = Date.now(); } return t; };
 }
 
-/** One /api/cli request: its data, or the failure (exit 2 when a person must log in). `soft` returns errors instead. */
-async function cli(url, tok, body, { soft = false } = {}) {
-  let res;
+/** A failed PUT may already have reached Drive. The caller probes drive_upload before resending bytes. */
+async function driveRequest(url, tok, body, chunk) {
+  const suffix = chunk ? `/drive-chunk?u=${encodeURIComponent(chunk.upload)}&offset=${chunk.offset}` : '';
+  let res; let text;
   try {
-    res = await fetch(`${url}/api/cli`, {
-      method: 'POST', redirect: 'manual',
-      headers: { 'cf-access-token': tok(), 'content-type': 'application/json', 'x-workspace-cli': '1' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(DRIVE_TIMEOUT),
+    res = await fetch(`${url}/api/cli${suffix}`, {
+      method: chunk ? 'PUT' : 'POST', redirect: 'manual',
+      headers: { 'cf-access-token': tok(), 'content-type': chunk ? 'application/octet-stream' : 'application/json', 'x-workspace-cli': '1' },
+      body: chunk ? body : JSON.stringify(body), signal: AbortSignal.timeout(chunk ? CHUNK_TIMEOUT : DRIVE_TIMEOUT),
     });
-  } catch (e) {
-    if (soft) return { retry: true, message: isTimeout(e) ? '응답 시간 초과' : `연결 실패(${e.cause?.code ?? e.message})` };
-    fail(isTimeout(e) ? '응답 시간이 초과되었습니다. 같은 명령을 다시 실행하면 이어 올립니다.' : `연결하지 못했습니다: ${e.cause?.code ?? e.message}`);
-  }
-  if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
-  let out;
-  try { out = JSON.parse(await res.text()); } catch {
+    if (res.status === 401 || (res.status >= 300 && res.status < 400)) fail(LOGIN, 2);
     if (res.status === 403) fail('이 계정은 workspace 관리자가 아닙니다(403).');
-    if (soft && res.status >= 500) return { retry: true, message: `서버 응답 ${res.status}` };
-    fail(`응답을 읽지 못했습니다(${res.status}).`);
+    text = await res.text();
+  } catch (e) {
+    return { retry: true, message: isTimeout(e) ? '응답 시간 초과' : `연결 실패(${e.cause?.code ?? e.message})` };
   }
-  if (!out?.ok) {
-    if (soft && res.status >= 500) return { retry: true, message: out?.message ?? `서버 응답 ${res.status}` };
-    fail(out?.message ?? `실패했습니다(${res.status}).`);
-  }
-  return { data: out.data };
+  let out;
+  try { out = JSON.parse(text); } catch { /* proxy error page */ }
+  if (res.ok && out?.ok === true && out.data) return { data: out.data };
+  const message = out?.message ?? `서버 응답 오류(${res.status})`;
+  if (chunk && res.status === 409 && Number.isSafeInteger(out?.offset) && out.retry !== false) return { retry: true, message, offset: out.offset };
+  if (out?.retry !== false && ([408, 429, 500, 502, 503, 504].includes(res.status)
+    || (chunk && res.status === 410) || (res.status === 400 && out?.retry === true))) return { retry: true, message };
+  fail(message);
 }
 
-/** One chunk: the server's answer as {status, body}, or a network failure as {retry}. */
-async function sendChunk(url, tok, upload, offset, bytes) {
-  let res;
-  try {
-    res = await fetch(`${url}/api/cli/drive-chunk?u=${encodeURIComponent(upload)}&offset=${offset}`, {
-      method: 'PUT', redirect: 'manual',
-      headers: { 'cf-access-token': tok(), 'content-type': 'application/octet-stream', 'x-workspace-cli': '1' },
-      body: bytes, signal: AbortSignal.timeout(CHUNK_TIMEOUT),
-    });
-  } catch (e) { return { retry: true, message: isTimeout(e) ? '조각 전송 시간 초과' : `연결 실패(${e.cause?.code ?? e.message})` }; }
-  if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
-  let body = {};
-  try { body = JSON.parse(await res.text()); } catch { /* a proxy page */ }
-  return { status: res.status, body };
+async function waitForRetry(failures, message) {
+  if (failures > RETRIES) fail(`${message}. 같은 명령을 다시 실행하면 이어 올립니다.`);
+  note(`${message} — 잠시 뒤 이어 올립니다(${failures}/${RETRIES}).`);
+  await sleep(RETRY_MS * failures);
+}
+
+async function drivePlan(url, tok, target, files) {
+  for (let failures = 0; ; failures++) {
+    const r = await driveRequest(url, tok, { op: 'drive_plan', ...target, files });
+    if (r.retry) { await waitForRetry(failures + 1, r.message); continue; }
+    const rows = r.data.files;
+    const expected = new Set(files.map((f) => f.name));
+    if (!Array.isArray(rows) || rows.length !== files.length
+      || !rows.every((row) => expected.delete(row?.name) && ['missing', 'present', 'conflict'].includes(row.status))) {
+      fail('서버 확인 목록의 파일 이름·건수 또는 상태가 요청과 맞지 않습니다.');
+    }
+    if (r.data.late) note('경고: Drive 변경 사항을 workspace에 기록하지 못했습니다.');
+    return r.data;
+  }
 }
 
 async function readAt(handle, buf, len, offset) {
@@ -378,45 +417,48 @@ async function readAt(handle, buf, len, offset) {
 
 /** Uploads one file, resuming where the server says; returns the verified result. */
 async function uploadOne(url, tok, target, f) {
-  const now = statSync(f.path);
-  if (now.size !== f.size || now.mtimeMs !== f.mtime) fail(`올리기 전에 파일이 바뀌었습니다: ${f.name}. 다시 실행해 주세요.`);
   const start = { op: 'drive_upload', account: target.account, path: target.path, name: f.name, size: f.size, md5: f.md5, mime: f.mime };
-  let handle; let buf; let failures = 0; let shown = 0;
+  let handle; let buf; let failures = 0; let shown = 0; let furthest = 0;
   try {
     for (;;) {
-      const s = await cli(url, tok, start, { soft: true });
-      if (s.retry) {
-        if (++failures > RETRIES) fail(`${f.name}: ${s.message}. 같은 명령을 다시 실행하면 이어 올립니다.`);
-        await sleep(RETRY_MS * failures); continue;
-      }
+      const s = await driveRequest(url, tok, start);
+      if (s.retry) { await waitForRetry(++failures, `${f.name}: ${s.message}`); continue; }
       let d = s.data;
       while (d.status === 'upload') {
-        handle ??= await open(f.path, 'r');
-        buf ??= Buffer.allocUnsafe(d.chunk);
+        if (!Number.isSafeInteger(d.offset) || d.offset < 0 || d.offset >= f.size
+          || !Number.isSafeInteger(d.chunk) || d.chunk <= 0 || !d.upload) fail(`${f.name}: 잘못된 조각 위치 또는 크기입니다.`);
+        furthest = Math.max(furthest, d.offset);
+        handle ??= await openFile(f);
         const len = Math.min(d.chunk, f.size - d.offset);
-        const r = await sendChunk(url, tok, d.upload, d.offset, await readAt(handle, buf, len, d.offset));
-        if (r.status === 200 && r.body?.ok) {
-          failures = 0;
-          d = { ...d, ...r.body.data };
-          if (Date.now() - shown > 2000 || d.status !== 'upload') {
-            shown = Date.now();
-            note(`${f.name} ${gb(d.status === 'upload' ? d.offset : f.size)} / ${gb(f.size)} (${Math.floor(((d.status === 'upload' ? d.offset : f.size) / f.size) * 100)}%)`);
-          }
+        if (!buf || buf.length < len) buf = Buffer.allocUnsafe(len);
+        const bytes = await readAt(handle, buf, len, d.offset);
+        await checkFile(handle, f);
+        const r = await driveRequest(url, tok, bytes, d);
+        if (r.retry) {
+          await waitForRetry(++failures, `${f.name}: ${r.message}`);
+          if (r.offset === undefined) break;
+          d.offset = r.offset;
           continue;
         }
-        if (r.status === 409 && Number.isSafeInteger(r.body?.offset)) { d = { ...d, offset: r.body.offset }; continue; }
-        if (r.status === 403) fail('이 계정은 workspace 관리자가 아닙니다(403).');
-        if (r.status === 422 || r.status === 413 || (r.status === 400 && !r.body?.retry)) fail(`${f.name}: ${r.body?.message ?? `실패했습니다(${r.status}).`}`);
-        // Busy, a lost connection, Google's own error, or an ended session: wait, then ask the server where it stands.
-        if (++failures > RETRIES) fail(`${f.name}: ${r.body?.message ?? r.message ?? `실패(${r.status})`}. 같은 명령을 다시 실행하면 이어 올립니다.`);
-        note(`${f.name}: ${r.body?.message ?? r.message ?? `응답 ${r.status}`} — 잠시 뒤 이어 올립니다(${failures}/${RETRIES}).`);
-        await sleep(RETRY_MS * failures);
-        break;
+        const next = r.data;
+        // Google 308 arrives as status "upload". Replaying old bytes after a reset is not new progress.
+        if (next.status === 'upload' && (!Number.isSafeInteger(next.offset) || next.offset <= d.offset)) {
+          await waitForRetry(++failures, `${f.name}: 서버 수신 위치가 전진하지 않았습니다`);
+          break;
+        }
+        d = next.status === 'upload' ? { ...d, ...next } : next;
+        if (d.offset > furthest) failures = 0;
+        if (Date.now() - shown > 2000 || d.status !== 'upload') {
+          shown = Date.now();
+          const received = d.status === 'upload' ? d.offset : f.size;
+          note(`${f.name} ${gb(received)} / ${gb(f.size)} (${Math.floor(received / f.size * 100)}%)`);
+        }
       }
-      if (d.status === 'done' || d.status === 'present') {
-        if (d.size !== f.size || d.md5 !== f.md5 || d.verified !== true) fail(`${f.name}: 서버가 확인한 크기·MD5가 원본과 다릅니다.`);
-        return { name: f.name, size: f.size, md5: f.md5, id: d.id, status: d.status === 'done' ? 'uploaded' : 'present' };
-      }
+      if (d.status === 'upload') continue;
+      if (d.status !== 'done' && d.status !== 'present') fail(`${f.name}: 알 수 없는 업로드 상태입니다.`);
+      if (d.size !== f.size || d.md5 !== f.md5 || d.verified !== true) fail(`${f.name}: 서버가 확인한 크기·MD5가 원본과 다릅니다.`);
+      if (d.late) note(`경고: ${f.name}을 Drive에 올렸지만 workspace 색인·감사 기록에 실패했습니다.`);
+      return { name: f.name, size: f.size, md5: f.md5, id: d.id, status: d.status === 'done' ? 'uploaded' : 'present', ...(d.late ? { late: true } : {}) };
     }
   } finally { await handle?.close(); }
 }
@@ -432,9 +474,9 @@ async function driveUpload(args) {
   const files = driveFiles(left);
   const total = files.reduce((n, f) => n + f.size, 0);
   note(`${files.length}개 파일 ${gb(total)}의 MD5를 계산합니다.`);
-  for (const f of files) f.md5 = await md5File(f.path);
+  for (const f of files) f.md5 = await md5File(f);
   const want = files.map(({ name, size, md5 }) => ({ name, size, md5 }));
-  const plan = (await cli(url, tok, { op: 'drive_plan', account: opts.account, path: opts.to, create: !dryRun, files: want })).data;
+  const plan = await drivePlan(url, tok, { account: opts.account, path: opts.to, create: !dryRun }, want);
   const conflicts = plan.files.filter((f) => f.status === 'conflict').map((f) => f.name);
   const report = { account: plan.account, path: plan.path, folder: plan.folder, quota: plan.quota, need_bytes: plan.need_bytes, fits: plan.fits };
   if (dryRun) {
@@ -451,7 +493,7 @@ async function driveUpload(args) {
     results.push(await uploadOne(url, tok, target, f));
   }
   // The server's own listing, once everything is sent: every file there with the same size and MD5.
-  const check = (await cli(url, tok, { op: 'drive_plan', account: target.account, path: target.path, files: want })).data;
+  const check = await drivePlan(url, tok, target, want);
   const missing = check.files.filter((f) => f.status !== 'present').map((f) => f.name);
   if (missing.length) fail(`올린 뒤 확인에서 빠졌거나 다른 파일이 있습니다: ${missing.join(', ')}`);
   return finishWith({ ...report, folder: check.folder, quota: check.quota, verified: true, files: results }, 0);
