@@ -388,6 +388,54 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual([a["secretName"] for a in self.pushed()[0]["snapshot"]["accounts"]], ["GPT_ADMIN_KEY_A"])
 
+    def test_sent_amounts_and_status_agree_at_rounding_edges(self):
+        """서버는 상태를 다시 계산하지 않는다. 정확한 합계가 보낼 실수로 반올림돼도 보내는 세 값과 상태가 맞아야 ws가 받는다."""
+        cases = [  # (기준액, 사용액 원문) -> 보내는 (기준액, 사용액, 잔액, 상태)
+            ("200", "179.999999999999999", (200.0, 180.0, 20.0, "잔액 적음")),
+            ("200", "199.99999999999999", (200.0, 200.0, 0.0, "소진 추정")),
+            ("100", "89.9999999999999995", (100.0, 90.0, 10.0, "잔액 적음")),
+            ("0.7", "0.63", (0.7, 0.63, 0.07, "잔액 적음")),
+            ("200", "199.9999999", (200.0, 199.9999999, 1e-07, "잔액 적음")),
+            ("200", "179.99", (200.0, 179.99, 20.01, "OK")),
+            ("0", "0", (0.0, 0.0, 0.0, "소진 추정")),
+        ]
+        for budget, used, expected in cases:
+            with self.subTest(budget=budget, used=used):
+                self.ws.requests.clear()
+                self.listing(with_meta(KEYS, GPT_ADMIN_KEY_A={"budget": budget, "since": "2026-01-01"}))
+                code, text = self.run_main("push", openai=openai_page(used), anthropic=anthropic_page("0"))
+                self.assertEqual(code, 0, text)  # 실제 ws.mjs가 검사하고 보냈다
+                [row] = [a for a in self.pushed()[0]["snapshot"]["accounts"] if a["label"] == "A"]
+                self.assertEqual((row["budgetUsd"], row["usedUsd"], row["remainingUsd"], row["status"]), expected)
+
+    def test_status_rule_matches_ws_on_every_cent_budget(self):
+        """기준액 $0~$200 모든 센트에서 10% 경계 안팎과 반올림 경계를 만들고, 보내는 값으로 정한 상태를 ws가 그대로 받는지 본다."""
+        rows = []
+        for cents in range(20001):
+            budget = Fraction(cents, 100)
+            for used in (budget * 9 / 10, budget * 9 / 10 - Fraction(1, 10**30), budget * 9 / 10 + Fraction(1, 10**30),
+                         budget * 89 / 100, budget - Fraction(1, 10**18), budget, budget + 1):
+                if used < 0:  # cost_of가 음수 합계를 거절한다
+                    continue
+                with patch.object(mod, "cost_of", lambda tag, key, since, used=used: used):
+                    row = mod.query({"tag": "GPT", "name": "GPT_ADMIN_KEY_A", "label": "A", "since": "2026-01-01",
+                                     "budget": budget, "key": OPENAI})
+                b, u, r = row["budgetUsd"], row["usedUsd"], row["remainingUsd"]
+                self.assertEqual(r == 0, u >= b, row)
+                tenth = mod.Decimal(cents) / 1000  # 정확한 10%
+                expected = "소진 추정" if r == 0 else "잔액 적음" if mod.Decimal(repr(r)) <= min(20, tenth) else "OK"
+                self.assertEqual(row["status"], expected, row)
+                rows.append(row)
+        # 직접 나눗셈(0.7 / 10)으로는 틀리는 기준액과 반올림 경계 행을 실제 ws.mjs credits-sync에 넣는다.
+        edges = [r for r in rows if r["budgetUsd"] / 10 != float(mod.Decimal(repr(r["budgetUsd"])) / 10) or 0 < r["remainingUsd"] < 1e-6]
+        self.assertGreater(len(edges), 1000)
+        for start in range(0, 1000, 100):
+            batch = [{**r, "secretName": f"GPT_ADMIN_KEY_{n}", "label": str(n)} for n, r in enumerate(edges[start:start + 100])]
+            snapshot = {"checkedAt": "2026-12-18T00:00:00Z", "accounts": batch}
+            self.assertEqual(self.ws_sync(json.dumps(snapshot, ensure_ascii=False)), 0)
+            flipped = [{**r, "status": "OK" if r["status"] != "OK" else "잔액 적음"} for r in batch[:1]] + batch[1:]
+            self.assertEqual(self.ws_sync(json.dumps({**snapshot, "accounts": flipped}, ensure_ascii=False)), 1)
+
     def test_ws_failures_use_fixed_messages(self):
         # 서버 오류 문구에 키나 다른 내용이 섞여도 옮기지 않는다(키 검사는 run_main 공통).
         self.ws_reply = {"ok": False, "message": f"거절 {OPENAI} {ANTHROPIC}"}

@@ -103,14 +103,23 @@ const isStamp = (v) => typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d
 // 1e11, then keeps its cents as a double. The limit applies to the double that is sent, so 1000000000.0000000001 is 1e9
 // and passes. scripts/api-credits.py has the same limits.
 const isUsd = (v) => typeof v === 'number' && v >= 0 && v <= 1e9;
+// The server stores status as sent, so it must follow from the amounts that are sent: status_of in scripts/api-credits.py.
+// 10% of the budget is the double nearest to the budget's decimal text divided by 10 (0.7 / 10 is below 0.07).
+function creditStatus(remaining, budget) {
+  if (remaining === 0) return '소진 추정';
+  const [digits, exp = '0'] = String(budget).split('e');
+  return remaining <= Math.min(20, Number(`${digits}e${Number(exp) - 1}`)) ? '잔액 적음' : 'OK';
+}
 function isCreditAccount(a) {
   if (!hasOnly(a, ['secretName', 'provider', 'label', 'since', 'budgetUsd', 'usedUsd', 'remainingUsd', 'status', 'error'])) return false;
   const [, tag, label] = (typeof a.secretName === 'string' && /^(GPT|ANTHROPIC)_ADMIN_KEY_([A-Z0-9_]{1,60})$/.exec(a.secretName)) || [];
   return !!tag && a.provider === (tag === 'GPT' ? 'OpenAI' : 'Anthropic') && a.label === label
     && typeof a.since === 'string' && isStamp(`${a.since}T00:00:00Z`)
     && [a.budgetUsd, a.usedUsd, a.remainingUsd].every(isUsd)
-    && Math.abs(a.remainingUsd - Math.max(0, a.budgetUsd - a.usedUsd)) < 1e-6 // float error only, never a cent
-    && ['OK', '잔액 적음', '소진 추정'].includes(a.status) && a.error === null;
+    // Spent or over budget leaves exactly 0; otherwise a positive balance off by float error only, never a cent.
+    && (a.usedUsd >= a.budgetUsd ? a.remainingUsd === 0
+      : a.remainingUsd > 0 && Math.abs(a.remainingUsd - (a.budgetUsd - a.usedUsd)) < 1e-6)
+    && a.status === creditStatus(a.remainingUsd, a.budgetUsd) && a.error === null;
 }
 function isCreditsSnapshot(s) {
   return hasOnly(s, ['checkedAt', 'accounts']) && isStamp(s.checkedAt)

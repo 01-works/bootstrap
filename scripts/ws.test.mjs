@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -514,8 +514,9 @@ test('credits-sync: 허용하지 않은 필드·값·실패 계정은 보내지 
     '5e13': account({ usedUsd: 5e13 }), '유한하지만 큰 금액': account({ usedUsd: 1e307 }),
     '계정 101개': creditSnapshot({ accounts: Array.from({ length: 101 }, (_, i) => creditAccount({ secretName: `GPT_ADMIN_KEY_${i}`, label: String(i) })) }),
     '무한대 금액': JSON.stringify(creditSnapshot()).replace('285.255', '1e999'), '잔액 불일치': account({ remainingUsd: 200 }),
-    '1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.01 }), '1센트 작은 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 379.99 }),
-    '0.1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.001 }),
+    '1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.01, status: 'OK' }),
+    '1센트 작은 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 379.99, status: 'OK' }),
+    '0.1센트 큰 잔액': account({ budgetUsd: 400, usedUsd: 20, remainingUsd: 380.001, status: 'OK' }),
     '실패한 계정': account({ error: '조회 실패' }), '오류에 키': account({ error: key }), '빈 오류': account({ error: '' }),
     '사용액 없음': account({ usedUsd: null }), '모든 계정 실패': creditSnapshot({ accounts: [creditAccount({ usedUsd: null, error: 'x' })] }),
     '같은 계정 두 번': creditSnapshot({ accounts: [creditAccount(), creditAccount()] }),
@@ -534,12 +535,14 @@ test('credits-sync: 소수 금액의 부동소수점 오차는 받는다', async
   const home = makeHome(t);
   setUrl(home, url);
   // api-credits.py가 십진수로 계산해 보내는 값(JS의 뺄셈과 마지막 자리가 다를 수 있다).
-  const amounts = [[400, 20, 380], [0.3, 0.1, 0.2], [300, 285.255, 14.745], [200, 0.0000123, 199.9999877], [1.1, 1, 0.1],
-    [999999999.99, 0.07, 999999999.92], [999999999.99, 123456789.123456, 876543210.866544], [200, 200.004, 0], [200, 199.995, 0.005],
-    [1e9, 999999999.99, 0.01], [1e9, 0.01, 999999999.99], [1e9, 0, 1e9], [0, 1e9, 0]];
-  while (amounts.length < 100) amounts.push([1e9, 0.01, 999999999.99]); // the largest number of accounts
-  const accounts = amounts.map(([budgetUsd, usedUsd, remainingUsd], i) => creditAccount({
-    secretName: `GPT_ADMIN_KEY_${i}`, label: String(i), budgetUsd, usedUsd, remainingUsd }));
+  const amounts = [[400, 20, 380, 'OK'], [0.3, 0.1, 0.2, 'OK'], [300, 285.255, 14.745, '잔액 적음'],
+    [200, 0.0000123, 199.9999877, 'OK'], [1.1, 1, 0.1, '잔액 적음'], [0.7, 0.63, 0.07, '잔액 적음'],
+    [999999999.99, 0.07, 999999999.92, 'OK'], [999999999.99, 123456789.123456, 876543210.866544, 'OK'],
+    [200, 200.004, 0, '소진 추정'], [200, 199.995, 0.005, '잔액 적음'], [1e9, 999999999.99, 0.01, '잔액 적음'],
+    [1e9, 0.01, 999999999.99, 'OK'], [1e9, 0, 1e9, 'OK'], [0, 1e9, 0, '소진 추정']];
+  while (amounts.length < 100) amounts.push([1e9, 0.01, 999999999.99, 'OK']); // the largest number of accounts
+  const accounts = amounts.map(([budgetUsd, usedUsd, remainingUsd, status], i) => creditAccount({
+    secretName: `GPT_ADMIN_KEY_${i}`, label: String(i), budgetUsd, usedUsd, remainingUsd, status }));
   assert.ok(amounts.some(([b, u, r]) => b > u && b - u !== r));
   const sent = await runWs(['credits-sync'], { home, input: JSON.stringify(creditSnapshot({ accounts })) });
   assert.equal(sent.code, 0, sent.stderr);
@@ -550,6 +553,47 @@ test('credits-sync: 소수 금액의 부동소수점 오차는 받는다', async
   assert.equal((await runWs(['credits-sync'], { home, input: top.replace('285.255', '1000000000.0000000001') })).code, 0);
   assert.equal(requests.at(-1).body.snapshot.accounts[0].usedUsd, 1e9);
   assert.equal((await runWs(['credits-sync'], { home, input: top.replace('285.255', '1000000000.0000002') })).code, 1);
+  assert.equal(requests.length, 2);
+});
+
+test('credits-sync: 상태는 보내는 금액에서 나오고, 맞지 않으면 인증·전송 전에 거절한다', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: {} }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  writeFileSync(join(home, 'bin/cloudflared'), '#!/bin/sh\ntouch "$HOME/token-asked"\nprintf test-token\n');
+  const row = ([budgetUsd, usedUsd, remainingUsd, status], i = 0) => creditAccount({
+    secretName: `GPT_ADMIN_KEY_${i}`, label: String(i), budgetUsd, usedUsd, remainingUsd, status });
+  const send = (rows) => runWs(['credits-sync'], { home, input: JSON.stringify(creditSnapshot({ accounts: rows.map(row) })) });
+  // 소진은 잔액이 정확히 0일 때, 잔액 적음은 min($20, 기준액의 10%) 이하일 때(경계 포함).
+  const fine = [[200, 200, 0, '소진 추정'], [200, 250, 0, '소진 추정'], [0, 0, 0, '소진 추정'], [200, 10, 190, 'OK'],
+    [200, 195, 5, '잔액 적음'], [200, 180, 20, '잔액 적음'], [200, 179.99, 20.01, 'OK'], [100, 90, 10, '잔액 적음'],
+    [100, 89.99, 10.01, 'OK'], [1000, 980, 20, '잔액 적음'], [1000, 979.99, 20.01, 'OK'], [200, 199.9999999, 1e-7, '잔액 적음']];
+  const wrong = [[200, 200, 0, 'OK'], [200, 250, 0, 'OK'], [200, 195, 5, 'OK'], [200, 10, 190, '소진 추정'],
+    [100, 50, 50, '잔액 적음'], [0, 0, 0, 'OK'], [200, 180, 20, 'OK'], [200, 179.99, 20.01, '잔액 적음'],
+    // 다 쓰거나 넘겨 쓴 계정의 양수 잔액, 남은 계정의 0 잔액
+    [200, 250, 9e-7, 'OK'], [200, 250, 9e-7, '잔액 적음'], [200, 200, 9e-7, '잔액 적음'], [200, 200, 9e-7, '소진 추정'],
+    [200, 199.9999999, 0, '소진 추정']];
+  for (const r of wrong) {
+    const got = await send([fine[0], r]);
+    assert.equal(got.code, 1, JSON.stringify(r));
+    assert.match(got.stderr, /보내지 않았습니다/);
+  }
+  assert.equal(requests.length, 0);
+  assert.ok(!existsSync(join(home, 'token-asked')));
+  const ok = await send(fine);
+  assert.equal(ok.code, 0, ok.stderr);
+  assert.equal(requests.length, 1);
+
+  // 10%는 기준액의 십진 표기를 10으로 나눈 값이다. 0.7 / 10 같은 나눗셈 오차로 경계의 잔액 적음을 OK로 보지 않는다.
+  const edges = [];
+  for (let c = 1; c <= 20000 && edges.length < 100; c += 1) {
+    const b = c / 100; const tenth = Number(`${c}e-3`);
+    if (b / 10 !== tenth) edges.push([b, Number(`${9 * c}e-3`), tenth, '잔액 적음']);
+  }
+  assert.equal(edges.length, 100);
+  const low = await send(edges);
+  assert.equal(low.code, 0, low.stderr);
+  assert.equal((await send(edges.map(([b, u, r]) => [b, u, r, 'OK']))).code, 1);
   assert.equal(requests.length, 2);
 });
 

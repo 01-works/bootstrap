@@ -251,9 +251,13 @@ def cost_of(tag, key, since):
 
 
 def status_of(remaining, budget):
-    if remaining <= 0:
+    """전송하는 배정밀도 값으로 판정한다. 서버는 상태를 다시 계산하지 않고, ws.mjs credits-sync가 같은 규칙으로 검사한다.
+
+    기준액의 10%는 기준액의 십진 표기(repr)를 10으로 나눈 수에 가장 가까운 배정밀도 값이다(0.7 / 10은 0.07보다 작다).
+    """
+    if remaining == 0:
         return "소진 추정"
-    return "잔액 적음" if remaining <= min(20, budget / 10) else "OK"
+    return "잔액 적음" if remaining <= min(20.0, float(Decimal(repr(budget)) / 10)) else "OK"
 
 
 def query(account):
@@ -266,9 +270,12 @@ def query(account):
         used = cost_of(account["tag"], account["key"], account["since"])
     except AccountError as error:
         return {**row, "usedUsd": None, "remainingUsd": None, "status": "조회 실패", "error": str(error)}
-    remaining = max(Fraction(0), account["budget"] - used)
-    return {**row, "usedUsd": float(used), "remainingUsd": float(remaining),
-            "status": status_of(remaining, account["budget"]), "error": None}
+    # 합계는 정확한 값으로 두고, 보내는 세 값과 상태가 서로 맞게 한다. 반올림으로 사용액이 기준액에 닿으면 잔액은 0이다.
+    # 보내는 사용액이 기준액보다 작으면 정확한 잔액도 0보다 크다(반올림은 순서를 뒤집지 않는다).
+    used_usd = float(used)
+    remaining = float(account["budget"] - used) if used_usd < row["budgetUsd"] else 0.0
+    return {**row, "usedUsd": used_usd, "remainingUsd": remaining,
+            "status": status_of(remaining, row["budgetUsd"]), "error": None}
 
 
 @contextmanager
