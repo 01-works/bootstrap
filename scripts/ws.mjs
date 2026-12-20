@@ -383,7 +383,7 @@ async function driveRequest(url, tok, body, chunk) {
   }
   const message = out?.message ?? `서버 응답 오류(${res.status})`;
   if (chunk && res.status === 409 && Number.isSafeInteger(out?.offset) && out.retry !== false) return { retry: true, message, offset: out.offset };
-  if (out?.retry !== false && ([408, 429, 500, 502, 503, 504].includes(res.status)
+  if (out?.retry !== false && ([408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524].includes(res.status)
     || (chunk && res.status === 410) || (res.status === 400 && out?.retry === true))) return { retry: true, message };
   fail(message);
 }

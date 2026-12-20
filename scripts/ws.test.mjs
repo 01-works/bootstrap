@@ -756,7 +756,7 @@ test('drive-upload: 일부만 받은 조각·409·503·429·응답 본문 시간
   assert.equal(JSON.parse(r.stdout).files[0].late, true);
 });
 
-for (const mode of ['409', '소켓 종료']) {
+for (const mode of ['409', '524', '소켓 종료']) {
   test(`drive-upload: ${mode} 뒤 수신 위치가 계속 전진하면 9회 후에도 이어 올린다`, async (t) => {
     const home = makeHome(t);
     const data = pattern(9 * 1024 + 17, 3);
@@ -765,6 +765,7 @@ for (const mode of ['409', '소켓 종료']) {
       faults: (n) => n <= 9 && (({ up, raw, send, res }) => {
         up.got = Buffer.concat([up.got, raw]);
         if (mode === '409') send(409, { ok: false, offset: up.got.length });
+        else if (mode === '524') res.writeHead(524).end('<html>Timeout</html>');
         else res.destroy();
       }),
     });
@@ -776,7 +777,7 @@ for (const mode of ['409', '소켓 종료']) {
   });
 }
 
-test('drive-upload: 308 무진행·후퇴와 409·429·503·소켓 종료 반복은 재시도 8회 후 멈춘다', async (t) => {
+test('drive-upload: 308 무진행·후퇴와 409·429·503·524·소켓 종료 반복은 재시도 8회 후 멈춘다', async (t) => {
   const home = makeHome(t);
   const dir = mediaDir(home, { x: pattern(3000, 1) });
   const stalled = ({ send }) => send(200, { ok: true, data: { status: 'upload', offset: 0 } });
@@ -787,6 +788,7 @@ test('drive-upload: 308 무진행·후퇴와 409·429·503·소켓 종료 반복
     () => ({ send }) => send(409, { ok: false, offset: 0 }),
     () => ({ send }) => send(429, { ok: false }),
     () => 'busy',
+    () => ({ res }) => res.writeHead(524).end('<html>Timeout</html>'),
     () => 'drop',
   ]) {
     const { url, log } = await withDriveServer(t, { faults });
@@ -803,7 +805,7 @@ test('drive-upload: 308 무진행·후퇴와 409·429·503·소켓 종료 반복
 test('drive-upload: 영구 조각 오류는 재시도하지 않는다', async (t) => {
   const home = makeHome(t);
   const dir = mediaDir(home, { x: 'test' });
-  for (const code of [400, 401, 403, 404, 411, 413, 422, 503]) {
+  for (const code of [400, 401, 403, 404, 411, 413, 422, 503, 524]) {
     const { url, log } = await withDriveServer(t, { faults: { 1: ({ send }) => send(code, { ok: false, retry: false }) } });
     setUrl(home, url);
     const r = await runWs([...driveArgs, dir], { home, env: driveEnv });
