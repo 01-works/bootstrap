@@ -15,6 +15,7 @@ const SUBDIR = 'skills/security-audit';
 // 설치한 커밋을 적어 두는 파일. 이 파일이 있는 폴더만 이 설치기가 교체한다.
 export const MARKER = '.bootstrap-source';
 const markerText = (repo, sha) => `${repo}@${sha}\n`;
+const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // 경로 하나의 상태: absent(없음) · current(같은 커밋) · outdated(이 설치기가 넣은 다른 커밋). 그 밖은 충돌로 중단한다.
 export function inspect(path, { repo = REPO, sha = PINNED_SHA } = {}) {
@@ -23,31 +24,49 @@ export function inspect(path, { repo = REPO, sha = PINNED_SHA } = {}) {
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     throw new Error(`스킬 경로 충돌: ${path} (실폴더가 아님). 덮어쓰지 않았습니다.`);
   }
-  let marker;
-  try { marker = readFileSync(join(path, MARKER), 'utf8'); } catch {
+  // 마커는 링크가 아닌 일반 파일이고 정확히 `<repo>@<40자리 SHA>`일 때만 이 설치기 것으로 본다. 내용은 메시지에 넣지 않는다.
+  let marker = null;
+  try {
+    const file = join(path, MARKER);
+    if (lstatSync(file).isFile()) marker = readFileSync(file, 'utf8');
+  } catch {}
+  if (marker === null) {
     throw new Error(`스킬 경로 충돌: ${path} (이 설치기가 만든 폴더가 아님). 덮어쓰지 않았습니다. 직접 설치한 것이면 지우고 다시 실행하세요.`);
   }
-  if (!marker.startsWith(`${repo}@`)) {
-    throw new Error(`스킬 경로 충돌: ${path} (다른 출처 ${marker.trim()}). 덮어쓰지 않았습니다.`);
+  if (!new RegExp(`^${escapeRe(repo)}@[0-9a-f]{40}\\n$`).test(marker)) {
+    throw new Error(`스킬 경로 충돌: ${path} (${MARKER} 형식이 다름). 덮어쓰지 않았습니다.`);
   }
   let skill = false;
   try { skill = lstatSync(join(path, 'SKILL.md')).isFile(); } catch {}
   return marker === markerText(repo, sha) && skill ? 'current' : 'outdated';
 }
 
-// 받은 폴더 안의 링크가 폴더 밖을 가리키면 복사(cp -rL)로 바깥 파일이 들어오므로 거부한다.
+// 복사(cp -RL)가 링크를 따라가므로, 링크는 스킬 폴더 안의 일반 파일을 가리킬 때만 허용한다.
+// 폴더 링크는 자기·상위 폴더 순환으로 끝없이 복사될 수 있어 모두 거부한다.
 function assertContained(root) {
   const base = realpathSync(root);
   const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.isSymbolicLink()) {
-        const target = realpathSync(path);
-        if (target !== base && !target.startsWith(base + sep)) throw new Error(`스킬 폴더 밖을 가리키는 링크: ${relative(root, path)}`);
+        let target;
+        try { target = realpathSync(path); } catch { throw new Error(`깨진 링크: ${relative(root, path)}`); }
+        if (!target.startsWith(base + sep)) throw new Error(`스킬 폴더 밖을 가리키는 링크: ${relative(root, path)}`);
+        if (!lstatSync(target).isFile()) throw new Error(`파일이 아닌 것을 가리키는 링크: ${relative(root, path)}`);
       } else if (entry.isDirectory()) walk(path);
     }
   };
   walk(root);
+}
+
+// 받은 저장소의 스킬 폴더가 링크 없이 그 자리에 있는 실폴더인지 확인한다.
+function assertRealSource(dir, source) {
+  for (const path of [join(dir, 'skills'), source]) {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`${relative(dir, path)}가 실폴더가 아닙니다`);
+  }
+  if (realpathSync(source) !== join(realpathSync(dir), SUBDIR)) throw new Error(`${SUBDIR}의 실제 위치가 다릅니다`);
+  if (!lstatSync(join(source, 'SKILL.md')).isFile()) throw new Error(`${SUBDIR}/SKILL.md가 일반 파일이 아닙니다`);
 }
 
 // 고정 커밋만 받아 실제 HEAD를 확인한다. 돌려준 폴더는 호출한 쪽이 지운다.
@@ -68,6 +87,7 @@ export function fetchPinned({ repo = REPO, sha = PINNED_SHA, run = spawnSync, tm
     const head = git('rev-parse', 'HEAD').trim();
     if (head !== sha) throw new Error(`받은 커밋이 고정 커밋과 다릅니다: ${head} ≠ ${sha}`);
     const source = join(dir, SUBDIR);
+    assertRealSource(dir, source);
     const skill = readFileSync(join(source, 'SKILL.md'), 'utf8');
     if (!skill.startsWith('---\n') || !new RegExp(`^name: ${NAME}\\s*$`, 'm').test(skill)) {
       throw new Error(`${SUBDIR}/SKILL.md 형식이 예상과 다릅니다`);
@@ -80,28 +100,45 @@ export function fetchPinned({ repo = REPO, sha = PINNED_SHA, run = spawnSync, tm
   }
 }
 
-// 같은 폴더 아래 임시 폴더에 링크를 풀어 복사한 뒤 rename으로 바꿔 넣는다. 기존 폴더는 바꿔 넣은 뒤에 지운다.
-function install(source, dst, state, { repo, sha }) {
+// 두 경로 모두 같은 폴더 아래 임시 폴더에 링크를 풀어 복사(cp -RL)하고 마커를 적어 둔다.
+function stage(source, dst, { repo, sha }) {
   mkdirSync(dirname(dst), { recursive: true });
-  const stage = mkdtempSync(join(dirname(dst), `.${NAME}.`));
+  const dir = mkdtempSync(join(dirname(dst), `.${NAME}.`));
+  const fresh = join(dir, NAME);
+  const copied = spawnSync('cp', ['-RL', source, fresh], { encoding: 'utf8' });
+  if (copied.error || copied.status !== 0) {
+    rmSync(dir, { recursive: true, force: true });
+    throw new Error(`복사 실패: ${(copied.error?.message || copied.stderr).trim()}`);
+  }
+  writeFileSync(join(fresh, MARKER), markerText(repo, sha));
+  return { dir, fresh, old: join(dir, 'old') };
+}
+
+// 준비가 끝난 뒤 하나씩 rename으로 바꿔 넣는다. 바꾸기 직전 상태를 다시 확인해 그 사이 생긴 폴더·링크는 건드리지 않는다.
+// 하나라도 실패하면 이미 바꾼 경로를 역순으로 되돌린다. 예전 폴더는 모두 성공한 뒤에 지운다.
+function commit(items, { repo, sha, rename }) {
+  const done = [];
   try {
-    const fresh = join(stage, NAME);
-    // Node cpSync의 dereference는 맨 위 경로만 풀어서 cp -RL을 쓴다 (원본 README의 설치 방법).
-    const copied = spawnSync('cp', ['-RL', source, fresh], { encoding: 'utf8' });
-    if (copied.error || copied.status !== 0) throw new Error(`복사 실패: ${(copied.error?.message || copied.stderr).trim()}`);
-    writeFileSync(join(fresh, MARKER), markerText(repo, sha));
-    if (state === 'outdated') renameSync(dst, join(stage, 'old'));
-    // 그 사이 다른 것이 생겼으면 rename이 실패하고 그것을 보존한다.
-    try { renameSync(fresh, dst); } catch (error) {
-      if (state === 'outdated' && !present(dst)) renameSync(join(stage, 'old'), dst);
-      throw error;
+    for (const item of items) {
+      const now = inspect(item.path, { repo, sha });
+      if (now !== item.state) throw new Error(`설치 중 상태가 바뀌었습니다: ${item.path} (${item.state} → ${now}). 덮어쓰지 않았습니다.`);
+      if (item.state === 'outdated') rename(item.path, item.staged.old);
+      try { rename(item.staged.fresh, item.path); } catch (error) {
+        if (item.state === 'outdated' && !present(item.path)) renameSync(item.staged.old, item.path);
+        throw error;
+      }
+      done.push(item);
     }
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
+  } catch (error) {
+    for (const item of done.reverse()) {
+      renameSync(item.path, join(item.staged.dir, 'rolled-back'));
+      if (item.state === 'outdated') renameSync(item.staged.old, item.path);
+    }
+    throw error;
   }
 }
 
-export function setup({ home = homedir(), env = process.env, check = false, dryRun = false, repo = REPO, sha = PINNED_SHA, run = spawnSync, tmp = tmpdir(), log = console.log } = {}) {
+export function setup({ home = homedir(), env = process.env, check = false, dryRun = false, repo = REPO, sha = PINNED_SHA, run = spawnSync, tmp = tmpdir(), log = console.log, rename = renameSync } = {}) {
   // 충돌은 전체 계획을 확인한 뒤 쓰기 전에 거부한다.
   const plan = skillDestinations(NAME, { home, env }).map(path => ({ path, state: inspect(path, { repo, sha }) }));
   const todo = plan.filter(({ state }) => state !== 'current');
@@ -115,9 +152,12 @@ export function setup({ home = homedir(), env = process.env, check = false, dryR
   if (check) throw new Error(`${NAME} 스킬이 고정 커밋과 다릅니다. ./bootstrap.sh --only orca`);
   if (dryRun) return { changed: false };
   const fetched = fetchPinned({ repo, sha, run, tmp });
+  const items = [];
   try {
-    for (const { path, state } of todo) install(fetched.source, path, state, { repo, sha });
+    for (const item of todo) items.push({ ...item, staged: stage(fetched.source, item.path, { repo, sha }) });
+    commit(items, { repo, sha, rename });
   } finally {
+    for (const { staged } of items) rmSync(staged.dir, { recursive: true, force: true });
     rmSync(fetched.dir, { recursive: true, force: true });
   }
   return { changed: true };

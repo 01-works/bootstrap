@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -146,4 +146,88 @@ test('CLI: 알 수 없는 인자와 --check 누락은 실패 코드로 알린다
   const check = spawnSync(process.execPath, [script, '--home', f.home, '--check'], { encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: '' } });
   assert.equal(check.status, 1);
   assert.match(check.stdout, /누락/);
+});
+
+test('마커가 링크이거나 형식이 다르면 교체하지 않고 마커 내용을 메시지에 넣지 않는다', t => {
+  const f = fixture(t, ['v1', 'v2']);
+  setup(f.opts({ sha: f.shas[0] }));
+  const claudeMarker = join(paths(f.home)[1], MARKER);
+  const secret = join(f.root, 'secret.txt');
+  writeFileSync(secret, `${f.repo}@${'a'.repeat(40)}\nTOKEN-DO-NOT-PRINT\n`);
+  for (const make of [
+    () => symlinkSync(secret, claudeMarker),
+    () => writeFileSync(claudeMarker, `${f.repo}@invalid\n`),
+    () => writeFileSync(claudeMarker, `${f.repo}@${f.shas[0]}\nTOKEN-DO-NOT-PRINT\n`),
+  ]) {
+    rmSync(claudeMarker, { force: true });
+    make();
+    f.calls.length = 0;
+    assert.throws(() => setup(f.opts({ sha: f.shas[1] })), error => /스킬 경로 충돌/.test(error.message) && !/TOKEN|invalid/.test(error.message));
+    assert.deepEqual(f.calls, []);
+    for (const dst of paths(f.home)) assert.match(readFileSync(join(dst, 'SKILL.md'), 'utf8'), /description: v1/);
+  }
+});
+
+test('받는 동안 대상에 수동 폴더가 생기면 덮어쓰지 않고 먼저 넣은 경로도 되돌린다', t => {
+  const f = fixture(t);
+  const [codex, claude] = paths(f.home);
+  const run = (cmd, args, opts) => {
+    const result = spawnSync(cmd, args, opts);
+    if (args[2] === 'rev-parse') { mkdirSync(claude, { recursive: true }); writeFileSync(join(claude, 'SKILL.md'), 'mine'); }
+    return result;
+  };
+  assert.throws(() => setup(f.opts({ run })), /스킬 경로 충돌/);
+  assert.equal(readFileSync(join(claude, 'SKILL.md'), 'utf8'), 'mine');
+  assert.equal(existsSync(codex), false, '먼저 설치한 경로를 되돌린다');
+  for (const dir of [join(f.home, '.agents/skills'), join(f.home, '.claude/skills')]) {
+    assert.deepEqual(readdirSync(dir).filter(name => name.startsWith('.')), [], '스테이징 폴더를 지운다');
+  }
+  assert.deepEqual(readdirSync(f.tmp), []);
+});
+
+test('두 번째 경로 교체가 실패하면 첫 번째 경로를 예전 내용으로 되돌린다', t => {
+  const f = fixture(t, ['v1', 'v2']);
+  const [codex, claude] = paths(f.home);
+  setup(f.opts({ sha: f.shas[0] }));
+  const rename = (from, to) => {
+    if (to === claude && from.endsWith('/security-audit')) throw Object.assign(new Error('injected rename failure'), { code: 'EIO' });
+    return renameSync(from, to);
+  };
+  assert.throws(() => setup(f.opts({ sha: f.shas[1], rename })), /injected/);
+  for (const dst of [codex, claude]) {
+    assert.match(readFileSync(join(dst, 'SKILL.md'), 'utf8'), /description: v1/);
+    assert.equal(readFileSync(join(dst, MARKER), 'utf8'), `${f.repo}@${f.shas[0]}\n`);
+  }
+  assert.deepEqual(readdirSync(join(f.home, '.agents/skills')), ['security-audit']);
+  assert.deepEqual(readdirSync(join(f.home, '.claude/skills')), ['security-audit']);
+  setup(f.opts({ sha: f.shas[1] }));
+  for (const dst of [codex, claude]) assert.match(readFileSync(join(dst, 'SKILL.md'), 'utf8'), /description: v2/);
+});
+
+test('원본 스킬 폴더가 링크이거나 폴더 링크(자기·상위 순환)가 있으면 거부한다', t => {
+  const commitAll = (f, msg) => {
+    git(f.repo, 'add', '-A');
+    git(f.repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', msg);
+    return git(f.repo, 'rev-parse', 'HEAD');
+  };
+  for (const [name, make, pattern] of [
+    ['self', f => symlinkSync('.', join(f.repo, 'skills/security-audit/loop')), /가리키는 링크/],
+    ['parent', f => symlinkSync('..', join(f.repo, 'skills/security-audit/delegate/up')), /가리키는 링크/],
+    ['dir', f => symlinkSync('delegate', join(f.repo, 'skills/security-audit/delegate-link')), /파일이 아닌 것을 가리키는 링크/],
+    ['root', f => {
+      renameSync(join(f.repo, 'skills/security-audit'), join(f.repo, 'real-skill'));
+      symlinkSync('../real-skill', join(f.repo, 'skills/security-audit'));
+    }, /실폴더가 아닙니다/],
+    ['skills', f => {
+      renameSync(join(f.repo, 'skills'), join(f.repo, 'real-skills'));
+      symlinkSync('real-skills', join(f.repo, 'skills'));
+    }, /실폴더가 아닙니다/],
+  ]) {
+    const f = fixture(t);
+    make(f);
+    const sha = commitAll(f, name);
+    assert.throws(() => setup(f.opts({ sha })), pattern, name);
+    assert.equal(existsSync(join(f.home, '.agents')), false, name);
+    assert.deepEqual(readdirSync(f.tmp), [], name);
+  }
 });
