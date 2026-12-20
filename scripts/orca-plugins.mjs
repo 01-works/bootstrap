@@ -127,8 +127,12 @@ export function parseApprovalDetails(stdout, stderr, source) {
   const capabilities = formatGrantItems(grants?.capabilities ?? data?.capabilities);
   const contributions = formatGrantItems(grants?.contributions ?? data?.contributions);
   const fingerprint = data?.approvalFingerprint ?? data?.fingerprint ?? data?.consentFingerprint ?? null;
-  const command = data?.command ?? data?.approveCommand ?? data?.retryCommand
-    ?? (fingerprint
+  const providedCommand = data?.command ?? data?.approveCommand ?? data?.retryCommand;
+  const command = typeof providedCommand === 'string' && providedCommand.trim()
+    ? (/--environment(?:=|\s|$)/.test(providedCommand)
+      ? providedCommand.trim()
+      : `${providedCommand.trim()} --environment local`)
+    : (fingerprint
       ? `orca plugin install ${source} --environment local --approve ${fingerprint}`
       : `orca plugin install ${source} --environment local`);
   const code = parsed?.error?.code ?? parsed?.code ?? 'approval_required';

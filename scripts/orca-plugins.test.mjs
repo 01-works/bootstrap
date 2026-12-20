@@ -306,6 +306,29 @@ test('parseCliArgs와 parseApprovalDetails·parseInstalledPlugins 경계 케이�
 
   const fallbackDetails = parseApprovalDetails('', 'approval required', 'mswdev.fleet-monitor');
   assert.equal(fallbackDetails.command, 'orca plugin install mswdev.fleet-monitor --environment local');
+
+  const providedWithoutEnv = parseApprovalDetails(JSON.stringify({
+    ok: false,
+    error: {
+      code: 'approval_required',
+      data: {
+        approvalFingerprint: 'ap1-cmd',
+        command: 'orca plugin install mswdev.fleet-monitor --approve ap1-cmd',
+      },
+    },
+  }), '', 'mswdev.fleet-monitor');
+  assert.equal(providedWithoutEnv.command, 'orca plugin install mswdev.fleet-monitor --approve ap1-cmd --environment local');
+
+  const providedWithEnv = parseApprovalDetails(JSON.stringify({
+    ok: false,
+    error: {
+      code: 'approval_required',
+      data: {
+        approveCommand: 'orca plugin install mswdev.fleet-monitor --environment local --approve ap1-cmd',
+      },
+    },
+  }), '', 'mswdev.fleet-monitor');
+  assert.equal(providedWithEnv.command, 'orca plugin install mswdev.fleet-monitor --environment local --approve ap1-cmd');
 });
 
 test('모의 orca CLI로 스크립트를 직접 실행해 dry-run·approval_required·--approve 흐름을 검증한다', t => {

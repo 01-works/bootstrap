@@ -141,18 +141,18 @@ pi update --models
 
   ```sh
   # 공통 (전 기기)
-  orca plugin install mswdev.fleet-monitor
-  orca plugin install https://github.com/01-works/orca-fleet-jobs
+  orca plugin install mswdev.fleet-monitor --environment local
+  orca plugin install https://github.com/01-works/orca-fleet-jobs --environment local
 
   # 호스팅 기기 전용
-  orca plugin install https://github.com/01-works/orca-hosted-domains
+  orca plugin install https://github.com/01-works/orca-hosted-domains --environment local
   ```
 
 - **업데이트·재활성화:** 권한이 늘어나지 않은 업데이트는 `orca plugin update`가 기존 승인을 유지하고, 권한이 늘어나거나 비활성화된 플러그인을 다시 켤 때는 `--approve <fingerprint>`가 필요하다.
 
   ```sh
-  orca plugin update --all
-  orca plugin enable <플러그인 키>   # 필요 시 --approve <fingerprint>
+  orca plugin update --all --environment local
+  orca plugin enable <플러그인 키> --environment local   # 필요 시 --approve <fingerprint>
   ```
 
 - 원격 서버에 Fleet Monitor를 직접 설치할 때는 `--environment`를 붙인다:
