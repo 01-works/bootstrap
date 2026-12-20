@@ -430,7 +430,10 @@ async function uploadOne(url, tok, target, f) {
       while (d.status === 'upload') {
         if (!Number.isSafeInteger(d.offset) || d.offset < 0 || d.offset >= f.size
           || !Number.isSafeInteger(d.chunk) || d.chunk <= 0 || !d.upload) fail(`${f.name}: 잘못된 조각 위치 또는 크기입니다.`);
-        furthest = Math.max(furthest, d.offset);
+        if (d.offset > furthest) {
+          furthest = d.offset;
+          failures = 0;
+        }
         handle ??= await openFile(f);
         const len = Math.min(d.chunk, f.size - d.offset);
         if (!buf || buf.length < len) buf = Buffer.allocUnsafe(len);
@@ -438,7 +441,9 @@ async function uploadOne(url, tok, target, f) {
         await checkFile(handle, f);
         const r = await driveRequest(url, tok, bytes, d);
         if (r.retry) {
-          await waitForRetry(++failures, `${f.name}: ${r.message}`);
+          if (r.offset === undefined || r.offset <= furthest) {
+            await waitForRetry(++failures, `${f.name}: ${r.message}`);
+          }
           if (r.offset === undefined) break;
           d.offset = r.offset;
           continue;
@@ -450,7 +455,6 @@ async function uploadOne(url, tok, target, f) {
           break;
         }
         d = next.status === 'upload' ? { ...d, ...next } : next;
-        if (d.offset > furthest) failures = 0;
         if (Date.now() - shown > 2000 || d.status !== 'upload') {
           shown = Date.now();
           const received = d.status === 'upload' ? d.offset : f.size;
