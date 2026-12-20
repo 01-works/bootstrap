@@ -751,7 +751,7 @@ test('the documented keychain registration keeps a long key whole and stops with
   const existing = registerWithDoc({ key: LONG_KEY, existing: 'sk-test-old-key-000000' });
   assert.equal(existing.status, 1);
   assert.equal(existing.stored, 'sk-test-old-key-000000', '기존 키 그대로');
-  assert.ok(!existing.argv.includes('-i'));
+  assert.ok(!existing.argv.split(/\s+/).includes('-i'));
 
   const badName = registerWithDoc({ name: 'GPT_API_KEY_mac', key: LONG_KEY });
   assert.equal(badName.status, 1);
@@ -761,7 +761,7 @@ test('the documented keychain registration keeps a long key whole and stops with
     const bad = registerWithDoc({ key });
     assert.equal(bad.status, 1);
     assert.equal(bad.stored, null);
-    assert.ok(!bad.argv.includes('-i'), '등록하지 않음');
+    assert.ok(!bad.argv.split(/\s+/).includes('-i'), '등록하지 않음');
   }
 
   const addFail = registerWithDoc({ key: LONG_KEY, mode: 'addfail' });
