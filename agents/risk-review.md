@@ -44,21 +44,31 @@ node scripts/risk-review.mjs tick --dry-run   # 올리지 않고 판정만 본�
 
 설정에 `"credits": true`를 더하면 Infisical `/ai`의 계정별 API 키(`GPT_API_KEY_<계정>`·`ANTHROPIC_API_KEY_<계정>`)를 계정 이름 순으로 먼저 쓴다. OpenAI 키는 Codex가 아니라 [Pi](../TOOLS.md)로 부른다. ChatGPT 구독의 월간 API 크레딧을 받는 조직의 키는 일반 API로는 되지만 Codex에서는 거절된다. Pi는 빈 임시 폴더에서 시작해 PR의 `.pi` 설정과 `AGENTS.md`를 읽지 않고, checkout은 경로로만 알려 준다. 도구는 `read`·`ls`만 연다(`grep`·`find`는 `rg`·`fd`가 필요한데 설치하지 않는다). 답은 전체가 JSON 객체 하나(또는 그것을 감싼 코드 울타리)이고 스키마에 맞을 때만 받는다. 키는 환경 변수로만 넘기고, Pi를 실행할 수 없으면(없음·옵션 불일치) 구독 Codex로 넘어간다. Claude 키는 Claude Code 예비가 쓴다. 인증·잔액·한도 오류나 결과 형식 오류면 다음 계정으로, 모두 실패하면 API 인증 환경 변수를 지운 구독 로그인으로 한 번 더 한다. 그 밖의 오류(시간 초과 등)는 거기서 멈춘다. PR 하나의 리뷰는 모두 합쳐 45분 안에서 끝낸다. 로그·리뷰 본문에는 키 값, 키 모양의 문자열, 개인키 블록을 지워서 남긴다. 리뷰 도구(Codex·Pi·Claude)가 checkout 밖 파일을 읽지 못하게 막는 격리는 아직 없다([#322](https://github.com/01-works/bootstrap/issues/322)).
 
-Infisical 대신 리뷰 기기 로그인 키체인에 둔 키만 쓰려면 `"credits": {"keychain": ["GPT_API_KEY_<계정>", "ANTHROPIC_API_KEY_<계정>"]}`로 쓴다. 적은 이름만 로그인 키체인 파일(`~/Library/Keychains/login.keychain-db`)에서 서비스 `bootstrap.risk-review`, 계정 = 키 이름인 일반 암호를 `/usr/bin/security find-generic-password -w`로 읽고 Infisical은 부르지 않는다. 순서·다음 계정·구독 전환은 위와 같다. 조회에 실패하면 이름과 종류(항목 없음·시간 초과·종료 코드)만 로그에 남기고 건너뛴다.
+Infisical 대신 리뷰 기기 로그인 키체인에 둔 키만 쓰려면 `"credits": {"keychain": ["GPT_API_KEY_<계정>", "ANTHROPIC_API_KEY_<계정>"]}`로 쓴다. 적은 이름만 로그인 키체인 파일(`~/Library/Keychains/login.keychain-db`)에서 서비스 `bootstrap.risk-review`, 계정 = 키 이름인 일반 암호를 `/usr/bin/security find-generic-password -w`로 읽고 Infisical은 부르지 않는다. 순서·다음 계정·구독 전환은 위와 같다. security는 지정한 키체인을 열지 못하면 경고를 stderr에 내고 기본 검색 목록의 다른 키체인 값을 종료 0으로 돌려줄 수 있어서, stderr가 있으면 값을 버린다. 조회에 실패하면 이름과 종류(항목 없음·시간 초과·경고·종료 코드)만 로그에 남기고 건너뛰며, 하나도 못 읽으면 구독 로그인으로 한다.
 
-키는 리뷰 기기에서 소유자가 직접 등록한다. `add-generic-password`의 끝 `-w` 입력 창은 128바이트에서 잘라 저장하므로 쓰지 않는다. 아래는 값을 셸 내장 명령(`read`·`printf`)과 파이프로만 넘겨 인자·셸 기록·파일에 남기지 않는다. 터미널 한 줄 입력 한도(1024바이트)보다 짧은 키만 붙여 넣는다. `-U`를 쓰지 않으므로 같은 이름이 이미 있으면 등록이 실패하고 기존 키는 그대로다. 바꾸려면 먼저 그 항목을 지운다. 등록 뒤 읽어 온 값이 입력과 같은지 확인하고, 다르면 방금 만든 항목을 지운다.
+키는 리뷰 기기에서 소유자가 직접 등록한다. `add-generic-password`의 끝 `-w` 입력 창은 128바이트에서 잘라 저장하므로 쓰지 않는다. 아래 절차는 기록을 끈 새 Bash(`bash --norc --noprofile`)에 붙여 넣고 마지막 줄의 계정 이름만 바꿔 실행한다. 키는 화면에 보이지 않는 입력으로 받아 셸 내장 `printf`와 파이프로만 `security -i`에 넘기므로 인자·기록·파일에 남지 않는다(터미널 한 줄 한도 1024바이트 미만). 이름·키 형식, 같은 이름이 없음(항목 없음 종료 44), 등록 성공, 다시 읽기 성공(경고 없음)과 값 일치를 차례로 확인하고, 어느 하나라도 아니면 그 자리에서 멈춘다. 멈춰도 아무것도 지우거나 덮어쓰지 않는다(`-U`를 쓰지 않는다). 이미 있는 키를 바꾸거나 일치하지 않는 항목을 정리하는 일은 소유자가 키체인 접근 앱에서 직접 판단한다.
 
 ```bash
-NAME=GPT_API_KEY_<계정>; KC="$HOME/Library/Keychains/login.keychain-db"
-[[ $KC != *[[:space:]]* ]] || echo '홈 경로에 공백이 있어 이 절차를 쓸 수 없음'
-IFS= read -rs KEY            # 키를 붙여 넣고 Enter. 화면·기록에 남지 않는다.
-[[ $KEY =~ ^sk-[A-Za-z0-9_-]+$ ]] && printf 'add-generic-password -s bootstrap.risk-review -a %s -w %s %s\n' "$NAME" "$KEY" "$KC" | /usr/bin/security -i
-[[ "$(/usr/bin/security find-generic-password -s bootstrap.risk-review -a "$NAME" -w "$KC")" == "$KEY" ]] && echo 일치 || echo '다름: 방금 만든 항목을 지운다'
-unset KEY
-# 다를 때: /usr/bin/security delete-generic-password -s bootstrap.risk-review -a "$NAME" "$KC"
+set +o history
+risk_review_add_key() (
+  set -u
+  name=$1 sec=/usr/bin/security svc=bootstrap.risk-review kc="$HOME/Library/Keychains/login.keychain-db"
+  stop() { echo "중단: $1 (지우거나 덮어쓴 것 없음)" >&2; exit 1; }
+  [[ $name =~ ^(GPT_API_KEY_|ANTHROPIC_API_KEY_)[A-Z0-9_]+$ ]] || stop '키 이름 형식이 다름'
+  [[ $kc != *[[:space:]]* ]] || stop '홈 경로에 공백이 있음'
+  "$sec" find-generic-password -s "$svc" -a "$name" "$kc" >/dev/null 2>&1; rc=$?
+  [[ $rc == 44 ]] || stop "같은 이름이 이미 있거나 확인 실패(종료 $rc)"
+  IFS= read -rs -p '키(보이지 않음): ' key; echo >&2
+  [[ $key =~ ^sk-[A-Za-z0-9_-]{10,}$ ]] || stop '키 형식이 다름'
+  printf 'add-generic-password -s %s -a %s -w %s %s\n' "$svc" "$name" "$key" "$kc" | "$sec" -i >/dev/null 2>&1 || stop '등록 실패'
+  got=$("$sec" find-generic-password -s "$svc" -a "$name" -w "$kc" 2>&1) || stop '다시 읽기 실패'
+  [[ $got == "$key" ]] || stop '다시 읽은 값이 입력과 다름'
+  echo "등록 확인: $name (${#key}자)"
+)
+risk_review_add_key GPT_API_KEY_<계정>
 ```
 
-`-T`·`-A`로 접근 앱을 더하지 않는다. 만든 프로그램(`/usr/bin/security`)만 확인 창 없이 읽는 기본 ACL이지만, 같은 사용자의 어느 프로세스든 그 프로그램을 부르면 읽을 수 있다는 뜻이다. 로그인 키체인이 잠겨 있거나(GUI 로그인 전) 확인 창이 뜨면 조회는 10초 뒤 시간 초과로 건너뛰고 구독 로그인으로 간다. 에이전트는 키체인 확인 창·잠금 해제를 대신 승인하지 않는다.
+`-T`·`-A`로 접근 앱을 더하지 않는다. 기본 ACL은 만든 프로그램(`/usr/bin/security`)만 확인 창 없이 읽게 하지만, 같은 사용자의 어느 프로세스든 그 프로그램을 부르면 읽을 수 있다는 뜻이다. 로그인 키체인이 잠겨 있거나(GUI 로그인 전) ACL 때문에 확인 창이 뜨면 등록·조회가 GUI 응답을 기다릴 수 있고, 리뷰는 10초 뒤 시간 초과로 그 키를 건너뛴다. 에이전트는 키체인 확인 창·잠금 해제를 대신 승인하지 않는다.
 
 Claude 예비를 쓰려면 설정에 `"claude": {}`를 더한다. Claude Code 설정 폴더를 따로 쓰면 `"claude": {"configDir": "~/<CLAUDE_CONFIG_DIR>"}`로 알려 준다(LaunchAgent는 셸 환경 변수를 받지 않는다). 모든 시도에서 상속된 `ANTHROPIC_API_KEY`·`ANTHROPIC_AUTH_TOKEN`·`ANTHROPIC_BASE_URL`·`OPENAI_API_KEY`·`OPENAI_BASE_URL`·`CODEX_API_KEY`를 지운다(키는 다른 주소로 새지 않게, 구독은 구독 로그인으로만). Claude 사용자 설정의 `apiKeyHelper`는 지우지 못하므로 리뷰 기기에는 두지 않는다. `--bare`는 API 키만 받아 키가 없을 때 구독으로 돌아가지 못하므로 쓰지 않는다.
 

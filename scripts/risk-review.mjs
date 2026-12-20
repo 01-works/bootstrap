@@ -71,7 +71,11 @@ export function loadCreditSecrets({ exec, env = process.env, log = () => {}, key
     for (const name of keychain) {
       if (typeof name !== 'string' || !CREDIT_NAME.test(name)) { log('키체인 키 이름이 형식에 맞지 않아 건너뜀'); continue; }
       try {
-        found.push({ key: name, value: exec(SECURITY, ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', name, '-w', loginKeychain(home)], { timeout: 10_000, env: baseEnv }) });
+        const r = exec(SECURITY, ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', name, '-w', loginKeychain(home)], { timeout: 10_000, env: baseEnv, full: true });
+        // 지정한 키체인을 열지 못하면 security가 경고만 stderr에 내고 기본 검색 목록의 다른 키체인 값을 종료 0으로 돌려줄 수 있다.
+        // 그래서 stderr가 조금이라도 있으면 값을 버린다(경고 원문은 남기지 않는다).
+        if (r.stderr.trim()) { log(`키체인 키 조회 건너뜀 ${name}(경고와 함께 돌아와 버림)`); continue; }
+        found.push({ key: name, value: r.stdout });
       } catch (e) {
         // 오류 문구에 값이 섞일 수 있어 이름과 종류만 남긴다. 44는 항목 없음(errSecItemNotFound)이다.
         const why = e.code === 'ETIMEDOUT' ? '시간 초과(잠김·확인 창 대기일 수 있음)' : e.status === 44 ? '항목 없음' : `security 실패${e.status != null ? ` 종료 ${e.status}` : ''}`;
@@ -223,7 +227,8 @@ export function prompt({ diffPath, risky, rules, checkout }) {
 }
 
 function makeRunner(run) {
-  const exec = (cmd, args, opts = {}) => {
+  // full: true면 stdout 대신 { stdout, stderr }를 돌려준다.
+  const exec = (cmd, args, { full = false, ...opts } = {}) => {
     const r = run(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT_MS, ...opts });
     if (r.error || r.status !== 0) {
       const e = new Error(`${cmd} ${args.slice(0, 3).join(' ')}: ${r.error?.message || (r.stderr || '').trim() || `exit ${r.status}`}`);
@@ -232,7 +237,7 @@ function makeRunner(run) {
       e.status = r.status;
       throw e;
     }
-    return r.stdout;
+    return full ? { stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') } : r.stdout;
   };
   return { exec, gh: (args, opts) => exec('gh', args, opts), git: (dir, args, opts) => exec('git', ['-C', dir, ...args], opts) };
 }
