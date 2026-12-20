@@ -24,6 +24,9 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
                                                제목·마감일(""는 지움)·라벨 전체·상태·내용 전체를 새 값으로
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
                                                task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
+  ws estimating                                견적 산정 공통 기준
+  ws relations                                 프로젝트 별칭·연관관계 기준
+  ws profile                                   회사 공개 업무 프로필 요약
   ws style                                     보낼 문구(메일·슬랙·카톡)에 쓸 사용자 말투 안내(workspace 서버의 Hermes 파일)
   ws credits [--provider openai|anthropic] [--usable]
                                                AI API 키별 크레딧(예산·사용·추정 잔액, 마지막 동기화 시각). 키 값은 없음
@@ -197,8 +200,11 @@ function request(cmd, args) {
       return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body } : {}) };
     }
     case 'style':
-      if (args.length) fail('ws style');
-      return { op: 'style' };
+    case 'estimating':
+    case 'relations':
+    case 'profile':
+      if (args.length) fail(`ws ${cmd}`);
+      return { op: cmd };
     case 'credits': {
       const usage = 'ws credits [--provider openai|anthropic] [--usable]';
       const usable = args.includes('--usable');

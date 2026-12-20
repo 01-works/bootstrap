@@ -427,8 +427,42 @@ test('ws help에 새 명령·옵션·링크 안내가 있다', async (t) => {
   const home = makeHome(t);
   const help = await runWs(['help'], { home });
   assert.equal(help.code, 0, help.stderr);
-  for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url', 'ws credits', '--usable']) assert.ok(help.stdout.includes(word), word);
+  for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url', 'ws credits', '--usable', 'ws estimating', 'ws relations', 'ws profile']) assert.ok(help.stdout.includes(word), word);
 });
+
+for (const op of ['style', 'estimating', 'relations', 'profile']) {
+  test(`${op}: 인자 없이 조회하고 응답을 그대로 출력하며 여분 인자는 요청 전에 거절`, async (t) => {
+    const data = { text: '테스트\n내용' };
+    const { url, requests } = await withServer(t, (_req, res) => json(res, { ok: true, data }));
+    const home = makeHome(t);
+    setUrl(home, url);
+
+    const result = await runWs([op], { home });
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(requests[0].body, { op });
+    assert.equal(result.stdout, `${JSON.stringify(data)}\n`);
+
+    const bad = await runWs([op, 'extra'], { home });
+    assert.equal(bad.code, 1);
+    assert.equal(bad.stderr, `ws: ws ${op}\n`);
+    assert.equal(requests.length, 1);
+  });
+
+  test(`${op}: 원본 누락·접근 거부 시 서버 오류만 출력`, async (t) => {
+    const home = makeHome(t);
+    for (const [status, message] of [[404, '원본 없음'], [403, '접근 거부']]) {
+      const { url } = await withServer(t, (_req, res) => {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, message }));
+      });
+      setUrl(home, url);
+      const result = await runWs([op], { home });
+      assert.equal(result.code, 1);
+      assert.equal(result.stdout, '');
+      assert.equal(result.stderr, `ws: ${message}\n`);
+    }
+  });
+}
 
 test('credits: 공급자·--usable 필터 요청, 서버 응답을 그대로 JSON으로, 잘못된 공급자는 요청 없이 거절', async (t) => {
   const data = {
