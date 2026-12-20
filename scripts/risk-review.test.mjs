@@ -736,6 +736,7 @@ function registerWithDoc({ name = 'GPT_API_KEY_MAC', key, mode = 'ok', existing 
 }
 
 test('the documented keychain registration keeps a long key whole and stops without deleting or overwriting on any failure', () => {
+  const lookupOnly = argv => argv.split('\n').filter(Boolean).every(line => line.startsWith('find-generic-password '));
   const ok = registerWithDoc({ key: LONG_KEY });
   assert.equal(ok.status, 0, ok.out);
   assert.equal(ok.stored, LONG_KEY);
@@ -751,7 +752,7 @@ test('the documented keychain registration keeps a long key whole and stops with
   const existing = registerWithDoc({ key: LONG_KEY, existing: 'sk-test-old-key-000000' });
   assert.equal(existing.status, 1);
   assert.equal(existing.stored, 'sk-test-old-key-000000', '기존 키 그대로');
-  assert.ok(!existing.argv.includes('-i'));
+  assert.ok(lookupOnly(existing.argv), '기존 항목은 조회만 허용');
 
   const badName = registerWithDoc({ name: 'GPT_API_KEY_mac', key: LONG_KEY });
   assert.equal(badName.status, 1);
@@ -761,7 +762,7 @@ test('the documented keychain registration keeps a long key whole and stops with
     const bad = registerWithDoc({ key });
     assert.equal(bad.status, 1);
     assert.equal(bad.stored, null);
-    assert.ok(!bad.argv.includes('-i'), '등록하지 않음');
+    assert.ok(lookupOnly(bad.argv), '잘못된 입력은 조회만 허용');
   }
 
   const addFail = registerWithDoc({ key: LONG_KEY, mode: 'addfail' });
