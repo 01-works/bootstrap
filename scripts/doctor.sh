@@ -112,6 +112,11 @@ if has node; then
   else
     miss "사용자 스킬 연결 확인 필요 (./bootstrap.sh --only orca)"
   fi
+  if node "$BOOTSTRAP_ROOT/scripts/security-audit-skill.mjs" --check; then
+    pass "security-audit 스킬 고정 커밋"
+  else
+    miss "security-audit 스킬 설치 필요 (./bootstrap.sh --only orca, agents/security-audit.md)"
+  fi
   if ! is_laptop; then
     orca_status=0
     node "$BOOTSTRAP_ROOT/scripts/orca-serve.mjs" --check --desktop || orca_status=$?

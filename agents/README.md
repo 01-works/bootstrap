@@ -11,6 +11,7 @@
 | [Orca](orca.md) | 여러 기기의 에이전트·workspace 관리 (Remote Orca Server) | `cask "stablyai/orca/orca"`, 데스크톱 서비스·텔레메트리 차단은 `orca` 단계 | [사용자 스킬](#사용자-스킬) (`orca` 단계가 링크), Orca `orchestration` 스킬 (`orca` 단계가 강제 덮어쓰기 없이 설치). 서버 등록·계정·bot은 기기에서 관리 | 계정마다 `orca account add` |
 | [Paseo](paseo.md) | 작업자·workspace 조율. 새 기기에는 설치하지 않고 이미 설치된 기기만 유지 | 예전 `cask "paseo"` | 프로필·도구 설정 (병합), 기본 플러그인 (목록 버전으로 맞춤), [사용자 스킬](#사용자-스킬) (`paseo` 단계도 링크) | 앱에서. 데스크톱은 `paseo-upgrade`가 한 시간마다 확인(최신 버전 조회는 하루 한 번) ([새 버전](paseo.md#paseo-새-버전)) |
 | [위험 경로 PR 리뷰](risk-review.md) | 돈·권한 등 위험 경로를 바꾼 PR만 이 기기의 Codex로 읽기 전용 리뷰하고 커밋 상태 `risk-review`로 남김 | 설정 파일이 있는 기기 한 대 (`autoupdate` 단계, LaunchAgent) | 원본 `scripts/risk-review.mjs` | `gh`·`codex` |
+| [보안 감사 스킬](security-audit.md) | 위험 경로를 크게 바꾼 뒤나 릴리스 전 범위를 정한 수동 보안 감사 (매 PR 자동 실행 안 함). Claude Code(`claude-opus-5-5`, `medium`) 고정 | 외부 스킬을 고정 커밋으로 `~/.agents/skills`·`~/.claude/skills`에 실폴더 설치 (`orca` 단계) | 고정 커밋 `scripts/security-audit-skill.mjs` | |
 | [브라우저 작업](browser.md) | 기본은 Orca 내장 브라우저(계정별 인증 프로필과 비인증 프로필 분리). [Browser Use](browser-use.md)의 에이전트 Chrome·개인 Chrome은 예비 | Chrome·Chrome Beta·uv (`homebrew` 단계), Browser Use CLI·공식 스킬 (`browser` 단계) | 에이전트 Chrome 자동 시작 | [Orca 인증 프로필](browser.md#기기-준비-사용자)마다 사용자가 로그인 |
 
 네이티브 앱 GUI 작업(Computer Use)은 앱 설치와 별개로 기기마다 활성화·권한 설정이 필요하다 → [기기 GUI 작업](computer-use.md).

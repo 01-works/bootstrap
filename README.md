@@ -255,6 +255,7 @@ scripts/*.mjs         설정 병합·스킬 배치 (같은 이름의 *.test.mjs�
 scripts/update.sh     변경 전파 (./bootstrap.sh update)
 scripts/orca-serve.mjs  데스크톱 Remote Orca Server 자동 등록·텔레메트리 차단·검사 (orca 단계·doctor)
 scripts/paseo-upgrade.sh  데스크톱 Paseo 새 버전 올리기 (./bootstrap.sh paseo-upgrade, 기존 Paseo 기기)
+scripts/security-audit-skill.mjs  외부 security-audit 스킬을 고정 커밋으로 설치 (orca 단계·doctor)
 scripts/sites-cli.mjs  개인 Mac의 01 Sites CLI 자동 연결 (자동 갱신이 매번 실행)
 scripts/pi-api-key.py  Infisical의 DeepSeek·OpenRouter 키를 Pi에 등록
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)

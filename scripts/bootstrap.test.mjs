@@ -384,7 +384,7 @@ test('orca 단계: 사용자 스킬·orchestration 스킬 설치와 Remote Orca 
   ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' });
   assert.equal(result.status, 2, result.stdout + result.stderr);
   const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
-  assert.deepEqual(calls, ['agent-skills.mjs ', 'orca skills install --skill orchestration', 'orca-serve.mjs --desktop --no-restart']);
+  assert.deepEqual(calls, ['agent-skills.mjs ', 'security-audit-skill.mjs ', 'orca skills install --skill orchestration', 'orca-serve.mjs --desktop --no-restart']);
   assert.ok(!calls.some(line => line.includes('--force')), '강제 덮어쓰지 않는다');
   assert.equal(rerun().status, 2);
   const repeated = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n');
@@ -397,6 +397,15 @@ test('orca 단계: 사용자 스킬·orchestration 스킬 설치와 Remote Orca 
     'orca() { return 1; }',
   ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' }).result;
   assert.equal(skillFailure.status, 1, '스킬 설치 실패를 전달');
+
+  const auditFailure = mockStep(t, '64-orca.sh', [
+    'has() { [[ "$1" == node || "$1" == orca ]]; }',
+    'is_laptop() { return 1; }',
+    'node() { printf "%s\\n" "${1##*/}" >>"$BOOTSTRAP_ROOT/calls"; [[ "$1" != *security-audit-skill.mjs ]]; }',
+    'orca() { return 0; }',
+  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1' });
+  assert.equal(auditFailure.result.status, 1, 'security-audit 스킬을 받지 못하면 Orca 설정은 하고 실패로 알린다');
+  assert.match(readFileSync(join(auditFailure.root, 'calls'), 'utf8'), /orca-serve\.mjs/);
 
   const missing = mockStep(t, '64-orca.sh', [
     'has() { [[ "$1" == node ]]; }',
