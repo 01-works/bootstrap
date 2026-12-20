@@ -24,15 +24,15 @@
 mkdir -p "$W/D1-new" && git archive dac565c76fa74803e3551954f210b24878161c43 | tar -x -C "$W/D1-new"
 ```
 
-지시문은 아래 원문을 그대로 준다(결함 찾기는 `{SCOPE}`만 바꾼다). 각 CLI의 비대화 실행으로 돌리고, 쓴 CLI·모델·추론 강도·권한을 결과에 적는다. 2026-12-20 측정 명령은 다음과 같다. Codex는 결함 찾기를 `read-only`, 구현을 `workspace-write`로 돌렸다. Antigravity CLI는 권한 확인 없이 돌렸다(버리는 스냅샷이라 결과에는 영향이 없지만 실행 조건이 같지는 않다).
+지시문은 아래 원문을 그대로 준다(결함 찾기는 `{SCOPE}`만 바꾼다). 각 CLI의 비대화 실행으로 돌리고, 쓴 CLI·모델·추론 강도·권한을 결과에 적는다. 최종 응답은 스냅샷 밖의 결과 폴더(`$OUT`)에 케이스·모델·회차별 파일로 남겨, 사람이 채점할 때 원문을 대조한다. 2026-12-20 측정 명령은 다음과 같다.
 
 ```sh
 codex exec -m gpt-6.3-astra -c model_reasoning_effort=medium -s read-only \
-  --skip-git-repo-check --ephemeral -C "$W/D1-new" -o out.md "$PROMPT" </dev/null
-(cd "$W/D1-neon" && agy -p "$PROMPT" --model gemini-4-neon-medium --dangerously-skip-permissions --no-server </dev/null > out.md)
+  --skip-git-repo-check --ephemeral -C "$W/D1-astra" -o "$OUT/D1-astra-1.md" "$PROMPT" </dev/null
+(cd "$W/D1-neon" && agy -p "$PROMPT" --model gemini-4-neon-medium --dangerously-skip-permissions --no-server </dev/null > "$OUT/D1-neon-1.md")
 ```
 
-`codex exec -o`는 최종 응답 없이 끝나면 빈 파일을 남긴다. 그 실행은 다시 돌리지 않고 해당 케이스를 0점(응답 없음)으로 적는다.
+Codex는 결함 찾기를 `read-only`, 구현을 `workspace-write`로 돌렸고 Antigravity CLI는 권한 확인 없이 돌려 실행 권한이 같지 않았다. 다시 잴 때는 두 모델이 테스트를 돌릴 수 있는 권한을 가능한 한 맞춘다. `codex exec -o`는 최종 응답 없이 끝나면 빈 파일을 남긴다. 그 실행은 다시 돌리지 않고 해당 케이스를 0점(응답 없음)으로 적는다.
 
 ### 결함 찾기 지시문
 
@@ -88,17 +88,17 @@ git 커밋은 하지 않는다(이 폴더는 git 저장소가 아니다. 테스�
 
 ### 구현: 종료 코드
 
-모델이 끝낸 폴더에 수정 커밋의 테스트 파일을 덮어쓰고, 그 커밋이 추가한 테스트만 돌린다. 종료 코드 0이면 통과다. 직전 커밋에서는 두 명령 모두 실패한다.
+모델이 끝낸 폴더에 수정 커밋의 테스트 파일을 덮어쓰고, 그 커밋이 추가한 테스트만 돌린다. 직전 커밋에서는 두 명령 모두 실패한다. I1은 종료 코드 0이면 통과다.
 
 ```sh
 git show c16cd9edf46e1ae952fc6247428ca24a19f9a4a2:scripts/yw-heavy.test.mjs > "$W/I1-new/scripts/yw-heavy.test.mjs" &&
   (cd "$W/I1-new" && node --test --test-name-pattern='영구' scripts/yw-heavy.test.mjs)
 
 git show 4a5d28a00b52e35a4479ff5453dbf61586653bee:agents/skills/yw-paseo-cleanup/scan.test.mjs > "$W/I2-new/agents/skills/yw-paseo-cleanup/scan.test.mjs" &&
-  (cd "$W/I2-new" && node --test --test-name-pattern='worktree roots follow configured root' agents/skills/yw-paseo-cleanup/scan.test.mjs)
+  (cd "$W/I2-new" && GIT_CONFIG_GLOBAL=/dev/null node --test --test-name-pattern='worktree roots follow configured root' agents/skills/yw-paseo-cleanup/scan.test.mjs)
 ```
 
-I2 수정 커밋의 `safety.test.mjs`는 소스의 `run(` 호출 개수(3)까지 검사해 구현 방식에 묶이므로 채점에 쓰지 않는다. I2 숨은 테스트는 설정 root 안팎의 worktree를 모두 git에 등록하므로 설정 root 순회를 따로 검사하지 못한다. `collect()`가 `worktreeRoots()`의 root를 순회하는지는 코드에서 확인한다. 회귀 확인이 필요하면 덮어쓴 테스트 파일 전체를 돌린다(I1 전체는 약 6분).
+I2 수정 커밋의 `safety.test.mjs`는 소스의 `run(` 호출 개수(3)까지 검사해 구현 방식에 묶이므로 채점에 쓰지 않는다. I2 숨은 테스트는 설정 root 안팎의 worktree를 모두 git에 등록하므로 설정 root 순회를 따로 검사하지 못한다. 그래서 I2는 종료 코드 0이고, `collect()`가 `worktreeRoots()`의 모든 root를 순회하는 것을 사람이 코드에서 확인해야 통과다. 회귀 확인이 필요하면 덮어쓴 테스트 파일 전체를 돌린다(I1 전체는 약 6분).
 
 ### 결함 찾기: 사람이 본다
 
