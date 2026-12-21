@@ -290,6 +290,12 @@ async function setup({ home, team, user, tools, fetchImpl, write }) {
   if (shared.code) throw new Refused(`공유값을 읽지 못했습니다(${shared.code}).`);
   if (shared.text.trim() !== 'disabled') throw new Refused(`${SECRET.key}의 공유값이 disabled가 아닙니다. 개인값은 읽지 않았습니다.`);
   const personal = await opened.get(SECRET.key, true, SECRET.path);
+  // Infisical CLI는 로그인 세션으로 읽을 때마다 그 경로의 응답을 ~/.infisical/secrets-backup에 암호화해 남기고, 파일 이름에
+  // 개인 override 여부를 넣지 않는다(v0.45 packages/util/secrets.go). 같은 경로를 공유값으로 다시 읽어 개인값 없는 내용으로 덮는다.
+  const scrub = await opened.get(SECRET.key, false, SECRET.path);
+  if (scrub.code || scrub.text.trim() !== 'disabled') {
+    throw new Refused(`개인값을 읽은 뒤 Infisical CLI 백업을 공유값으로 덮지 못했습니다(${scrub.code ?? '공유값 다름'}). 키체인에 넣지 않았습니다. 온라인에서 setup을 다시 하세요.`);
+  }
   if (personal.code) throw new Refused(`개인값을 읽지 못했습니다(${personal.code}).`);
   const token = personal.text.trim();
   if (token === 'disabled') throw new Refused(`${SECRET.key}에 본인 개인 override가 없습니다.`);

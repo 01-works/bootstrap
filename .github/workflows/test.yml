@@ -51,6 +51,7 @@ jobs:
               bootstrap.sh|install.sh|Brewfile|.githooks/*|home/*|macos/*|scripts/*.sh|scripts/fixtures/*|\
               agents/orca-plugins.json|scripts/browser-use-setup.mjs|scripts/launch-agents.mjs|\
               scripts/orca-plugins.mjs|scripts/orca-serve.mjs|scripts/slack-search.mjs|scripts/infisical.mjs|\
+              scripts/host-table.mjs|scripts/sites-cli.mjs|\
               scripts/skill-paths.mjs|scripts/verifier-clock.mjs|.github/workflows/test.yml)
                 macos=true ;;
             esac

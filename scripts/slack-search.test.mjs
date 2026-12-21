@@ -38,7 +38,13 @@ if (a[0] === 'secrets' && a[1] === 'get' && mode === 'hang') {
 } else if (a[0] === 'secrets' && a[1] === 'get') {
   const s = JSON.parse(process.env.FAKE_SECRETS || '{}');
   const path = a[a.indexOf('--path') + 1], over = a.find(x => x.startsWith('--secret-overriding=')).split('=')[1];
-  process.stdout.write(s[path + ':' + a[2] + ':' + over] ?? '');
+  const personalBefore = fs.readFileSync(process.env.FAKE_LOG, 'utf8').includes('"--secret-overriding=true"');
+  if (mode === 'scrubfail' && over === 'false' && personalBefore) process.exit(1);
+  const value = s[path + ':' + a[2] + ':' + over] ?? '';
+  // 실제 CLI(v0.45 packages/util/secrets.go)처럼 성공한 조회마다 경로별 백업을 덮어쓴다(파일 이름에 개인 override 여부가 없음).
+  const backup = process.env.FAKE_INF_BACKUP, saved = fs.existsSync(backup) ? JSON.parse(fs.readFileSync(backup, 'utf8')) : {};
+  fs.writeFileSync(backup, JSON.stringify({ ...saved, [path]: value }));
+  process.stdout.write(value);
   process.exit(0);
 } else process.exit(1);
 `, { mode: 0o755 });
@@ -164,7 +170,7 @@ function fixture({ hostId = 'mine', secrets = SECRETS, registered = false, env =
   const item = registered === true ? { acct: `${TEAM}:${USER}` } : registered;
   if (item) writeFileSync(kc, JSON.stringify({ [`${SERVICE}|${item.acct}`]: { ...item, value: TOKEN } }));
   const e = { HOME: home, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, LANG: 'en_US.UTF-8', FAKE_SLACK: base,
-    FAKE_LOG: join(dir, 'log'), FAKE_KC: kc, FAKE_PID: join(dir, 'pid'), FAKE_QUERY: QUERY, FAKE_SECRETS: JSON.stringify(secrets), ...env };
+    FAKE_LOG: join(dir, 'log'), FAKE_INF_BACKUP: join(dir, 'infisical-backup.json'), FAKE_KC: kc, FAKE_PID: join(dir, 'pid'), FAKE_QUERY: QUERY, FAKE_SECRETS: JSON.stringify(secrets), ...env };
   const log = () => (existsSync(e.FAKE_LOG) ? readFileSync(e.FAKE_LOG, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
   const keychain = () => (existsSync(kc) ? JSON.parse(readFileSync(kc, 'utf8')) : {});
   return { dir, home, env: e, log, keychain, pid: e.FAKE_PID };
@@ -291,12 +297,14 @@ test('setup: 등록 없음 확인 → 배치표 → 공유값 disabled → 개�
   const log = f.log();
   assert.deepEqual(log[0], { tool: 'security', cmd: 'find-generic-password', secret: false, acct: null, kc: join(f.home, 'Library/Keychains/login.keychain-db') }, '등록 상태부터');
   const inf = log.filter(x => x.tool === 'infisical').map(x => x.args);
-  assert.deepEqual(inf.map(a => a[0]), ['profile', 'login', 'secrets-manager', 'secrets', 'secrets', 'secrets'], '사전 검사 한 번, 값 세 번');
+  assert.deepEqual(inf.map(a => a[0]), ['profile', 'login', 'secrets-manager', 'secrets', 'secrets', 'secrets', 'secrets'], '사전 검사 한 번, 값 네 번');
   assert.deepEqual(inf.slice(3).map(a => [a[2], a[a.indexOf('--path') + 1], a.find(x => x.startsWith('--secret-overriding='))]), [
     ['HOST_WORK', '/hosts', '--secret-overriding=false'],
     [SECRET.key, SECRET.path, '--secret-overriding=false'],
     [SECRET.key, SECRET.path, '--secret-overriding=true'],
-  ]);
+    [SECRET.key, SECRET.path, '--secret-overriding=false'],
+  ], '개인값 뒤 공유값을 다시 읽어 CLI 백업을 덮는다');
+  assert.ok(!readFileSync(f.env.FAKE_INF_BACKUP, 'utf8').includes(TOKEN), 'CLI 백업에 개인값이 남지 않음');
   assert.ok(inf.flat().every(x => !x.includes('xoxp-')));
   const after = log.slice(log.findLastIndex(x => x.tool === 'infisical') + 1);
   assert.deepEqual(after, [
@@ -329,6 +337,8 @@ test('setup 거절: 이미 등록·기기·공유값·개인값·로그인·팀�
     ['권한 누락', {}, { 'auth.test': [200, okAuth, scoped(SCOPES.slice(1).join(','))] }, /누락 search:read\.im/],
     ['권한 불명', {}, { 'auth.test': [200, okAuth, scoped(null)] }, /x-oauth-scopes/],
     ['키체인 실패', { env: { FAKE_KC_MODE: 'addfail' } }, null, /키체인에 넣지 못했습니다/],
+    ['백업 덮기 실패', { env: { FAKE_INF_MODE: 'scrubfail' } }, null, /백업을 공유값으로 덮지 못했습니다.*키체인에 넣지 않았습니다/s,
+      () => assert.deepEqual(seen, [], 'Slack 호출 없음')],
   ];
   for (const [name, opts, slack, re, extra] of cases) {
     reset(slack ?? {});
