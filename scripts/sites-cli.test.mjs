@@ -126,32 +126,41 @@ globalThis.fetch = async url => { appendFileSync(${at('requests')}, url + '\\n')
   };
 }
 
+test('CLI: 이전 --auto 호출은 정상 ID와 서버 설정이 있어도 조회·등록하지 않는다', t => {
+  const f = cli(t);
+  const unchanged = f.enrolled();
+  f.id('ORCA-1');
+  f.table('ORCA-1 ui');
+  assert.equal(f.run('--auto'), '');
+  assert.equal(f.read('calls') + f.read('requests'), '');
+  unchanged();
+});
+
 test('CLI: 개인 Mac은 host-id로 연결하고, 공용·미등록으로 바뀌면 등록을 거둔다', t => {
   const f = cli(t);
   f.table('ORCA-1 ui 맥\n');
   f.id('ORCA-1\n');
-  assert.equal(f.run('--auto'), 'Sites CLI 연결됨\n');
+  assert.equal(f.run(), 'Sites CLI 연결됨\n');
   assert.equal(f.read('requests'), 'https://sites.01.software/api/device/connect\n');
   assert.equal(existsSync(f.key), true);
-  assert.equal(f.run('--auto'), '', '이미 연결됐으면 조용하다');
+  assert.equal(f.run(), '', '이미 연결됐으면 조용하다');
   for (const table of ['ORCA-1 ui,공용\n', 'other ui\n']) {
     writeFileSync(f.key, JSON.stringify({ bootstrap: true }));
     rmSync(join(f.root, 'calls'));
     f.table(table);
-    assert.equal(f.run('--auto'), '');
+    assert.equal(f.run(), '');
     assert.equal(existsSync(f.key), false, table);
     assert.doesNotMatch(f.read('calls'), /SITES_CLI_ENROLLMENT/, '대상이 아니면 등록 값을 요청하지 않는다');
   }
   assert.equal(f.read('requests').split('\n').length, 2, '더 요청하지 않는다');
 });
 
-test('CLI: 기기 ID 없음·미로그인·빈 표·형식 오류는 기존 연결을 건드리지 않고, 이유는 터미널 실행에서만 알린다', t => {
+test('CLI: 기기 ID 없음·미로그인·빈 표·형식 오류는 기존 연결을 건드리지 않고, 건너뛴 이유를 알린다', t => {
   const f = cli(t);
   mkdirSync(join(f.home, '.01-sites'));
   writeFileSync(f.key, JSON.stringify({ bootstrap: true }));
   f.table('other ui\n');
   const skipped = (reason, label) => {
-    assert.equal(f.run('--auto'), '', label);
     assert.match(f.run(), reason, label);
     assert.equal(existsSync(f.key), true, label);
   };
@@ -166,12 +175,12 @@ test('CLI: 기기 ID 없음·미로그인·빈 표·형식 오류는 기존 연�
   skipped(/infisical 미로그인/, '미로그인');
 });
 
-test('CLI: host-id가 없거나 비었거나 일반 파일이 아니면 연결·해제를 보류하고 파일·자동 키·roster를 고치지 않으며, 서버 Mac은 자동 갱신에서도 알린다', t => {
+test('CLI: host-id가 없거나 비었거나 일반 파일이 아니면 연결·해제를 보류하고 파일·자동 키·roster를 고치지 않으며, 서버 Mac은 만료를 알린다', t => {
   const f = cli(t);
   const unchanged = f.enrolled();
   const host = join(f.home, '.config/bootstrap/host-id');
   f.table('other ui\n');
-  assert.match(f.run('--auto'), /^Sites CLI 연결 건너뜀: 기기 ID 없음 .*Sites 서버라 24시간/);
+  assert.match(f.run(), /^Sites CLI 연결 건너뜀: 기기 ID 없음 .*Sites 서버라 24시간/);
   unchanged();
   assert.equal(existsSync(host), false);
   for (const [make, check] of [
@@ -181,11 +190,9 @@ test('CLI: host-id가 없거나 비었거나 일반 파일이 아니면 연결·
   ]) {
     rmSync(host, { recursive: true, force: true });
     make();
-    assert.match(f.run('--auto'), /^Sites CLI 연결 건너뜀: 기기 ID 없음: host-id.*Sites 서버라 24시간/);
+    assert.match(f.run(), /^Sites CLI 연결 건너뜀: 기기 ID 없음: host-id.*Sites 서버라 24시간/);
     check();
     unchanged();
   }
   assert.equal(f.read('calls') + f.read('requests'), '');
-  rmSync(join(f.home, 'Library'), { recursive: true });
-  assert.equal(f.run('--auto'), '', '서버가 아닌 Mac은 자동 갱신에서 조용하다');
 });

@@ -83,12 +83,7 @@ esac
   }
   write(seed, {
     'scripts/doctor.sh': 'exit 0\n',
-    // Sites CLI 연결 대역: 인자를 남기고, $MOCK/sites-out이 있으면 그 내용을 출력한다. sites-exit는 종료 3, sites-hang은 TERM을 무시하고 멈춘다.
-    'scripts/sites-cli.mjs': "import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';\n" +
-      "appendFileSync(process.env.MOCK + '/sites', `run ${process.argv.slice(2).join(' ')}\\n`);\n" +
-      "if (existsSync(process.env.MOCK + '/sites-out')) process.stdout.write(readFileSync(process.env.MOCK + '/sites-out'));\n" +
-      "if (existsSync(process.env.MOCK + '/sites-exit')) process.exit(3);\n" +
-      "if (existsSync(process.env.MOCK + '/sites-hang')) { writeFileSync(process.env.MOCK + '/sites-pid', String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); }\n",
+    'scripts/sites-cli.mjs': "import { writeFileSync } from 'node:fs'; writeFileSync(process.env.MOCK + '/sites', 'called');\n",
     'README.md': 'readme\n', 'Brewfile': 'brew "git"\n', 'home/zsh/.zshrc': '# zsh\n',
     ...Object.fromEntries(STEPS.map(file => [`scripts/steps/${file}.sh`, mockStep(file.replace(/^\d+-/, ''))])),
   });
@@ -699,44 +694,14 @@ test('전체 설치의 실패·대기는 상태로 남겨 터미널의 update가
   assert.equal(f.status().result, 'ok');
 });
 
-test('Sites CLI 연결은 바뀐 파일과 관계없이 매번 한 번 확인하고 단계 결과에 넣지 않는다', t => {
+test('자동·수동 갱신에서 Sites 초기 등록을 실행하지 않는다', t => {
   const f = fixture(t);
-  assert.equal(f.update('--auto').status, 0);
-  f.calls();
-  rmSync(join(f.mock, 'sites'), { force: true });
-  let result = f.update('--auto');
-  assert.equal(result.status, 0, output(result));
-  assert.equal(readFileSync(join(f.mock, 'sites'), 'utf8'), 'run --auto\n', '실행할 단계가 없어도 확인한다');
-  assert.equal(result.stdout, '', '출력이 없으면 기록하지 않는다');
-  writeFileSync(join(f.mock, 'sites-out'), 'Sites CLI 연결됨\n');
-  result = f.update('--auto');
-  assert.equal(result.status, 0, output(result));
-  assert.match(result.stdout, /^\n\[[0-9-]+ [0-9:]+\]\n {4}Sites CLI 연결됨\n$/);
-  assert.equal(f.status().result, 'ok');
-  assert.deepEqual(readdirSync(f.state).filter(name => name.startsWith('sites-out')), [], '임시 파일 정리');
-  rmSync(join(f.mock, 'sites'));
-  result = f.update('--dry-run');
-  assert.match(result.stdout, /\[dry-run\] 개인 배치표로 01 Sites CLI 연결 확인/);
-  assert.equal(existsSync(join(f.mock, 'sites')), false, 'dry-run은 실행하지 않는다');
-});
-
-test('Sites CLI 연결이 출력 없이 실패하거나 멈춰도 한 줄만 남기고 단계 적용을 계속한다', t => {
-  const f = fixture(t);
-  assert.equal(f.update('--auto').status, 0);
-  f.calls();
-  for (const [mode, message] of [['sites-exit', /Sites CLI 연결 확인 실패\(종료 3\)/], ['sites-hang', /Sites CLI 연결 시간 초과\(25초\): 끝내고 넘어갑니다/]]) {
-    writeFileSync(join(f.mock, mode), '');
-    f.push({ 'scripts/steps/40-dotfiles.sh': mockStep('dotfiles') + `# ${mode}\n` });
-    const result = f.update('--auto');
-    rmSync(join(f.mock, mode));
+  for (const args of [['--auto'], [], ['--dry-run']]) {
+    const result = f.update(...args);
     assert.equal(result.status, 0, output(result));
-    assert.match(result.stdout, message);
-    assert.deepEqual(f.calls(), ['dotfiles 1'], mode);
-    assert.equal(f.status().result, 'ok');
-    assert.deepEqual(readdirSync(f.state).filter(name => name.startsWith('sites-out')), [], '임시 파일 정리');
+    assert.equal(existsSync(join(f.mock, 'sites')), false);
+    assert.doesNotMatch(result.stdout, /Sites CLI/);
   }
-  const pid = Number(readFileSync(join(f.mock, 'sites-pid'), 'utf8'));
-  assert.throws(() => process.kill(pid, 0), '멈춘 프로세스를 남기지 않는다');
 });
 
 test('CLI는 자동 갱신에서 하루에 한 번, 터미널에서는 매번 올리고 바뀐 버전만 기록한다', t => {

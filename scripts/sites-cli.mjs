@@ -1,6 +1,6 @@
 // HOST_WORK의 개인 Mac만 대상이다. Infisical 개인 값은 등록에만 쓰고,
 // 기기 키는 각 Mac에서 만든다. 서버에는 증명과 기기 키의 해시만 보낸다.
-// 자동 갱신(scripts/update.sh)이 매번 부른다. --auto는 건너뛴 이유를 출력하지 않는다.
+// 초기 설정에서만 직접 실행한다. 이전 갱신 작업의 --auto 호출은 무시한다.
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -79,7 +79,7 @@ function readId(path) {
 const hostIdFile = home => join(home, '.config/bootstrap/host-id');
 
 // 배치표에서 이 기기를 찾는 ID (README "01 Sites"): { id } | { id: null, reason? }.
-// 사람이 만든 host-id를 쓰고 고치지 않는다. 자동 갱신(launchd)과 터미널이 같은 파일을 보도록 XDG_CONFIG_HOME과 관계없이 ~/.config에 둔다.
+// 사람이 만든 host-id를 쓰고 고치지 않는다. 초기 등록과 Slack 설정이 같은 파일을 보도록 XDG_CONFIG_HOME과 관계없이 ~/.config에 둔다.
 // 비거나 일반 파일이 아닌 host-id는 고치지 않고 건너뛴다.
 export function hostId(home) {
   const host = readId(hostIdFile(home));
@@ -108,13 +108,14 @@ async function sync(home) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes('--auto')) process.exit(0);
   try {
     const home = homedir();
     const { message, skipped } = await sync(home);
     if (message) console.log(message);
-    // 서버 Mac은 건너뛰면 roster가 갱신되지 않아 24시간 뒤 모든 기기의 자동 인증이 멈춘다. 자동 갱신에서도 알린다.
+    // 서버 Mac은 건너뛰면 roster가 갱신되지 않아 24시간 뒤 모든 기기의 자동 인증이 멈춘다. 초기 설정에서 알린다.
     const serverMac = existsSync(join(home, SERVER_DATA, '.env.cli-owner'));
-    if (skipped && serverMac) console.log(`Sites CLI 연결 건너뜀: ${skipped}. 이 Mac은 Sites 서버라 24시간 안에 고치지 않으면 기기 자동 인증이 멈춥니다`);
-    else if (skipped && !process.argv.includes('--auto')) console.log(`Sites CLI 연결 건너뜀: ${skipped}`);
-  } catch { console.log('Sites CLI 연결 확인 실패. 다음 갱신에서 재시도합니다'); }
+    if (skipped && serverMac) console.log(`Sites CLI 연결 건너뜀: ${skipped}. 이 Mac은 Sites 서버라 24시간 유효한 배치표가 만료되면 기기 자동 인증이 멈춥니다`);
+    else if (skipped) console.log(`Sites CLI 연결 건너뜀: ${skipped}`);
+  } catch { console.log('Sites CLI 연결 확인 실패. 초기 설정을 확인하세요'); }
 }
