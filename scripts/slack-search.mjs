@@ -73,8 +73,9 @@ function exec(command, args, { input, timeout = 30_000 } = {}) {
 }
 
 /** 고정 계정 항목의 속성(비밀값을 읽지 않아 확인 창 없음). 없으면 null. 조회 실패는 Refused. */
-async function attributes(tools, home, account) {
-  const r = await exec(tools.security, ['find-generic-password', '-s', SERVICE, '-a', account, keychain(home)], { timeout: 15_000 });
+async function attributes(tools, home, account, comment) {
+  const match = comment === undefined ? [] : ['-j', comment];
+  const r = await exec(tools.security, ['find-generic-password', '-s', SERVICE, '-a', account, ...match, keychain(home)], { timeout: 15_000 });
   if (r.error || r.timedOut) throw new Refused('키체인 등록 상태를 확인하지 못했습니다.');
   if (r.status === NOT_FOUND) return null;
   // 지정한 키체인을 열지 못하면 security가 경고만 stderr에 내고 다른 키체인 결과를 돌려줄 수 있다(risk-review와 같은 판단).
@@ -108,17 +109,10 @@ async function addItem(tools, home, account, comment, value) {
   return !r.error && !r.timedOut && /already exists/i.test(r.stderr) ? 'exists' : 'failed';
 }
 
-/** 고정 계정 항목이 이 setup(표식)의 것인지. 'mine' · 'other' · 'none' · 'failed'. */
-async function ownership(tools, home, account, mark) {
-  try {
-    const attrs = await attributes(tools, home, account);
-    return attrs === null ? 'none' : parseComment(attrs)[2] === mark ? 'mine' : 'other';
-  } catch { return 'failed'; }
-}
-
-/** 고정 계정 항목 하나를 정확히 지운다. 'ok' · 'none' · 'failed'. */
-async function removeItem(tools, home, account) {
-  const r = await exec(tools.security, ['delete-generic-password', '-s', SERVICE, '-a', account, keychain(home)], { timeout: 120_000 });
+/** 고정 계정 항목 하나를 정확히 지운다. comment를 주면 주석까지 같은 항목(그 setup의 것)만 한 명령으로 지운다. 'ok' · 'none' · 'failed'. */
+const deleteArgs = (home, account, comment) => ['delete-generic-password', '-s', SERVICE, '-a', account, ...(comment === undefined ? [] : ['-j', comment]), keychain(home)];
+async function removeItem(tools, home, account, comment) {
+  const r = await exec(tools.security, deleteArgs(home, account, comment), { timeout: 120_000 });
   return r.error || r.timedOut ? 'failed' : r.status === 0 ? 'ok' : r.status === NOT_FOUND ? 'none' : 'failed';
 }
 
@@ -319,29 +313,34 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
   const reserved = await addItem(tools, home, PENDING, comment, 'pending');
   if (reserved === 'exists') usable({ pending: true });
   if (reserved !== 'ok') throw new Refused('키체인에 setup 예약을 넣지 못했습니다. Infisical은 읽지 않았습니다.');
-  releasePending = () => {  // 신호 종료: 자기 예약일 때만 지운다
-    const found = spawnSync(tools.security, ['find-generic-password', '-s', SERVICE, '-a', PENDING, keychain(home)], { encoding: 'utf8', timeout: 15_000 });
-    if (found.status !== 0 || found.stderr.trim() || parseComment(found.stdout)[2] !== mark) return;
-    spawnSync(tools.security, ['delete-generic-password', '-s', SERVICE, '-a', PENDING, keychain(home)], { stdio: 'ignore', timeout: 15_000 });
-  };
+  // 신호 종료: 자기 예약만 지운다(주석까지 맞는 항목만 지우는 한 명령).
+  releasePending = () => spawnSync(tools.security, deleteArgs(home, PENDING, comment), { stdio: 'ignore', timeout: 15_000 });
   let stored = '';  // 넣은 토큰
+  const state = { writing: false };  // 등록 쓰기를 시작했는지(실패로 끝나도 써졌을 수 있다)
   try {
     // 확인과 예약 사이에 다른 setup이 등록을 마쳤을 수 있다.
     if (await attributes(tools, home, ACCOUNT) !== null) throw new Refused('이미 등록되어 있습니다. 다시 가져오려면 먼저 slack-search forget을 하세요. Infisical은 읽지 않았습니다.');
-    stored = await fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, timeouts });
+    stored = await fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, timeouts, state });
   } finally {
-    releasePending = null;
-    const pending = await ownership(tools, home, PENDING, mark);
-    const released = pending === 'mine' ? await removeItem(tools, home, PENDING) : pending;
-    // 자기 예약이 없어졌으면(지워졌거나 다른 setup의 새 예약) 그 사이 forget이 실행된 것이다. 방금 넣은 자기 등록도 지워 forget을 따른다.
-    if (stored && released !== 'ok') {
-      const mine = await ownership(tools, home, ACCOUNT, mark);
-      const rolled = mine === 'mine' ? await removeItem(tools, home, ACCOUNT) : mine;
-      if (rolled === 'failed') throw new Refused('setup을 취소했지만 방금 넣은 키체인 등록을 지우지 못했습니다. slack-search forget을 다시 하세요.');
-      throw new Refused(released === 'failed' ? 'setup 예약을 정리하지 못해 방금 넣은 등록을 지웠습니다. slack-search forget 뒤 다시 하세요.'
-        : 'setup 도중 forget이 실행되어 방금 넣은 등록을 지웠습니다. 필요하면 setup을 다시 하세요.');
+    try {
+      releasePending = null;
+      const released = await removeItem(tools, home, PENDING, comment);
+      // 자기 예약이 없어졌으면(지워졌거나 다른 setup의 새 예약) 그 사이 forget이 실행된 것이다. 쓰기가 실패로 끝났어도(신호로 끊긴 경우 등)
+      // 써졌을 수 있다. 어느 경우든 자기 등록(주석까지 같은 항목)만 지운다.
+      if (state.writing && (!stored || released !== 'ok')) {
+        if (await removeItem(tools, home, ACCOUNT, comment) === 'failed') {
+          throw new Refused('setup을 취소했지만 방금 넣은 키체인 등록을 지우지 못했습니다. slack-search forget을 다시 하세요.');
+        }
+        if (stored) {
+          throw new Refused(released === 'failed' ? 'setup 예약을 정리하지 못해 방금 넣은 등록을 지웠습니다. slack-search forget 뒤 다시 하세요.'
+            : 'setup 도중 forget이 실행되어 방금 넣은 등록을 지웠습니다. 필요하면 setup을 다시 하세요.');
+        }
+      }
+    } finally {
+      deferred.active = false;
     }
   }
+  if (deferred.signaled) exitOnSignal();
   write('키체인에 넣었습니다. macOS 확인 창이 뜨면 "허용"을 누르세요. 창이 뜨지 않으면 확인 없이 읽히는 상태이니 forget 하세요.\n');
   const back = await readToken(tools, home).catch(() => '');
   if (back !== stored) throw new Refused('다시 읽은 값을 확인하지 못했습니다. slack-search forget 뒤 다시 하세요.');
@@ -351,7 +350,7 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
 }
 
 /** 예약을 잡은 setup의 Infisical 조회·확인·저장. 넣은 토큰을 돌려준다. */
-async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, timeouts }) {
+async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, timeouts, state }) {
   const { parseHosts, personalHosts } = await import('./host-table.mjs');
   const { openSecrets, runGroup, killGroups } = await import('./infisical.mjs');
   stopInfisical = killGroups;
@@ -389,6 +388,10 @@ async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, 
   if (token === 'disabled') throw new Refused(`${SECRET.key}에 본인 개인 override가 없습니다.`);
   if (!TOKEN.test(token)) throw new Refused(`${SECRET.key} 개인값이 Slack 사용자 토큰(xoxp-) 형식이 아닙니다.`);
   await verifyOwner(fetchImpl, { token, team, user });
+  // 등록을 넣고 예약을 정리(또는 되돌리기)할 때까지 신호를 미룬다. 넣기 직전에 예약이 아직 자기 것인지 본다(forget이면 넣지 않음).
+  deferred.active = true;
+  if (await attributes(tools, home, PENDING, comment) === null) throw new Refused('setup 도중 forget이 실행되어 등록하지 않았습니다. 필요하면 setup을 다시 하세요.');
+  state.writing = true;
   if (await addItem(tools, home, ACCOUNT, comment, token) !== 'ok') throw new Refused('키체인에 넣지 못했습니다. 아무것도 덮어쓰지 않았습니다.');
   return token;
 }
