@@ -209,7 +209,7 @@ function fixture({ hostId = 'mine', secrets = SECRETS, registered = false, items
 const MARK = '0123456789abcdef';  // 시험 등록의 setup 표식
 const SECRETS = { '/hosts:HOST_WORK:false': 'mine ui\nshared ui,공용\n', [`${SECRET.path}:${SECRET.key}:false`]: 'disabled', [`${SECRET.path}:${SECRET.key}:true`]: TOKEN };
 
-// 실제 TTY에서 실행. steps: ['wait', 글자] · ['file', 경로](생길 때까지) · ['send', 입력] · ['sleep', 초] · ['close'](터미널 닫기).
+// 실제 TTY에서 실행. steps: ['wait', 글자] · ['file', 경로](생길 때까지) · ['send', 입력] · ['sleep', 초] · ['close'](터미널 닫기) · ['term'](CLI에만 SIGTERM).
 const PTY = `
 import base64, fcntl, json, os, pty, select, struct, sys, termios, time
 cmd, steps = json.loads(sys.argv[1]), json.loads(sys.argv[2])
@@ -246,6 +246,8 @@ for step in steps:
             done = True
     elif kind == 'sleep':
         pump(lambda: False, step[1])
+    elif kind == 'term':
+        os.kill(pid, 15)
     elif kind == 'close':
         os.close(fd)
         closed = True
@@ -653,6 +655,14 @@ test('forget 뒤 새 setup이 예약을 잡아도 취소된 setup은 자기 등�
   r = await tty(d, ['setup', '--team', TEAM, '--user', USER], [['file', d.pid], ['send', '\x03']]);
   assert.notEqual(r.status, 0, r.out);
   assert.deepEqual(d.keychain(), {}, '신호가 와도 forget 뒤에 등록이 남지 않음');
+  // 등록 쓰기가 성공한 뒤 다시 읽기 전에 CLI만 중단돼도(예약은 그대로) 확인 못 한 등록을 되돌리고 끝내, 바로 다시 setup할 수 있다.
+  reset();
+  const g = fixture({ env: { FAKE_KC_MODE: 'slowadd' } });
+  r = await tty(g, ['setup', '--team', TEAM, '--user', USER], [['file', g.pid], ['term']]);
+  assert.equal(r.status, 130, r.out);
+  assert.deepEqual(g.keychain(), {}, '확인 못 한 등록을 남기지 않음');
+  r = await tty(fixture({ env: { FAKE_KC: g.env.FAKE_KC } }), ['setup', '--team', TEAM, '--user', USER]);
+  assert.equal(r.status, 0, `바로 재시도: ${r.out}`);
 });
 
 test('HTTP·응답 오류는 이유 한 줄로, 본문·토큰·검색어 없이. 운영 주소는 고정', async () => {

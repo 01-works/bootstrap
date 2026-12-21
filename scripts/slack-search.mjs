@@ -334,12 +334,12 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
       releasePending = null;
       const released = await removeItem(tools, home, PENDING, comment);
       // 자기 예약이 없어졌으면(지워졌거나 다른 setup의 새 예약) 그 사이 forget이 실행된 것이다. 쓰기가 실패로 끝났어도(신호로 끊긴 경우 등)
-      // 써졌을 수 있다. 어느 경우든 자기 등록(주석까지 같은 항목)만 지운다.
-      if (state.writing && (!stored || released !== 'ok')) {
+      // 써졌을 수 있다. 신호로 중단되면 확인(다시 읽기)을 못 하므로 역시 되돌린다. 어느 경우든 자기 등록(주석까지 같은 항목)만 지운다.
+      if (state.writing && (!stored || released !== 'ok' || deferred.signaled)) {
         if (await removeItem(tools, home, ACCOUNT, comment) === 'failed') {
           throw new Refused('setup을 취소했지만 방금 넣은 키체인 등록을 지우지 못했습니다. slack-search forget을 다시 하세요.');
         }
-        if (stored) {
+        if (stored && !deferred.signaled) {
           throw new Refused(released === 'failed' ? 'setup 예약을 정리하지 못해 방금 넣은 등록을 지웠습니다. slack-search forget 뒤 다시 하세요.'
             : 'setup 도중 forget이 실행되어 방금 넣은 등록을 지웠습니다. 필요하면 setup을 다시 하세요.');
         }
