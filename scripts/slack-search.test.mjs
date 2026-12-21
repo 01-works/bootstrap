@@ -68,6 +68,14 @@ function run(args) {
     if (mode === 'warn') process.stderr.write('security: warning\\n');
     if (r.includes('-w') && mode === 'hang') { ${hang} return null; }
     if (r.includes('-w') && mode === 'deny') { process.stderr.write('security: denied\\n'); return 51; }
+    if (r.includes('-w') && mode === 'mismatch') { process.stdout.write('xoxp-synthetic-other-0000\\n'); return 0; }
+    // readswap: 다시 읽기 직전 forget과 다른 setup이 끼어들어 그 setup의 등록이 들어간 것처럼 만든다.
+    if (r.includes('-w') && mode === 'readswap') {
+      delete items[svc + '|' + ${JSON.stringify(PENDING)}];
+      items[svc + '|' + ${JSON.stringify(ACCOUNT)}] = { acct: ${JSON.stringify(ACCOUNT)}, comment: ${JSON.stringify(`${TEAM}:U0SYNTH2:fedcba9876543210`)}, value: 'xoxp-synthetic-test-token-0002' };
+      fs.writeFileSync(db, JSON.stringify(items));
+      process.stdout.write('xoxp-synthetic-test-token-0002\\n'); return 0;
+    }
     if (!key) { process.stderr.write('security: The specified item could not be found in the keychain.\\n'); return 44; }
     if (r.includes('-w')) { process.stdout.write(items[key].value + '\\n'); return 0; }
     const it = items[key], icmt = it.raw ?? (it.comment === undefined ? '"icmt"<blob>=<NULL>' : '"icmt"<blob>="' + it.comment + '"');
@@ -348,9 +356,9 @@ test('setup: 등록 없음 확인 → 배치표 → 공유값 disabled → 개�
   assert.ok(!readFileSync(f.env.FAKE_INF_BACKUP, 'utf8').includes(TOKEN), 'CLI 백업에 개인값이 남지 않음');
   assert.ok(inf.flat().every(x => !x.includes('xoxp-')));
   const after = log.slice(log.findLastIndex(x => x.tool === 'infisical') + 1);
-  assert.deepEqual(after, [{ ...find(PENDING), match: comment }, ...add(ACCOUNT, comment),
-    { tool: 'security', cmd: 'delete-generic-password', acct: PENDING, match: comment }, find(ACCOUNT, true)],
-    '예약이 아직 자기 것인지 확인 → 등록 → 주석까지 같은 자기 예약만 지움 → 다시 읽기');
+  assert.deepEqual(after, [{ ...find(PENDING), match: comment }, ...add(ACCOUNT, comment), find(ACCOUNT, true),
+    { tool: 'security', cmd: 'delete-generic-password', acct: PENDING, match: comment }],
+    '예약이 아직 자기 것인지 확인 → 등록 → 다시 읽어 확인 → 주석까지 같은 자기 예약만 지움');
   assert.deepEqual(f.keychain(), { [`${SERVICE}|${ACCOUNT}`]: { acct: ACCOUNT, comment, value: TOKEN } }, '고정 계정 한 건, 예약은 지움');
   assert.deepEqual(seen.map(s => [s.url, s.auth]), [[`${SLACK_API}auth.test`, `Bearer ${TOKEN}`]], JSON.stringify(seen.map(s => [s.method, s.type])));
   assert.deepEqual(listing(f.home), ['.config', '.config/bootstrap', '.config/bootstrap/host-id'], 'HOME에 파일을 만들지 않음');
@@ -628,7 +636,7 @@ test('forget 뒤 새 setup이 예약을 잡아도 취소된 setup은 자기 등�
 
   // 등록을 쓴 직후 forget이 예약을 지우면 자기 등록만 되돌린다. 되돌리기가 실패하면 지웠다고 하지 않는다.
   for (const [extra, re, left] of [['', /forget이 실행되어 방금 넣은 등록을 지웠습니다/, false],
-    [',deletefail', /방금 넣은 키체인 등록을 지우지 못했습니다\. slack-search forget을 다시 하세요/, true]]) {
+    [',deletefail', /방금 넣은 키체인 등록도 지우지 못했습니다\. slack-search forget을 다시 하세요/, true]]) {
     reset();
     const c = fixture({ env: { FAKE_KC_MODE: `pendinggone${extra}` } });
     r = await tty(c, ['setup', '--team', TEAM, '--user', USER]);
@@ -663,6 +671,55 @@ test('forget 뒤 새 setup이 예약을 잡아도 취소된 setup은 자기 등�
   assert.deepEqual(g.keychain(), {}, '확인 못 한 등록을 남기지 않음');
   r = await tty(fixture({ env: { FAKE_KC: g.env.FAKE_KC } }), ['setup', '--team', TEAM, '--user', USER]);
   assert.equal(r.status, 0, `바로 재시도: ${r.out}`);
+});
+
+test('다시 읽기 실패: 거부·시간 초과·값 다름·중단이면 이번 setup의 등록만 지워 미등록이 되고, 바로 다시 setup할 수 있다', async () => {
+  const setupArgs = ['setup', '--team', TEAM, '--user', USER];
+  const retry = async f => {
+    const g = fixture({ env: { FAKE_KC: f.env.FAKE_KC } });
+    const r = await tty(g, setupArgs);
+    assert.equal(r.status, 0, `바로 재시도: ${r.out}`);
+    assert.equal(tools(g, 'infisical').length > 0, true, '재시도는 setup이라 Infisical을 다시 읽는다');
+    assert.deepEqual(Object.keys(f.keychain()), [`${SERVICE}|${ACCOUNT}`]);  // g.keychain()은 g 자신의 파일
+    const s = fixture({ env: { FAKE_KC: f.env.FAKE_KC } });
+    assert.equal((await tty(s, [])).status, 0);
+    assert.deepEqual(tools(s, 'infisical'), [], '등록 뒤 검색은 Infisical을 읽지 않는다');
+  };
+  for (const [name, env, steps, status] of [
+    ['확인 창 거부', { FAKE_KC_MODE: 'deny' }, [], 2],
+    ['시간 초과', { FAKE_KC_MODE: 'hang', FAKE_TIMEOUTS: JSON.stringify({ setup: 90_000, cleanup: 30_000, read: 1000 }) }, [], 2],
+    ['값 다름', { FAKE_KC_MODE: 'mismatch' }, [], 2],
+    ['확인 창 대기 중 Ctrl+C', { FAKE_KC_MODE: 'hang' }, [['file', 'PID'], ['sleep', 0.2], ['send', '\x03']], 130],
+    ['확인 창 대기 중 CLI에만 SIGTERM', { FAKE_KC_MODE: 'hang' }, [['file', 'PID'], ['sleep', 0.2], ['term']], 130],
+  ]) {
+    reset();
+    const f = fixture({ env });
+    const r = await tty(f, setupArgs, steps.map(s => (s[1] === 'PID' ? [s[0], f.pid] : s)));
+    assert.equal(r.status, status, `${name}: ${r.out}`);
+    if (status === 2) assert.match(r.out, /다시 읽은 값을 확인하지 못해\(확인 창 거부·시간 초과·값 다름\) 방금 넣은 등록을 지웠습니다/, name);
+    assert.ok(!r.out.includes('xoxp-') && !r.out.includes('등록했습니다'), `${name}: 토큰·성공 안내 없음`);
+    assert.deepEqual(f.keychain(), {}, `${name}: 등록·예약 모두 남지 않음`);
+    await retry(f);
+  }
+  // 다시 읽기 직전 forget과 다른 setup이 끼어들면 그 등록은 지우지 않는다(주석 표식이 다름).
+  reset();
+  const o = fixture({ env: { FAKE_KC_MODE: 'readswap' } });
+  let r = await tty(o, setupArgs);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /forget이 실행되어/);
+  assert.deepEqual(Object.values(o.keychain()).map(x => [x.acct, x.comment]), [[ACCOUNT, `${TEAM}:U0SYNTH2:fedcba9876543210`]], '다른 setup의 등록 보존');
+  assert.deepEqual(tools(o, 'security').filter(x => x.cmd === 'delete-generic-password').map(x => [x.acct, x.match?.endsWith(':U0SYNTH2:fedcba9876543210')]),
+    [[PENDING, false], [ACCOUNT, false]], '자기 표식으로만 지움');
+  // 지우기까지 실패하면 토큰 없이 그대로 알리고, forget 한 번이면 미등록이다.
+  reset();
+  const d = fixture({ env: { FAKE_KC_MODE: 'deny,deletefail' } });
+  r = await tty(d, setupArgs);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /setup을 끝내지 못했고 방금 넣은 키체인 등록도 지우지 못했습니다\. slack-search forget을 다시 하세요/);
+  assert.ok(!r.out.includes('xoxp-'));
+  r = await tty(fixture({ env: { FAKE_KC: d.env.FAKE_KC } }), ['forget']);
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(d.keychain(), {});
 });
 
 test('HTTP·응답 오류는 이유 한 줄로, 본문·토큰·검색어 없이. 운영 주소는 고정', async () => {

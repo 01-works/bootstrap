@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SERVICE = 'bootstrap.slack-search';
-const TIMEOUTS = { setup: 90_000, cleanup: 30_000 };  // setup의 Infisical 조회 전체, 개인값 뒤 백업 덮기
+const TIMEOUTS = { setup: 90_000, cleanup: 30_000, read: 120_000 };  // setup의 Infisical 조회 전체, 개인값 뒤 백업 덮기, 토큰 읽기(확인 창)
 export const SECRET = { path: '/slack', key: 'SLACK_PERSONAL_USER_TOKEN' };
 export const SLACK_API = 'https://slack.com/api/';
 export const SCOPES = ['search:read.im', 'search:read.mpim', 'search:read.private', 'search:read.public'];
@@ -54,7 +54,7 @@ const stopAll = () => { stopInfisical(); for (const c of children) c.kill('SIGTE
 let releasePending = null;  // setup이 예약을 잡은 동안만: 신호로 끝날 때 그 예약을 지운다
 const exitOnSignal = () => { stopAll(); releasePending?.(); process.exit(130); };
 // setup의 개인값 조회부터 CLI 백업 덮기까지는 신호를 미뤘다가 덮은 뒤 끝낸다.
-const deferred = { active: false, signaled: false };
+const deferred = { active: false, signaled: false, interrupt: false };  // interrupt: 미루는 동안에도 신호가 오면 하위 명령(다시 읽기)을 끊는다
 function exec(command, args, { input, timeout = 30_000 } = {}) {
   return new Promise(resolve => {
     let stdout = '', stderr = '', timedOut = false;
@@ -121,8 +121,8 @@ async function removeItem(tools, home, account, comment) {
 }
 
 /** 토큰 읽기. 확인 없이 읽을 앱이 없으면 macOS 확인 창에서 사람이 허용해야 한다(최대 2분). "항상 허용" 뒤에는 창이 뜨지 않는다. */
-async function readToken(tools, home) {
-  const r = await exec(tools.security, ['find-generic-password', '-s', SERVICE, '-a', ACCOUNT, '-w', keychain(home)], { timeout: 120_000 });
+async function readToken(tools, home, timeout = TIMEOUTS.read) {
+  const r = await exec(tools.security, ['find-generic-password', '-s', SERVICE, '-a', ACCOUNT, '-w', keychain(home)], { timeout });
   if (r.error || r.timedOut) throw new Refused('키체인 확인이 끝나지 않았습니다. 다시 실행하세요.');
   if (r.status !== 0 || r.stderr.trim()) throw new Refused(`키체인에서 토큰을 읽지 못했습니다(종료 ${r.status}). 확인 창에서 거부했으면 다시 실행하세요.`);
   const token = r.stdout.replace(/\n$/, '');
@@ -323,25 +323,31 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
     await removeItem(tools, home, PENDING, comment);  // 실패로 끝나도 써졌을 수 있다
     throw new Refused('키체인에 setup 예약을 넣지 못했습니다. Infisical은 읽지 않았습니다.');
   }
-  let stored = '';  // 넣은 토큰
+  let stored = '', verified = false;  // 넣은 토큰, 다시 읽어 같음을 확인했는지
   const state = { writing: false };  // 등록 쓰기를 시작했는지(실패로 끝나도 써졌을 수 있다)
   try {
     // 확인과 예약 사이에 다른 setup이 등록을 마쳤을 수 있다.
     if (await attributes(tools, home, ACCOUNT) !== null) throw new Refused('이미 등록되어 있습니다. 다시 가져오려면 먼저 slack-search forget을 하세요. Infisical은 읽지 않았습니다.');
     stored = await fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, timeouts, state });
+    // 다시 읽기까지 예약·되돌리기 보호 안에서 한다. 확인 창을 기다리는 중 신호가 오면 읽기를 끊고 되돌린다.
+    write('키체인에 넣었습니다. macOS 확인 창이 뜨면 "허용"을 누르세요. 창이 뜨지 않으면 확인 없이 읽히는 상태이니 forget 하세요.\n');
+    deferred.interrupt = true;
+    verified = await readToken(tools, home, timeouts.read).catch(() => '') === stored;
   } finally {
     try {
+      deferred.interrupt = false;
       releasePending = null;
       const released = await removeItem(tools, home, PENDING, comment);
       // 자기 예약이 없어졌으면(지워졌거나 다른 setup의 새 예약) 그 사이 forget이 실행된 것이다. 쓰기가 실패로 끝났어도(신호로 끊긴 경우 등)
-      // 써졌을 수 있다. 신호로 중단되면 확인(다시 읽기)을 못 하므로 역시 되돌린다. 어느 경우든 자기 등록(주석까지 같은 항목)만 지운다.
-      if (state.writing && (!stored || released !== 'ok' || deferred.signaled)) {
+      // 써졌을 수 있다. 다시 읽기가 거부·시간 초과·불일치이거나 신호로 중단돼도 되돌린다. 어느 경우든 자기 등록(주석까지 같은 항목)만 지운다.
+      if (state.writing && (!verified || released !== 'ok' || deferred.signaled)) {
         if (await removeItem(tools, home, ACCOUNT, comment) === 'failed') {
-          throw new Refused('setup을 취소했지만 방금 넣은 키체인 등록을 지우지 못했습니다. slack-search forget을 다시 하세요.');
+          throw new Refused('setup을 끝내지 못했고 방금 넣은 키체인 등록도 지우지 못했습니다. slack-search forget을 다시 하세요.');
         }
         if (stored && !deferred.signaled) {
           throw new Refused(released === 'failed' ? 'setup 예약을 정리하지 못해 방금 넣은 등록을 지웠습니다. slack-search forget 뒤 다시 하세요.'
-            : 'setup 도중 forget이 실행되어 방금 넣은 등록을 지웠습니다. 필요하면 setup을 다시 하세요.');
+            : released === 'none' ? 'setup 도중 forget이 실행되어 방금 넣은 등록을 지웠습니다. 필요하면 setup을 다시 하세요.'
+            : '다시 읽은 값을 확인하지 못해(확인 창 거부·시간 초과·값 다름) 방금 넣은 등록을 지웠습니다. 필요하면 setup을 다시 하세요.');
         }
       }
     } finally {
@@ -349,9 +355,6 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
     }
   }
   if (deferred.signaled) exitOnSignal();
-  write('키체인에 넣었습니다. macOS 확인 창이 뜨면 "허용"을 누르세요. 창이 뜨지 않으면 확인 없이 읽히는 상태이니 forget 하세요.\n');
-  const back = await readToken(tools, home).catch(() => '');
-  if (back !== stored) throw new Refused('다시 읽은 값을 확인하지 못했습니다. slack-search forget 뒤 다시 하세요.');
   write([`등록했습니다: ${acct}. 이후 검색은 Infisical을 읽지 않습니다.`,
     `이제 Infisical ${SECRET.path} ${SECRET.key}의 개인 override 값을 지우세요(공유값 disabled는 그대로).`,
     '키체인 확인 창에서는 "허용"만 누르세요. "항상 허용"을 누르면 그 뒤 검색은 확인 없이 토큰을 읽습니다.', ''].join('\n'));
@@ -396,7 +399,7 @@ async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, 
   if (token === 'disabled') throw new Refused(`${SECRET.key}에 본인 개인 override가 없습니다.`);
   if (!TOKEN.test(token)) throw new Refused(`${SECRET.key} 개인값이 Slack 사용자 토큰(xoxp-) 형식이 아닙니다.`);
   await verifyOwner(fetchImpl, { token, team, user });
-  // 등록을 넣고 예약을 정리(또는 되돌리기)할 때까지 신호를 미룬다. 넣기 직전에 예약이 아직 자기 것인지 본다(forget이면 넣지 않음).
+  // 등록을 넣고 다시 읽어 확인한 뒤 예약을 정리(또는 되돌리기)할 때까지 신호를 미룬다. 넣기 직전에 예약이 아직 자기 것인지 본다(forget이면 넣지 않음).
   deferred.active = true;
   if (await attributes(tools, home, PENDING, comment) === null) throw new Refused('setup 도중 forget이 실행되어 등록하지 않았습니다. 필요하면 setup을 다시 하세요.');
   state.writing = true;
@@ -434,7 +437,11 @@ async function find({ home, tools, fetchImpl, write, types, limit, context }) {
 export async function cli(argv, { home = homedir(), stdin = process.stdin, stdout = process.stdout, stderr = process.stderr,
   fetchImpl = fetch, tools = TOOLS, platform = process.platform, timeouts = TIMEOUTS } = {}) {
   const write = s => stdout.write(s);
-  const onSignal = () => { if (deferred.active) deferred.signaled = true; else exitOnSignal(); };
+  const onSignal = () => {
+    if (!deferred.active) exitOnSignal();
+    deferred.signaled = true;
+    if (deferred.interrupt) stopAll();
+  };
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const s of signals) process.on(s, onSignal);
   try {
