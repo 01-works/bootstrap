@@ -16,17 +16,17 @@
 // 패키지 없음, Node 18+.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SERVICE = 'bootstrap.slack-search';
-const TIMEOUTS = { setup: 90_000, cleanup: 30_000, read: 120_000 };  // setup의 Infisical 조회 전체, 개인값 뒤 백업 덮기, 토큰 읽기(확인 창)
+const TIMEOUTS = { setup: 90_000, cleanup: 30_000, read: 120_000, lock: 15 };  // setup의 Infisical 조회 전체, 개인값 뒤 백업 덮기, 토큰 읽기(확인 창), 키체인 잠금 대기(초)
 export const SECRET = { path: '/slack', key: 'SLACK_PERSONAL_USER_TOKEN' };
 export const SLACK_API = 'https://slack.com/api/';
 export const SCOPES = ['search:read.im', 'search:read.mpim', 'search:read.private', 'search:read.public'];
-const TOOLS = { security: '/usr/bin/security', osascript: '/usr/bin/osascript' };
+const TOOLS = { security: '/usr/bin/security', osascript: '/usr/bin/osascript', lockf: '/usr/bin/lockf' };
 const CHANNEL_TYPES = { public: 'public_channel', private: 'private_channel', im: 'im', mpim: 'mpim' };
 const TEAM = /^T[A-Z0-9]{2,20}$/, USER = /^[UW][A-Z0-9]{2,20}$/, TOKEN = /^xoxp-[A-Za-z0-9-]{10,250}$/;
 const NOT_FOUND = 44;  // security: 항목 없음
@@ -55,11 +55,11 @@ let releasePending = null;  // setup이 예약을 잡은 동안만: 신호로 �
 const exitOnSignal = () => { stopAll(); releasePending?.(); process.exit(130); };
 // setup의 개인값 조회부터 CLI 백업 덮기까지는 신호를 미뤘다가 덮은 뒤 끝낸다.
 const deferred = { active: false, signaled: false, interrupt: false };  // interrupt: 미루는 동안에도 신호가 오면 하위 명령(다시 읽기)을 끊는다
-function exec(command, args, { input, timeout = 30_000 } = {}) {
+function exec(command, args, { input, timeout = 30_000, detached = false } = {}) {
   return new Promise(resolve => {
     let stdout = '', stderr = '', timedOut = false;
     let child;
-    try { child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] }); }
+    try { child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], detached }); }
     catch { return resolve({ error: true }); }
     children.add(child);
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, timeout);
@@ -420,24 +420,62 @@ async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, 
   // 개인값을 읽는 사이(백업은 위에서 덮었다) 철회됐으면 Slack에 보내지 않는다.
   await stillMine(tools, home, comment, 'Slack에 보내지 않았습니다.');
   await verifyOwner(fetchImpl, { token, team, user });
-  // 등록을 넣고 다시 읽어 확인한 뒤 예약을 정리(또는 되돌리기)할 때까지 신호를 미룬다. 넣기 직전에 예약이 아직 자기 것인지 본다(forget이면 넣지 않음).
+  // 등록을 넣고 다시 읽어 확인한 뒤 예약을 정리(또는 되돌리기)할 때까지 신호를 미룬다.
+  // 예약 확인 → 넣기 → 넣은 직후 확인은 forget의 삭제와 같은 잠금 안에서 한다(lockedStep 'publish').
   deferred.active = true;
-  await stillMine(tools, home, comment, '');
-  state.writing = true;
-  if (await addItem(tools, home, ACCOUNT, comment, token) !== 'ok') throw new Refused('키체인에 넣지 못했습니다. 아무것도 덮어쓰지 않았습니다.');
-  // 확인과 넣기 사이에 forget이 예약을 지웠으면 바로 되돌린다(forget이 등록을 다시 지우는 것과 함께, 예약 없는 등록이 오래 남지 않게).
-  await stillMine(tools, home, comment, '');
+  state.writing = true;  // 넣기가 실패·중단으로 끝나도 써졌을 수 있다
+  const r = await locked(tools, home, timeouts, 'publish', { comment }, `${token}\n`);
+  if (r.busy) throw new Refused('다른 slack-search가 키체인을 바꾸는 중이라 잠금을 얻지 못했습니다. 등록하지 않았습니다. 잠시 뒤 setup을 다시 하세요.');
+  if (r.step === 'revoked') throw new Refused('setup 도중 forget이 실행되어 등록하지 않았습니다. 필요하면 setup을 다시 하세요.');
+  if (r.step !== 'ok') throw new Refused(r.message ?? '키체인에 넣지 못했습니다. 아무것도 덮어쓰지 않았습니다.');
   return token;
 }
 
-async function forget({ home, tools, write }) {
+/** 키체인을 바꾸는 짧은 구간을 커널 파일 잠금(/usr/bin/lockf, flock) 아래 자식 node로 한다. setup의 마지막 예약 확인부터 넣기·직후 확인과
+ *  forget의 삭제가 서로 끼어들지 않는다. 자식은 분리된 그룹이라 터미널 신호를 받지 않고, 부모가 강제 종료돼도 끝까지 하고 잠금을 푼다.
+ *  잠금 안에서는 네트워크나 사람 응답을 기다리지 않는다. 잠금을 timeouts.lock초 안에 얻지 못하면 { busy }. */
+async function locked(tools, home, timeouts, step, args, input = '') {
+  const lock = join(home, '.local', 'state', 'bootstrap', 'slack-search.lock');
+  try { mkdirSync(dirname(lock), { recursive: true, mode: 0o700 }); } catch { /* lockf가 만들지 못하면 아래에서 실패 */ }
+  const code = `const { lockedStep } = await import(${JSON.stringify(import.meta.url)}); await lockedStep(process.argv[1], JSON.parse(process.argv[2]));`;
+  const r = await exec(tools.lockf, ['-k', '-s', '-t', String(timeouts.lock ?? TIMEOUTS.lock), lock, process.execPath, '--input-type=module', '-e', code,
+    step, JSON.stringify({ ...args, tools, home })], { input, timeout: ((timeouts.lock ?? TIMEOUTS.lock) + 300) * 1000, detached: true });
+  if (r.status === 75) return { busy: true };  // EX_TEMPFAIL: 다른 실행이 잠금을 쥐고 있다
+  try { return JSON.parse(r.stdout); } catch { return { step: 'error' }; }
+}
+
+/** locked()의 자식에서만 실행한다. 결과는 stdout에 JSON 한 줄. 토큰은 stdin으로만 받는다. */
+export async function lockedStep(step, { tools, home, comment }) {
+  const out = o => process.stdout.write(`${JSON.stringify(o)}\n`);
+  if (step === 'forget') {
+    // 등록 먼저, 예약 나중: 등록을 지우지 못하면 예약이 남아 검색·새 setup이 남은 등록을 쓰지 않는다.
+    const results = [await removeItem(tools, home, ACCOUNT)];
+    if (results[0] !== 'failed') results.push(await removeItem(tools, home, PENDING));
+    return out({ results });
+  }
+  if (step !== 'publish') return out({ step: 'error' });
+  let written = false;
+  try {
+    if (await attributes(tools, home, PENDING, comment) === null) return out({ step: 'revoked' });
+    const token = (await new Promise(res => { let t = ''; process.stdin.setEncoding('utf8').on('data', c => { t += c; }).on('end', () => res(t)); })).trim();
+    written = true;
+    if (await addItem(tools, home, ACCOUNT, comment, token) === 'ok') return out({ step: 'ok' });
+    // 실패로 끝나도 써졌을 수 있다. 부모가 없어도 자기 등록(주석 일치)을 지운다.
+    return out({ step: 'failed', undo: await removeItem(tools, home, ACCOUNT, comment) });
+  } catch (e) {
+    if (written) await removeItem(tools, home, ACCOUNT, comment).catch(() => {});
+    return out({ step: 'error', message: e instanceof Refused ? e.message : undefined });
+  }
+}
+
+async function forget({ home, tools, write, timeouts }) {
   // 지정한 키체인을 열지 못하면 security가 다른 키체인으로 넘어갈 수 있다. 지우기 전에 경고 없는 조회로 확인한다(경고면 Refused).
   for (const account of [PENDING, ACCOUNT]) await attributes(tools, home, account);
-  // 등록 먼저, 예약 나중: 등록을 지우지 못하거나 그 사이 끊기면 예약이 남아 검색·새 setup이 남은 등록을 쓰지 않는다.
-  // 예약을 지운 뒤 등록을 한 번 더 지운다(그 사이 진행 중인 setup이 넣은 등록). 그 뒤에 넣은 setup은 넣은 직후 예약이 없는 것을 보고 되돌린다.
+  // 삭제는 setup의 예약 확인·넣기와 같은 잠금 안에서 한다. 진행 중인 setup은 예약이 없어진 것을 보고 멈추거나 자기 등록을 지운다.
   // 이 서비스의 다른 계정 항목은 건드리지 않는다.
-  const results = [await removeItem(tools, home, ACCOUNT)];
-  if (results[0] !== 'failed') results.push(await removeItem(tools, home, PENDING), await removeItem(tools, home, ACCOUNT));
+  const r = await locked(tools, home, timeouts, 'forget', {});
+  if (r.busy) throw new Refused('다른 slack-search가 키체인을 바꾸는 중이라 잠금을 얻지 못했습니다. 지우지 않았습니다. 잠시 뒤 forget을 다시 하세요.');
+  const results = Array.isArray(r.results) ? r.results : ['failed'];
   if (results.includes('failed')) throw new Refused('키체인에서 지우지 못했습니다.');
   if (!results.includes('ok')) { write('등록이 없습니다.\n'); return; }
   write('이 기기의 키체인 등록을 지웠습니다. Slack 쪽 승인 취소는 앱 설정에서 하세요.\n');
@@ -483,7 +521,7 @@ export async function cli(argv, { home = homedir(), stdin = process.stdin, stdou
     if (!isTerminal(stdin, stdout)) throw new Refused('사람이 연 터미널에서만 실행합니다(입력·출력이 파이프이면 거절).');
     const [cmd, ...rest] = o._;
     if (cmd === 'setup' && !rest.length) { await setup({ home, team: o.team, user: o.user, tools, fetchImpl, write, timeouts }); return 0; }
-    if (cmd === 'forget' && !rest.length) { await forget({ home, tools, write }); return 0; }
+    if (cmd === 'forget' && !rest.length) { await forget({ home, tools, write, timeouts }); return 0; }
     if (o._.length) throw new Refused('검색어는 인자로 받지 않습니다(셸 기록에 남음). 인자 없이 실행하면 대화상자에서 입력합니다.');
     if (o.team || o.user) throw new Refused('--team·--user는 setup에서만 씁니다.');
     const types = channelTypes(o.in);
