@@ -431,6 +431,9 @@ function decorate(baseUrl, body, data, workOnly) {
     return data;
   }
   if (body.op === 'task' || body.op === 'task_edit') return withLink(baseUrl, 'task', data);
+  if (body.op === 'reminders') {
+    return Array.isArray(data.reminders) ? { ...data, reminders: data.reminders.map((r) => (r?.task_id ? { ...r, web_url: page(baseUrl, 'tasks', r.task_id) } : r)) } : data;
+  }
   // A quote shows in its project's detail.
   const quoteLink = (q) => (q && typeof q === 'object' && q.project_id ? { ...q, web_url: page(baseUrl, 'projects', q.project_id) } : q);
   if (body.op === 'quote_list') return Array.isArray(data.quotes) ? { ...data, quotes: data.quotes.map(quoteLink) } : data;
@@ -737,6 +740,10 @@ if (body.op === 'quote_render') {
   const saved = saveRendered(body, out.data);
   if (saved.problems?.length) process.stderr.write(`${saved.problems.map((p) => `ws: 확인 필요: ${p}`).join('\n')}\n`);
   finishWith(saved.project_id ? { ...saved, web_url: page(url, 'projects', saved.project_id) } : saved, saved.problems?.length ? 1 : 0);
+} else if ((body.op === 'task' || body.op === 'task_edit') && body.remind_at !== undefined && !Object.hasOwn(out.data ?? {}, 'reminder')) {
+  // A server from before 할 일 알림 ignores remind_at: the rest was saved, the reminder was not. Said, and exit 1.
+  process.stderr.write('ws: 일부만 처리됨: 할 일은 저장됐지만 이 workspace 서버는 알림(--remind-at)을 지원하지 않아 알림은 정해지지 않았습니다. 서버를 업데이트한 뒤 ws edit-task <할 일 번호> --remind-at …으로 다시 정해 주세요.\n');
+  finishWith(decorate(url, body, out.data, workOnly), 1);
 } else {
   process.stdout.write(`${JSON.stringify(decorate(url, body, out.data, workOnly), null, process.stdout.isTTY ? 2 : 0)}\n`);
 }
