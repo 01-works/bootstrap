@@ -249,7 +249,8 @@ async function ask(tools) {
   throw new Error('검색어 대화상자 응답을 알 수 없습니다.');
 }
 async function show(tools, pages) {
-  const r = await exec(tools.osascript, ['-l', 'JavaScript', '-'], { input: SHOW(pages), timeout: 660_000 });
+  // 쪽마다 600초까지 기다리므로 전체 기한도 쪽 수만큼 준다.
+  const r = await exec(tools.osascript, ['-l', 'JavaScript', '-'], { input: SHOW(pages), timeout: 60_000 + 600_000 * pages.length });
   const ran = !r.error && !r.timedOut;
   if (ran && (r.status === 0 || (r.status === 1 && CANCELED.test(r.stderr)))) return;
   throw new Error(`결과 대화상자를 띄우지 못했습니다(${failure(r)}).`);
