@@ -223,7 +223,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 | `/ai` | `GPT_API_KEY_*`, `ANTHROPIC_API_KEY_*` | 일반 API 호출. GPT 키는 Codex에서 거절되는 계정이 있어 Pi 등 일반 API로 부른다([risk-review](agents/risk-review.md)) |
 | `/ai` | `DEEPSEEK_API_KEY` | [Pi에 DeepSeek 등록](agents/orca.md#deepseek-가져오기-pi) |
 | `/ai` | `ELEVENLABS_API_KEY`, `FAL_AI_API_KEY`, `FIRECRAWL_API_KEY`, `FIREWORKS_API_KEY`, `TRIPO_API_KEY` | 각 서비스 API |
-| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 현재 `scripts/api-credits.py`의 `check`(사용량 확인)와 `push`(workspace 반영)는 모두 실행할 때마다 Infisical에서 키와 기준 정보를 다시 읽어 초기 1회 원칙에 어긋난다. `CREDIT_META`는 계정별 기준액과 집계 시작일이다. 모든 계정에 둘 다 있어야 전송하고, 계정을 없앨 때는 키와 함께 그 항목도 지운다(남아 있으면 전송하지 않음). `*`는 대문자·숫자·밑줄 1~60자이며 어긋난 이름이 있으면 조회·전송하지 않는다 |
+| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 초기 설정 때만 가져온다. `scripts/api-credits.py`는 해당 환경 변수가 하나라도 있으면 환경만, 없으면 로그인 키체인의 서비스 `bootstrap.api-credits`·계정 `sync`에 등록한 이름→문자열 값 JSON만 사용한다. `CREDIT_META`는 계정별 기준액과 집계 시작일이다. 모든 계정에 둘 다 있어야 전송하고, 계정을 없앨 때는 키와 함께 그 항목도 지운다(남아 있으면 전송하지 않음). `*`는 대문자·숫자·밑줄 1~60자이며 어긋난 이름이 있으면 조회·전송하지 않는다 |
 | `/cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare 계정과 API 접근 |
 | `/figma` | `ADMIN_TOKEN`, `COMMENT_READ_TOKEN` | Figma 관리와 댓글 조회 |
 | `/npm` | `NPM_TOKEN` | npm 인증 |
