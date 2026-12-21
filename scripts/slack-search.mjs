@@ -42,6 +42,10 @@ const keychain = home => join(home, 'Library/Keychains/login.keychain-db');
 /** 자식 하나. 끝나거나 시간이 지나면 정리한다. 신호로 끝낼 때 같이 멈추도록 children에 둔다. */
 const children = new Set();
 let stopInfisical = () => {};  // setup이 infisical.mjs를 불러온 뒤에만 그 그룹 정리로 바뀐다(검색은 불러오지 않음)
+const stopAll = () => { stopInfisical(); for (const c of children) c.kill('SIGTERM'); };
+const exitOnSignal = () => { stopAll(); process.exit(130); };
+// setup의 개인값 조회부터 CLI 백업 덮기까지는 신호를 미뤘다가 덮은 뒤 끝낸다.
+const deferred = { active: false, signaled: false };
 function exec(command, args, { input, timeout = 30_000 } = {}) {
   return new Promise(resolve => {
     let stdout = '', stderr = '', timedOut = false;
@@ -289,10 +293,18 @@ async function setup({ home, team, user, tools, fetchImpl, write }) {
   if (shared.code === '키 없음') throw new Refused(`Infisical ${SECRET.path}에 ${SECRET.key} 항목이 없습니다(공유값 disabled로 만드세요).`);
   if (shared.code) throw new Refused(`공유값을 읽지 못했습니다(${shared.code}).`);
   if (shared.text.trim() !== 'disabled') throw new Refused(`${SECRET.key}의 공유값이 disabled가 아닙니다. 개인값은 읽지 않았습니다.`);
-  const personal = await opened.get(SECRET.key, true, SECRET.path);
   // Infisical CLI는 로그인 세션으로 읽을 때마다 그 경로의 응답을 ~/.infisical/secrets-backup에 암호화해 남기고, 파일 이름에
   // 개인 override 여부를 넣지 않는다(v0.45 packages/util/secrets.go). 같은 경로를 공유값으로 다시 읽어 개인값 없는 내용으로 덮는다.
-  const scrub = await opened.get(SECRET.key, false, SECRET.path);
+  // 그 사이 Ctrl+C·터미널 닫기·SIGTERM은 미룬다(조회는 분리된 그룹이라 터미널 신호를 받지 않고, 위 기한 안에 끝난다).
+  let personal, scrub;
+  deferred.active = true;
+  try {
+    personal = await opened.get(SECRET.key, true, SECRET.path);
+    scrub = await opened.get(SECRET.key, false, SECRET.path);
+  } finally {
+    deferred.active = false;
+  }
+  if (deferred.signaled) exitOnSignal();
   if (scrub.code || scrub.text.trim() !== 'disabled') {
     throw new Refused(`개인값을 읽은 뒤 Infisical CLI 백업을 공유값으로 덮지 못했습니다(${scrub.code ?? '공유값 다름'}). 키체인에 넣지 않았습니다. 온라인에서 setup을 다시 하세요.`);
   }
@@ -346,8 +358,7 @@ async function find({ home, tools, fetchImpl, write, types, limit, context }) {
 export async function cli(argv, { home = homedir(), stdin = process.stdin, stdout = process.stdout, stderr = process.stderr,
   fetchImpl = fetch, tools = TOOLS, platform = process.platform } = {}) {
   const write = s => stdout.write(s);
-  const stop = () => { stopInfisical(); for (const c of children) c.kill('SIGTERM'); };
-  const onSignal = () => { stop(); process.exit(130); };
+  const onSignal = () => { if (deferred.active) deferred.signaled = true; else exitOnSignal(); };
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const s of signals) process.on(s, onSignal);
   try {
@@ -369,7 +380,7 @@ export async function cli(argv, { home = homedir(), stdin = process.stdin, stdou
     stderr.write(`slack-search: ${e instanceof Error ? e.message : '실패했습니다.'}\n`);
     return e instanceof Refused ? 2 : 1;
   } finally {
-    stop();
+    stopAll();
     for (const s of signals) process.off(s, onSignal);
   }
 }

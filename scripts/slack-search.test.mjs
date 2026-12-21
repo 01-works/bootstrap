@@ -3,6 +3,7 @@
 // 실제 진입점은 도움말과 거절(터미널 아님·macOS 아님) 경로만 실행한다. 터미널 경로는 python3 pty로 실제 TTY에서 돌린다.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { execFile, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -42,10 +43,15 @@ if (a[0] === 'secrets' && a[1] === 'get' && mode === 'hang') {
   if (mode === 'scrubfail' && over === 'false' && personalBefore) process.exit(1);
   const value = s[path + ':' + a[2] + ':' + over] ?? '';
   // 실제 CLI(v0.45 packages/util/secrets.go)처럼 성공한 조회마다 경로별 백업을 덮어쓴다(파일 이름에 개인 override 여부가 없음).
-  const backup = process.env.FAKE_INF_BACKUP, saved = fs.existsSync(backup) ? JSON.parse(fs.readFileSync(backup, 'utf8')) : {};
-  fs.writeFileSync(backup, JSON.stringify({ ...saved, [path]: value }));
-  process.stdout.write(value);
-  process.exit(0);
+  const finish = () => {
+    const backup = process.env.FAKE_INF_BACKUP, saved = fs.existsSync(backup) ? JSON.parse(fs.readFileSync(backup, 'utf8')) : {};
+    fs.writeFileSync(backup, JSON.stringify({ ...saved, [path]: value }));
+    process.stdout.write(value);
+    process.exit(0);
+  };
+  // slowpersonal: 개인값 조회 중에 신호를 보낼 수 있게 1초 걸린다(백업은 응답 직전에 남긴다).
+  if (mode === 'slowpersonal' && over === 'true') { fs.writeFileSync(process.env.FAKE_PID, String(process.pid)); setTimeout(finish, 1000); }
+  else finish();
 } else process.exit(1);
 `, { mode: 0o755 });
 writeFileSync(join(bin, 'security'), `${node}
@@ -127,21 +133,24 @@ process.exit(await cli(process.argv.slice(2), { fetchImpl, platform: 'darwin',
 `);
 
 const seen = [];
+const PREFIX = `/${randomBytes(8).toString('hex')}/api/`;
 let answers = {};
 let server, base;
 before(async () => {
+  // 이 기기의 다른 프로세스가 같은 포트를 두드려도 기록하지 않도록, 시험마다 정한 경로 아래 요청만 받는다.
   server = createServer((req, res) => {
+    if (!req.url.startsWith(PREFIX)) { req.resume(); res.writeHead(404).end(); return; }
     let raw = '';
     req.on('data', c => { raw += c; });
     req.on('end', () => {
-      const method = req.url.replace(/^\/api\//, '');
+      const method = req.url.slice(PREFIX.length);
       seen.push({ method, url: req.headers['x-test-url'], auth: req.headers.authorization, type: req.headers['content-type'], body: raw ? JSON.parse(raw) : null });
       const [status, body, headers = { 'x-oauth-scopes': SCOPES.join(',') }] = answers[method] ?? [404, { ok: false, error: 'unknown_method' }];
       res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body));
     });
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${server.address().port}/api/`;
+  base = `http://127.0.0.1:${server.address().port}${PREFIX}`;
 });
 after(() => server?.close());
 const fetchImpl = (url, init) => {
@@ -549,7 +558,22 @@ test('setup 신호 종료: 분리된 Infisical 조회 그룹(손자 포함)을 �
     assert.ok(await gone(f.pid), `${how}: Infisical 조회 종료`);
     assert.ok(await gone(`${f.pid}.grand`), `${how}: 그 손자도 종료`);
     assert.deepEqual(f.keychain(), {}, '아무것도 넣지 않음');
-    assert.deepEqual(seen, []);
+    assert.deepEqual(seen, [], JSON.stringify(seen.map(x => [x.method, x.url])));
+  }
+});
+
+test('setup 신호 미룸: 개인값 조회 중 Ctrl+C·터미널 닫기에도 CLI 백업을 공유값으로 덮은 뒤 끝낸다', async () => {
+  for (const how of ['ctrl-c', 'close']) {
+    reset();
+    const f = fixture({ env: { FAKE_INF_MODE: 'slowpersonal' } });
+    const steps = [['file', f.pid], ['sleep', 0.2], how === 'ctrl-c' ? ['send', '\x03'] : ['close']];
+    const r = await tty(f, ['setup', '--team', TEAM, '--user', USER], steps);
+    if (how === 'ctrl-c') assert.equal(r.status, 130, r.out);
+    assert.deepEqual(tools(f, 'infisical').filter(x => x.args[0] === 'secrets').map(x => x.args.find(y => y.startsWith('--secret-overriding=')).split('=')[1]),
+      ['false', 'false', 'true', 'false'], `${how}: 개인값 뒤 공유값 조회까지 함`);
+    assert.ok(!readFileSync(f.env.FAKE_INF_BACKUP, 'utf8').includes(TOKEN), `${how}: CLI 백업에 개인값이 남지 않음`);
+    assert.deepEqual(f.keychain(), {}, `${how}: 키체인에 넣지 않음`);
+    assert.deepEqual(seen, [], `${how}: Slack 호출 없음`);
   }
 });
 
