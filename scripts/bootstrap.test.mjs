@@ -87,7 +87,6 @@ test('Claude/Codex 실행 실패를 설치 성공으로 처리하거나 덮어�
 claude() { return 1; }
 codex() { return 1; }
 sites() { return 0; }
-paseo() { return 0; }
 curl() { echo 'unexpected installer download'; return 99; }
 `);
   assert.equal(result.status, 1);
@@ -274,107 +273,6 @@ test('browser 단계: 자동 갱신 중 에이전트 Chrome 등록이 바뀌었�
   assert.equal(failed.status, 1);
 });
 
-test('Paseo 단계는 Desktop 설정을 적용하고 로컬 데몬을 보존한다', t => {
-  for (const [daemonState, unattended, agent, pending] of [
-    ['running', '0', '', true],
-    ['not_ready', '0', '', true],
-    ['', '0', '', true],
-    ['stopped', '1', '', true],
-    ['stopped', '1', 'test-agent', true],
-    ['stopped', '0', 'test-agent', true],
-    ['stopped', '0', '', false],
-  ]) {
-    const { root, result } = mockStep(t, '65-paseo.sh', `
-has() { [[ "$1" == node || "$1" == paseo ]]; }
-is_laptop() { return 1; }
-uname() { echo Darwin; }
-export PASEO_HOME="$BOOTSTRAP_ROOT/paseo"
-mkdir -p "$PASEO_HOME"
-touch "$PASEO_HOME/config.json"
-node() {
-  local script="$1"
-  shift
-  printf '%s %s\\n' "$(basename "$script")" "$*" >> "$BOOTSTRAP_ROOT/calls"
-  if [[ "$script" == */launch-agents.mjs && "$2" == paseo && " $* " == *" --no-restart "* ]]; then
-    return 2
-  fi
-}
-paseo() {
-  [[ "$1 $2" == 'daemon status' && -n "$MOCK_DAEMON_STATE" ]] || return 1
-  printf '{"localDaemon":"%s"}\\n' "$MOCK_DAEMON_STATE"
-}
-`, { MOCK_DAEMON_STATE: daemonState, BOOTSTRAP_UNATTENDED: unattended, PASEO_AGENT_ID: agent });
-    assert.equal(result.status, pending ? 2 : 0, result.stderr);
-    if (pending) assert.match(result.stderr, /Paseo 데몬 자동 복구 등록 대기/);
-    const calls = readFileSync(join(root, 'calls'), 'utf8').split('\n');
-    assert.ok(calls.includes('paseo-desktop-settings.mjs '));
-    const migrate = unattended === '1' && !agent ? ' --auto-migrate-paseo' : '';
-    assert.ok(calls.includes(`launch-agents.mjs --only paseo --desktop${pending ? ' --no-restart' : ''}${migrate}`));
-  }
-});
-
-test('Paseo 단계는 자동 시작 등록만 대기일 때만 등록 전용 표시를 남긴다', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'bootstrap-paseo-marker-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const results = join(dir, 'results');
-  const run = otherPending => mockStep(t, '65-paseo.sh', `
-has() { [[ "$1" == node || "$1" == paseo ]]; }
-is_laptop() { return 1; }
-uname() { echo Darwin; }
-export PASEO_HOME="$BOOTSTRAP_ROOT/paseo"
-mkdir -p "$PASEO_HOME"
-touch "$PASEO_HOME/config.json"
-node() {
-  local script="$1"
-  shift
-  if [[ "$script" == */launch-agents.mjs && "$2" == paseo ]]; then return 2; fi
-  ${otherPending ? 'if [[ "$script" == */launch-agents.mjs && "$2" == paseo-upgrade ]]; then return 2; fi' : ''}
-  return 0
-}
-paseo() { [[ "$1 $2" == 'daemon status' ]] || return 1; printf '{"localDaemon":"stopped"}\n'; }
-`, { BOOTSTRAP_UNATTENDED: '1', BOOTSTRAP_RESULTS: results }).result;
-  assert.equal(run(false).status, 2);
-  assert.ok(existsSync(`${results}.paseo-launch`), '등록만 대기');
-  rmSync(`${results}.paseo-launch`, { force: true });
-  assert.equal(run(true).status, 2);
-  assert.equal(existsSync(`${results}.paseo-launch`), false, '다른 대기 사유가 섞이면 표시하지 않음');
-});
-
-test('paseo 단계: Python이 있으면 예전 API 프로필 정리와 음성 키 맞춤을 시도한다', t => {
-  const run = (cli, code) => mockStep(t, '65-paseo.sh', [
-    'has() { [[ "$1" != python3 || "$HAS_PYTHON" == 1 ]]; }',
-    'is_laptop() { return 1; }',
-    'node() { :; }',
-    'run() { [[ "$1" == env ]] || "$@"; }',
-    'python3() { printf "%s\\n" "$*"; return "$INSTALL_CODE"; }',
-  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1', PASEO_HOME: '/nonexistent/paseo-home', HAS_PYTHON: cli, INSTALL_CODE: code }).result;
-  const skipped = run('0', '0');
-  assert.equal(skipped.status, 0, skipped.stderr);
-  assert.doesNotMatch(skipped.stdout, /paseo-api-key\.py/);
-  const ready = run('1', '0');
-  assert.equal(ready.status, 0, ready.stderr);
-  assert.match(ready.stdout, /paseo-api-key\.py --infisical --if-ready --home \/nonexistent\/paseo-home/);
-  const failed = run('1', '1');
-  assert.equal(failed.status, 1, '맞춤 자체의 실패는 갱신에서 재시도할 수 있게 전달한다');
-});
-
-test('paseo 단계: 사용자 스킬 연결이 실패해도 나머지 작업을 하고 실패로 끝난다', t => {
-  const { root, result } = mockStep(t, '65-paseo.sh', [
-    'has() { [[ "$1" != infisical ]]; }',
-    'is_laptop() { return 1; }',
-    'run() { :; }',
-    'node() { printf "%s\\n" "${1##*/}" >>"$BOOTSTRAP_ROOT/calls"; [[ "$1" != *agent-skills.mjs ]]; }',
-  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1', PASEO_HOME: '/nonexistent/paseo-home' });
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  const calls = readFileSync(join(root, 'calls'), 'utf8');
-  for (const script of ['launch-agents.mjs', 'paseo-profiles.mjs', 'paseo-plugins.mjs', 'paseo-skills.mjs']) {
-    assert.match(calls, new RegExp(script.replace('.', '\\.')), `${script}가 실행되지 않음`);
-  }
-  const dryRun = mockStep(t, '65-paseo.sh', 'has() { [[ "$1" == node ]]; }\nnode() { return 1; }',
-    { BOOTSTRAP_UNATTENDED: '1', DRY_RUN: '1' }).result;
-  assert.equal(dryRun.status, 1, 'Paseo CLI가 없는 미리보기도 스킬 충돌은 실패로 알린다');
-});
-
 test('orca 단계: 사용자 스킬·orchestration 스킬 설치, Remote Orca Server 설정, Orca 플러그인 동기화를 실행하고 대기·실패를 전달한다', t => {
   const { root, result, rerun } = mockStep(t, '64-orca.sh', [
     'has() { [[ "$1" == node || "$1" == orca ]]; }',
@@ -435,6 +333,49 @@ test('orca 단계: 사용자 스킬·orchestration 스킬 설치, Remote Orca Se
   ].join('\n'), { DRY_RUN: '1' }).result;
   assert.equal(dryRun.status, 0, dryRun.stdout + dryRun.stderr);
   assert.match(dryRun.stdout, /\[dry-run\] orca skills install --skill orchestration/);
+});
+
+test('orca 단계: 예전 paseo 단계가 만든 Paseo CLI 링크만 지우고 다른 링크·파일은 둔다', t => {
+  const mocks = ['has() { [[ "$1" == node || "$1" == orca ]]; }', 'is_laptop() { return 0; }', 'node() { return 0; }', 'orca() { return 0; }'].join('\n');
+  const app = '/Applications/Paseo.app/Contents/Resources/bin/paseo';
+  const prepare = target => {
+    const step = mockStep(t, '64-orca.sh', mocks, { DRY_RUN: '1' });
+    const link = join(step.root, 'home/.local/bin/paseo');
+    mkdirSync(join(link, '..'), { recursive: true });
+    if (target === null) writeFileSync(link, 'personal\n'); else symlinkSync(target, link);
+    return { ...step, link };
+  };
+  // 앱이 없는 기기에서도(끊어진 링크) bootstrap이 만든 링크면 지운다. dry-run은 지우지 않는다.
+  const made = prepare(app);
+  assert.match(made.rerun().stdout, /\[dry-run\] rm -f .*\.local\/bin\/paseo/);
+  assert.equal(readlinkSync(made.link), app);
+  const removed = spawnSync('/bin/bash', [join(repo, 'scripts/steps/64-orca.sh')], {
+    env: { ...process.env, BOOTSTRAP_ROOT: made.root, HOME: join(made.root, 'home'), DRY_RUN: '0', ASSUME_YES: '0', XDG_STATE_HOME: join(made.root, 'state') }, encoding: 'utf8' });
+  assert.equal(removed.status, 0, removed.stdout + removed.stderr);
+  assert.throws(() => lstatSync(made.link), { code: 'ENOENT' });
+  assert.match(removed.stdout, /예전 Paseo CLI 링크 정리/);
+  for (const [target, check] of [['/opt/homebrew/bin/paseo', link => assert.equal(readlinkSync(link), '/opt/homebrew/bin/paseo')],
+    [null, link => assert.equal(readFileSync(link, 'utf8'), 'personal\n')]]) {
+    const other = prepare(target);
+    const result = spawnSync('/bin/bash', [join(repo, 'scripts/steps/64-orca.sh')], {
+      env: { ...process.env, BOOTSTRAP_ROOT: other.root, HOME: join(other.root, 'home'), DRY_RUN: '0', ASSUME_YES: '0', XDG_STATE_HOME: join(other.root, 'state') }, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    check(other.link);
+  }
+});
+
+test('autoupdate 단계: 자동 갱신·위험 경로 리뷰 등록 뒤 예전 Paseo 자동 시작을 정리하고 결과를 전달한다', t => {
+  const run = code => mockStep(t, '80-autoupdate.sh', [
+    'has() { [[ "$1" == node ]]; }',
+    'is_laptop() { return 1; }',
+    `node() { printf "%s\\n" "\${*:2}" >>"$BOOTSTRAP_ROOT/calls"; [[ " $* " == *" --retired "* ]] && return ${'${'}RETIRE_CODE:-0}; return 0; }`,
+  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1', RETIRE_CODE: String(code) });
+  const ok = run(0);
+  assert.equal(ok.result.status, 0, ok.result.stdout + ok.result.stderr);
+  assert.deepEqual(readFileSync(join(ok.root, 'calls'), 'utf8').trim().split('\n'),
+    ['--only update --desktop --no-restart', '--only risk-review --desktop --no-restart', '--retired']);
+  assert.equal(run(2).result.status, 2, '정리 대기(2)를 전달');
+  assert.equal(run(1).result.status, 1, '정리 실패를 전달');
 });
 
 test('role 명령은 scripts/role.sh로 넘기고, roles 단계는 켠 역할이 없으면 아무것도 하지 않는다', t => {
@@ -515,7 +456,7 @@ ${block}
 test('모든 bash 스크립트는 변수 이름 바로 뒤에 비ASCII 문자를 붙이지 않는다', () => {
   const files = ['bootstrap.sh', 'install.sh', ...readdirSync(join(repo, 'scripts'), { recursive: true })
     .filter(name => name.endsWith('.sh')).map(name => join('scripts', name))];
-  assert.ok(files.includes(join('scripts', 'steps', '65-paseo.sh')));
+  assert.ok(files.includes(join('scripts', 'steps', '64-orca.sh')));
   for (const file of files) {
     // UTF-8 로캘의 bash 3.2는 변수 이름 바로 뒤의 비ASCII 문자를 이름의 일부로 읽어 set -u에서 멈춘다: ${installed}로 처럼 쓴다.
     assert.doesNotMatch(readFileSync(join(repo, file), 'utf8'), /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/, `${file}: 변수 뒤에 붙은 비ASCII 문자`);

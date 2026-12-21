@@ -38,7 +38,7 @@ set_default com.apple.dock tilesize -int 42 "Dock 아이콘 크기 42"
 set_default com.apple.dock show-recents -bool false "Dock 최근 사용한 앱 숨기기"
 if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap/dock-autohide" ]]; then
   set_default com.apple.dock autohide -bool true "Dock 자동 숨김 (dock-autohide)"
-elif ! has paseo; then
+else
   set_default com.apple.dock autohide -bool false "Dock 자동 숨김 끔"
 fi
 

@@ -1,10 +1,10 @@
 // HOST_WORK의 개인 Mac만 대상이다. Infisical 개인 값은 등록에만 쓰고,
 // 기기 키는 각 Mac에서 만든다. 서버에는 증명과 기기 키의 해시만 보낸다.
-// 자동 갱신(scripts/update.sh)이 Paseo 설치 여부와 관계없이 매번 부른다. --auto는 건너뛴 이유를 출력하지 않는다.
+// 자동 갱신(scripts/update.sh)이 매번 부른다. --auto는 건너뛴 이유를 출력하지 않는다.
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SERVER_ID, parseHosts, personalHosts } from './host-table.mjs';
 import { readSecret, runGroup } from './infisical.mjs';
@@ -67,23 +67,30 @@ export async function syncSites(home, self, table, secret, request = fetch) {
 }
 
 // 배치표에서 이 기기를 찾는 ID: { id } 또는 { conflict: true } (README "01 Sites").
-// Paseo CLI가 있으면 기본 Paseo home의 server-id, 아니면 사람이 만든 host-id. Paseo를 지운 기기에 남은 server-id는 쓰지 않는다.
-// 두 파일의 값이 다르면 어느 쪽이 배치표의 ID인지 알 수 없으므로 고르지 않는다.
-// host-id는 자동 갱신(launchd)과 터미널이 같은 파일을 보도록 XDG_CONFIG_HOME과 관계없이 ~/.config에 둔다.
-export function hostId(home, env = process.env) {
+// 사람이 만든 host-id를 쓴다. host-id는 자동 갱신(launchd)과 터미널이 같은 파일을 보도록 XDG_CONFIG_HOME과 관계없이 ~/.config에 둔다.
+// 예전 Paseo 기기: host-id가 없고 Paseo가 아직 설치돼 있으면 기본 Paseo home의 server-id(배치표에 있던 ID)를 쓰고 host-id로 남긴다.
+// Paseo를 지운 기기에 남은 server-id는 쓰지 않는다. 두 파일의 값이 다르면 어느 쪽이 배치표의 ID인지 알 수 없으므로 고르지 않는다.
+export const PASEO_APP_CLI = '/Applications/Paseo.app/Contents/Resources/bin/paseo';
+export function hostId(home, env = process.env, paseoCli = PASEO_APP_CLI) {
   const read = path => existsSync(path) ? readFileSync(path, 'utf8').trim() : '';
   const paseo = join(home, '.paseo');
-  const server = read(join(paseo, 'server-id')), host = read(join(home, '.config/bootstrap/host-id'));
+  const hostFile = join(home, '.config/bootstrap/host-id');
+  const server = read(join(paseo, 'server-id'));
+  let host = read(hostFile);
   if (server && host && server !== host) return { conflict: true };
-  const usePaseo = hasPaseo(env) && (!env.PASEO_HOME || resolve(env.PASEO_HOME) === paseo);
-  const id = (usePaseo && server) || host;
-  return { id: SERVER_ID.test(id) ? id : null };
+  if (!host && SERVER_ID.test(server) && hasPaseo(env, paseoCli) && (!env.PASEO_HOME || resolve(env.PASEO_HOME) === paseo)) {
+    if (!existsSync(hostFile)) {
+      mkdirSync(dirname(hostFile), { recursive: true });
+      writeFileSync(hostFile, server + '\n', { flag: 'wx' });
+    }
+    host = server;
+  }
+  return { id: SERVER_ID.test(host) ? host : null };
 }
 
-// 디렉터리도 X_OK를 통과하므로 파일인지 함께 본다. 링크는 따라간다.
-function hasPaseo({ PATH = '' }) {
-  return PATH.split(delimiter).filter(Boolean).some(dir => {
-    const path = join(dir, 'paseo');
+// PATH의 paseo 또는 앱 안의 CLI. 디렉터리도 X_OK를 통과하므로 파일인지 함께 본다. 링크는 따라간다.
+function hasPaseo({ PATH = '' }, paseoCli) {
+  return [...PATH.split(delimiter).filter(Boolean).map(dir => join(dir, 'paseo')), paseoCli].some(path => {
     try { accessSync(path, constants.X_OK); return statSync(path).isFile(); } catch { return false; }
   });
 }

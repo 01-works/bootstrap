@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 기기 역할: ./bootstrap.sh role add|status|remove verifier
 # 모든 기기가 같은 세팅이다. 일부 기기에만 필요한 설정은 역할로 켠다 (README "기기 역할"). 지금은 verifier 하나다.
-# verifier: 무거운 검증을 맡는 기기. colima 메모리·로그인 자동 시작을 정하고, 에이전트 Chrome·Paseo 데몬·Paseo 업그레이드 자동 시작을 끄고,
+# verifier: 무거운 검증을 맡는 기기. colima 메모리·로그인 자동 시작을 정하고, 에이전트 Chrome 자동 시작을 끄고,
 #   로그 디렉터리를 만들고, 그 로그만 읽는 SSH 키(강제 명령 verifier-logs)를 등록한다.
 #   --shared: 작업 기기를 겸한다. 자동 시작을 끄지 않는다 (상태 파일 shared=1).
 # 켠 역할은 상태 파일(~/.config/bootstrap/roles/<역할>)로 남는다. roles 단계가 저장된 값으로 다시 맞춘다(apply-active).
@@ -36,7 +36,7 @@ VERIFIER_SWAP_WARN_MIB=8192
 VERIFIER_FSEVENTSD_WARN_KIB=2097152 # 2 GiB (ps RSS는 KiB)
 VERIFIER_CONTAINER_WARN_SECONDS=7200 # 실행 시작 후 2시간 초과
 # 이 기기에서 자동 시작하지 않는 등록 (launch-agents.mjs가 상태 파일을 보고 끈다).
-VERIFIER_AGENTS='agent-chrome paseo paseo-upgrade'
+VERIFIER_AGENTS='agent-chrome'
 KEY_COMMENT=bootstrap-role-verifier
 
 paths() {
@@ -355,8 +355,8 @@ check_paths() {
 # launch-agents.mjs로 세 등록을 맞춘다. 상태 파일이 있으면 끄고, 없으면 이 기기 종류의 원래 등록으로 되돌린다.
 # dry-run은 상태 파일을 아직 바꾸지 않았으므로 바꾼 뒤의 역할을 넘긴다: agents <verifier|none>
 # 수동 작업 대기(2)로 끝난 대상은 AGENTS_PENDING에 남는다.
-# 공유 역할은 두 번째 인자로 --no-restart를 넘긴다. 재적용(자동 갱신의 apply-active 포함)이 실행 중인 Paseo 데몬·Chrome의
-# 바뀐 등록을 내렸다 올리지 않게 한다(실행 중 세션이 끊긴다). 그때는 대기(2)로 알리고 paseo·browser 단계의 확인에 맡긴다.
+# 공유 역할은 두 번째 인자로 --no-restart를 넘긴다. 재적용(자동 갱신의 apply-active 포함)이 실행 중인 Chrome의
+# 바뀐 등록을 내렸다 올리지 않게 한다(실행 중 세션이 끊긴다). 그때는 대기(2)로 알리고 browser 단계의 확인에 맡긴다.
 agents() {
   local name r st=0 extra="${2:-}"
   [[ "$DRY_RUN" == 1 ]] && extra="$extra --dry-run --roles $1"
@@ -386,7 +386,7 @@ verifier_state() {
 }
 
 verifier_add() {
-  local key_file='' memory='' shared='' key saved current before added line others service owner desired r st=0 first=0 fmt
+  local key_file='' memory='' shared='' key saved current before added line others service owner desired r st=0 fmt
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --ssh-key) [[ -n "${2:-}" ]] || { usage; fail '--ssh-key 다음에 공개키 파일이 필요합니다'; return 1; }; key_file="$2"; shift ;;
@@ -400,7 +400,6 @@ verifier_add() {
     esac
     shift
   done
-  [[ -f "$STATE_FILE" ]] || first=1
 
   # 바꾸기 전에 입력과 충돌을 모두 확인한다. 실패하면 아무것도 바꾸지 않는다.
   saved="$(state_get ssh_key_line)"
@@ -493,24 +492,23 @@ verifier_add() {
   clock_add || r=$?
   case "$r" in 0) ;; 2) [[ "$st" == 1 ]] || st=2 ;; *) st=1 ;; esac
 
-  # 2. 자동 시작. 전용이면 끈다. 이미 떠 있는 Paseo 데몬은 끄지 않는다(이 명령을 Paseo 세션에서 실행 중일 수 있다).
+  # 2. 자동 시작. 전용이면 끈다. 이미 떠 있는 에이전트 Chrome은 끄지 않는다.
   #    공유면 작업 기기와 같이 이 기기 종류의 원래 등록을 유지한다. launch-agents.mjs가 상태 파일의 shared=1을 본다.
   r=0
   if [[ "$shared" == 1 ]]; then
     agents none --no-restart || r=$?
     case "$r" in
-      0) ok '에이전트 Chrome·Paseo 데몬·Paseo 업그레이드 자동 시작 유지 (--shared)' ;;
-      2) warn "실행 중이라 바뀐 등록을 다시 올리지 않은 자동 시작: ${AGENTS_PENDING} → 에이전트가 끝난 뒤 터미널에서 ./bootstrap.sh --only browser,paseo"; [[ "$st" == 1 ]] || st=2 ;;
+      0) ok '에이전트 Chrome 자동 시작 유지 (--shared)' ;;
+      2) warn "실행 중이라 바뀐 등록을 다시 올리지 않은 자동 시작: ${AGENTS_PENDING} → 에이전트가 끝난 뒤 터미널에서 ./bootstrap.sh --only browser"; [[ "$st" == 1 ]] || st=2 ;;
       *) fail '자동 시작을 맞추지 못했습니다 (위 메시지)'; st=1 ;;
     esac
   else
     agents verifier || r=$?
     case "$r" in
-      0) ok '에이전트 Chrome·Paseo 데몬·Paseo 업그레이드 자동 시작 꺼짐' ;;
+      0) ok '에이전트 Chrome 자동 시작 꺼짐' ;;
       2) warn "실행 중이라 등록이 남은 자동 시작: ${AGENTS_PENDING}. 끝낸 뒤 다시 실행하거나 다음 로그인부터 꺼집니다"; [[ "$st" == 1 ]] || st=2 ;;
       *) fail '자동 시작을 끄지 못했습니다 (위 메시지)'; st=1 ;;
     esac
-    [[ "$first" == 1 ]] && info '이미 떠 있는 Paseo 데몬은 그대로 둡니다. 이 기기에서 쓰지 않으면 paseo daemon stop'
   fi
 
   # 3. 로그 디렉터리
@@ -748,7 +746,7 @@ verifier_remove() {
   case "$r" in
     0) ok '자동 시작을 원래대로 맞춤' ;;
     2) warn "수동 작업 대기인 자동 시작: ${AGENTS_PENDING} (위 메시지)"; [[ "$st" == 1 ]] || st=2 ;;
-    *) fail '자동 시작을 되돌리지 못했습니다 (위 메시지). 고친 뒤 ./bootstrap.sh --only browser,paseo'; st=1 ;;
+    *) fail '자동 시작을 되돌리지 못했습니다 (위 메시지). 고친 뒤 ./bootstrap.sh --only browser'; st=1 ;;
   esac
   return "$st"
 }

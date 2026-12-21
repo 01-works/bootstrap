@@ -298,8 +298,8 @@ test('켜기: colima 메모리와 이전 값, 정확한 키 한 줄과 권한, �
   assert.equal(readFileSync(f.bin, 'utf8'), readFileSync(join(repo, 'scripts/verifier-logs.sh'), 'utf8'));
   assert.equal(mode(f.bin), 0o755);
   assert.equal(mode(f.logs), 0o700);
-  assert.deepEqual(f.agents(), ['--only agent-chrome --desktop', '--only paseo --desktop', '--only paseo-upgrade --desktop'],
-    '상태 파일을 쓴 뒤 launch-agents.mjs가 세 등록을 끈다');
+  assert.deepEqual(f.agents(), ['--only agent-chrome --desktop'],
+    '상태 파일을 쓴 뒤 launch-agents.mjs가 에이전트 Chrome 등록을 끈다');
 
   const snapshot = tree(f.home);
   result = f.role('add', 'verifier');
@@ -366,7 +366,7 @@ test('status 종료 코드: 준비 0, 원격 로그인 꺼짐 2, 어긋남·꺼�
   result = f.role('status', 'verifier');
   assert.equal(result.status, 0, out(result));
   assert.ok(result.stdout.includes(`log_dir=${f.logs}\n`), '로그 디렉터리 경로를 알린다');
-  assert.deepEqual(f.agents(), ['--check --only agent-chrome --desktop', '--check --only paseo --desktop', '--check --only paseo-upgrade --desktop']);
+  assert.deepEqual(f.agents(), ['--check --only agent-chrome --desktop']);
   assert.deepEqual(tree(f.home), before, 'status는 아무것도 바꾸지 않는다');
   assert.equal(f.role('status').status, 0);
 
@@ -431,7 +431,7 @@ test('끄기: 원래 값으로 되돌리고, 그 줄만 지우고, 로그는 보
   assert.equal(readFileSync(join(f.logs, 'run.log'), 'utf8'), 'kept\n', '로그는 지우지 않는다');
   assert.match(result.stdout, /로그를 보존합니다/);
   assert.equal(existsSync(f.state), false);
-  assert.deepEqual(f.agents(), ['--only agent-chrome --desktop', '--only paseo --desktop', '--only paseo-upgrade --desktop'],
+  assert.deepEqual(f.agents(), ['--only agent-chrome --desktop'],
     '상태 파일을 지운 뒤 자동 시작을 원래대로');
 
   const snapshot = tree(f.home);
@@ -465,7 +465,7 @@ test('dry-run은 아무것도 바꾸지 않는다', t => {
   assert.match(result.stdout, /\[dry-run\] colima 메모리 2 → 6 GiB/);
   assert.deepEqual(tree(f.home), before);
   assert.equal(existsSync(join(f.root, 'state/bootstrap/lock')), false);
-  assert.deepEqual(f.agents(), ['agent-chrome', 'paseo', 'paseo-upgrade'].map(name => `--only ${name} --desktop --dry-run --roles verifier`),
+  assert.deepEqual(f.agents(), ['agent-chrome'].map(name => `--only ${name} --desktop --dry-run --roles verifier`),
     '상태 파일을 쓰기 전이라 켠 뒤의 역할로 미리 본다');
 
   assert.equal(f.role('add', 'verifier', '--ssh-key', f.keyFile).status, 0);
@@ -475,13 +475,13 @@ test('dry-run은 아무것도 바꾸지 않는다', t => {
   result = f.role('remove', 'verifier', '--dry-run');
   assert.equal(result.status, 0, out(result));
   assert.deepEqual(tree(f.home), on);
-  assert.deepEqual(f.agents(), ['agent-chrome', 'paseo', 'paseo-upgrade'].map(name => `--only ${name} --desktop --dry-run --roles none`),
+  assert.deepEqual(f.agents(), ['agent-chrome'].map(name => `--only ${name} --desktop --dry-run --roles none`),
     '상태 파일이 남아 있어도 끈 뒤(자동 시작 복구)로 미리 본다');
 });
 
 test('--shared: 상태 파일에 기록해 재적용·apply-active에서 유지, 자동 시작 유지; --dedicated·remove로 기존 동작', t => {
   const f = sandbox(t);
-  const agentsOf = suffix => ['agent-chrome', 'paseo', 'paseo-upgrade'].map(name => `--only ${name} --desktop${suffix}`);
+  const agentsOf = suffix => ['agent-chrome'].map(name => `--only ${name} --desktop${suffix}`);
 
   let result = f.role('add', 'verifier', '--ssh-key', f.keyFile, '--shared', '--dry-run');
   assert.equal(result.status, 0, out(result));
@@ -492,13 +492,12 @@ test('--shared: 상태 파일에 기록해 재적용·apply-active에서 유지,
   assert.equal(result.status, 0, out(result));
   assert.equal(f.stateOf().shared, '1');
   assert.match(result.stdout, /자동 시작 유지 \(--shared\)/);
-  assert.doesNotMatch(out(result), /paseo daemon stop/);
   assert.deepEqual(f.agents(), agentsOf(' --no-restart'), 'launch-agents.mjs가 상태 파일의 shared=1을 보고 유지한다. 실행 중 등록은 내리지 않는다');
-  writeFileSync(join(f.mock, 'agents-exit-paseo'), '2');
+  writeFileSync(join(f.mock, 'agents-exit-agent-chrome'), '2');
   result = f.role('apply-active');
   assert.equal(result.status, 2, out(result));
-  assert.match(result.stderr, /바뀐 등록을 다시 올리지 않은 자동 시작: paseo/);
-  rmSync(join(f.mock, 'agents-exit-paseo'));
+  assert.match(result.stderr, /바뀐 등록을 다시 올리지 않은 자동 시작: agent-chrome/);
+  rmSync(join(f.mock, 'agents-exit-agent-chrome'));
   f.agents();
 
   const snapshot = tree(f.home);
@@ -511,12 +510,12 @@ test('--shared: 상태 파일에 기록해 재적용·apply-active에서 유지,
   result = f.role('status', 'verifier');
   assert.equal(result.status, 0, out(result));
   assert.match(result.stdout, /verifier 공유: 자동 시작 유지/);
-  for (const name of ['agent-chrome', 'paseo', 'paseo-upgrade']) assert.match(result.stdout, new RegExp(`자동 시작 유지: ${name}`));
-  writeFileSync(join(f.mock, 'agents-exit-check-paseo'), '1');
+  for (const name of ['agent-chrome']) assert.match(result.stdout, new RegExp(`자동 시작 유지: ${name}`));
+  writeFileSync(join(f.mock, 'agents-exit-check-agent-chrome'), '1');
   result = f.role('status', 'verifier');
   assert.equal(result.status, 1, out(result));
-  assert.match(result.stderr, /자동 시작 확인 필요: paseo/);
-  rmSync(join(f.mock, 'agents-exit-check-paseo'));
+  assert.match(result.stderr, /자동 시작 확인 필요: agent-chrome/);
+  rmSync(join(f.mock, 'agents-exit-check-agent-chrome'));
   f.agents();
 
   result = f.role('add', 'verifier', '--dedicated', '--dry-run');
@@ -684,10 +683,10 @@ test('~/.ssh·authorized_keys·로그 디렉터리가 링크면 고치지 않고
 
 test('대기(2) 메시지에 실제로 남은 자동 시작 이름을 쓴다', t => {
   const f = sandbox(t);
-  writeFileSync(join(f.mock, 'agents-exit-paseo'), '2');
+  writeFileSync(join(f.mock, 'agents-exit-agent-chrome'), '2');
   const result = f.role('add', 'verifier', '--ssh-key', f.keyFile);
   assert.equal(result.status, 2, out(result));
-  assert.match(result.stderr, /실행 중이라 등록이 남은 자동 시작: paseo\./);
+  assert.match(result.stderr, /실행 중이라 등록이 남은 자동 시작: agent-chrome\./);
   assert.doesNotMatch(result.stderr, /에이전트 Chrome이 실행 중/);
 });
 
@@ -987,7 +986,7 @@ test('clock: 기존 override 충돌은 보존하며 다른 role 항목은 계속
     assert.equal(read(f.override), content);
     assert.equal(f.memory(), '6');
     assert.equal(read(f.auth), `${f.line}\n`);
-    assert.equal(f.agents().length, 3);
+    assert.equal(f.agents().length, 1);
     assert.equal(f.stateOf().clock_override, undefined, '이미 있던 파일을 소유하지 않음');
     r = f.role('remove', 'verifier');
     assert.equal(r.status, 0, out(r));

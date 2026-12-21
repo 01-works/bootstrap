@@ -33,7 +33,7 @@ if [[ "$(uname -m)" == x86_64 ]]; then
 fi
 
 # Homebrew 밖에서 이미 설치된 앱(직접 받았거나 스스로 업데이트하는 앱)은 설치하지 않고 그대로 둔다.
-# 덮어쓰면 실행 중인 앱(예: Paseo 데몬)이 바뀌고, 옮기기(--adopt)는 버전이 같아야 하며 pkg는 관리자 비밀번호가 필요하다.
+# 덮어쓰면 실행 중인 앱(예: Orca 서버)이 바뀌고, 옮기기(--adopt)는 버전이 같아야 하며 pkg는 관리자 비밀번호가 필요하다.
 outside="$("$BOOTSTRAP_ROOT/scripts/brew-outside-casks.sh" "$BOOTSTRAP_ROOT/Brewfile" || true)"
 if [[ -n "$outside" ]]; then
   while IFS=$'\t' read -r cask where; do

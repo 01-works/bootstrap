@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Infisical /ai의 DeepSeek 키를 이 기기의 Pi에 등록한다. Paseo 없이 동작한다."""
+"""Infisical /ai의 DeepSeek 키를 이 기기의 Pi에 등록한다."""
 import argparse
 import json
 import os
@@ -168,7 +168,7 @@ def import_pi_provider(provider):
 
 
 def register(provider):
-    # Pi auth.json만 바꾼다. Paseo 설정은 바꾸지 않으므로 reload하지 않는다.
+    # Pi auth.json만 바꾼다.
     label = PI_PROVIDERS[provider]['label']
     print(f'{label} 키를 Pi에 등록했습니다.' if import_pi_provider(provider) else
           f'Pi에 {label}가 이미 있어 등록을 건너뜁니다. 키를 바꾸려면 pi auth logout {provider} 후 다시 실행하세요.')

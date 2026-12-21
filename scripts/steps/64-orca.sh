@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 사용자 스킬 연결, 고정 커밋 외부 스킬(security-audit) 설치, Orca orchestration 스킬 설치와 Orca 설정 (agents/orca.md).
 # Homebrew 밖에서 설치한 Orca 앱의 CLI를 연결하고, 늘 켜두는 기기(데스크톱)는 Remote Orca Server를 Tailscale 주소로 등록하며 사용 통계 전송을 끈다.
-# 기존 Paseo 설정(65-paseo.sh)은 건드리지 않는다.
+# 예전 paseo 단계가 만든 Paseo CLI 링크는 지운다. Paseo 앱·데몬·데이터는 건드리지 않는다.
 set -euo pipefail
 source "$BOOTSTRAP_ROOT/scripts/lib.sh"
 
@@ -30,6 +30,13 @@ if ! has orca && [[ -x "$orca_cli" ]]; then
     run ln -sfn "$orca_cli" "$orca_link"
     ok "Orca CLI 연결 ($(pretty "$orca_link"))"
   fi
+fi
+
+# 예전 paseo 단계가 Paseo 앱 안의 CLI에 연결한 링크만 지운다. 다른 곳을 가리키는 링크와 일반 파일은 그대로 둔다.
+paseo_link="$HOME/.local/bin/paseo"
+if [[ -L "$paseo_link" && "$(readlink "$paseo_link")" == /Applications/Paseo.app/Contents/Resources/bin/paseo ]]; then
+  run rm -f "$paseo_link"
+  ok "예전 Paseo CLI 링크 정리 ($(pretty "$paseo_link"))"
 fi
 
 if ! has orca; then
