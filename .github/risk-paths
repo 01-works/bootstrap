@@ -10,6 +10,7 @@ scripts/update.sh
 scripts/api-credits.py
 scripts/pi-api-key.py
 scripts/infisical.mjs
+scripts/slack-search.mjs
 scripts/host-table.mjs
 scripts/sites-cli.mjs
 home/claude/

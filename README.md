@@ -13,12 +13,14 @@
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/01-works/bootstrap/main/install.sh)"
    ```
 
-3. **로그인**: 설치가 끝나며 열어 준 앱(Orca·Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 `claude`·`codex` 첫 실행, [Orca](agents/orca.md) 계정 등록(`orca account add --agent claude|codex`). 늘 켜두는 데스크톱은 Tailscale 로그인 후 `~/dev/bootstrap/bootstrap.sh --only orca`로 Remote Orca Server를 등록한다. 새 클라이언트는 이미 연결된 기기의 `node scripts/orca-invite.mjs issue`와 새 기기의 `join`으로 서버 전체에 연결한다([Orca](agents/orca.md)). [Infisical](#infisical-변수-찾기)이 필요한 기기는 `infisical login`, Antigravity 에이전트를 쓸 기기는 `agy` 첫 실행, Pi를 쓸 기기는 Pi 설치와 [DeepSeek 가져오기](agents/orca.md#deepseek-가져오기-pi), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
+3. **로그인**: 설치가 끝나며 열어 준 앱(Orca·Tailscale 포함)에 로그인(Chrome Beta에는 직접 로그인하지 않는다), 터미널에서 `claude`·`codex` 첫 실행, [Orca](agents/orca.md) 계정 등록(`orca account add --agent claude|codex`). 늘 켜두는 데스크톱은 Tailscale 로그인 후 `~/dev/bootstrap/bootstrap.sh --only orca`로 Remote Orca Server를 등록한다. 새 클라이언트는 이미 연결된 기기의 `node scripts/orca-invite.mjs issue`와 새 기기의 `join`으로 서버 전체에 연결한다([Orca](agents/orca.md)). [Infisical](#infisical-변수-찾기)이 필요한 기기는 초기 환경 변수 복사, Antigravity 에이전트를 쓸 기기는 `agy` 첫 실행, Pi를 쓸 기기는 Pi 설치와 [DeepSeek 가져오기](agents/orca.md#deepseek-가져오기-pi), workspace 기록을 남길 기기는 `ws login <workspace 주소>` (10분)
 4. **화면 설정**: 새 터미널에서 `~/dev/bootstrap/bootstrap.sh doctor`. 실패·대기를 해결하고 마지막의 "직접 확인할 것"을 처리한다 (5분)
 
 한 줄 설치는 Xcode 명령줄 도구(설치 창 없이)부터 저장소 받기(`~/dev/bootstrap`), 모든 단계, 최종 doctor까지 이어서 한다. 중간에 멈추면 같은 한 줄을 다시 실행한다. 이미 받은 기기에서는 저장소를 갱신(fast-forward)한 뒤 실행한다. 할 일만 보려면 끝에 ` install --dry-run`, 다른 위치에 받으려면 앞에 `BOOTSTRAP_DIR=<경로>`를 붙인다.
 
-**01 Sites**는 `agents` 단계에서 설치한다. `sites --help`로 설치를, `sites orgs`로 조직 접근을 확인한다. 자동 갱신은 Infisical에 로그인한 뒤 배치표에 등록된 개인 Mac을 CLI 전용으로 연결한다. 기존 ‘내 컴퓨터’ 연결이 있으면 그 계정을 먼저 쓴다. 자동 연결 대상이 아닌 Mac은 Sites 계정 메뉴 ‘내 컴퓨터’에서 명령을 받아 직접 연결할 수 있다.
+**01 Sites**는 `agents` 단계에서 설치한다. `sites --help`로 설치를, `sites orgs`로 조직 접근을 확인한다. 기존 ‘내 컴퓨터’ 연결이 있으면 그 계정을 먼저 쓴다. 없으면 Sites 계정 메뉴 ‘내 컴퓨터’에서 명령을 받아 직접 연결한다.
+
+현재 개인 Mac 자동 등록은 Infisical 배치표를 반복 조회해 [초기 1회 원칙](#infisical-변수-찾기)에 어긋난다. 아래는 자동 등록의 동작 조건이다.
 
 - 배치표: Infisical `bootstrap` 프로젝트 `prod` `/hosts`의 `HOST_WORK`. 줄마다 `<기기 ID> <work 값> [이름]`이고 `#`부터 줄 끝은 주석이다. work 값은 쉼표로 잇는다(뜻은 [Orca 서버](agents/orca.md#서버-늘-켜두는-기기)). 다른 사람도 연결하는 공용 기기는 work에 `공용`을 붙인다. 기기 이름·주소·키·비밀번호는 이 공개 저장소에 기록하지 않는다.
 - 배치표에서 이 기기를 찾는 ID는 `~/.config/bootstrap/host-id`다. 자동 갱신과 터미널이 같은 파일을 보도록 `XDG_CONFIG_HOME`과 관계없이 이 경로에 둔다. ID가 없으면 자동 연결을 건너뛰고, 터미널에서 실행한 `./bootstrap.sh update`가 이유를 알린다.
@@ -94,7 +96,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 - 사람이 필요한 일: 자동 갱신은 관리자 비밀번호(전원 설정·자동 로그인·Homebrew 설치), 설치 창(Xcode 명령줄 도구), GitHub 로그인, 배경화면 제어 허용 창을 띄우지 않고 "수동 작업 대기"로 남긴다. 터미널에서 `./bootstrap.sh update`를 실행하면 대기 단계까지 다시 실행한다. 관리자 비밀번호가 필요한 cask는 자동 갱신에서 실패로 표시된다.
 - 실패: 적용 기록은 앞으로 옮기고, 실패한 단계만 `status`의 `failed`에 남겨 다음 실행 때 다시 실행한다. 자동 갱신은 같은 커밋이면 한 시간 뒤, 새 커밋이 오면 바로 다시 시도한다. 전체 설치(`./bootstrap.sh`)의 실패·대기도 같은 상태에 남아 `./bootstrap.sh update`가 이어서 실행한다. 전체 설치는 실패가 있으면 적용 기록을 옮기지 않는다.
 - CLI: 저장소와 별개로 Claude Code·Codex CLI·Cloudflare CLI(`cloudflare`)를 공식 업데이트 명령(`claude update`, `codex update`, `cloudflare self-update`)으로 올린다. 자동 갱신은 하루에 한 번, 터미널의 `./bootstrap.sh update`는 매번 확인한다. 저장소가 보류 상태여도 올리고, 네트워크가 없으면 건너뛴다. Claude Code·Codex는 새 버전을 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 쓴다. 실패해도 저장소 반영은 계속하고 `update.log`에 남기며, 한 시간 뒤 다시 시도한다. 단계보다 먼저 올리므로 새 CLI가 필요한 변경도 같은 실행에서 적용된다. 버전이 바뀐 때만 기록한다.
-- [01 Sites](#새-mac에서) CLI 연결은 매 주기 확인한다.
+- 현재 [01 Sites](#새-mac에서) CLI 연결 확인은 매 주기 Infisical을 조회해 [초기 1회 원칙](#infisical-변수-찾기)에 어긋난다.
 - 알림: 결과가 바뀔 때 한 번 macOS 알림을 띄운다. 새 터미널은 실패·대기·보류이거나 하루 넘게 저장소를 확인하지 못했을 때 한 줄 보여 주고, `doctor`도 같은 상태를 검사한다. 기록은 `~/.local/state/bootstrap/update/` (`update.log`, `status`, `applied`).
 - 휴대폰 알림(선택): `~/.config/bootstrap/notify-url`에 주소 한 줄(예: [ntfy](https://docs.ntfy.sh/publish/)의 `https://ntfy.sh/<추측하기 어려운 주제>`)을 두면 실패·대기·보류를 보낸다. 기기 이름과 단계 이름이 그 서비스로 나간다. 주제는 아는 사람 누구나 구독할 수 있으므로 비밀값처럼 다루고(권한 600) 저장소에 넣지 않는다.
 - 주의: `main`에 push한 내용은 모든 기기에서 사용자 권한으로 자동 실행된다. 관리자 권한은 쓰지 않는다. 그래서 `main`은 PR로 바꾸고, GitHub Actions의 macOS `test`가 통과한 뒤 병합한다. 에이전트도 병합할 수 있다. ruleset이 `main`의 직접 push·force push·삭제를 막는다. `test` 통과는 강제하지 않으므로(러너를 못 받아 시작하지 못하는 경우가 있다) 병합하는 쪽이 확인한다.
@@ -192,10 +194,12 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 - 직접 만든 스킬은 `agents/skills/`에서 관리한다. `orca` 단계가 Claude(`~/.claude/skills`)·Codex(`~/.agents/skills`) 검색 경로에 같은 원본을 연결한다. 도구가 관리하는 기본 스킬과 구분해 `yw-` 접두사를 사용한다. 같은 이름의 다른 스킬이 있으면 덮어쓰지 않고 멈춘다. Orca의 `orchestration` 스킬은 같은 단계가 `orca skills install --skill orchestration`으로 설치하며, 이미 있는 다른 스킬은 `--force` 없이 보존한다.
 - 기존 파일은 `~/.local/state/bootstrap/backup/<시각>-<번호>/`로 옮긴 뒤 연결한다. 되돌리려면 링크(`~/.zshrc` 등)를 지우고 백업 폴더의 파일을 제자리로 옮긴다.
 - 기기마다 다른 설정은 `~/.zshrc.local`, `~/.gitconfig.local`에 둔다. 저장소에 넣지 않는다.
-- API 키 같은 비밀값은 `~/.zsh_secrets`에 `export`로 두고 권한은 600으로 한다. `.zshrc`가 있으면 읽는다. 저장소에는 넣지 않고, 커밋 전에 gitleaks가 한 번 더 검사한다. 새 기기에서 필요한 값은 [Infisical 변수 찾기](#infisical-변수-찾기)를 보고 복사한다.
+- API 키 같은 비밀값은 `~/.zsh_secrets`에 `export`로 두고 권한은 600으로 한다. `.zshrc`가 있으면 읽는다. 저장소에는 넣지 않고, 커밋 전에 gitleaks가 한 번 더 검사한다. 새 기기에서는 [Infisical 변수 찾기](#infisical-변수-찾기)를 보고 필요한 값만 초기 설정 때 한 번 복사한다.
 - 넣지 않는 것: 인증 파일(`auth.json`, gh `hosts.yml`), SSH 개인키, 각 도구의 세션·캐시·기록, 도구가 설치해 주는 스킬·플러그인(그 도구가 관리한다).
 
 ## Infisical 변수 찾기
+
+[공통 지침](home/claude/.claude/CLAUDE.md)에 따라 Infisical에서 환경 변수를 가져오는 작업은 초기 설정 1회로 제한한다. Infisical 로그인도 그때만 필요하다. 이후에는 로컬에 둔 값(기존 환경 변수, [Slack 개인 검색](#slack-개인-검색)은 로그인 키체인)을 쓴다. 앱 시작·재시작이나 실행 중에 다시 조회하지 않으며 요청별 조회와 자동 동기화도 금지한다.
 
 두 프로젝트 모두 환경은 `prod`다. 변수 이름이나 서비스 이름으로 이 표를 검색한다. `*`는 계정이나 기기별 접미사를 뜻한다.
 
@@ -206,7 +210,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 | `/ai` | `GPT_API_KEY_*`, `ANTHROPIC_API_KEY_*` | 일반 API 호출. GPT 키는 Codex에서 거절되는 계정이 있어 Pi 등 일반 API로 부른다([risk-review](agents/risk-review.md)) |
 | `/ai` | `DEEPSEEK_API_KEY` | [Pi에 DeepSeek 등록](agents/orca.md#deepseek-가져오기-pi) |
 | `/ai` | `ELEVENLABS_API_KEY`, `FAL_AI_API_KEY`, `FIRECRAWL_API_KEY`, `FIREWORKS_API_KEY`, `TRIPO_API_KEY` | 각 서비스 API |
-| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 계정별 사용량 조회(`scripts/api-credits.py`, 읽기만 함). `CREDIT_META`는 계정별 기준액과 집계 시작일이다. 모든 계정에 둘 다 있어야 전송하고, 계정을 없앨 때는 키와 함께 그 항목도 지운다(남아 있으면 전송하지 않음). `*`는 대문자·숫자·밑줄 1~60자이며 어긋난 이름이 있으면 조회·전송하지 않는다 |
+| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 현재 `scripts/api-credits.py`의 `check`(사용량 확인)와 `push`(workspace 반영)는 모두 실행할 때마다 Infisical에서 키와 기준 정보를 다시 읽어 초기 1회 원칙에 어긋난다. `CREDIT_META`는 계정별 기준액과 집계 시작일이다. 모든 계정에 둘 다 있어야 전송하고, 계정을 없앨 때는 키와 함께 그 항목도 지운다(남아 있으면 전송하지 않음). `*`는 대문자·숫자·밑줄 1~60자이며 어긋난 이름이 있으면 조회·전송하지 않는다 |
 | `/cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare 계정과 API 접근 |
 | `/figma` | `ADMIN_TOKEN`, `COMMENT_READ_TOKEN` | Figma 관리와 댓글 조회 |
 | `/npm` | `NPM_TOKEN` | npm 인증 |
@@ -220,8 +224,19 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 | `/hosts` | `HOST_WORK` | [기기 배치표](#새-mac에서) (01 Sites 자동 연결) |
 | `/hosts` | `SITES_CLI_ENROLLMENT` | 01 Sites 개인 Mac 등록용 override |
 | `/slack` | `HERMES_SLACK_BOT_TOKEN` | Hermes의 Slack 봇 |
+| `/slack` | `SLACK_PERSONAL_USER_TOKEN` | [Slack 개인 검색](#slack-개인-검색)의 초기 1회 가져오기. 공유값은 `disabled`, 토큰은 본인 개인 override에만 두고 가져온 뒤 지운다 |
 | `/verifier` | `VERIFIER_HEARTBEAT_URL`, `VERIFIER_STATUS_TOKEN` | verifier 상태 보고 |
 | `/workspace` | `WORKSPACE_MASTER_KEY_B64` | workspace 마스터 키 |
+
+## Slack 개인 검색
+
+`slack-search`는 개인 Mac에서 사람이 직접 자기 Slack 메시지를 찾는 읽기 전용 명령이다. dotfiles 단계가 `~/.local/bin/slack-search`로 연결한다. 공용 기기·서버·봇·에이전트에서는 쓰지 않는다.
+
+- 준비(소유자): Slack 팀에 내부 앱을 만들고 User Token Scopes에 `search:read.public`·`search:read.private`·`search:read.im`·`search:read.mpim`만 둔다(봇 범위 없음, 토큰 회전 끔, 배포 안 함). 본인이 설치·승인한 뒤 위 표의 `SLACK_PERSONAL_USER_TOKEN` 개인 override에 User OAuth Token을 직접 넣는다.
+- 초기 1회: 배치표에서 `공용`이 아닌 이 Mac의 터미널에서 `slack-search setup --team <T…> --user <본인 멤버 ID>`. Infisical 로그인과 배치표의 개인 기기 확인은 이때만 필요하다. 로그인 키체인에 등록이 없을 때만 Infisical을 읽는다(배치표 → 공유값 `disabled` 확인 → 개인값 순서). `auth.test`로 팀·사용자와 권한 범위를 확인한 뒤, 로그인 키체인(서비스 `bootstrap.slack-search`)에 확인 없이 읽을 앱 없이 넣는다. 끝나면 Infisical의 개인 override 값을 지운다.
+- 검색: `slack-search [--in public,private,im,mpim] [--limit 1~20] [--context]`. 로그인 키체인의 등록만 쓰므로 Infisical 로그인이 없어도 된다. 키체인 확인 창이 뜨면 "허용"을 누른 뒤 검색어 대화상자에 입력하고, 결과도 대화상자에만 보인다. 대화상자 취소·시간 초과는 검색하지 않고 끝나며, 대화상자를 띄우지 못하면 오류(종료 1)로 끝난다. 검색어와 결과는 터미널·파일·로그에 남지 않고, 검색은 Infisical을 읽지 않는다. 검색 전에 팀·사용자, 사용자 토큰 여부, 권한 범위(`x-oauth-scopes`가 위 네 개와 같은지)를 확인하고 다르면 멈춘다. 요청은 `https://slack.com/api`로만 보낸다.
+- 철회: `slack-search forget`으로 키체인 항목을 지우고, Slack 앱 설정에서 토큰을 취소한다. 항목의 계정을 읽을 수 없으면 forget은 아무것도 지우지 않으므로, 키체인 접근 앱의 로그인 키체인에서 이름이 `bootstrap.slack-search`인 항목만 직접 지운다. 다시 가져오려면 forget한 뒤 개인 override를 다시 넣고 setup한다.
+- 한계: 개인 override가 남아 있는 동안에는 같은 Infisical 계정으로 로그인한 다른 기기·프로세스도 그 값을 읽을 수 있다. 확인 창은 키체인 접근 목록에 따른 것이라 검색마다 본인 확인을 보장하지 않는다. "항상 허용"을 한 번 누르면 그 뒤로는 이 명령과 같은 사용자의 다른 프로세스도 확인 없이 읽을 수 있으므로, 그랬다면 forget 뒤 다시 setup한다. 실제 키체인에서 확인 창이 뜨는지는 시험하지 않았다(첫 setup의 다시 읽기에서 확인한다). 대화상자는 화면 캡처·공유에 보인다. Slack API 약관에 따라 결과를 저장·색인·학습에 쓰지 않는다.
 
 ## 구조
 
@@ -240,6 +255,7 @@ scripts/security-audit-skill.mjs  외부 security-audit 스킬을 고정 커밋�
 scripts/sites-cli.mjs  개인 Mac의 01 Sites CLI 자동 연결 (자동 갱신이 매번 실행)
 scripts/pi-api-key.py  Infisical의 DeepSeek 키를 Pi에 등록
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
+scripts/slack-search.mjs  개인 Mac의 Slack 읽기 전용 검색 (dotfiles 단계가 ~/.local/bin/slack-search로 연결)
 scripts/api-credits.py  API 사용액을 조회해 workspace 설정 › AI › 사용량에 반영 (check는 조회만, push는 반영까지)
 scripts/role.sh       기기 역할 (./bootstrap.sh role, roles 단계)
 scripts/verifier-logs.sh  verifier 기기의 읽기 전용 SSH 강제 명령

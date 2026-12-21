@@ -15,6 +15,7 @@ env:
     scripts/dotfiles.test.mjs
     scripts/install.test.mjs
     scripts/role.test.mjs
+    scripts/slack-search.test.mjs
     scripts/update.test.mjs
     scripts/uv.test.mjs
     scripts/verifier-logs.test.mjs
@@ -49,7 +50,7 @@ jobs:
             case "$file" in
               bootstrap.sh|install.sh|Brewfile|.githooks/*|home/*|macos/*|scripts/*.sh|scripts/fixtures/*|\
               agents/orca-plugins.json|scripts/browser-use-setup.mjs|scripts/launch-agents.mjs|\
-              scripts/orca-plugins.mjs|scripts/orca-serve.mjs|\
+              scripts/orca-plugins.mjs|scripts/orca-serve.mjs|scripts/slack-search.mjs|scripts/infisical.mjs|\
               scripts/skill-paths.mjs|scripts/verifier-clock.mjs|.github/workflows/test.yml)
                 macos=true ;;
             esac

@@ -1,0 +1,572 @@
+// slack-search 시험. 가짜 Slack(127.0.0.1), 가짜 security(키체인)·osascript(대화상자)·infisical만 쓴다.
+// 실제 키체인·Infisical·Slack·대화상자에는 닿지 않는다: TTY가 필요한 경로는 도구를 바꿔 넣는 시험용 진입점으로만 실행하고,
+// 실제 진입점은 도움말과 거절(터미널 아님·macOS 아님) 경로만 실행한다. 터미널 경로는 python3 pty로 실제 TTY에서 돌린다.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { execFile, spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SCOPES, SECRET, SERVICE, SLACK_API, channelTypes, checkScopes, render, search } from './slack-search.mjs';
+
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const SCRIPT = join(repo, 'scripts/slack-search.mjs');
+const TOKEN = 'xoxp-synthetic-test-token-0001';
+const TEAM = 'T0SYNTH', USER = 'U0SYNTH';
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'slack-search-')));
+after(() => rmSync(root, { recursive: true, force: true }));
+
+// 가짜 도구는 모두 같은 기록(FAKE_LOG)에 차례로 남긴다. 토큰·검색어는 기록하지 않는다(대화상자 결과만 시험용으로 남김).
+const bin = join(root, 'bin');
+mkdirSync(bin);
+const node = `#!${process.execPath}\nconst fs = require('node:fs');\nconst note = x => fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(x) + '\\n');\n`;
+const hang = `fs.writeFileSync(process.env.FAKE_PID, String(process.pid)); for (const s of ['SIGINT', 'SIGHUP']) process.on(s, () => {}); setInterval(() => {}, 1000);`;
+writeFileSync(join(bin, 'infisical'), `${node}
+const a = process.argv.slice(2);
+note({ tool: 'infisical', args: a });
+const mode = process.env.FAKE_INF_MODE || '';
+if (a[0] === 'profile') { if (mode === 'nologin') process.exit(1); process.stdout.write('tester\\n'); process.exit(0); }
+if (a[0] === 'login') process.exit(0);
+if (a[0] === 'secrets-manager') process.exit(mode === 'noproject' ? 1 : 0);
+if (a[0] === 'secrets' && a[1] === 'get' && mode === 'hang') {
+  // 만료된 세션이 띄우는 재로그인처럼 손자까지 남기는 조회. 분리된 그룹이라 터미널 신호를 받지 않는다.
+  const grand = require('node:child_process').spawn('/bin/sleep', ['300'], { stdio: 'ignore' });
+  fs.writeFileSync(process.env.FAKE_PID + '.grand', String(grand.pid));
+  ${hang}
+} else if (a[0] === 'secrets' && a[1] === 'get') {
+  const s = JSON.parse(process.env.FAKE_SECRETS || '{}');
+  const path = a[a.indexOf('--path') + 1], over = a.find(x => x.startsWith('--secret-overriding=')).split('=')[1];
+  process.stdout.write(s[path + ':' + a[2] + ':' + over] ?? '');
+  process.exit(0);
+} else process.exit(1);
+`, { mode: 0o755 });
+writeFileSync(join(bin, 'security'), `${node}
+const db = process.env.FAKE_KC, mode = process.env.FAKE_KC_MODE || '';
+const load = () => (fs.existsSync(db) ? JSON.parse(fs.readFileSync(db, 'utf8')) : {});
+const opt = (r, f) => { const i = r.indexOf(f); return i < 0 ? undefined : r[i + 1]; };
+function run(args) {
+  const [cmd, ...r] = args, items = load(), svc = opt(r, '-s'), acct = opt(r, '-a'), kc = r[r.length - 1];
+  const key = Object.keys(items).find(k => k.startsWith(svc + '|') && (!acct || k === svc + '|' + acct));
+  if (cmd === 'find-generic-password') {
+    note({ tool: 'security', cmd, secret: r.includes('-w'), acct: acct ?? null, kc });
+    if (mode === 'warn') process.stderr.write('security: warning\\n');
+    if (r.includes('-w') && mode === 'hang') { ${hang} return null; }
+    if (r.includes('-w') && mode === 'deny') { process.stderr.write('security: denied\\n'); return 51; }
+    if (!key) { process.stderr.write('security: The specified item could not be found in the keychain.\\n'); return 44; }
+    if (r.includes('-w')) { process.stdout.write(items[key].value + '\\n'); return 0; }
+    const line = items[key].raw ?? '"acct"<blob>="' + items[key].acct + '"';
+    process.stdout.write('keychain: "' + kc + '"\\nclass: "genp"\\nattributes:\\n    ' + line + '\\n    "svce"<blob>="' + svc + '"\\n');
+    return 0;
+  }
+  if (cmd === 'add-generic-password') {
+    note({ tool: 'security', cmd, acct, trusted: opt(r, '-T') ?? null, hex: Boolean(opt(r, '-X')), plain: r.includes('-w'), update: r.includes('-U'), kc });
+    if (mode === 'addfail' || items[svc + '|' + acct]) { process.stderr.write('security: already exists\\n'); return 45; }
+    items[svc + '|' + acct] = { acct, value: Buffer.from(opt(r, '-X'), 'hex').toString('utf8') };
+    fs.writeFileSync(db, JSON.stringify(items));
+    return 0;
+  }
+  if (cmd === 'delete-generic-password') {
+    note({ tool: 'security', cmd, acct });
+    if (!key) return 44;
+    delete items[key];
+    fs.writeFileSync(db, JSON.stringify(items));
+    return 0;
+  }
+  return 2;
+}
+const a = process.argv.slice(2);
+if (a[0] === '-i') {
+  // 실제 security -i처럼 명령이 실패해도 0으로 끝난다(오류는 stderr).
+  for (const line of fs.readFileSync(0, 'utf8').split('\\n').filter(Boolean)) {
+    note({ tool: 'security', interactive: true, tokenInLine: line.includes('xoxp-') });
+    run((line.match(/"[^"]*"|\\S+/g) || []).map(t => (t.startsWith('"') ? t.slice(1, -1) : t)));
+  }
+  process.exit(0);
+}
+const status = run(a);
+if (status !== null) process.exit(status);
+`, { mode: 0o755 });
+writeFileSync(join(bin, 'osascript'), `${node}
+const script = fs.readFileSync(0, 'utf8'), mode = process.env.FAKE_OSA_MODE || '';
+if (script.includes('defaultAnswer')) {
+  note({ tool: 'osascript', kind: 'ask', args: process.argv.slice(2) });
+  if (mode === 'hang') { ${hang} }
+  else if (mode === 'cancel') { process.stderr.write('execution error: User canceled. (-128)\\n'); process.exit(1); }
+  else if (mode === 'gaveup') { process.stdout.write('!\\n'); process.exit(0); }
+  else if (mode === 'fail') { process.stderr.write('execution error: ' + process.env.FAKE_QUERY + ' 비밀 (-2741)\\n'); process.exit(1); }
+  else if (mode === 'crash') process.kill(process.pid, 'SIGKILL');
+  else if (mode === 'weird') { process.stdout.write('?\\n'); process.exit(0); }
+  else { process.stdout.write('=' + process.env.FAKE_QUERY + '\\n'); process.exit(0); }
+} else {
+  const pages = JSON.parse(/const pages = (.*);\\n/.exec(script)[1]);
+  note({ tool: 'osascript', kind: 'show', pages });
+  if (mode === 'showfail') { process.stderr.write('execution error: ' + pages.join(' ') + ' (-1708)\\n'); process.exit(1); }
+  if (mode === 'showcrash') process.kill(process.pid, 'SIGKILL');
+  if (mode === 'showclose') { process.stderr.write('execution error: User canceled. (-128)\\n'); process.exit(1); }
+  process.exit(0);
+}
+`, { mode: 0o755 });
+
+// 시험용 진입점: 주소는 SLACK_API로 만든 그대로 받아 가짜 Slack으로 넘기고, 도구 경로만 가짜로 바꾼다. 저장소에는 두지 않는다.
+const harness = join(root, 'harness.mjs');
+writeFileSync(harness, `import { cli, SLACK_API } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
+const fetchImpl = (url, init) => {
+  if (!String(url).startsWith(SLACK_API)) throw new Error('unexpected url');
+  return fetch(process.env.FAKE_SLACK + String(url).slice(SLACK_API.length), { ...init, headers: { ...init.headers, 'x-test-url': String(url) } });
+};
+process.exit(await cli(process.argv.slice(2), { fetchImpl, platform: 'darwin',
+  tools: { security: ${JSON.stringify(join(bin, 'security'))}, osascript: process.env.FAKE_OSASCRIPT_PATH || ${JSON.stringify(join(bin, 'osascript'))} } }));
+`);
+
+const seen = [];
+let answers = {};
+let server, base;
+before(async () => {
+  server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      const method = req.url.replace(/^\/api\//, '');
+      seen.push({ method, url: req.headers['x-test-url'], auth: req.headers.authorization, type: req.headers['content-type'], body: raw ? JSON.parse(raw) : null });
+      const [status, body, headers = { 'x-oauth-scopes': SCOPES.join(',') }] = answers[method] ?? [404, { ok: false, error: 'unknown_method' }];
+      res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(typeof body === 'string' ? body : JSON.stringify(body));
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}/api/`;
+});
+after(() => server?.close());
+const fetchImpl = (url, init) => {
+  assert.ok(String(url).startsWith(SLACK_API));
+  return fetch(base + String(url).slice(SLACK_API.length), { ...init, headers: { ...init.headers, 'x-test-url': String(url) } });
+};
+
+const okAuth = { ok: true, team_id: TEAM, user_id: USER, team: 'synthetic', user: 'me' };
+const CONTENT = '합성 본문 비밀계획';
+const QUERY = '견적 합성';
+const hits = { ok: true, warning: 'search_page_limit_reached', response_metadata: { next_cursor: 'abc' }, results: { messages: [
+  { author_name: '합성 작성자', channel_name: 'synthetic-private', channel_id: 'C1', message_ts: '1766300000.000100',
+    content: `${CONTENT}\x1b]0;evil-title\x07 끝`, permalink: 'https://example.invalid/archives/C1/p1',
+    context_messages: { before: [{ text: '앞 합성 문맥', user_id: 'U2', ts: '1766299990.0001' }], after: [] } },
+] } };
+const scoped = (scopes = SCOPES.join(',')) => (scopes === null ? {} : { 'x-oauth-scopes': scopes });
+const reset = (extra = {}) => { seen.length = 0; answers = { 'auth.test': [200, okAuth], 'assistant.search.context': [200, hits], ...extra }; };
+
+let n = 0;
+function fixture({ hostId = 'mine', secrets = SECRETS, registered = false, env = {} } = {}) {
+  const dir = join(root, `case-${++n}`), home = join(dir, 'home');
+  mkdirSync(join(home, '.config', 'bootstrap'), { recursive: true });
+  if (hostId) writeFileSync(join(home, '.config', 'bootstrap', 'host-id'), hostId);
+  const kc = join(dir, 'keychain.json');
+  // registered: true(정상 등록) 또는 { acct, raw }(형식이 다른 계정·읽을 수 없는 속성 줄).
+  const item = registered === true ? { acct: `${TEAM}:${USER}` } : registered;
+  if (item) writeFileSync(kc, JSON.stringify({ [`${SERVICE}|${item.acct}`]: { ...item, value: TOKEN } }));
+  const e = { HOME: home, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, LANG: 'en_US.UTF-8', FAKE_SLACK: base,
+    FAKE_LOG: join(dir, 'log'), FAKE_KC: kc, FAKE_PID: join(dir, 'pid'), FAKE_QUERY: QUERY, FAKE_SECRETS: JSON.stringify(secrets), ...env };
+  const log = () => (existsSync(e.FAKE_LOG) ? readFileSync(e.FAKE_LOG, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
+  const keychain = () => (existsSync(kc) ? JSON.parse(readFileSync(kc, 'utf8')) : {});
+  return { dir, home, env: e, log, keychain, pid: e.FAKE_PID };
+}
+const SECRETS = { '/hosts:HOST_WORK:false': 'mine ui\nshared ui,공용\n', [`${SECRET.path}:${SECRET.key}:false`]: 'disabled', [`${SECRET.path}:${SECRET.key}:true`]: TOKEN };
+
+// 실제 TTY에서 실행. steps: ['wait', 글자] · ['file', 경로](생길 때까지) · ['send', 입력] · ['sleep', 초] · ['close'](터미널 닫기).
+const PTY = `
+import base64, fcntl, json, os, pty, select, struct, sys, termios, time
+cmd, steps = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(cmd[0], cmd)
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 100, 0, 0))
+buf, done, closed = b'', False, False
+def pump(until, timeout):
+    global buf, done
+    end = time.time() + timeout
+    while not done and not closed and time.time() < end and not until():
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if r:
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                data = b''
+            if not data:
+                done = True
+            buf += data
+for step in steps:
+    kind = step[0]
+    if kind == 'wait':
+        pump(lambda: step[1].encode() in buf, 15)
+    elif kind == 'file':
+        end = time.time() + 15
+        while not os.path.exists(step[1]) and time.time() < end:
+            pump(lambda: False, 0.05)
+    elif kind == 'send':
+        try:
+            os.write(fd, step[1].encode())
+        except OSError:
+            done = True
+    elif kind == 'sleep':
+        pump(lambda: False, step[1])
+    elif kind == 'close':
+        os.close(fd)
+        closed = True
+if not closed:
+    pump(lambda: False, 20)
+_, status = os.waitpid(pid, 0)
+print(json.dumps({'status': os.waitstatus_to_exitcode(status), 'out': base64.b64encode(buf).decode()}))
+`;
+function tty(f, args, steps = []) {
+  return new Promise((resolve, reject) => {
+    execFile('python3', ['-I', '-c', PTY, JSON.stringify([process.execPath, harness, ...args]), JSON.stringify(steps)],
+      { env: f.env, timeout: 90_000, maxBuffer: 1 << 22 }, (err, stdout, stderr) => {
+        if (err) return reject(new Error(`${err.message}\n${stderr}`));
+        const r = JSON.parse(stdout);
+        resolve({ status: r.status, out: Buffer.from(r.out, 'base64').toString('utf8') });
+      });
+  });
+}
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const gone = async file => {
+  const pid = Number(readFileSync(file, 'utf8'));
+  for (let i = 0; i < 40 && alive(pid); i++) await new Promise(r => setTimeout(r, 50));
+  return !alive(pid);
+};
+const tools = (f, tool) => f.log().filter(x => x.tool === tool);
+const listing = dir => readdirSync(dir, { recursive: true }).map(String).sort();
+// 터미널 출력에 화면·스크롤백을 지우거나 대체 화면으로 가는 제어 문자, 검색어·결과·토큰이 없다.
+function cleanTerminal(out) {
+  assert.ok(!out.includes('\x1b'), '터미널 제어 문자 없음(스크롤백·화면 보존)');
+  for (const s of [QUERY, CONTENT, TOKEN, '앞 합성 문맥']) assert.ok(!out.includes(s), `터미널에 ${s} 없음`);
+}
+
+test('설치: 저장소 링크·실행 권한, 임시 HOME의 dotfiles 설치와 경로 별칭에서 도움말은 0, 실행은 거절(0 아님)', async () => {
+  assert.equal(readlinkSync(join(repo, 'home/bootstrap/.local/bin/slack-search')), '../../../../scripts/slack-search.mjs');
+  assert.ok(statSync(SCRIPT).mode & 0o111, '실행 권한');
+  const dir = join(root, 'install');
+  const work = join(dir, 'repo'), home = join(dir, 'home');
+  for (const d of ['scripts/steps', 'home/bootstrap/.local/bin', 'bin']) mkdirSync(join(work, d), { recursive: true });
+  for (const f of ['bootstrap.sh', 'scripts/lib.sh', 'scripts/steps/40-dotfiles.sh', 'scripts/slack-search.mjs', 'scripts/sites-cli.mjs', 'scripts/host-table.mjs', 'scripts/infisical.mjs']) {
+    copyFileSync(join(repo, f), join(work, f));
+  }
+  writeFileSync(join(work, 'scripts/doctor.sh'), 'exit 0\n');
+  symlinkSync('../../../../scripts/slack-search.mjs', join(work, 'home/bootstrap/.local/bin/slack-search'));
+  const env = { HOME: home, XDG_STATE_HOME: join(dir, 'state'), XDG_CONFIG_HOME: join(dir, 'config'), BOOTSTRAP_ROOT: work,
+    DRY_RUN: '0', ASSUME_YES: '0', PATH: `${dirname(process.execPath)}:/usr/bin:/bin` };
+  // CI의 MACOS_TESTS에 있어 macOS에서 실제 dotfiles 단계로 설치한다.
+  const link = join(home, '.local/bin/slack-search');
+  const installed = spawnSync('/bin/bash', [join(work, 'bootstrap.sh'), '--only', 'dotfiles'], { env, encoding: 'utf8' });
+  assert.equal(installed.status, 0, installed.stdout + installed.stderr);
+  assert.equal(readlinkSync(link), join(work, 'home/bootstrap/.local/bin/slack-search'));
+  symlinkSync(join(home, '.local/bin'), join(dir, 'alias bin'));
+  const alias = join(dir, 'alias bin/slack-search');
+  for (const entry of [link, alias]) {
+    for (const flag of ['--help', '-h']) {
+      const r = spawnSync(entry, [flag], { env: { ...env, PATH: `${join(home, '.local/bin')}:${env.PATH}` }, encoding: 'utf8' });
+      assert.equal(r.status, 0, `${entry} ${flag}: ${r.stderr}`);
+      assert.match(r.stdout, /slack-search setup --team/);
+    }
+    // 실제 진입점: 파이프로 실행하면 키체인·대화상자·Infisical을 부르기 전에 거절한다(0으로 조용히 끝나지 않음).
+    for (const argv of [[], ['setup', '--team', TEAM, '--user', USER], ['forget']]) {
+      const r = spawnSync(entry, argv, { env, encoding: 'utf8', input: '' });
+      assert.equal(r.status, 2, `${entry} ${argv.join(' ')}`);
+      assert.match(r.stderr, /터미널에서만|macOS/);
+    }
+    const unknown = spawnSync(entry, ['--bogus'], { env, encoding: 'utf8' });
+    assert.equal(unknown.status, 2);
+  }
+  const viaPath = spawnSync('slack-search', ['-h'], { env: { ...env, PATH: `${join(dir, 'alias bin')}:${env.PATH}` }, encoding: 'utf8' });
+  assert.equal(viaPath.status, 0);
+});
+
+test('setup: 등록 없음 확인 → 배치표 → 공유값 disabled → 개인값 순서로 한 번씩 읽고, 접근 앱 없는 키체인 항목으로 넣는다', async () => {
+  reset();
+  const f = fixture();
+  const r = await tty(f, ['setup', '--team', TEAM, '--user', USER]);
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /등록했습니다/);
+  assert.match(r.out, /개인 override 값을 지우세요/);
+  assert.match(r.out, /항상 허용/);
+  assert.ok(!r.out.includes(TOKEN));
+  const log = f.log();
+  assert.deepEqual(log[0], { tool: 'security', cmd: 'find-generic-password', secret: false, acct: null, kc: join(f.home, 'Library/Keychains/login.keychain-db') }, '등록 상태부터');
+  const inf = log.filter(x => x.tool === 'infisical').map(x => x.args);
+  assert.deepEqual(inf.map(a => a[0]), ['profile', 'login', 'secrets-manager', 'secrets', 'secrets', 'secrets'], '사전 검사 한 번, 값 세 번');
+  assert.deepEqual(inf.slice(3).map(a => [a[2], a[a.indexOf('--path') + 1], a.find(x => x.startsWith('--secret-overriding='))]), [
+    ['HOST_WORK', '/hosts', '--secret-overriding=false'],
+    [SECRET.key, SECRET.path, '--secret-overriding=false'],
+    [SECRET.key, SECRET.path, '--secret-overriding=true'],
+  ]);
+  assert.ok(inf.flat().every(x => !x.includes('xoxp-')));
+  const after = log.slice(log.findLastIndex(x => x.tool === 'infisical') + 1);
+  assert.deepEqual(after, [
+    { tool: 'security', interactive: true, tokenInLine: false },
+    { tool: 'security', cmd: 'add-generic-password', acct: `${TEAM}:${USER}`, trusted: '', hex: true, plain: false, update: false, kc: join(f.home, 'Library/Keychains/login.keychain-db') },
+    { tool: 'security', cmd: 'find-generic-password', secret: true, acct: `${TEAM}:${USER}`, kc: join(f.home, 'Library/Keychains/login.keychain-db') },
+  ]);
+  assert.deepEqual(f.keychain(), { [`${SERVICE}|${TEAM}:${USER}`]: { acct: `${TEAM}:${USER}`, value: TOKEN } });
+  assert.deepEqual(seen.map(s => [s.url, s.auth]), [[`${SLACK_API}auth.test`, `Bearer ${TOKEN}`]], JSON.stringify(seen.map(s => [s.method, s.type])));
+  assert.deepEqual(listing(f.home), ['.config', '.config/bootstrap', '.config/bootstrap/host-id'], 'HOME에 파일을 만들지 않음');
+});
+
+test('setup 거절: 이미 등록·기기·공유값·개인값·로그인·팀·권한 범위를 구분하고, 필요 이상 읽거나 넣지 않는다', async () => {
+  const notSecond = f => tools(f, 'infisical').every(x => !x.args.includes('--secret-overriding=true'));
+  const cases = [
+    ['이미 등록', { registered: true }, null, /이미 등록되어 있습니다.*forget/s, f => assert.deepEqual(tools(f, 'infisical'), [], '재조회 없음')],
+    ['공용 기기', { hostId: 'shared' }, null, /개인 기기로 등록된 Mac/, notSecond],
+    ['미등록 기기', { hostId: 'nobody' }, null, /개인 기기로 등록된 Mac/, notSecond],
+    ['기기 ID 없음', { hostId: null }, null, /기기의 ID/, f => assert.deepEqual(tools(f, 'infisical'), [])],
+    ['미로그인', { env: { FAKE_INF_MODE: 'nologin' } }, null, /Infisical을 쓸 수 없습니다\(infisical 미로그인\)/, notSecond],
+    ['프로젝트 접근', { env: { FAKE_INF_MODE: 'noproject' } }, null, /프로젝트 접근 안 됨/, notSecond],
+    ['공유 항목 없음', { secrets: { ...SECRETS, [`${SECRET.path}:${SECRET.key}:false`]: '' } }, null, /항목이 없습니다/, notSecond],
+    ['공유값 노출', { secrets: { ...SECRETS, [`${SECRET.path}:${SECRET.key}:false`]: TOKEN } }, null, /공유값이 disabled가 아닙니다. 개인값은 읽지 않았습니다/, notSecond],
+    ['개인값 없음', { secrets: { ...SECRETS, [`${SECRET.path}:${SECRET.key}:true`]: 'disabled' } }, null, /개인 override가 없습니다/],
+    ['개인값 형식', { secrets: { ...SECRETS, [`${SECRET.path}:${SECRET.key}:true`]: 'xoxb-synthetic-bot-token' } }, null, /형식이 아닙니다/],
+    ['다른 팀', {}, { 'auth.test': [200, { ...okAuth, team_id: 'T0OTHER' }] }, /고정한 값과 다릅니다/],
+    ['다른 사용자', {}, { 'auth.test': [200, { ...okAuth, user_id: 'U0OTHER' }] }, /고정한 값과 다릅니다/],
+    ['봇', {}, { 'auth.test': [200, { ...okAuth, bot_id: 'B1' }] }, /고정한 값과 다릅니다/],
+    ['권한 초과', {}, { 'auth.test': [200, okAuth, scoped(`${SCOPES.join(',')},chat:write`)] }, /초과 chat:write/],
+    ['권한 누락', {}, { 'auth.test': [200, okAuth, scoped(SCOPES.slice(1).join(','))] }, /누락 search:read\.im/],
+    ['권한 불명', {}, { 'auth.test': [200, okAuth, scoped(null)] }, /x-oauth-scopes/],
+    ['키체인 실패', { env: { FAKE_KC_MODE: 'addfail' } }, null, /키체인에 넣지 못했습니다/],
+  ];
+  for (const [name, opts, slack, re, extra] of cases) {
+    reset(slack ?? {});
+    const f = fixture(opts);
+    const before = JSON.stringify(f.keychain());
+    const r = await tty(f, ['setup', '--team', TEAM, '--user', USER]);
+    assert.equal(r.status, 2, `${name}: ${r.out}`);
+    assert.match(r.out, re, name);
+    assert.ok(!r.out.includes(TOKEN), name);
+    if (name !== '키체인 실패') assert.equal(JSON.stringify(f.keychain()), before, `${name}: 키체인 그대로`);
+    else assert.deepEqual(f.keychain(), {}, '실패해도 덮어쓰지 않음');
+    extra?.(f);
+  }
+  for (const argv of [['setup', '--team', TEAM], ['setup', '--team', 'bad', '--user', USER]]) {
+    const f = fixture();
+    const r = await tty(f, argv);
+    assert.equal(r.status, 2);
+    assert.deepEqual(f.log(), [], '인자 오류는 아무것도 부르지 않음');
+  }
+});
+
+test('검색: 재시작 포함 Infisical 0회, 확인 창 뒤 대화상자에서만 입력·표시, 터미널 기록 보존', async () => {
+  const f = fixture({ registered: true });
+  const before = listing(f.home);
+  for (const run of [1, 2]) {
+    reset();
+    const r = await tty(f, run === 1 ? [] : ['--in', 'private,im', '--limit', '5', '--context']);
+    assert.equal(r.status, 0, r.out);
+    cleanTerminal(r.out);
+    assert.match(r.out, /끝났습니다/);
+    assert.deepEqual(seen.map(s => s.url), [`${SLACK_API}auth.test`, `${SLACK_API}assistant.search.context`], '고정 공식 주소');
+    for (const s of seen) {
+      assert.equal(s.auth, `Bearer ${TOKEN}`);
+      assert.match(s.type, /^application\/json/);
+      assert.ok(!JSON.stringify(s.body).includes(TOKEN));
+    }
+    assert.deepEqual(seen[1].body, {
+      query: QUERY, channel_types: run === 1 ? ['public_channel', 'private_channel', 'im', 'mpim'] : ['private_channel', 'im'],
+      content_types: ['messages'], limit: run === 1 ? 10 : 5, include_bots: false, include_context_messages: run === 2, sort: 'score', sort_dir: 'desc',
+    });
+  }
+  const log = f.log();
+  assert.deepEqual(tools(f, 'infisical'), [], '런타임 Infisical 0회(두 번 실행)');
+  const order = log.map(x => x.tool === 'security' ? `security:${x.secret ? 'secret' : 'attrs'}` : `osascript:${x.kind}`);
+  assert.deepEqual(order, Array(2).fill(['security:attrs', 'security:secret', 'osascript:ask', 'osascript:show']).flat());
+  assert.ok(log.filter(x => x.kind).every(x => !x.args || x.args.join(' ') === '-l JavaScript -'), '스크립트는 stdin으로만');
+  const shown = log.filter(x => x.kind === 'show').map(x => x.pages.join('\n'));
+  assert.ok(shown.every(p => p.includes(CONTENT) && !p.includes('\x1b') && !p.includes('evil-title\x07')));
+  assert.match(shown[1], /앞 합성 문맥/);
+  assert.match(shown[0], /search_page_limit_reached/);
+  assert.deepEqual(listing(f.home), before, '검색어·결과를 파일로 남기지 않음');
+});
+
+test('취소·종료: 대화상자 취소·시간 초과, 확인 창 거부, Ctrl+C·터미널 닫기에서 대기를 풀고 기록을 보존한다', async () => {
+  const cases = [
+    ['대화상자 취소', { FAKE_OSA_MODE: 'cancel' }, null, 0, /취소했습니다\. 검색하지 않았습니다/],
+    ['대화상자 시간 초과', { FAKE_OSA_MODE: 'gaveup' }, null, 0, /입력이 없어 닫혔습니다\. 검색하지 않았습니다/],
+    ['확인 창 거부', { FAKE_KC_MODE: 'deny' }, null, 2, /읽지 못했습니다/],
+    ['대화상자 중 Ctrl+C', { FAKE_OSA_MODE: 'hang' }, 'pid', 130, null],
+    ['확인 창 중 Ctrl+C', { FAKE_KC_MODE: 'hang' }, 'pid', 130, null],
+    ['대화상자 중 터미널 닫기', { FAKE_OSA_MODE: 'hang' }, 'close', null, null],
+  ];
+  for (const [name, env, how, status, re] of cases) {
+    reset();
+    const f = fixture({ registered: true, env });
+    const steps = how === 'pid' ? [['file', f.pid], ['sleep', 0.2], ['send', '\x03']] : how === 'close' ? [['file', f.pid], ['sleep', 0.2], ['close']] : [];
+    const r = await tty(f, [], steps);
+    if (status !== null) assert.equal(r.status, status, `${name}: ${r.out}`);
+    else assert.notEqual(r.status, 0, name);
+    if (re) assert.match(r.out, re, name);
+    cleanTerminal(r.out);
+    if (how) assert.ok(await gone(f.pid), `${name}: 기다리던 자식이 끝남`);
+    assert.deepEqual(seen, [], `${name}: Slack 호출 없음`);
+    assert.deepEqual(tools(f, 'infisical'), [], `${name}: Infisical 0회`);
+  }
+});
+
+test('검색 거절: 등록 없음·경고·권한 범위·팀 불일치, 파이프·인자 검색어에서 Infisical·Slack을 부르지 않는다', async () => {
+  reset();
+  let f = fixture();
+  let r = await tty(f, []);
+  assert.equal(r.status, 2);
+  assert.match(r.out, /등록이 없습니다.*Infisical은 읽지 않았습니다/s);
+  assert.deepEqual(f.log().map(x => x.tool), ['security']);
+  f = fixture({ registered: true, env: { FAKE_KC_MODE: 'warn' } });
+  r = await tty(f, []);
+  assert.equal(r.status, 2);
+  assert.deepEqual(f.log().map(x => x.tool), ['security'], '경고가 있으면 값을 읽지 않음');
+  for (const [name, slack, re, calls] of [
+    ['권한 초과', { 'auth.test': [200, okAuth, scoped(`${SCOPES.join(',')},chat:write`)] }, /초과 chat:write/, ['auth.test']],
+    ['권한 불명', { 'auth.test': [200, okAuth, scoped(null)] }, /x-oauth-scopes/, ['auth.test']],
+    ['검색 응답 권한 다름', { 'assistant.search.context': [200, hits, scoped('search:read.public')] }, /누락/, ['auth.test', 'assistant.search.context']],
+    ['다른 팀', { 'auth.test': [200, { ...okAuth, team_id: 'T0OTHER' }] }, /고정한 값과 다릅니다/, ['auth.test']],
+  ]) {
+    reset(slack);
+    f = fixture({ registered: true });
+    r = await tty(f, []);
+    assert.equal(r.status, 2, name);
+    assert.match(r.out, re, name);
+    cleanTerminal(r.out);
+    assert.deepEqual(seen.map(s => s.method), calls, name);
+    assert.ok(!f.log().some(x => x.kind === 'show'), `${name}: 결과 표시 없음`);
+  }
+  reset();
+  f = fixture({ registered: true });
+  for (const argv of [[], ['견적']]) {
+    const p = spawnSync(process.execPath, [harness, ...argv], { env: f.env, encoding: 'utf8', input: '견적\n' });
+    assert.equal(p.status, 2);
+    assert.equal(p.stdout, '');
+  }
+  r = await tty(f, ['견적']);
+  assert.equal(r.status, 2);
+  assert.match(r.out, /인자로 받지 않습니다/);
+  assert.deepEqual(f.log(), []);
+  assert.deepEqual(seen, []);
+});
+
+test('forget: 이 도구 항목만 지우고, 그 뒤에만 setup이 다시 Infisical을 읽는다', async () => {
+  reset();
+  const f = fixture({ registered: true });
+  let r = await tty(f, ['forget']);
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(f.keychain(), {});
+  assert.deepEqual(f.log().map(x => x.cmd), ['find-generic-password', 'delete-generic-password']);
+  r = await tty(f, ['setup', '--team', TEAM, '--user', USER]);
+  assert.equal(r.status, 0, r.out);
+  assert.ok(tools(f, 'infisical').length > 0);
+});
+
+test('잘못된 계정 등록: forget이 그 항목만 정확히 지우고, 계정을 읽을 수 없으면 지우지 않고 수동 복구를 안내한다', async () => {
+  reset();
+  const BAD = 'xoxp-not-an-account';
+  let f = fixture({ registered: { acct: BAD } });
+  for (const argv of [['setup', '--team', TEAM, '--user', USER], []]) {
+    const r = await tty(f, argv);
+    assert.equal(r.status, 2, r.out);
+    assert.match(r.out, /계정 형식이 다릅니다\. slack-search forget/);
+    assert.ok(!r.out.includes(BAD), '계정 값을 출력하지 않음');
+  }
+  let r = await tty(f, ['forget']);
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(f.keychain(), {}, '그 항목만 지움');
+  assert.deepEqual(f.log().filter(x => x.cmd === 'delete-generic-password').map(x => x.acct), [BAD], '정확한 계정으로 지움');
+  assert.ok(!f.log().some(x => x.secret), '비밀값은 읽지 않음');
+  r = await tty(f, ['setup', '--team', TEAM, '--user', USER]);
+  assert.equal(r.status, 0, `forget 뒤 setup이 순환 없이 됨: ${r.out}`);
+  assert.ok(tools(f, 'infisical').length > 0);
+
+  reset();
+  for (const raw of ['"acct"<blob>=<NULL>', '"acct"<blob>=0x0A41  "\\012A"', '"acct"<blob>="a"b"', '"acct"<blob>=""', '"acct"<blob>="a\\\\b"']) {
+    f = fixture({ registered: { acct: 'unknown', raw } });
+    const before = JSON.stringify(f.keychain());
+    for (const argv of [['forget'], ['setup', '--team', TEAM, '--user', USER], []]) {
+      r = await tty(f, argv);
+      assert.equal(r.status, 2, `${raw} ${argv[0]}: ${r.out}`);
+      assert.match(r.out, /계정을 읽을 수 없.*키체인 접근.*bootstrap\.slack-search인 암호 항목만 직접 지운/s, raw);
+    }
+    assert.equal(JSON.stringify(f.keychain()), before, `${raw}: 아무것도 지우지 않음`);
+    assert.ok(!f.log().some(x => x.cmd === 'delete-generic-password' || x.secret), `${raw}: 삭제·비밀값 읽기 없음`);
+    assert.deepEqual(tools(f, 'infisical'), [], `${raw}: Infisical 0회`);
+  }
+  assert.deepEqual(seen, [], 'Slack 호출 없음');
+});
+
+test('HTTP·응답 오류는 이유 한 줄로, 본문·토큰·검색어 없이. 운영 주소는 고정', async () => {
+  const creds = { token: TOKEN, team: TEAM, user: USER };
+  const q = { query: '견적', types: channelTypes('public') };
+  for (const [extra, re] of [
+    [{ 'auth.test': [200, { ok: false, error: 'invalid_auth' }] }, /다시 승인/],
+    [{ 'assistant.search.context': [429, { ok: false, error: 'ratelimited' }, { 'retry-after': '30' }] }, /30초 뒤/],
+    [{ 'assistant.search.context': [200, { ok: false, error: 'missing_scope' }] }, /승인한 범위/],
+    [{ 'assistant.search.context': [200, { ok: false, error: 'feature_not_enabled' }] }, /실시간 검색 API/],
+    [{ 'assistant.search.context': [200, { ok: false, error: 'odd <b>"x"</b>' }] }, /^Slack assistant\.search\.context 실패\(oddbxb\)\.$/],
+    [{ 'assistant.search.context': [502, '<html>bad gateway</html>'] }, /HTTP 502/],
+    [{ 'assistant.search.context': [500, { ok: false }] }, /HTTP 500/],
+    [{ 'assistant.search.context': [503, { ok: true, results: { messages: [] } }] }, /HTTP 503/],
+    [{ 'assistant.search.context': [200, { ok: true, results: {} }] }, /메시지 목록이 없습니다/],
+  ]) {
+    reset(extra);
+    await assert.rejects(search(fetchImpl, creds, q), err => re.test(err.message) && !err.message.includes(TOKEN) && !err.message.includes('견적'));
+  }
+  await assert.rejects(search(() => Promise.reject(new TypeError('net')), creds, q), /연결하지 못했습니다/);
+  reset();
+  await assert.rejects(search(fetchImpl, { ...creds, token: 'xoxb-synthetic-bot-token' }, q), /사용자 토큰/);
+  for (const bad of [{ query: ' ' }, { query: 'x'.repeat(501) }, { limit: 0 }, { limit: 21 }, { limit: 1.5 }]) {
+    await assert.rejects(search(fetchImpl, creds, { ...q, ...bad }));
+  }
+  assert.deepEqual(seen, [], '입력 오류는 아무것도 보내지 않음');
+  assert.throws(() => checkScopes(' search:read.public , search:read.private,search:read.im,search:read.mpim,identify'), /초과 identify/);
+  assert.doesNotThrow(() => checkScopes(' search:read.public , search:read.private,search:read.im,search:read.mpim'));
+  assert.throws(() => channelTypes('public,all'), /--in/);
+  assert.throws(() => channelTypes('__proto__'), /--in/);
+  assert.equal(SLACK_API, 'https://slack.com/api/');
+  const source = readFileSync(SCRIPT, 'utf8');
+  assert.doesNotMatch(source, /process\.env\.(?!HOME\b)/, '환경 변수로 주소·도구를 바꾸지 않음');
+  assert.doesNotMatch(source, /writeFile|appendFile|createWriteStream|\\x1b|\\u001b\[/, '파일 쓰기·터미널 제어 문자 없음');
+  assert.deepEqual(render({ messages: [], warnings: [], more: false }), ['찾은 메시지가 없습니다.']);
+  assert.ok(render({ messages: [{ content: 'a\x1b[2Jb', permalink: 'javascript:alert(1)' }], warnings: [], more: false }).every(p => !p.includes('\x1b') && !p.includes('javascript')));
+});
+
+test('setup 신호 종료: 분리된 Infisical 조회 그룹(손자 포함)을 남기지 않는다', async () => {
+  for (const how of ['ctrl-c', 'close']) {
+    reset();
+    const f = fixture({ env: { FAKE_INF_MODE: 'hang' } });
+    const steps = [['file', `${f.pid}.grand`], ['file', f.pid], ['sleep', 0.2], how === 'ctrl-c' ? ['send', '\x03'] : ['close']];
+    const r = await tty(f, ['setup', '--team', TEAM, '--user', USER], steps);
+    if (how === 'ctrl-c') assert.equal(r.status, 130, r.out);
+    assert.ok(await gone(f.pid), `${how}: Infisical 조회 종료`);
+    assert.ok(await gone(`${f.pid}.grand`), `${how}: 그 손자도 종료`);
+    assert.deepEqual(f.keychain(), {}, '아무것도 넣지 않음');
+    assert.deepEqual(seen, []);
+  }
+});
+
+test('대화상자 실행 실패는 취소·표시 성공이 아니라 오류(종료 1)이고, 오류에 검색어·결과를 싣지 않는다', async () => {
+  const cases = [
+    ['입력창 실패', { FAKE_OSA_MODE: 'fail' }, /검색어 대화상자를 띄우지 못했습니다\(종료 1\)/, false],
+    ['입력창 강제 종료', { FAKE_OSA_MODE: 'crash' }, /검색어 대화상자를 띄우지 못했습니다\(신호로 종료\)/, false],
+    ['입력창 응답 형식', { FAKE_OSA_MODE: 'weird' }, /검색어 대화상자 응답을 알 수 없습니다/, false],
+    ['osascript 없음', { FAKE_OSASCRIPT_PATH: join(root, 'no-such-osascript') }, /검색어 대화상자를 띄우지 못했습니다\(실행 실패\)/, false],
+    ['결과창 실패', { FAKE_OSA_MODE: 'showfail' }, /결과 대화상자를 띄우지 못했습니다\(종료 1\)/, true],
+    ['결과창 강제 종료', { FAKE_OSA_MODE: 'showcrash' }, /결과 대화상자를 띄우지 못했습니다\(신호로 종료\)/, true],
+  ];
+  for (const [name, env, re, searched] of cases) {
+    reset();
+    const f = fixture({ registered: true, env });
+    const r = await tty(f, []);
+    assert.equal(r.status, 1, `${name}: ${r.out}`);
+    assert.match(r.out, re, name);
+    assert.doesNotMatch(r.out, /끝났습니다|검색하지 않았습니다/, `${name}: 성공·취소로 보이지 않음`);
+    cleanTerminal(r.out);
+    assert.ok(!r.out.includes('비밀'), `${name}: osascript 오류 원문 없음`);
+    assert.deepEqual(seen.map(s => s.method), searched ? ['auth.test', 'assistant.search.context'] : [], name);
+    assert.deepEqual(tools(f, 'infisical'), [], `${name}: Infisical 0회`);
+  }
+  reset();
+  const f = fixture({ registered: true, env: { FAKE_OSA_MODE: 'showclose' } });
+  const r = await tty(f, []);
+  assert.equal(r.status, 0, '결과창을 사용자가 닫은 것은 정상');
+  assert.match(r.out, /끝났습니다/);
+});
