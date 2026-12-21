@@ -15,6 +15,7 @@
 // - 매 검색마다 auth.test로 팀·사용자·사용자 토큰과 x-oauth-scopes(읽기 범위 네 개와 정확히 같음)를 확인한다.
 // 패키지 없음, Node 18+.
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -32,6 +33,9 @@ const NOT_FOUND = 44;  // security: 항목 없음
 // 계정 이름을 고정해 키체인이 서비스·계정당 한 항목만 받게 한다. 팀·사용자는 주석(-j)에 둔다.
 // setup은 Infisical을 읽기 전에 예약 항목을 먼저 넣어, 동시에 시작한 setup 중 하나만 진행한다.
 export const ACCOUNT = 'registration', PENDING = 'setup-pending';
+// 두 항목의 주석은 "<팀>:<사용자>:<그 setup의 표식>"이다. setup은 표식이 자기 것인 항목만 지운다.
+const COMMENT = /^\s*"icmt"<blob>="([^":]*):([^":]*):([0-9a-f]{16})"\s*$/m;
+const parseComment = attrs => COMMENT.exec(attrs ?? '')?.slice(1) ?? [];
 const USAGE = `개인 Mac에서 내 Slack 메시지를 찾는다(읽기 전용, 검색어·결과는 대화상자에만).
   slack-search setup --team <T…> --user <U…>   처음 한 번: Infisical 개인 override의 토큰을 로그인 키체인에 저장
   slack-search [--in public,private,im,mpim] [--limit 1~20] [--context]
@@ -83,7 +87,7 @@ async function attributes(tools, home, account) {
 export async function registration(tools, home) {
   const attrs = await attributes(tools, home, ACCOUNT);
   if (attrs === null) return (await attributes(tools, home, PENDING)) === null ? { none: true } : { pending: true };
-  const [, team, user] = /^\s*"icmt"<blob>="([^":]*):([^":]*)"\s*$/m.exec(attrs) ?? [];
+  const [team, user] = parseComment(attrs);
   return TEAM.test(team ?? '') && USER.test(user ?? '') ? { team, user } : { broken: true };
 }
 
@@ -102,6 +106,14 @@ async function addItem(tools, home, account, comment, value) {
   // 대화형 모드는 명령이 실패해도 0으로 끝날 수 있어 stderr가 조금이라도 있으면 실패로 본다.
   if (!r.error && !r.timedOut && r.status === 0 && !r.stderr.trim()) return 'ok';
   return !r.error && !r.timedOut && /already exists/i.test(r.stderr) ? 'exists' : 'failed';
+}
+
+/** 고정 계정 항목이 이 setup(표식)의 것인지. 'mine' · 'other' · 'none' · 'failed'. */
+async function ownership(tools, home, account, mark) {
+  try {
+    const attrs = await attributes(tools, home, account);
+    return attrs === null ? 'none' : parseComment(attrs)[2] === mark ? 'mine' : 'other';
+  } catch { return 'failed'; }
 }
 
 /** 고정 계정 항목 하나를 정확히 지운다. 'ok' · 'none' · 'failed'. */
@@ -303,24 +315,31 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
   const { hostId } = await import('./sites-cli.mjs');
   const { id } = hostId(home);
   if (!id) throw new Refused('이 기기의 ID를 정하지 못했습니다(README "01 Sites"의 host-id). Infisical은 읽지 않았습니다.');
-  const acct = `${team}:${user}`;
-  const reserved = await addItem(tools, home, PENDING, acct, 'pending');
+  const acct = `${team}:${user}`, mark = randomBytes(8).toString('hex'), comment = `${acct}:${mark}`;
+  const reserved = await addItem(tools, home, PENDING, comment, 'pending');
   if (reserved === 'exists') usable({ pending: true });
   if (reserved !== 'ok') throw new Refused('키체인에 setup 예약을 넣지 못했습니다. Infisical은 읽지 않았습니다.');
-  releasePending = () => spawnSync(tools.security, ['delete-generic-password', '-s', SERVICE, '-a', PENDING, keychain(home)], { stdio: 'ignore', timeout: 15_000 });
+  releasePending = () => {  // 신호 종료: 자기 예약일 때만 지운다
+    const found = spawnSync(tools.security, ['find-generic-password', '-s', SERVICE, '-a', PENDING, keychain(home)], { encoding: 'utf8', timeout: 15_000 });
+    if (found.status !== 0 || found.stderr.trim() || parseComment(found.stdout)[2] !== mark) return;
+    spawnSync(tools.security, ['delete-generic-password', '-s', SERVICE, '-a', PENDING, keychain(home)], { stdio: 'ignore', timeout: 15_000 });
+  };
   let stored = '';  // 넣은 토큰
   try {
     // 확인과 예약 사이에 다른 setup이 등록을 마쳤을 수 있다.
     if (await attributes(tools, home, ACCOUNT) !== null) throw new Refused('이미 등록되어 있습니다. 다시 가져오려면 먼저 slack-search forget을 하세요. Infisical은 읽지 않았습니다.');
-    stored = await fetchAndStore({ home, team, user, acct, id, tools, fetchImpl, timeouts });
+    stored = await fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, timeouts });
   } finally {
     releasePending = null;
-    const released = await removeItem(tools, home, PENDING);
-    // 예약이 없어졌으면 그 사이 forget이 실행된 것이다. 방금 넣은 등록도 지워 forget을 따른다.
+    const pending = await ownership(tools, home, PENDING, mark);
+    const released = pending === 'mine' ? await removeItem(tools, home, PENDING) : pending;
+    // 자기 예약이 없어졌으면(지워졌거나 다른 setup의 새 예약) 그 사이 forget이 실행된 것이다. 방금 넣은 자기 등록도 지워 forget을 따른다.
     if (stored && released !== 'ok') {
-      await removeItem(tools, home, ACCOUNT);
-      throw new Refused(released === 'none' ? 'setup 도중 forget이 실행되어 방금 넣은 등록을 지웠습니다. 필요하면 setup을 다시 하세요.'
-        : 'setup 예약을 지우지 못해 방금 넣은 등록도 지웠습니다. slack-search forget 뒤 다시 하세요.');
+      const mine = await ownership(tools, home, ACCOUNT, mark);
+      const rolled = mine === 'mine' ? await removeItem(tools, home, ACCOUNT) : mine;
+      if (rolled === 'failed') throw new Refused('setup을 취소했지만 방금 넣은 키체인 등록을 지우지 못했습니다. slack-search forget을 다시 하세요.');
+      throw new Refused(released === 'failed' ? 'setup 예약을 정리하지 못해 방금 넣은 등록을 지웠습니다. slack-search forget 뒤 다시 하세요.'
+        : 'setup 도중 forget이 실행되어 방금 넣은 등록을 지웠습니다. 필요하면 setup을 다시 하세요.');
     }
   }
   write('키체인에 넣었습니다. macOS 확인 창이 뜨면 "허용"을 누르세요. 창이 뜨지 않으면 확인 없이 읽히는 상태이니 forget 하세요.\n');
@@ -332,7 +351,7 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
 }
 
 /** 예약을 잡은 setup의 Infisical 조회·확인·저장. 넣은 토큰을 돌려준다. */
-async function fetchAndStore({ home, team, user, acct, id, tools, fetchImpl, timeouts }) {
+async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, timeouts }) {
   const { parseHosts, personalHosts } = await import('./host-table.mjs');
   const { openSecrets, runGroup, killGroups } = await import('./infisical.mjs');
   stopInfisical = killGroups;
@@ -370,7 +389,7 @@ async function fetchAndStore({ home, team, user, acct, id, tools, fetchImpl, tim
   if (token === 'disabled') throw new Refused(`${SECRET.key}에 본인 개인 override가 없습니다.`);
   if (!TOKEN.test(token)) throw new Refused(`${SECRET.key} 개인값이 Slack 사용자 토큰(xoxp-) 형식이 아닙니다.`);
   await verifyOwner(fetchImpl, { token, team, user });
-  if (await addItem(tools, home, ACCOUNT, acct, token) !== 'ok') throw new Refused('키체인에 넣지 못했습니다. 아무것도 덮어쓰지 않았습니다.');
+  if (await addItem(tools, home, ACCOUNT, comment, token) !== 'ok') throw new Refused('키체인에 넣지 못했습니다. 아무것도 덮어쓰지 않았습니다.');
   return token;
 }
 

@@ -82,6 +82,7 @@ function run(args) {
   }
   if (cmd === 'delete-generic-password') {
     note({ tool: 'security', cmd, acct });
+    if (mode === 'deletefail' && acct === ${JSON.stringify(ACCOUNT)}) { process.stderr.write('security: delete failed\\n'); return 1; }
     if (!key) return 44;
     delete items[key];
     fs.writeFileSync(db, JSON.stringify(items));
@@ -181,7 +182,7 @@ function fixture({ hostId = 'mine', secrets = SECRETS, registered = false, items
   if (hostId) writeFileSync(join(home, '.config', 'bootstrap', 'host-id'), hostId);
   const kc = join(dir, 'keychain.json');
   // registered: 정상 등록. items: 그 밖의 항목({ acct, comment?, raw?(주석 속성 줄), value? }).
-  const all = [...(registered ? [{ acct: ACCOUNT, comment: `${TEAM}:${USER}` }] : []), ...items];
+  const all = [...(registered ? [{ acct: ACCOUNT, comment: `${TEAM}:${USER}:${MARK}` }] : []), ...items];
   if (all.length) writeFileSync(kc, JSON.stringify(Object.fromEntries(all.map(it => [`${SERVICE}|${it.acct}`, { value: TOKEN, ...it }]))));
   const e = { HOME: home, PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, LANG: 'en_US.UTF-8', FAKE_SLACK: base,
     FAKE_LOG: join(dir, 'log'), FAKE_INF_BACKUP: join(dir, 'infisical-backup.json'), FAKE_KC: kc, FAKE_PID: join(dir, 'pid'), FAKE_QUERY: QUERY, FAKE_SECRETS: JSON.stringify(secrets), ...env };
@@ -189,6 +190,7 @@ function fixture({ hostId = 'mine', secrets = SECRETS, registered = false, items
   const keychain = () => (existsSync(kc) ? JSON.parse(readFileSync(kc, 'utf8')) : {});
   return { dir, home, env: e, log, keychain, pid: e.FAKE_PID };
 }
+const MARK = '0123456789abcdef';  // 시험 등록의 setup 표식
 const SECRETS = { '/hosts:HOST_WORK:false': 'mine ui\nshared ui,공용\n', [`${SECRET.path}:${SECRET.key}:false`]: 'disabled', [`${SECRET.path}:${SECRET.key}:true`]: TOKEN };
 
 // 실제 TTY에서 실행. steps: ['wait', 글자] · ['file', 경로](생길 때까지) · ['send', 입력] · ['sleep', 초] · ['close'](터미널 닫기).
@@ -313,7 +315,9 @@ test('setup: 등록 없음 확인 → 배치표 → 공유값 disabled → 개�
   const find = (acct, secret = false) => ({ tool: 'security', cmd: 'find-generic-password', secret, acct, kc });
   const add = (acct, comment) => [{ tool: 'security', interactive: true, tokenInLine: false },
     { tool: 'security', cmd: 'add-generic-password', acct, comment, trusted: '', hex: true, plain: false, update: false, kc }];
-  assert.deepEqual(log.slice(0, log.findIndex(x => x.tool === 'infisical')), [find(ACCOUNT), find(PENDING), ...add(PENDING, `${TEAM}:${USER}`), find(ACCOUNT)],
+  const comment = log.find(x => x.cmd === 'add-generic-password').comment;
+  assert.match(comment, new RegExp(`^${TEAM}:${USER}:[0-9a-f]{16}$`), '주석은 팀:사용자:이 setup의 표식');
+  assert.deepEqual(log.slice(0, log.findIndex(x => x.tool === 'infisical')), [find(ACCOUNT), find(PENDING), ...add(PENDING, comment), find(ACCOUNT)],
     '등록 상태 확인 → 예약 → 다시 확인 뒤에만 Infisical');
   const inf = log.filter(x => x.tool === 'infisical').map(x => x.args);
   assert.deepEqual(inf.map(a => a[0]), ['profile', 'login', 'secrets-manager', 'secrets', 'secrets', 'secrets', 'secrets'], '사전 검사 한 번, 값 네 번');
@@ -326,8 +330,9 @@ test('setup: 등록 없음 확인 → 배치표 → 공유값 disabled → 개�
   assert.ok(!readFileSync(f.env.FAKE_INF_BACKUP, 'utf8').includes(TOKEN), 'CLI 백업에 개인값이 남지 않음');
   assert.ok(inf.flat().every(x => !x.includes('xoxp-')));
   const after = log.slice(log.findLastIndex(x => x.tool === 'infisical') + 1);
-  assert.deepEqual(after, [...add(ACCOUNT, `${TEAM}:${USER}`), { tool: 'security', cmd: 'delete-generic-password', acct: PENDING }, find(ACCOUNT, true)]);
-  assert.deepEqual(f.keychain(), { [`${SERVICE}|${ACCOUNT}`]: { acct: ACCOUNT, comment: `${TEAM}:${USER}`, value: TOKEN } }, '고정 계정 한 건, 예약은 지움');
+  assert.deepEqual(after, [...add(ACCOUNT, comment), find(PENDING), { tool: 'security', cmd: 'delete-generic-password', acct: PENDING }, find(ACCOUNT, true)],
+    '등록 → 자기 예약인지 확인 뒤 지움 → 다시 읽기');
+  assert.deepEqual(f.keychain(), { [`${SERVICE}|${ACCOUNT}`]: { acct: ACCOUNT, comment, value: TOKEN } }, '고정 계정 한 건, 예약은 지움');
   assert.deepEqual(seen.map(s => [s.url, s.auth]), [[`${SLACK_API}auth.test`, `Bearer ${TOKEN}`]], JSON.stringify(seen.map(s => [s.method, s.type])));
   assert.deepEqual(listing(f.home), ['.config', '.config/bootstrap', '.config/bootstrap/host-id'], 'HOME에 파일을 만들지 않음');
 });
@@ -494,7 +499,8 @@ test('기록이 다른 등록·남은 예약: 고정 계정만 forget으로 지�
     ['주석 다름', [{ acct: ACCOUNT, comment: 'xoxp-not-a-team' }], /팀·사용자 기록이 다릅니다\. slack-search forget/],
     ['주석 없음', [{ acct: ACCOUNT }], /팀·사용자 기록이 다릅니다/],
     ['주석 16진', [{ acct: ACCOUNT, raw: '"icmt"<blob>=0x0A41  "\\012A"' }], /팀·사용자 기록이 다릅니다/],
-    ['남은 예약', [{ acct: PENDING, comment: `${TEAM}:${USER}`, value: 'pending' }], /다른 setup이 진행 중이거나 중단되었습니다.*forget/s],
+    ['주석 표식 없음', [{ acct: ACCOUNT, comment: `${TEAM}:${USER}` }], /팀·사용자 기록이 다릅니다/],
+    ['남은 예약', [{ acct: PENDING, comment: `${TEAM}:${USER}:${MARK}`, value: 'pending' }], /다른 setup이 진행 중이거나 중단되었습니다.*forget/s],
   ]) {
     const f = fixture({ items: [...items, ...foreign] });
     const others = keep(f);
@@ -564,6 +570,43 @@ test('forget 경합·중단·실패 뒤 재시도: 진행 중 setup에 forget하
   assert.deepEqual(f.keychain(), {}, '중단하면 예약을 지움');
   r = await tty(fixture({ env: { FAKE_KC: f.env.FAKE_KC } }), argv);
   assert.equal(r.status, 0, `중단 뒤 재시도: ${r.out}`);
+});
+
+test('forget 뒤 새 setup이 예약을 잡아도 취소된 setup은 자기 등록만 되돌리고, 되돌리지 못하면 그대로 알린다', async () => {
+  const TOKEN2 = 'xoxp-synthetic-test-token-0002', USER2 = 'U0SYNTH2';
+  const wait = async file => { for (let i = 0; i < 200 && !existsSync(file); i++) await new Promise(res => setTimeout(res, 20)); };
+  reset({ 'auth.test': req => [200, { ...okAuth, user_id: req.headers.authorization === `Bearer ${TOKEN2}` ? USER2 : USER }] });
+  // A가 개인값을 읽는 동안 forget이 A의 예약을 지우고, 곧이어 B가 새 예약을 잡는다.
+  const a = fixture({ env: { FAKE_INF_MODE: 'slowpersonal' } });
+  const b = fixture({ secrets: { ...SECRETS, [`${SECRET.path}:${SECRET.key}:true`]: TOKEN2 }, env: { FAKE_INF_MODE: 'slowpersonal', FAKE_KC: a.env.FAKE_KC } });
+  const runA = tty(a, ['setup', '--team', TEAM, '--user', USER]);
+  await wait(a.pid);
+  let r = await tty(fixture({ env: { FAKE_KC: a.env.FAKE_KC } }), ['forget']);
+  assert.equal(r.status, 0, r.out);
+  const runB = tty(b, ['setup', '--team', TEAM, '--user', USER2]);
+  const [ra, rb] = await Promise.all([runA, runB]);
+  assert.equal(ra.status, 2, ra.out);
+  assert.match(ra.out, /forget이 실행되어 방금 넣은 등록을 지웠습니다/);
+  assert.equal(rb.status, 0, `B는 자기 예약으로 등록: ${rb.out}`);
+  const kc = a.keychain();
+  assert.deepEqual(Object.keys(kc), [`${SERVICE}|${ACCOUNT}`], '등록 한 건, 예약 없음');
+  assert.equal(kc[`${SERVICE}|${ACCOUNT}`].value, TOKEN2, '취소된 A의 토큰은 남지 않음');
+
+  // 되돌리기 삭제가 실패하면 지웠다고 하지 않는다.
+  reset();
+  const c = fixture({ env: { FAKE_INF_MODE: 'slowpersonal', FAKE_KC_MODE: 'deletefail' } });
+  const runC = tty(c, ['setup', '--team', TEAM, '--user', USER]);
+  await wait(c.pid);
+  r = await tty(fixture({ env: { FAKE_KC: c.env.FAKE_KC } }), ['forget']);
+  assert.equal(r.status, 0, r.out);
+  r = await runC;
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /방금 넣은 키체인 등록을 지우지 못했습니다\. slack-search forget을 다시 하세요/);
+  assert.doesNotMatch(r.out, /등록을 지웠습니다/);
+  assert.ok(c.keychain()[`${SERVICE}|${ACCOUNT}`], '실제로 남아 있음');
+  r = await tty(fixture({ env: { FAKE_KC: c.env.FAKE_KC } }), ['forget']);
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(c.keychain(), {}, '안내대로 forget 한 번 더 하면 미등록');
 });
 
 test('HTTP·응답 오류는 이유 한 줄로, 본문·토큰·검색어 없이. 운영 주소는 고정', async () => {
