@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -427,7 +427,7 @@ test('ws help에 새 명령·옵션·링크 안내가 있다', async (t) => {
   const home = makeHome(t);
   const help = await runWs(['help'], { home });
   assert.equal(help.code, 0, help.stderr);
-  for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url', 'ws credits', '--usable', 'ws estimating', 'ws relations', 'ws profile']) assert.ok(help.stdout.includes(word), word);
+  for (const word of ['ws tasks', '--due', '--work', '--status', 'web_url', 'ws credits', '--usable', 'ws estimating', 'ws relations', 'ws profile', 'ws quote render', '--contract', '--revision']) assert.ok(help.stdout.includes(word), word);
 });
 
 for (const op of ['style', 'estimating', 'relations', 'profile']) {
@@ -1054,4 +1054,123 @@ test('drive-upload: 영구 조각 오류는 재시도하지 않는다', async (t
     assert.equal(r.code, code === 401 ? 2 : 1, r.stderr);
     assert.deepEqual(log.map((l) => l.kind), ['drive_plan', 'drive_upload', 'chunk']);
   }
+});
+
+test('quote: 명령별 요청 본문, 파일·stdin 입력, 프로젝트 링크, 잘못된 인자는 요청 없이 거절', async (t) => {
+  const { url, requests } = await withServer(t, (req, res) => {
+    if (req.body.op === 'quote_list') json(res, { ok: true, data: { count: 1, quotes: [{ id: 3, project_id: 7, version: 1 }] } });
+    else json(res, { ok: true, data: { id: 3, project_id: 7, status: 'draft' } });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const file = join(home, 'q.json');
+  writeFileSync(file, '{"client":"고객"}');
+
+  const list = await runWs(['quote', 'list', '--project', '7', '--status', 'sent'], { home });
+  assert.equal(list.code, 0, list.stderr);
+  assert.deepEqual(requests[0].body, { op: 'quote_list', project_id: '7', status: 'sent' });
+  assert.equal(JSON.parse(list.stdout).quotes[0].web_url, `${url}/?m=projects&id=7`);
+  const runs = [
+    [['quote', 'get', '3'], { op: 'quote_get', id: '3' }],
+    [['quote', 'create', '7', file], { op: 'quote_create', project_id: '7', quote: { client: '고객' } }],
+    [['quote', 'edit', '3', '-', '--revision', '2'], { op: 'quote_edit', id: '3', revision: '2', quote: { client: '표준입력' } }, '{"client":"표준입력"}'],
+    [['quote', 'copy', '3'], { op: 'quote_copy', id: '3' }],
+    [['quote', 'status', '3', 'sent', '--revision', '2'], { op: 'quote_status', id: '3', status: 'sent', revision: '2' }],
+    [['quote', 'status', '3', 'accepted', '--contract', '15'], { op: 'quote_status', id: '3', status: 'accepted', contract_id: '15' }],
+    [['quote', 'status', '3', 'canceled'], { op: 'quote_status', id: '3', status: 'canceled' }],
+  ];
+  for (const [args, body, input] of runs) {
+    const r = await runWs(args, { home, input });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(requests.at(-1).body, body);
+    assert.equal(JSON.parse(r.stdout).web_url, `${url}/?m=projects&id=7`);
+  }
+  const sent = requests.length;
+  writeFileSync(join(home, 'plain'), '');
+  for (const args of [['quote'], ['quote', 'drop'], ['quote', 'get', 'x'], ['quote', 'get', '0'], ['quote', 'status', '3', 'won'], ['quote', 'list', '--status', 'won'],
+    ['quote', 'create', '7', join(home, 'missing.json')], ['quote', 'render', '3', '--out', join(home, 'nowhere')],
+    ['quote', 'edit', '3', file], ['quote', 'status', '3', 'sent'], ['quote', 'status', '3', 'draft'], ['quote', 'status', '3', 'sent', '--contract', '15', '--revision', '1'],
+    ['quote', 'status', '3', 'canceled', '--contract', '15'], ['quote', 'status', '3', 'accepted', '--revision', '1'],
+    ['quote', 'render', '3', '--out', join(home, 'plain')], ['quote', 'render', '3', '--out', join(home, 'plain', 'sub')]]) {
+    const r = await runWs(args, { home });
+    assert.equal(r.code, 1, args.join(' '));
+    assert.match(r.stderr, /^ws: [^\n]*\n$/, `one line, no stack: ${args.join(' ')}`);
+  }
+  writeFileSync(file, '{broken');
+  assert.match((await runWs(['quote', 'create', '7', file], { home })).stderr, /JSON이 아닙니다/);
+  assert.equal(requests.length, sent);
+});
+
+test('quote render: 서버 PDF를 해시 확인 후 폴더에 저장하고, 있는 파일은 --force로만 바꾸며, 검사 문제는 종료 코드 1', async (t) => {
+  const pdf = Buffer.from('%PDF-1.4 test');
+  const sha256 = createHash('sha256').update(pdf).digest('hex');
+  let problems = [];
+  let badHash = false;
+  let names = ['../../견적서_261220.pdf'];
+  const { url, requests } = await withServer(t, (_req, res) => json(res, { ok: true, data: {
+    id: 3, project_id: 7, version: 1, revision: 2, problems,
+    files: names.map((name) => ({ kind: 'quote', name, bytes: pdf.length, sha256: badHash ? '0'.repeat(64) : sha256, pdf_base64: pdf.toString('base64') })),
+  } }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  const out = join(home, 'out');
+  mkdirSync(out);
+
+  const r = await runWs(['quote', 'render', '3', '--out', out], { home });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(requests[0].body, { op: 'quote_render', id: '3' });
+  const printed = JSON.parse(r.stdout);
+  assert.deepEqual(printed.files, [{ kind: 'quote', path: join(out, '견적서_261220.pdf'), bytes: pdf.length }]);
+  assert.deepEqual([printed.revision, printed.web_url], [2, `${url}/?m=projects&id=7`]);
+  assert.ok(!r.stdout.includes('pdf_base64'));
+  assert.deepEqual(readFileSync(join(out, '견적서_261220.pdf')), pdf);
+  assert.equal(statSync(join(out, '견적서_261220.pdf')).mode & 0o777, 0o600, 'private file');
+  assert.ok(!existsSync(join(home, '견적서_261220.pdf')), 'the server cannot choose the folder');
+
+  const again = await runWs(['quote', 'render', '3', '--out', out], { home });
+  assert.equal(again.code, 1);
+  assert.match(again.stderr, /--force/);
+  problems = ['quote: 1쪽: 내용이 A4 아래 여백을 넘습니다'];
+  const forced = await runWs(['quote', 'render', '3', '--out', out, '--force'], { home });
+  assert.equal(forced.code, 1);
+  assert.match(forced.stderr, /확인 필요: quote: 1쪽/);
+  assert.ok(forced.stdout.includes('견적서_261220.pdf'), 'saved anyway');
+  problems = [];
+
+  // A dangling link has the name: no new file is written through it, and --force replaces the link itself.
+  const target = join(home, 'elsewhere.pdf');
+  names = ['링크_261220.pdf'];
+  symlinkSync(target, join(out, '링크_261220.pdf'));
+  assert.match((await runWs(['quote', 'render', '3', '--out', out], { home })).stderr, /이미 있는 파일/);
+  assert.ok(!existsSync(target));
+  assert.equal((await runWs(['quote', 'render', '3', '--out', out, '--force'], { home })).code, 0);
+  assert.ok(!existsSync(target), 'not written through the link');
+  assert.ok(!lstatSync(join(out, '링크_261220.pdf')).isSymbolicLink());
+  assert.deepEqual(readdirSync(out).filter((n) => n.endsWith('.tmp')), []);
+
+  // Two documents under one name (or one name in two cases): nothing is written rather than one over the other.
+  for (const pair of [['같은_261220.pdf', '같은_261220.pdf'], ['Case_261220.pdf', 'case_261220.pdf']]) {
+    names = pair;
+    const dup = await runWs(['quote', 'render', '3', '--out', out], { home });
+    assert.equal(dup.code, 1);
+    assert.match(dup.stderr, /같은 이름의 PDF/);
+    assert.ok(!existsSync(join(out, pair[0])));
+  }
+  names = ['견적서_새_261220.pdf'];
+
+  // A linked folder (macOS /tmp is one) is a folder; a folder it cannot write is a one-line failure.
+  const linked = join(home, 'linked');
+  symlinkSync(out, linked);
+  assert.equal((await runWs(['quote', 'render', '3', '--out', linked], { home })).code, 0);
+  if (process.getuid?.() !== 0) {
+    const locked = join(home, 'locked');
+    mkdirSync(locked, { mode: 0o555 });
+    const denied = await runWs(['quote', 'render', '3', '--out', locked], { home });
+    assert.equal(denied.code, 1);
+    assert.match(denied.stderr, /^ws: PDF를 쓰지 못했습니다: .*EACCES\)\n$/);
+  }
+  badHash = true;
+  const bad = await runWs(['quote', 'render', '3', '--out', out, '--force'], { home });
+  assert.equal(bad.code, 1);
+  assert.match(bad.stderr, /온전하지 않습니다/);
 });
