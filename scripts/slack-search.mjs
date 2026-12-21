@@ -95,6 +95,8 @@ export async function registration(tools, home) {
   const attrs = await attributes(tools, home, ACCOUNT);
   if (await attributes(tools, home, PENDING) !== null) return { pending: true };
   if (attrs === null) return { none: true };
+  // 두 조회 사이에 forget이 등록을 지웠을 수 있다(forget은 등록부터 지운다). 등록을 한 번 더 보고 같을 때만 쓴다.
+  if (await attributes(tools, home, ACCOUNT) !== attrs) return { pending: true };
   const [team, user, mark] = parseComment(attrs);
   return TEAM.test(team ?? '') && USER.test(user ?? '') ? { team, user, mark } : { broken: true };
 }

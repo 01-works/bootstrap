@@ -70,6 +70,8 @@ function run(args) {
   if (cmd === 'find-generic-password') {
     note({ tool: 'security', cmd, secret: r.includes('-w'), acct: acct ?? null, ...match, kc });
     if (mode === 'warn') process.stderr.write('security: warning\\n');
+    // forgetbetween: 등록을 본 뒤 예약을 보는 사이 forget이 등록을 지운 것처럼 만든다.
+    if (mode === 'forgetbetween' && acct === ${JSON.stringify(PENDING)}) { delete items[svc + '|' + ${JSON.stringify(ACCOUNT)}]; fs.writeFileSync(db, JSON.stringify(items)); }
     if (r.includes('-w') && mode === 'hang') { ${hang} return null; }
     if (r.includes('-w') && mode === 'deny') { process.stderr.write('security: denied\\n'); return 51; }
     if (r.includes('-w') && mode === 'mismatch') { process.stdout.write('xoxp-synthetic-other-0000\\n'); return 0; }
@@ -445,7 +447,7 @@ test('검색: 재시작 포함 Infisical 0회, 확인 창 뒤 대화상자에서
   const log = f.log();
   assert.deepEqual(tools(f, 'infisical'), [], '런타임 Infisical 0회(두 번 실행)');
   const order = log.map(x => x.tool === 'security' ? `security:${x.secret ? 'secret' : `attrs:${x.acct}`}` : `osascript:${x.kind}`);
-  const attrs = [`security:attrs:${ACCOUNT}`, `security:attrs:${PENDING}`];
+  const attrs = [`security:attrs:${ACCOUNT}`, `security:attrs:${PENDING}`, `security:attrs:${ACCOUNT}`];
   assert.deepEqual(order, Array(2).fill([...attrs, 'security:secret', ...attrs, 'osascript:ask', ...attrs, ...attrs, 'osascript:show']).flat(),
     '등록·예약 확인 → 토큰 읽기 → 같은 등록이고 예약이 없는지 다시 확인 → 검색어 받은 뒤·auth.test 뒤 다시 확인하고 사용');
   assert.ok(log.filter(x => x.kind).every(x => !x.args || x.args.join(' ') === '-l JavaScript -'), '스크립트는 stdin으로만');
@@ -799,6 +801,13 @@ test('미확인 등록: setup 확인 전·검색 중 등록이 바뀌면 검색�
   assert.ok(!f.log().some(x => x.tool === 'osascript'));
   assert.deepEqual(seen, []);
   assert.ok(!r.out.includes('xoxp-'));
+  // 등록과 예약을 보는 사이 forget이 등록을 지우면 지워진 등록으로 보지 않는다.
+  reset();
+  const fb = fixture({ registered: true, env: { FAKE_KC_MODE: 'forgetbetween' } });
+  r = await tty(fb, []);
+  assert.equal(r.status, 2, r.out);
+  assert.ok(!fb.log().some(x => x.secret || x.tool === 'osascript'), '토큰을 읽지 않음');
+  assert.deepEqual(seen, []);
   // auth.test를 기다리는 사이 forget하면 검색어를 보내지 않는다.
   const t = fixture({ registered: true });
   reset({ 'auth.test': () => { writeFileSync(t.env.FAKE_KC, '{}'); return [200, okAuth]; } });
