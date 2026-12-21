@@ -46,7 +46,7 @@ jobs:
           for file in "${files[@]}"; do
             # bootstrap.test.mjs checks every scripts/*.sh path, including nested step scripts.
             # This includes lib.sh, doctor.sh, 40-dotfiles.sh and 62-browser.sh.
-            # List only files the macOS tests read; scripts/ci-selection.test.mjs checks this.
+            # List only repo files the macOS tests read or run; scripts/ci-selection.test.mjs checks representative paths.
             case "$file" in
               bootstrap.sh|install.sh|home/bootstrap/.local/bin/bootstrap|home/claude/.claude/settings.json|\
               scripts/*.sh|scripts/fixtures/*|\
