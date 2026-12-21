@@ -129,6 +129,7 @@ pi update --models
 - 결과 확인: `orca agent show`·`read`는 실패를 드러내지 않는다(응답 없이 `done`). `orca agent send`가 준 요청 ID로 `orca agent wait <id>`를 부르면 `outcome: "failure"`가 나온다. `agent launch`의 첫 요청은 요청 ID가 없어 `wait`로 확인할 수 없다.
 - 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model deepseek/deepseek-flash`.
 - 채팅 에이전트는 30분 동안 쉬면 멈춘다(대화는 남는다).
+- 채팅 이름 분류: 봇이 새로 열거나 처음 맡은 채팅은 `orca chat rename`으로 이름 앞에 🔵 01sw · 🟣 게임(soil 포함) · ⚪ 내부 서비스(01.works·Sites·ws·Porta·Hermes 등) · 🟠 외주 · 🟡 기기·인프라·비용 중 해당 이모지 하나를 붙인다. 탭 색은 CLI로 정할 수 없어 이모지로 대신하며, 애매하면 붙이지 않고 묻는다.
 
 ## 플러그인
 
