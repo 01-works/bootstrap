@@ -72,14 +72,18 @@ function exec(command, args, { input, timeout = 30_000 } = {}) {
   });
 }
 
+// security가 정상일 때도 stderr에 내는 줄(삭제 확인·항목 없음, Apple Security SecurityTool/macOS/keychain_find.c).
+// 이것 말고 남은 줄은 지정한 키체인을 열지 못해 다른 키체인을 건드렸을 수 있다는 경고로 본다.
+const NORMAL = /^password has been deleted\.$|could not be found in the keychain\.?$/;
+const warned = stderr => stderr.split('\n').some(l => l.trim() && !NORMAL.test(l.trim()));
+
 /** 고정 계정 항목의 속성(비밀값을 읽지 않아 확인 창 없음). 없으면 null. 조회 실패는 Refused. */
 async function attributes(tools, home, account, comment) {
   const match = comment === undefined ? [] : ['-j', comment];
   const r = await exec(tools.security, ['find-generic-password', '-s', SERVICE, '-a', account, ...match, keychain(home)], { timeout: 15_000 });
   if (r.error || r.timedOut) throw new Refused('키체인 등록 상태를 확인하지 못했습니다.');
-  if (r.status === NOT_FOUND) return null;
-  // 지정한 키체인을 열지 못하면 security가 경고만 stderr에 내고 다른 키체인 결과를 돌려줄 수 있다(risk-review와 같은 판단).
-  if (r.status !== 0 || r.stderr.trim()) throw new Refused(`키체인 등록 상태를 확인하지 못했습니다(종료 ${r.status}).`);
+  if (r.status === NOT_FOUND && !warned(r.stderr)) return null;
+  if (r.status !== 0 || warned(r.stderr)) throw new Refused(`키체인 등록 상태를 확인하지 못했습니다(종료 ${r.status}).`);
   return r.stdout;
 }
 
@@ -113,8 +117,7 @@ async function addItem(tools, home, account, comment, value) {
 const deleteArgs = (home, account, comment) => ['delete-generic-password', '-s', SERVICE, '-a', account, ...(comment === undefined ? [] : ['-j', comment]), keychain(home)];
 async function removeItem(tools, home, account, comment) {
   const r = await exec(tools.security, deleteArgs(home, account, comment), { timeout: 120_000 });
-  // 경고(stderr)는 지정한 키체인이 아닌 곳을 건드렸을 수 있다는 뜻이라 실패로 본다.
-  return r.error || r.timedOut || r.stderr.trim() ? 'failed' : r.status === 0 ? 'ok' : r.status === NOT_FOUND ? 'none' : 'failed';
+  return r.error || r.timedOut || warned(r.stderr) ? 'failed' : r.status === 0 ? 'ok' : r.status === NOT_FOUND ? 'none' : 'failed';
 }
 
 /** 토큰 읽기. 확인 없이 읽을 앱이 없으면 macOS 확인 창에서 사람이 허용해야 한다(최대 2분). "항상 허용" 뒤에는 창이 뜨지 않는다. */

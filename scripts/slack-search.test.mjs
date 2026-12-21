@@ -95,9 +95,12 @@ function run(args) {
   if (cmd === 'delete-generic-password') {
     note({ tool: 'security', cmd, acct, ...match });
     if (modes.includes('deletefail') && acct === ${JSON.stringify(ACCOUNT)}) { process.stderr.write('security: delete failed\\n'); return 1; }
-    if (!key) return 44;
+    if (modes.includes('deletewarn')) process.stderr.write('security: warning\\n');
+    // 실제 security처럼 없음·삭제 확인도 stderr에 쓴다.
+    if (!key) { process.stderr.write('security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\\n'); return 44; }
     delete items[key];
     fs.writeFileSync(db, JSON.stringify(items));
+    process.stderr.write('password has been deleted.\\n');
     return 0;
   }
   return 2;
@@ -510,6 +513,11 @@ test('forget: 이 도구 항목만 지우고, 그 뒤에만 setup이 다시 Infi
   assert.match(r.out, /키체인 등록 상태를 확인하지 못했습니다/);
   assert.ok(!w.log().some(x => x.cmd === 'delete-generic-password'), '삭제 명령 없음');
   assert.equal(JSON.stringify(w.keychain()), before);
+  // 지우는 중 경고가 나도 성공으로 보고하지 않는다(정상 삭제 확인·없음 메시지는 실패가 아니다).
+  const d = fixture({ registered: true, env: { FAKE_KC_MODE: 'deletewarn' } });
+  r = await tty(d, ['forget']);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /키체인에서 지우지 못했습니다/);
   r = await tty(f, ['setup', '--team', TEAM, '--user', USER]);
   assert.equal(r.status, 0, r.out);
   assert.ok(tools(f, 'infisical').length > 0);
