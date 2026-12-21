@@ -79,10 +79,16 @@ function run(args) {
     // addfail: 등록 쓰기 실패, reservefail: 예약 쓰기 실패(이미 있음과 다른 오류)
     if ((mode === 'addfail' && acct === ${JSON.stringify(ACCOUNT)}) || (mode === 'reservefail' && acct === ${JSON.stringify(PENDING)})) { process.stderr.write('security: write failed\\n'); return 1; }
     if (items[svc + '|' + acct]) { process.stderr.write('security: The specified item already exists in the keychain.\\n'); return 45; }
+    // reservewritefail: 예약을 쓴 뒤 실패로 끝난다
+    if (mode === 'reservewritefail' && acct === ${JSON.stringify(PENDING)}) {
+      fs.writeFileSync(db, JSON.stringify({ ...items, [svc + '|' + acct]: { acct, comment: opt(r, '-j'), value: 'pending' } }));
+      process.stderr.write('security: write interrupted\\n'); return 1;
+    }
     items[svc + '|' + acct] = { acct, comment: opt(r, '-j'), value: Buffer.from(opt(r, '-X'), 'hex').toString('utf8') };
     // pendinggone: 등록을 쓴 직후 forget이 예약을 지운 것처럼 만든다.
     if (acct === ${JSON.stringify(ACCOUNT)} && modes.includes('pendinggone')) delete items[svc + '|' + ${JSON.stringify(PENDING)}];
     if (acct === ${JSON.stringify(ACCOUNT)} && modes.includes('slowadd')) pause = true;
+    if (acct === ${JSON.stringify(PENDING)} && modes.includes('slowreserve')) pause = true;
     fs.writeFileSync(db, JSON.stringify(items));
     return 0;
   }
@@ -366,6 +372,7 @@ test('setup 거절: 이미 등록·기기·공유값·개인값·로그인·팀�
     ['권한 불명', {}, { 'auth.test': [200, okAuth, scoped(null)] }, /x-oauth-scopes/],
     ['키체인 실패', { env: { FAKE_KC_MODE: 'addfail' } }, null, /키체인에 넣지 못했습니다/],
     ['예약 실패', { env: { FAKE_KC_MODE: 'reservefail' } }, null, /setup 예약을 넣지 못했습니다\. Infisical은 읽지 않았습니다/, f => assert.deepEqual(tools(f, 'infisical'), [])],
+    ['예약 쓴 뒤 실패', { env: { FAKE_KC_MODE: 'reservewritefail' } }, null, /setup 예약을 넣지 못했습니다/, f => assert.deepEqual(tools(f, 'infisical'), [])],
     ['백업 덮기 실패', { env: { FAKE_INF_MODE: 'scrubfail' } }, null, /백업을 공유값으로 덮지 못했습니다.*키체인에 넣지 않았습니다/s,
       () => assert.deepEqual(seen, [], 'Slack 호출 없음')],
   ];
@@ -491,9 +498,18 @@ test('forget: 이 도구 항목만 지우고, 그 뒤에만 setup이 다시 Infi
   let r = await tty(f, ['forget']);
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(f.keychain(), {});
-  assert.deepEqual(f.log().map(x => [x.cmd, x.acct]), [['delete-generic-password', PENDING], ['delete-generic-password', ACCOUNT]], '예약 먼저, 등록 나중');
+  assert.deepEqual(f.log().map(x => [x.cmd, x.acct, x.secret]), [['find-generic-password', PENDING, false], ['find-generic-password', ACCOUNT, false],
+    ['delete-generic-password', PENDING, undefined], ['delete-generic-password', ACCOUNT, undefined]], '경고 없는 조회로 키체인 확인 → 예약 먼저, 등록 나중');
   r = await tty(f, ['forget']);
   assert.match(r.out, /등록이 없습니다/);
+  // 지정한 키체인을 열지 못해 경고가 나면 다른 키체인을 지울 수 있으므로 아무것도 지우지 않는다.
+  const w = fixture({ registered: true, env: { FAKE_KC_MODE: 'warn' } });
+  const before = JSON.stringify(w.keychain());
+  r = await tty(w, ['forget']);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /키체인 등록 상태를 확인하지 못했습니다/);
+  assert.ok(!w.log().some(x => x.cmd === 'delete-generic-password'), '삭제 명령 없음');
+  assert.equal(JSON.stringify(w.keychain()), before);
   r = await tty(f, ['setup', '--team', TEAM, '--user', USER]);
   assert.equal(r.status, 0, r.out);
   assert.ok(tools(f, 'infisical').length > 0);
@@ -614,6 +630,15 @@ test('forget 뒤 새 setup이 예약을 잡아도 취소된 setup은 자기 등�
     assert.equal(r.status, 0, r.out);
     assert.deepEqual(c.keychain(), {}, 'forget 한 번이면 미등록');
   }
+  // 예약을 넣는 도중 Ctrl+C로 끝나도 자기 예약을 지워 바로 다시 setup할 수 있다.
+  reset();
+  const e = fixture({ env: { FAKE_KC_MODE: 'slowreserve' } });
+  r = await tty(e, ['setup', '--team', TEAM, '--user', USER], [['file', e.pid], ['send', '\x03']]);
+  assert.equal(r.status, 130, r.out);
+  assert.deepEqual(e.keychain(), {}, '끊긴 예약도 지움');
+  assert.deepEqual(tools(e, 'infisical'), []);
+  r = await tty(fixture({ env: { FAKE_KC: e.env.FAKE_KC } }), ['setup', '--team', TEAM, '--user', USER]);
+  assert.equal(r.status, 0, `바로 재시도: ${r.out}`);
   // 등록을 쓴 뒤 되돌리기 전에 Ctrl+C가 와도 되돌린 뒤에 끝낸다.
   reset();
   const d = fixture({ env: { FAKE_KC_MODE: 'pendinggone,slowadd' } });

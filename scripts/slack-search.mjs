@@ -113,7 +113,8 @@ async function addItem(tools, home, account, comment, value) {
 const deleteArgs = (home, account, comment) => ['delete-generic-password', '-s', SERVICE, '-a', account, ...(comment === undefined ? [] : ['-j', comment]), keychain(home)];
 async function removeItem(tools, home, account, comment) {
   const r = await exec(tools.security, deleteArgs(home, account, comment), { timeout: 120_000 });
-  return r.error || r.timedOut ? 'failed' : r.status === 0 ? 'ok' : r.status === NOT_FOUND ? 'none' : 'failed';
+  // 경고(stderr)는 지정한 키체인이 아닌 곳을 건드렸을 수 있다는 뜻이라 실패로 본다.
+  return r.error || r.timedOut || r.stderr.trim() ? 'failed' : r.status === 0 ? 'ok' : r.status === NOT_FOUND ? 'none' : 'failed';
 }
 
 /** 토큰 읽기. 확인 없이 읽을 앱이 없으면 macOS 확인 창에서 사람이 허용해야 한다(최대 2분). "항상 허용" 뒤에는 창이 뜨지 않는다. */
@@ -310,11 +311,15 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
   const { id } = hostId(home);
   if (!id) throw new Refused('이 기기의 ID를 정하지 못했습니다(README "01 Sites"의 host-id). Infisical은 읽지 않았습니다.');
   const acct = `${team}:${user}`, mark = randomBytes(8).toString('hex'), comment = `${acct}:${mark}`;
-  const reserved = await addItem(tools, home, PENDING, comment, 'pending');
-  if (reserved === 'exists') usable({ pending: true });
-  if (reserved !== 'ok') throw new Refused('키체인에 setup 예약을 넣지 못했습니다. Infisical은 읽지 않았습니다.');
-  // 신호 종료: 자기 예약만 지운다(주석까지 맞는 항목만 지우는 한 명령).
+  // 신호 종료: 자기 예약만 지운다(주석까지 맞는 항목만 지우는 한 명령). 예약을 넣는 도중에 끊겨도 지우도록 먼저 건다.
   releasePending = () => spawnSync(tools.security, deleteArgs(home, PENDING, comment), { stdio: 'ignore', timeout: 15_000 });
+  const reserved = await addItem(tools, home, PENDING, comment, 'pending');
+  if (reserved !== 'ok') {
+    releasePending = null;
+    if (reserved === 'exists') usable({ pending: true });
+    await removeItem(tools, home, PENDING, comment);  // 실패로 끝나도 써졌을 수 있다
+    throw new Refused('키체인에 setup 예약을 넣지 못했습니다. Infisical은 읽지 않았습니다.');
+  }
   let stored = '';  // 넣은 토큰
   const state = { writing: false };  // 등록 쓰기를 시작했는지(실패로 끝나도 써졌을 수 있다)
   try {
@@ -397,6 +402,8 @@ async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, 
 }
 
 async function forget({ home, tools, write }) {
+  // 지정한 키체인을 열지 못하면 security가 다른 키체인으로 넘어갈 수 있다. 지우기 전에 경고 없는 조회로 확인한다(경고면 Refused).
+  for (const account of [PENDING, ACCOUNT]) await attributes(tools, home, account);
   // 예약 먼저, 등록 나중: 진행 중인 setup은 예약이 없어진 것을 보고 자기가 넣은 등록을 지운다. 이 서비스의 다른 계정 항목은 건드리지 않는다.
   const results = [await removeItem(tools, home, PENDING), await removeItem(tools, home, ACCOUNT)];
   if (results.includes('failed')) throw new Refused('키체인에서 지우지 못했습니다.');
