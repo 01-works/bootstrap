@@ -65,7 +65,7 @@ install_sites() {
      chmod 755 "$tmp/sites" && "$tmp/sites" --help >/dev/null &&
      mv "$tmp/sites" "$bin/sites"; then
     rmdir "$tmp"
-    ok "sites 설치됨. 개인 Mac은 Infisical 로그인 후 자동 갱신에서 연결합니다"
+    ok "sites 설치됨. 연결이 필요하면 Sites 계정 메뉴 ‘내 컴퓨터’에서 연결하세요"
   else
     rm -rf "$tmp"
     return 1

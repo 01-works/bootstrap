@@ -20,15 +20,15 @@
 
 **01 Sites**는 `agents` 단계에서 설치한다. `sites --help`로 설치를, `sites orgs`로 조직 접근을 확인한다. 기존 ‘내 컴퓨터’ 연결이 있으면 그 계정을 먼저 쓴다. 없으면 Sites 계정 메뉴 ‘내 컴퓨터’에서 명령을 받아 직접 연결한다.
 
-현재 개인 Mac 자동 등록은 Infisical 배치표를 반복 조회해 [초기 1회 원칙](#infisical-변수-찾기)에 어긋난다. 아래는 자동 등록의 동작 조건이다.
+기존 배치표 방식은 초기 설정 때만 `node scripts/sites-cli.mjs`로 직접 실행한다. 자동·수동 bootstrap 갱신은 Infisical을 조회하거나 Sites 연결을 바꾸지 않는다. 배치표로 등록한 기기는 서버 배치표가 만료되면 기존 인증도 중단되므로 ‘내 컴퓨터’에서 직접 연결한다.
 
 - 배치표: Infisical `bootstrap` 프로젝트 `prod` `/hosts`의 `HOST_WORK`. 줄마다 `<기기 ID> <work 값> [이름]`이고 `#`부터 줄 끝은 주석이다. work 값은 쉼표로 잇는다(뜻은 [Orca 서버](agents/orca.md#서버-늘-켜두는-기기)). 다른 사람도 연결하는 공용 기기는 work에 `공용`을 붙인다. 기기 이름·주소·키·비밀번호는 이 공개 저장소에 기록하지 않는다.
-- 배치표에서 이 기기를 찾는 ID는 `~/.config/bootstrap/host-id`다. 자동 갱신과 터미널이 같은 파일을 보도록 `XDG_CONFIG_HOME`과 관계없이 이 경로에 둔다. ID가 없으면 자동 연결을 건너뛰고, 터미널에서 실행한 `./bootstrap.sh update`가 이유를 알린다.
+- 배치표에서 이 기기를 찾는 ID는 `~/.config/bootstrap/host-id`다. `XDG_CONFIG_HOME`과 관계없이 이 경로에 둔다. ID가 없으면 등록을 건너뛴다.
   - 처음 등록하는 Mac은 `mkdir -p ~/.config/bootstrap && uuidgen > ~/.config/bootstrap/host-id`로 한 번 만들고, 그 값과 work 값을 배치표에 한 줄 넣는다.
   - 예전에 Paseo를 쓰던 Mac은 `~/.paseo/server-id` 값이 배치표의 ID다. 새 ID를 만들지 말고 그 값으로 `host-id`를 한 번 만든다.
   - `host-id`가 비었거나 일반 파일이 아니면 연결과 해제를 모두 보류한다. 배치표에 있는 ID로 맞춘다.
-- 등록에는 `HOST_WORK`와 같은 위치의 `SITES_CLI_ENROLLMENT` 개인 override가 필요하다. 공유값은 `disabled`다. 공용·미등록 Mac은 자동 연결하지 않는다. 개인 override를 가진 Infisical 프로필은 공용 Mac에 로그인하지 않는다.
-- 서버 Mac의 운영자가 지정한 계정에만 연결한다. 서버는 배치표를 갱신할 때 등록 증명의 해시를 다시 만들고 24시간 동안 갱신하지 못하면 자동 인증을 중단한다. 그래서 서버 Mac은 연결을 건너뛰면(기기 ID 없음·배치표 조회 실패 등) 자동 갱신 기록(`update.log`)에도 이유를 남긴다. 기기 키는 각 Mac의 `~/.01-sites/cli.json`에만 둔다. Sites ‘내 컴퓨터’에서 해제하면 같은 등록 증명으로 다시 연결되지 않는다.
+- 등록에는 `HOST_WORK`와 같은 위치의 `SITES_CLI_ENROLLMENT` 개인 override가 필요하다. 공유값은 `disabled`다. 공용·미등록 Mac은 등록 대상에서 제외한다. 개인 override를 가진 Infisical 프로필은 공용 Mac에 로그인하지 않는다.
+- 서버 Mac의 운영자가 지정한 계정에만 연결한다. 서버 Mac에서 초기 등록을 실행하면 배치표에 있는 모든 대상 기기의 등록 증명 해시를 다시 만들고 기존 기기를 포함해 인증 기한을 실행 시점부터 24시간으로 다시 설정한다. 다른 Mac의 배치표 등록도 이 기간에만 가능하다. 만료 후에는 ‘내 컴퓨터’에서 직접 연결한다. 기기 키는 각 Mac의 `~/.01-sites/cli.json`에만 둔다. Sites ‘내 컴퓨터’에서 해제하면 같은 등록 증명으로 다시 연결되지 않는다.
 - 새 프로젝트 등록과 최초 선언은 [자사 서비스 공통 기준](#자사-서비스-공통-기준)을 따른다.
 
 도구별 공식 문서와 설치 방법을 고른 이유는 [TOOLS.md](TOOLS.md). 설치가 실패하면 여기부터 본다.
@@ -110,7 +110,6 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 - 사람이 필요한 일: 자동 갱신은 관리자 비밀번호(전원 설정·자동 로그인·Homebrew 설치), 설치 창(Xcode 명령줄 도구), GitHub 로그인, 배경화면 제어 허용 창을 띄우지 않고 "수동 작업 대기"로 남긴다. 터미널에서 `./bootstrap.sh update`를 실행하면 대기 단계까지 다시 실행한다. 관리자 비밀번호가 필요한 cask는 자동 갱신에서 실패로 표시된다.
 - 실패: 적용 기록은 앞으로 옮기고, 실패한 단계만 `status`의 `failed`에 남겨 다음 실행 때 다시 실행한다. 자동 갱신은 같은 커밋이면 한 시간 뒤, 새 커밋이 오면 바로 다시 시도한다. 전체 설치(`./bootstrap.sh`)의 실패·대기도 같은 상태에 남아 `./bootstrap.sh update`가 이어서 실행한다. 전체 설치는 실패가 있으면 적용 기록을 옮기지 않는다.
 - CLI: 저장소와 별개로 Claude Code·Codex CLI·Cloudflare CLI(`cloudflare`)를 공식 업데이트 명령(`claude update`, `codex update`, `cloudflare self-update`)으로 올린다. 자동 갱신은 하루에 한 번, 터미널의 `./bootstrap.sh update`는 매번 확인한다. 저장소가 보류 상태여도 올리고, 네트워크가 없으면 건너뛴다. Claude Code·Codex는 새 버전을 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 쓴다. 실패해도 저장소 반영은 계속하고 `update.log`에 남기며, 한 시간 뒤 다시 시도한다. 단계보다 먼저 올리므로 새 CLI가 필요한 변경도 같은 실행에서 적용된다. 버전이 바뀐 때만 기록한다.
-- 현재 [01 Sites](#새-mac에서) CLI 연결 확인은 매 주기 Infisical을 조회해 [초기 1회 원칙](#infisical-변수-찾기)에 어긋난다.
 - 알림: 결과가 바뀔 때 한 번 macOS 알림을 띄운다. 새 터미널은 실패·대기·보류이거나 하루 넘게 저장소를 확인하지 못했을 때 한 줄 보여 주고, `doctor`도 같은 상태를 검사한다. 기록은 `~/.local/state/bootstrap/update/` (`update.log`, `status`, `applied`).
 - 휴대폰 알림(선택): `~/.config/bootstrap/notify-url`에 주소 한 줄(예: [ntfy](https://docs.ntfy.sh/publish/)의 `https://ntfy.sh/<추측하기 어려운 주제>`)을 두면 실패·대기·보류를 보낸다. 기기 이름과 단계 이름이 그 서비스로 나간다. 주제는 아는 사람 누구나 구독할 수 있으므로 비밀값처럼 다루고(권한 600) 저장소에 넣지 않는다.
 - 주의: `main`에 push한 내용은 모든 기기에서 사용자 권한으로 자동 실행된다. 관리자 권한은 쓰지 않는다. 그래서 `main`은 PR로 바꾸고, GitHub Actions의 macOS `test`가 통과한 뒤 병합한다. 에이전트도 병합할 수 있다. ruleset이 `main`의 직접 push·force push·삭제를 막는다. `test` 통과는 강제하지 않으므로(러너를 못 받아 시작하지 못하는 경우가 있다) 병합하는 쪽이 확인한다.
@@ -235,7 +234,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 | 경로 | 변수 | 용도 |
 |---|---|---|
-| `/hosts` | `HOST_WORK` | [기기 배치표](#새-mac에서) (01 Sites 자동 연결) |
+| `/hosts` | `HOST_WORK` | [기기 배치표](#새-mac에서) (01 Sites 초기 등록) |
 | `/hosts` | `SITES_CLI_ENROLLMENT` | 01 Sites 개인 Mac 등록용 override |
 | `/slack` | `HERMES_SLACK_BOT_TOKEN` | Hermes의 Slack 봇 |
 | `/slack` | `SLACK_PERSONAL_USER_TOKEN` | [Slack 개인 검색](#slack-개인-검색)의 초기 1회 가져오기. 공유값은 `disabled`, 토큰은 본인 개인 override에만 두고 가져온 뒤 지운다 |
@@ -266,7 +265,7 @@ scripts/update.sh     변경 전파 (./bootstrap.sh update)
 scripts/orca-serve.mjs  데스크톱 Remote Orca Server 자동 등록·텔레메트리 차단·검사 (orca 단계·doctor)
 scripts/orca-plugins.mjs  Orca 플러그인(agents/orca-plugins.json) 멱등적 확인·설치 (orca 단계·doctor)
 scripts/security-audit-skill.mjs  외부 security-audit 스킬을 고정 커밋으로 설치 (orca 단계·doctor)
-scripts/sites-cli.mjs  개인 Mac의 01 Sites CLI 자동 연결 (자동 갱신이 매번 실행)
+scripts/sites-cli.mjs  개인 Mac의 01 Sites CLI 초기 등록 (수동 실행)
 scripts/pi-api-key.py  Infisical의 DeepSeek 키를 Pi에 등록
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
 scripts/slack-search.mjs  개인 Mac의 Slack 읽기 전용 검색 (dotfiles 단계가 ~/.local/bin/slack-search로 연결)
