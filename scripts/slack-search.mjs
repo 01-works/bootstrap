@@ -206,12 +206,13 @@ export function channelTypes(spec) {
 }
 
 /** 확인 뒤 한 쪽(최대 20건) 검색. 결과는 메모리에만. */
-export async function search(fetchImpl, creds, { query, types, limit = 10, context = false }) {
+export async function search(fetchImpl, creds, { query, types, limit = 10, context = false, ready = async () => {} }) {
   const q = String(query ?? '').trim();
   if (!q) throw new Refused('검색어가 비었습니다.');
   if (q.length > 500) throw new Refused('검색어는 500자까지입니다.');
   if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Refused('--limit은 1~20입니다.');
   await verifyOwner(fetchImpl, creds);
+  await ready();  // 확인하는 사이 철회됐으면 검색어를 보내지 않는다
   const json = await call(fetchImpl, 'assistant.search.context', creds.token, {
     query: q, channel_types: types ?? channelTypes(), content_types: ['messages'], limit,
     include_bots: false, include_context_messages: Boolean(context), sort: 'score', sort_dir: 'desc',
@@ -422,6 +423,8 @@ async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, 
   await stillMine(tools, home, comment, '');
   state.writing = true;
   if (await addItem(tools, home, ACCOUNT, comment, token) !== 'ok') throw new Refused('키체인에 넣지 못했습니다. 아무것도 덮어쓰지 않았습니다.');
+  // 확인과 넣기 사이에 forget이 예약을 지웠으면 바로 되돌린다(forget이 등록을 다시 지우는 것과 함께, 예약 없는 등록이 오래 남지 않게).
+  await stillMine(tools, home, comment, '');
   return token;
 }
 
@@ -429,9 +432,10 @@ async function forget({ home, tools, write }) {
   // 지정한 키체인을 열지 못하면 security가 다른 키체인으로 넘어갈 수 있다. 지우기 전에 경고 없는 조회로 확인한다(경고면 Refused).
   for (const account of [PENDING, ACCOUNT]) await attributes(tools, home, account);
   // 등록 먼저, 예약 나중: 등록을 지우지 못하거나 그 사이 끊기면 예약이 남아 검색·새 setup이 남은 등록을 쓰지 않는다.
-  // 진행 중인 setup은 예약이 없어진 것을 보고 자기가 넣은 등록을 지운다. 이 서비스의 다른 계정 항목은 건드리지 않는다.
+  // 예약을 지운 뒤 등록을 한 번 더 지운다(그 사이 진행 중인 setup이 넣은 등록). 그 뒤에 넣은 setup은 넣은 직후 예약이 없는 것을 보고 되돌린다.
+  // 이 서비스의 다른 계정 항목은 건드리지 않는다.
   const results = [await removeItem(tools, home, ACCOUNT)];
-  if (results[0] !== 'failed') results.push(await removeItem(tools, home, PENDING));
+  if (results[0] !== 'failed') results.push(await removeItem(tools, home, PENDING), await removeItem(tools, home, ACCOUNT));
   if (results.includes('failed')) throw new Refused('키체인에서 지우지 못했습니다.');
   if (!results.includes('ok')) { write('등록이 없습니다.\n'); return; }
   write('이 기기의 키체인 등록을 지웠습니다. Slack 쪽 승인 취소는 앱 설정에서 하세요.\n');
@@ -451,7 +455,7 @@ async function find({ home, tools, fetchImpl, write, types, limit, context }) {
   if (asked.closed) { write(`${asked.closed} 검색하지 않았습니다.\n`); return; }
   if (!asked.query.trim()) { write('검색어가 비어 검색하지 않았습니다.\n'); return; }
   await unchanged();
-  const pages = render(await search(fetchImpl, { token, team: reg.team, user: reg.user }, { query: asked.query, types, limit, context }));
+  const pages = render(await search(fetchImpl, { token, team: reg.team, user: reg.user }, { query: asked.query, types, limit, context, ready: unchanged }));
   await show(tools, pages);
   write('끝났습니다.\n');
 }

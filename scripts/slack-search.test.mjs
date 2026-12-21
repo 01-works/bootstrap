@@ -108,6 +108,10 @@ function run(args) {
     note({ tool: 'security', cmd, acct, ...match });
     if (modes.includes('deletefail') && acct === ${JSON.stringify(ACCOUNT)}) { process.stderr.write('security: delete failed\\n'); return 1; }
     if (modes.includes('deletewarn')) process.stderr.write('security: warning\\n');
+    // raceadd: forget이 없는 등록을 지운 직후 진행 중인 setup이 등록을 넣은 것처럼 만든다.
+    if (!key && acct === ${JSON.stringify(ACCOUNT)} && modes.includes('raceadd')) {
+      fs.writeFileSync(db, JSON.stringify({ ...items, [svc + '|' + acct]: { acct, comment: ${JSON.stringify(`${TEAM}:${USER}:fedcba9876543210`)}, value: 'xoxp-synthetic-race-0000' } }));
+    }
     // 실제 security처럼 없음·삭제 확인도 stderr에 쓴다.
     if (!key) { process.stderr.write('security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\\n'); return 44; }
     delete items[key];
@@ -362,9 +366,9 @@ test('setup: 등록 없음 확인 → 배치표 → 공유값 disabled → 개�
   assert.ok(inf.flat().every(x => !x.includes('xoxp-')));
   const after = log.slice(log.findLastIndex(x => x.tool === 'infisical') + 1);
   const mine = { ...find(PENDING), match: comment };
-  assert.deepEqual(after, [mine, mine, ...add(ACCOUNT, comment), find(ACCOUNT, true),
+  assert.deepEqual(after, [mine, mine, ...add(ACCOUNT, comment), mine, find(ACCOUNT, true),
     { tool: 'security', cmd: 'delete-generic-password', acct: PENDING, match: comment }],
-    '예약이 아직 자기 것인지 확인(Slack 전·넣기 전) → 등록 → 다시 읽어 확인 → 주석까지 같은 자기 예약만 지움');
+    '예약이 아직 자기 것인지 확인(Slack 전·넣기 전·넣은 직후) → 등록 → 다시 읽어 확인 → 주석까지 같은 자기 예약만 지움');
   const sharedAt = log.findIndex(x => x.tool === 'infisical' && x.args.includes('--secret-overriding=false') && x.args.includes(SECRET.path));
   const personalAt = log.findIndex(x => x.tool === 'infisical' && x.args.includes('--secret-overriding=true'));
   assert.deepEqual(log.slice(sharedAt + 1, personalAt), [mine], '공유값 확인 뒤, 개인값 전에 예약이 아직 자기 것인지 본다');
@@ -442,8 +446,8 @@ test('검색: 재시작 포함 Infisical 0회, 확인 창 뒤 대화상자에서
   assert.deepEqual(tools(f, 'infisical'), [], '런타임 Infisical 0회(두 번 실행)');
   const order = log.map(x => x.tool === 'security' ? `security:${x.secret ? 'secret' : `attrs:${x.acct}`}` : `osascript:${x.kind}`);
   const attrs = [`security:attrs:${ACCOUNT}`, `security:attrs:${PENDING}`];
-  assert.deepEqual(order, Array(2).fill([...attrs, 'security:secret', ...attrs, 'osascript:ask', ...attrs, 'osascript:show']).flat(),
-    '등록·예약 확인 → 토큰 읽기 → 같은 등록이고 예약이 없는지 다시 확인 → 검색어 받은 뒤 다시 확인하고 사용');
+  assert.deepEqual(order, Array(2).fill([...attrs, 'security:secret', ...attrs, 'osascript:ask', ...attrs, ...attrs, 'osascript:show']).flat(),
+    '등록·예약 확인 → 토큰 읽기 → 같은 등록이고 예약이 없는지 다시 확인 → 검색어 받은 뒤·auth.test 뒤 다시 확인하고 사용');
   assert.ok(log.filter(x => x.kind).every(x => !x.args || x.args.join(' ') === '-l JavaScript -'), '스크립트는 stdin으로만');
   const shown = log.filter(x => x.kind === 'show').map(x => x.pages.join('\n'));
   assert.ok(shown.every(p => p.includes(CONTENT) && !p.includes('\x1b') && !p.includes('evil-title\x07')));
@@ -523,7 +527,8 @@ test('forget: 이 도구 항목만 지우고, 그 뒤에만 setup이 다시 Infi
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(f.keychain(), {});
   assert.deepEqual(f.log().map(x => [x.cmd, x.acct, x.secret]), [['find-generic-password', PENDING, false], ['find-generic-password', ACCOUNT, false],
-    ['delete-generic-password', ACCOUNT, undefined], ['delete-generic-password', PENDING, undefined]], '경고 없는 조회로 키체인 확인 → 등록 먼저, 예약 나중');
+    ['delete-generic-password', ACCOUNT, undefined], ['delete-generic-password', PENDING, undefined], ['delete-generic-password', ACCOUNT, undefined]],
+    '경고 없는 조회로 키체인 확인 → 등록 먼저, 예약 나중, 그 사이 넣은 등록을 다시 지움');
   r = await tty(f, ['forget']);
   assert.match(r.out, /등록이 없습니다/);
   // 등록을 지우지 못하면 예약을 남겨, 남은 등록을 검색이 쓰지 않는다.
@@ -534,6 +539,11 @@ test('forget: 이 도구 항목만 지우고, 그 뒤에만 setup이 다시 Infi
   assert.match((await tty(fixture({ env: { FAKE_KC: k.env.FAKE_KC } }), [])).out, /다른 setup이 진행 중이거나 중단되었습니다/);
   assert.equal((await tty(fixture({ env: { FAKE_KC: k.env.FAKE_KC } }), ['forget'])).status, 0);
   assert.deepEqual(k.keychain(), {}, '다시 forget하면 미등록');
+  // 등록을 지운 직후 진행 중인 setup이 등록을 넣어도 예약을 지운 뒤 한 번 더 지워 미등록으로 끝난다.
+  const race = fixture({ items: [{ acct: PENDING, comment: `${TEAM}:${USER}:fedcba9876543210`, value: 'pending' }], env: { FAKE_KC_MODE: 'raceadd' } });
+  r = await tty(race, ['forget']);
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(race.keychain(), {}, '그 사이 넣은 등록도 지움');
   // 지정한 키체인을 열지 못해 경고가 나면 다른 키체인을 지울 수 있으므로 아무것도 지우지 않는다.
   const w = fixture({ registered: true, env: { FAKE_KC_MODE: 'warn' } });
   const before = JSON.stringify(w.keychain());
@@ -670,7 +680,7 @@ test('forget 뒤 새 setup이 예약을 잡아도 취소된 setup은 자기 등�
   assert.equal(kc[`${SERVICE}|${ACCOUNT}`].value, TOKEN2, '취소된 A의 토큰은 남지 않음');
 
   // 등록을 쓴 직후 forget이 예약을 지우면 자기 등록만 되돌린다. 되돌리기가 실패하면 지웠다고 하지 않는다.
-  for (const [extra, re, left] of [['', /forget이 실행되어 방금 넣은 등록을 지웠습니다/, false],
+  for (const [extra, re, left] of [['', /forget이 실행되어 등록하지 않았습니다/, false],
     [',deletefail', /방금 넣은 키체인 등록도 지우지 못했습니다\. slack-search forget을 다시 하세요/, true]]) {
     reset();
     const c = fixture({ env: { FAKE_KC_MODE: `pendinggone${extra}` } });
@@ -678,6 +688,7 @@ test('forget 뒤 새 setup이 예약을 잡아도 취소된 setup은 자기 등�
     assert.equal(r.status, 2, r.out);
     assert.match(r.out, re);
     assert.equal(Boolean(c.keychain()[`${SERVICE}|${ACCOUNT}`]), left, '남았으면 남았다고 알림');
+    assert.ok(!c.log().some(x => x.secret), '넣은 직후 예약이 없으면 다시 읽기(확인 창)를 기다리지 않고 바로 되돌림');
     if (left) assert.doesNotMatch(r.out, /등록을 지웠습니다/);
     r = await tty(fixture({ env: { FAKE_KC: c.env.FAKE_KC } }), ['forget']);
     assert.equal(r.status, 0, r.out);
@@ -788,6 +799,13 @@ test('미확인 등록: setup 확인 전·검색 중 등록이 바뀌면 검색�
   assert.ok(!f.log().some(x => x.tool === 'osascript'));
   assert.deepEqual(seen, []);
   assert.ok(!r.out.includes('xoxp-'));
+  // auth.test를 기다리는 사이 forget하면 검색어를 보내지 않는다.
+  const t = fixture({ registered: true });
+  reset({ 'auth.test': () => { writeFileSync(t.env.FAKE_KC, '{}'); return [200, okAuth]; } });
+  r = await tty(t, []);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /등록이 바뀌어 검색하지 않았습니다/);
+  assert.deepEqual(seen.map(x => x.url), [`${SLACK_API}auth.test`], '검색 요청 없음');
   // 검색어 대화상자가 열린 사이 forget하면 읽어 둔 토큰·검색어를 Slack에 보내지 않는다.
   reset();
   const q = fixture({ registered: true, env: { FAKE_OSA_MODE: 'forget' } });
