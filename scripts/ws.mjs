@@ -4,7 +4,7 @@
 // 인증은 이 기기에서 Cloudflare Access에 로그인한 사람의 토큰(`cloudflared access token`)이다. 패키지 없음, Node 18+.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { constants, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -39,16 +39,20 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
                                                --dry-run은 계정·폴더·용량·파일 상태만 확인(아무것도 만들거나 올리지 않음)
   ws quote list [--project <번호>] [--org <번호>] [--status draft|sent|accepted|canceled]
                                                견적 목록(관리자). 제안가(공급가액)와 연결 계약(체결가)
-  ws quote get <견적 번호>                     견적 하나와 입력 JSON(input, 합계는 input.quote.totals)
+  ws quote get <견적 번호>                     견적 하나, 입력 JSON(input, 합계는 input.quote.totals), 수정 번호(revision)
   ws quote create <프로젝트 번호> <JSON 파일 또는 ->
-  ws quote edit <견적 번호> <JSON 파일 또는 ->   초안 전체를 바꿈. 발송 뒤에는 copy로 새 버전
+  ws quote edit <견적 번호> <JSON 파일 또는 -> --revision <번호>
+                                               초안 전체를 바꿈(get이 준 revision일 때만). 발송 뒤에는 copy로 새 버전
                                                입력은 quote-sheet 형식. quote.totals가 있으면 서버 계산과 같아야 저장
-  ws quote copy <견적 번호>                    같은 견적의 다음 버전 초안
-  ws quote status <견적 번호> sent|accepted|canceled [--contract <계약 번호>]
-                                               상태 변경. --contract는 체결가로 쓸 그 프로젝트의 수주 계약
+  ws quote copy <견적 번호>                    같은 견적의 다음 버전 초안(내용만, 상태·계약·메모는 비움)
+  ws quote status <견적 번호> sent --revision <번호>
+                                               발송 표시(get·render가 준 revision일 때만)
+  ws quote status <견적 번호> accepted [--contract <계약 번호>]
+                                               체결. --contract는 체결가로 쓸 같은 프로젝트·거래처의 수주 계약
+  ws quote status <견적 번호> canceled          취소(연결 계약은 풀림)
   ws quote render <견적 번호> [--out <폴더>] [--force]
                                                서버에서 견적서·부록 PDF를 만들어 폴더(기본 현재 폴더)에 저장.
-                                               같은 이름 파일은 --force일 때만 덮어씀. 검사에 걸리면 저장하고 종료 코드 1
+                                               같은 이름 파일은 --force일 때만 바꿈. 검사에 걸리면 저장하고 종료 코드 1
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON(파이프면 들여쓰기 없는 한 줄, 터미널이면 보기 좋게). 레코드 번호가 있는 결과에는
 workspace 웹 링크(web_url)가 붙는다. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
@@ -64,6 +68,8 @@ const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
 const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status']);
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'canceled'];
+// What `ws quote status` may move a quote to: a quote is a draft only when made (create, copy).
+const QUOTE_MOVES = ['sent', 'accepted', 'canceled'];
 // A quote's PDFs are printed in Chrome on the server: a longer wait than other requests.
 const RENDER_TIMEOUT = envMs('WS_RENDER_TIMEOUT_MS', 120_000);
 const TASK_STATUSES = ['todo', 'doing', 'done', 'canceled'];
@@ -152,7 +158,7 @@ function isCreditsSnapshot(s) {
     && Array.isArray(s.accounts) && s.accounts.length > 0 && s.accounts.length <= 100 && s.accounts.every(isCreditAccount)
     && new Set(s.accounts.map((a) => a.secretName)).size === s.accounts.length;
 }
-const ID = /^\d{1,12}$/;
+const ID = /^[1-9]\d{0,11}$/;
 /** A quote file (or `-`, stdin) parsed here, so a broken file fails before any request. */
 function quoteFile(path, usage) {
   if (!path) fail(usage);
@@ -165,9 +171,9 @@ function quoteRequest(sub, args) {
     list: 'ws quote list [--project <번호>] [--org <번호>] [--status draft|sent|accepted|canceled]',
     get: 'ws quote get <견적 번호>',
     create: 'ws quote create <프로젝트 번호> <JSON 파일 또는 ->',
-    edit: 'ws quote edit <견적 번호> <JSON 파일 또는 ->',
+    edit: 'ws quote edit <견적 번호> <JSON 파일 또는 -> --revision <번호>',
     copy: 'ws quote copy <견적 번호>',
-    status: 'ws quote status <견적 번호> sent|accepted|canceled [--contract <계약 번호>]',
+    status: 'ws quote status <견적 번호> sent --revision <번호> | accepted [--contract <계약 번호>] | canceled',
     render: 'ws quote render <견적 번호> [--out <폴더>] [--force]',
   }[sub];
   if (!usage) fail('ws quote list|get|create|edit|copy|status|render (ws help)');
@@ -182,27 +188,40 @@ function quoteRequest(sub, args) {
       if (args.length !== 1 || !ID.test(args[0])) fail(usage);
       return { op: `quote_${sub}`, id: args[0] };
     case 'create':
-    case 'edit':
       if (args.length !== 2 || !ID.test(args[0])) fail(usage);
-      return sub === 'create' ? { op: 'quote_create', project_id: args[0], quote: quoteFile(args[1], usage) } : { op: 'quote_edit', id: args[0], quote: quoteFile(args[1], usage) };
+      return { op: 'quote_create', project_id: args[0], quote: quoteFile(args[1], usage) };
+    case 'edit': {
+      const { opts, left } = options(args, ['--revision'], usage);
+      if (left.length !== 2 || !ID.test(left[0]) || !ID.test(opts.revision ?? '')) fail(usage);
+      return { op: 'quote_edit', id: left[0], revision: opts.revision, quote: quoteFile(left[1], usage) };
+    }
     case 'status': {
-      const { opts, left } = options(args, ['--contract'], usage);
-      if (left.length !== 2 || !ID.test(left[0]) || !QUOTE_STATUSES.includes(left[1]) || (opts.contract !== undefined && !ID.test(opts.contract))) fail(usage);
-      return { op: 'quote_status', id: left[0], status: left[1], ...(opts.contract ? { contract_id: opts.contract } : {}) };
+      const { opts, left } = options(args, ['--contract', '--revision'], usage);
+      const [id, status] = left;
+      if (left.length !== 2 || !ID.test(id) || !QUOTE_MOVES.includes(status)) fail(usage);
+      if (status === 'sent' ? !ID.test(opts.revision ?? '') || opts.contract !== undefined : opts.revision !== undefined) fail(usage);
+      if (opts.contract !== undefined && (status !== 'accepted' || !ID.test(opts.contract))) fail(usage);
+      return { op: 'quote_status', id, status, ...(opts.revision ? { revision: opts.revision } : {}), ...(opts.contract ? { contract_id: opts.contract } : {}) };
     }
     default: {
       const force = args.includes('--force');
       const { opts, left } = options(args.filter((a) => a !== '--force'), ['--out'], usage);
       if (left.length !== 1 || !ID.test(left[0])) fail(usage);
       const out = resolve(opts.out ?? '.');
-      try { if (!lstatSync(out).isDirectory()) fail(`--out은 폴더여야 합니다: ${out}`); } catch (e) { if (e.code === 'ENOENT') fail(`폴더가 없습니다: ${out}`); throw e; }
+      // stat, not lstat: a linked folder (macOS /tmp, /var) is a folder too.
+      let dir;
+      try { dir = statSync(out).isDirectory(); } catch (e) { fail(e.code === 'ENOENT' ? `폴더가 없습니다: ${out}` : `출력 폴더를 확인하지 못했습니다: ${out} (${e.code ?? e.message})`); }
+      if (!dir) fail(`--out은 폴더여야 합니다: ${out}`);
       return { op: 'quote_render', id: left[0], out, force };
     }
   }
 }
 
 // quote render: the server's PDFs, checked against their SHA-256 and written as files; the JSON printed has paths,
-// not bytes. A name is the server's, reduced to its last path part (never a path the server chose).
+// not bytes. A name is the server's, reduced to its last path part (never a path the server chose). A new file is
+// created only if nothing (not even a dangling link) has that name; --force writes a temporary file beside it and
+// renames it over, which replaces a link rather than writing through it. Files are private (0600).
+const present = (path) => { try { lstatSync(path); return true; } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
 function saveRendered(body, data) {
   const files = Array.isArray(data?.files) ? data.files : [];
   if (!files.length) fail('서버가 PDF를 보내지 않았습니다.');
@@ -214,9 +233,25 @@ function saveRendered(body, data) {
     }
     return { kind: f.kind, name, path: join(body.out, name), bytes };
   });
-  const taken = planned.filter((f) => existsSync(f.path));
-  if (taken.length && !body.force) fail(`이미 있는 파일입니다(덮어쓰려면 --force): ${taken.map((f) => f.path).join(', ')}`);
-  for (const f of planned) writeFileSync(f.path, f.bytes);
+  // Two documents under one name (a folder that ignores case counts) would leave only the second.
+  const names = planned.map((f) => f.name.normalize('NFC').toLowerCase());
+  if (new Set(names).size !== names.length) fail(`서버가 같은 이름의 PDF를 두 번 보냈습니다: ${planned.map((f) => f.name).join(', ')}. 저장하지 않았습니다.`);
+  let taken;
+  try { taken = planned.filter((f) => present(f.path)); } catch (e) { fail(`출력 폴더를 확인하지 못했습니다: ${body.out} (${e.code ?? e.message})`); }
+  if (taken.length && !body.force) fail(`이미 있는 파일입니다(바꾸려면 --force): ${taken.map((f) => f.path).join(', ')}`);
+  const saved = [];
+  for (const f of planned) {
+    try {
+      if (body.force) {
+        const temp = join(body.out, `.${f.name}.${process.pid}.tmp`);
+        writeFileSync(temp, f.bytes, { flag: 'wx', mode: 0o600 });
+        try { renameSync(temp, f.path); } catch (e) { rmSync(temp, { force: true }); throw e; }
+      } else writeFileSync(f.path, f.bytes, { flag: 'wx', mode: 0o600 });
+    } catch (e) {
+      fail(`PDF를 쓰지 못했습니다: ${f.path} (${e.code ?? e.message})${saved.length ? `. 저장된 것: ${saved.join(', ')}` : ''}`);
+    }
+    saved.push(f.path);
+  }
   const { files: _, ...rest } = data;
   return { ...rest, files: planned.map((f) => ({ kind: f.kind, path: f.path, bytes: f.bytes.length })) };
 }
@@ -686,11 +721,8 @@ try { out = JSON.parse(text); } catch { fail(res.status === 403 ? '이 계정은
 if (!out?.ok) fail(out?.message ?? `실패했습니다(${res.status}).`);
 if (body.op === 'quote_render') {
   const saved = saveRendered(body, out.data);
-  process.stdout.write(`${JSON.stringify(saved, null, process.stdout.isTTY ? 2 : 0)}\n`);
-  if (saved.problems?.length) {
-    process.stderr.write(`${saved.problems.map((p) => `ws: 확인 필요: ${p}`).join('\n')}\n`);
-    process.exit(1);
-  }
-  process.exit(0);
+  if (saved.problems?.length) process.stderr.write(`${saved.problems.map((p) => `ws: 확인 필요: ${p}`).join('\n')}\n`);
+  finishWith(saved.project_id ? { ...saved, web_url: page(url, 'projects', saved.project_id) } : saved, saved.problems?.length ? 1 : 0);
+} else {
+  process.stdout.write(`${JSON.stringify(decorate(url, body, out.data, workOnly), null, process.stdout.isTTY ? 2 : 0)}\n`);
 }
-process.stdout.write(`${JSON.stringify(decorate(url, body, out.data, workOnly), null, process.stdout.isTTY ? 2 : 0)}\n`);
