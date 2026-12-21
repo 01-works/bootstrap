@@ -24,7 +24,7 @@
 | [yw-model-routing](skills/yw-model-routing/SKILL.md) | Orca 워커의 `--agent`·`--model`·`--effort` 선택 |
 | [yw-workspace](skills/yw-workspace/SKILL.md) | workspace 기록·일정 CLI `ws` |
 
-`orca` 단계가 `scripts/agent-skills.mjs`로 각 스킬의 같은 원본 폴더를 `~/.agents/skills/<스킬 이름>`과 `~/.claude/skills/<스킬 이름>`에 연결한다. 저장소에서 없앤 스킬(예: `yw-paseo-cleanup`)은 설치기가 만든 링크만 지운다. `~/.codex/skills`에는 중복 설치하지 않는다. 다른 내용의 같은 이름 스킬이나 Codex 중복 경로가 있으면 덮어쓰지 않고 중단한다.
+`orca` 단계가 `scripts/agent-skills.mjs`로 각 스킬의 같은 원본 폴더를 `~/.agents/skills/<스킬 이름>`과 `~/.claude/skills/<스킬 이름>`에 연결한다. `~/.codex/skills`에는 중복 설치하지 않는다. 다른 내용의 같은 이름 스킬이나 Codex 중복 경로가 있으면 덮어쓰지 않고 중단한다.
 
 ## ChatGPT 앱과 Codex
 

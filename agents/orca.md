@@ -96,7 +96,7 @@
 
 - **일반 작업:** `Builder` 구현 → `Logic Reviewer` 1차 리뷰 → `Builder` 지적 반영 → PR.
 - **읽기 전용 탐색:** `Explorer`가 맡고, 그 결과를 바탕으로 구현은 `Builder` 또는 `Advanced Builder`가 이어 맡는다.
-- **UI 포함 작업:** `Frontend Builder` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer` 로직 리뷰 → 수정 → PR.
+- **UI 포함 작업:** `Frontend Builder` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer` 로직 리뷰 → 수정 → PR. 완료 근거에는 실제 브라우저에서 확인한 렌더링·반응형·키보드 조작·주요 흐름을 넣는다. 사용자 화면 확인은 01 Sites에 `sites candidate add`로 올리고, 고객 자료는 사용자가 허용한 범위만 올린다. Sites에 연결되지 않은 기기는 연결된 기기의 워커에 맡기고, Sites를 쓸 수 없으면 사용자에게 알리고 영향받는 작업만 보류한다.
 - **큰 변경:** `Advanced Builder` 구현 → `Logic Reviewer` 1차 리뷰 → `Architect / Deep Review` 심층 리뷰와 별도 세션 교차검증(`Scan Reviewer / Cross-check`) → 수정 → PR. 워크플로·정책 변경이면 `Policy Reviewer`를 더한다.
 - **보안 감사:** 범위를 정한 수동 감사는 [security-audit](security-audit.md) 스킬을 `claude`/`claude-opus-5-5`/`medium`으로만 돌린다. PR마다 붙이지 않는다.
 - **후속 회차:** UI가 아닌 리뷰 반영·병합·배포 회차는 원래 구현 워커를 이어 쓰지 않고 역할표에서 다시 고른 워커(보통 Builder)로 새로 띄운다.
@@ -108,6 +108,7 @@
 
 - `deepseek/deepseek-flash`(Builder 대체)에는 `medium`이 없다.
 - `gemini-4-neon`은 구독 1계정이라 용량이 작다. 스캔·교차검증 결과는 결함 후보로 다룬다.
+- 리뷰·스캔은 읽기 전용이다. 권한 확인 없이 도는 워커(예: `antigravity`)에는 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 `git status`로 확인한다. `Scan Reviewer / Cross-check`는 비밀값이 있는 저장소에 쓰지 않는다.
 - `claude-fable-5-2`는 작업당 비용이 커서 워크플로·정책 변경 리뷰에만 쓴다.
 - 표에 적힌 상황 밖에서 `high`나 심층 리뷰를 쓰지 않는다.
 

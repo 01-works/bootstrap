@@ -17,6 +17,3 @@ node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only update "$(device_flag)" 
 # 위험 경로 PR 리뷰: 설정 파일(~/.config/bootstrap/risk-review.json)이 있는 기기에서만 등록하고, 없으면 내린다 (agents/risk-review.md).
 # shellcheck disable=SC2046
 node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only risk-review "$(device_flag)" $(no_restart_flag)
-# 예전 bootstrap이 만든 Paseo 자동 시작(데몬 확인·새 버전 확인)이 남아 있으면 내리고 plist를 지운다.
-# Paseo 앱·데몬·데이터는 건드리지 않는다. 실행 중인 등록은 plist만 지운다.
-node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --retired

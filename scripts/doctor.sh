@@ -239,10 +239,6 @@ if has node && node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --check --only u
 else
   miss "자동 갱신 확인 필요 (./bootstrap.sh --only autoupdate)"
 fi
-# 저장소에서 없앤 등록(예전 Paseo 자동 시작)은 남아 있을 때만 알린다.
-if has node && ! node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --check --retired; then
-  miss "예전 Paseo 자동 시작이 남아 있음 (./bootstrap.sh --only autoupdate)"
-fi
 update_status="$BOOTSTRAP_UPDATE_STATE/status"
 case "$(sed -n 's/^result=//p' "$update_status" 2>/dev/null)" in
   failed) miss "$(sed -n 's/^banner=//p' "$update_status")" ;;

@@ -23,10 +23,10 @@
 - 배치표: Infisical `bootstrap` 프로젝트 `prod` `/paseo-hosts`(예전 이름을 그대로 쓴다)의 `HOST_WORK`. 줄마다 `<기기 ID> <work 값> [이름]`이고 `#`부터 줄 끝은 주석이다. work 값은 쉼표로 잇는다(뜻은 [Orca 서버](agents/orca.md#서버-늘-켜두는-기기)). 다른 사람도 연결하는 공용 기기는 work에 `공용`을 붙인다. 기기 이름·주소·키·비밀번호는 이 공개 저장소에 기록하지 않는다.
 - 배치표에서 이 기기를 찾는 ID는 `~/.config/bootstrap/host-id`다. 자동 갱신과 터미널이 같은 파일을 보도록 `XDG_CONFIG_HOME`과 관계없이 이 경로에 둔다. ID가 없으면 자동 연결을 건너뛰고, 터미널에서 실행한 `./bootstrap.sh update`가 이유를 알린다.
   - 처음 등록하는 Mac은 `mkdir -p ~/.config/bootstrap && uuidgen > ~/.config/bootstrap/host-id`로 한 번 만들고, 그 값과 work 값을 배치표에 한 줄 넣는다.
-  - 예전에 Paseo를 쓰던 Mac은 Paseo serverId(`~/.paseo/server-id`)가 배치표의 ID다. Paseo 앱이 남아 있으면 자동 갱신이 그 값을 `host-id`로 한 번 옮긴다. 앱을 이미 지웠으면 직접 옮긴다: `mkdir -p ~/.config/bootstrap && cp ~/.paseo/server-id ~/.config/bootstrap/host-id`. 배치표는 그대로 둔다.
-  - 두 파일의 값이 다르면 연결과 해제를 모두 보류하고 경고한다. 배치표에 있는 ID로 맞춘다.
+  - 예전에 Paseo를 쓰던 Mac은 Paseo serverId(`~/.paseo/server-id`)가 배치표의 ID다. `host-id`가 없으면 자동 갱신이 그 값이 배치표에 있는지 확인한 뒤에만 `host-id`로 한 번 옮긴다. 배치표에 없으면 옮기지 않고 연결·해제도 하지 않는다(기존 키 유지). 이미 있는 `host-id`는 고치지 않는다.
+  - 두 파일의 값이 다르거나 `host-id`가 비었거나 일반 파일이 아니면 연결과 해제를 모두 보류한다. 배치표에 있는 ID로 맞춘다.
 - 등록에는 `HOST_WORK`와 같은 위치의 `SITES_CLI_ENROLLMENT` 개인 override가 필요하다. 공유값은 `disabled`다. 공용·미등록 Mac은 자동 연결하지 않는다. 개인 override를 가진 Infisical 프로필은 공용 Mac에 로그인하지 않는다.
-- 서버 Mac의 운영자가 지정한 계정에만 연결한다. 서버는 배치표를 갱신할 때 등록 증명의 해시를 다시 만들고 24시간 동안 갱신하지 못하면 자동 인증을 중단한다. 기기 키는 각 Mac의 `~/.01-sites/cli.json`에만 둔다. Sites ‘내 컴퓨터’에서 해제하면 같은 등록 증명으로 다시 연결되지 않는다.
+- 서버 Mac의 운영자가 지정한 계정에만 연결한다. 서버는 배치표를 갱신할 때 등록 증명의 해시를 다시 만들고 24시간 동안 갱신하지 못하면 자동 인증을 중단한다. 그래서 서버 Mac은 연결을 건너뛰면(기기 ID 없음·배치표 조회 실패 등) 자동 갱신 기록(`update.log`)에도 이유를 남긴다. 기기 키는 각 Mac의 `~/.01-sites/cli.json`에만 둔다. Sites ‘내 컴퓨터’에서 해제하면 같은 등록 증명으로 다시 연결되지 않는다.
 - `sites org create <이름> --login <이메일>`로 01 SOFTWARE 워크스페이스를 만들고 `sites project create <조직ID> <이름> --login <이메일>`으로 주소 없는 기획을 시작한다. 최초 선언은 `sites declaration <프로젝트ID> --set new < sites.json`으로 저장한다.
 
 도구별 공식 문서와 설치 방법을 고른 이유는 [TOOLS.md](TOOLS.md). 설치가 실패하면 여기부터 본다.
@@ -64,9 +64,9 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 | runtimes | Node(fnm) 기본 버전, pnpm, Vercel CLI, Cloudflare CLI(`cloudflare`) | [development/node.md](development/node.md) |
 | agents | Claude Code, Codex CLI, Sites CLI(`sites`) 설치 | [agents/](agents/README.md) |
 | browser | 예비 브라우저 도구: Browser Use CLI(uv)와 공식 스킬, 에이전트 전용 Chrome 자동 시작 | [agents/browser-use.md](agents/browser-use.md) |
-| orca | 사용자 스킬 연결, Orca orchestration 스킬 설치, Orca CLI 연결(예전 Paseo CLI 링크 정리), Fleet Monitor 확인·설치(Fleet Jobs와 Hosted Domains는 선택 설치), 데스크톱은 Tailscale 주소로 Remote Orca Server 자동 등록과 사용 통계 전송 끄기 | [agents/orca.md](agents/orca.md) |
+| orca | 사용자 스킬 연결, Orca orchestration 스킬 설치, Orca CLI 연결, Fleet Monitor 확인·설치(Fleet Jobs와 Hosted Domains는 선택 설치), 데스크톱은 Tailscale 주소로 Remote Orca Server 자동 등록과 사용 통계 전송 끄기 | [agents/orca.md](agents/orca.md) |
 | auth | GitHub 로그인, 데스크톱 자동 로그인, 남은 로그인 안내와 로그인할 앱 열기 | [development/git.md](development/git.md) |
-| autoupdate | 저장소 자동 갱신 등록 (로그인할 때와 10분마다), 예전 Paseo 자동 시작 정리 | 아래 "변경 전파" |
+| autoupdate | 저장소 자동 갱신 등록 (로그인할 때와 10분마다) | 아래 "변경 전파" |
 | roles | 이 기기에 켠 역할만 저장된 값으로 다시 맞춤. 켠 역할이 없으면 아무것도 안 함 | 아래 "기기 역할" |
 
 ## 자주 쓰는 명령
@@ -95,7 +95,7 @@ preflight, xcode, Homebrew 자체 설치가 실패하면 멈춘다. Brewfile 일
 - 실패: 적용 기록은 앞으로 옮기고, 실패한 단계만 `status`의 `failed`에 남겨 다음 실행 때 다시 실행한다. 자동 갱신은 같은 커밋이면 한 시간 뒤, 새 커밋이 오면 바로 다시 시도한다. 전체 설치(`./bootstrap.sh`)의 실패·대기도 같은 상태에 남아 `./bootstrap.sh update`가 이어서 실행한다. 전체 설치는 실패가 있으면 적용 기록을 옮기지 않는다.
 - CLI: 저장소와 별개로 Claude Code·Codex CLI·Cloudflare CLI(`cloudflare`)를 공식 업데이트 명령(`claude update`, `codex update`, `cloudflare self-update`)으로 올린다. 자동 갱신은 하루에 한 번, 터미널의 `./bootstrap.sh update`는 매번 확인한다. 저장소가 보류 상태여도 올리고, 네트워크가 없으면 건너뛴다. Claude Code·Codex는 새 버전을 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 쓴다. 실패해도 저장소 반영은 계속하고 `update.log`에 남기며, 한 시간 뒤 다시 시도한다. 단계보다 먼저 올리므로 새 CLI가 필요한 변경도 같은 실행에서 적용된다. 버전이 바뀐 때만 기록한다.
 - [01 Sites](#새-mac에서) CLI 연결은 매 주기 확인한다.
-- 예전 Paseo 정리: Paseo는 쓰지 않는다. 예전 bootstrap이 만든 Paseo 자동 시작(`local.bootstrap.paseo`·`local.bootstrap.paseo-upgrade`)은 `autoupdate` 단계가, `~/.local/bin/paseo` 링크와 `yw-paseo-cleanup` 스킬 링크는 `orca` 단계가 지운다. 실행 중인 등록은 내리지 않고 plist만 지운다. Paseo 앱·데몬·`~/.paseo`(대화·설정)·Paseo가 설치한 `paseo*` 스킬은 건드리지 않으므로, 필요 없으면 직접 정리한다.
+- 예전 Paseo 기기: Paseo는 쓰지 않는다. bootstrap은 예전 Paseo 자동 시작·링크·앱·데이터를 자동으로 지우지 않는다(남은 자동 시작은 실행해도 실패로 끝난다). 기기마다 한 번 `bash scripts/paseo-retire-check.sh`(읽기 전용)로 남은 것과 직접 할 일을 확인한다.
 - 알림: 결과가 바뀔 때 한 번 macOS 알림을 띄운다. 새 터미널은 실패·대기·보류이거나 하루 넘게 저장소를 확인하지 못했을 때 한 줄 보여 주고, `doctor`도 같은 상태를 검사한다. 기록은 `~/.local/state/bootstrap/update/` (`update.log`, `status`, `applied`).
 - 휴대폰 알림(선택): `~/.config/bootstrap/notify-url`에 주소 한 줄(예: [ntfy](https://docs.ntfy.sh/publish/)의 `https://ntfy.sh/<추측하기 어려운 주제>`)을 두면 실패·대기·보류를 보낸다. 기기 이름과 단계 이름이 그 서비스로 나간다. 주제는 아는 사람 누구나 구독할 수 있으므로 비밀값처럼 다루고(권한 600) 저장소에 넣지 않는다.
 - 주의: `main`에 push한 내용은 모든 기기에서 사용자 권한으로 자동 실행된다. 관리자 권한은 쓰지 않는다. 그래서 `main`은 PR로 바꾸고, GitHub Actions의 macOS `test`가 통과한 뒤 병합한다. 에이전트도 병합할 수 있다. ruleset이 `main`의 직접 push·force push·삭제를 막는다. `test` 통과는 강제하지 않으므로(러너를 못 받아 시작하지 못하는 경우가 있다) 병합하는 쪽이 확인한다.

@@ -335,47 +335,93 @@ test('orca 단계: 사용자 스킬·orchestration 스킬 설치, Remote Orca Se
   assert.match(dryRun.stdout, /\[dry-run\] orca skills install --skill orchestration/);
 });
 
-test('orca 단계: 예전 paseo 단계가 만든 Paseo CLI 링크만 지우고 다른 링크·파일은 둔다', t => {
-  const mocks = ['has() { [[ "$1" == node || "$1" == orca ]]; }', 'is_laptop() { return 0; }', 'node() { return 0; }', 'orca() { return 0; }'].join('\n');
-  const app = '/Applications/Paseo.app/Contents/Resources/bin/paseo';
-  const prepare = target => {
-    const step = mockStep(t, '64-orca.sh', mocks, { DRY_RUN: '1' });
-    const link = join(step.root, 'home/.local/bin/paseo');
-    mkdirSync(join(link, '..'), { recursive: true });
-    if (target === null) writeFileSync(link, 'personal\n'); else symlinkSync(target, link);
-    return { ...step, link };
-  };
-  // 앱이 없는 기기에서도(끊어진 링크) bootstrap이 만든 링크면 지운다. dry-run은 지우지 않는다.
-  const made = prepare(app);
-  assert.match(made.rerun().stdout, /\[dry-run\] rm -f .*\.local\/bin\/paseo/);
-  assert.equal(readlinkSync(made.link), app);
-  const removed = spawnSync('/bin/bash', [join(repo, 'scripts/steps/64-orca.sh')], {
-    env: { ...process.env, BOOTSTRAP_ROOT: made.root, HOME: join(made.root, 'home'), DRY_RUN: '0', ASSUME_YES: '0', XDG_STATE_HOME: join(made.root, 'state') }, encoding: 'utf8' });
-  assert.equal(removed.status, 0, removed.stdout + removed.stderr);
-  assert.throws(() => lstatSync(made.link), { code: 'ENOENT' });
-  assert.match(removed.stdout, /예전 Paseo CLI 링크 정리/);
-  for (const [target, check] of [['/opt/homebrew/bin/paseo', link => assert.equal(readlinkSync(link), '/opt/homebrew/bin/paseo')],
-    [null, link => assert.equal(readFileSync(link, 'utf8'), 'personal\n')]]) {
-    const other = prepare(target);
-    const result = spawnSync('/bin/bash', [join(repo, 'scripts/steps/64-orca.sh')], {
-      env: { ...process.env, BOOTSTRAP_ROOT: other.root, HOME: join(other.root, 'home'), DRY_RUN: '0', ASSUME_YES: '0', XDG_STATE_HOME: join(other.root, 'state') }, encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    check(other.link);
-  }
+test('예전 Paseo 사전점검은 읽기 전용이고, bootstrap이 만든 것만 지울 명령을 보여 주며 사용자 것은 확인만 권한다', t => {
+  const root = mkdtempSync(join(tmpdir(), 'bootstrap-paseo-check-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, 'home'), bin = join(root, 'bin'), fake = join(root, 'fake');
+  for (const dir of [home, bin, fake]) mkdirSync(dir, { recursive: true });
+  // launchctl 대역: print만 허용하고 $FAKE/<레이블>의 내용을 돌려준다. 다른 하위 명령이 오면 기록이 남는다.
+  writeFileSync(join(bin, 'launchctl'), '#!/bin/sh\nprintf "%s\\n" "$*" >>"$FAKE/calls"\n[ "$1" = print ] || exit 99\n' +
+    'f="$FAKE/${2##*/}"; [ -f "$f" ] || exit 113; cat "$f"\n', { mode: 0o755 });
+  const run = () => spawnSync('/bin/bash', [join(repo, 'scripts/paseo-retire-check.sh')], {
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, FAKE: fake }, encoding: 'utf8' });
+  let result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /할 일 없음/);
+
+  const agents = join(home, 'Library/LaunchAgents');
+  mkdirSync(agents, { recursive: true });
+  const plistOf = label => join(agents, `${label}.plist`);
+  const job = (label, path, running) => writeFileSync(join(fake, label), `gui/501/${label} = {\n\tpath = ${path}\n\tstate = ${running ? 'running\n\tpid = 42' : 'not running'}\n}\n`);
+  writeFileSync(plistOf('local.bootstrap.paseo'), '<string>/bin/bash</string><string>/x/scripts/paseo-daemon-ensure.sh</string>');
+  job('local.bootstrap.paseo', plistOf('local.bootstrap.paseo'), false);
+  writeFileSync(plistOf('local.bootstrap.paseo-upgrade'), '<string>my own job</string>');
+  const bin2 = join(home, '.local/bin');
+  mkdirSync(bin2, { recursive: true });
+  symlinkSync('/Applications/Paseo.app/Contents/Resources/bin/paseo', join(bin2, 'paseo'));
+  for (const dir of ['.agents/skills', '.claude/skills']) mkdirSync(join(home, dir), { recursive: true });
+  symlinkSync('/x/bootstrap/agents/skills/yw-paseo-cleanup', join(home, '.agents/skills/yw-paseo-cleanup'));
+  mkdirSync(join(home, '.claude/skills/yw-paseo-cleanup'));
+  mkdirSync(join(home, '.config/bootstrap'), { recursive: true });
+  mkdirSync(join(home, '.paseo'));
+  writeFileSync(join(home, '.config/bootstrap/host-id'), 'ORCA-1\n');
+  writeFileSync(join(home, '.paseo/server-id'), 'srv_a\n');
+
+  result = run();
+  assert.equal(result.status, 1, result.stderr);
+  const out = result.stdout;
+  assert.match(out, /local\.bootstrap\.paseo: 등록이 남아 있음\n\s+launchctl bootout gui\/\d+\/local\.bootstrap\.paseo && rm '.*local\.bootstrap\.paseo\.plist'/);
+  assert.match(out, /local\.bootstrap\.paseo-upgrade: plist가 bootstrap 생성본과 다름/);
+  assert.doesNotMatch(out, /rm '.*paseo-upgrade\.plist'/, '사용자 plist는 지우라고 하지 않는다');
+  assert.match(out, /rm '.*\.local\/bin\/paseo'/);
+  assert.match(out, /rm '.*\.agents\/skills\/yw-paseo-cleanup'/);
+  assert.doesNotMatch(out, /\.claude\/skills\/yw-paseo-cleanup/, '같은 이름의 개인 폴더는 그대로');
+  assert.match(out, /host-id와 ~\/\.paseo\/server-id가 다름/);
+  assert.doesNotMatch(out, /ORCA-1|srv_a/, '기기 ID 값은 출력하지 않는다');
+  assert.match(out, /남은 Paseo 앱·데이터: .*\.paseo/);
+
+  // 다른 경로에서 로드됐거나 실행 중인 등록은 내리라고 하지 않는다.
+  job('local.bootstrap.paseo', '/tmp/other.plist', false);
+  assert.match(run().stdout, /local\.bootstrap\.paseo: 다른 경로에서 로드된 등록[^\n]*\n\s+이 기기의 bootstrap 등록이 아니다/);
+  job('local.bootstrap.paseo', plistOf('local.bootstrap.paseo'), true);
+  assert.match(run().stdout, /local\.bootstrap\.paseo: 실행 중/);
+  rmSync(plistOf('local.bootstrap.paseo'));
+  symlinkSync(join(root, 'target'), plistOf('local.bootstrap.paseo'));
+  assert.match(run().stdout, /local\.bootstrap\.paseo: plist 자리에 링크/);
+  assert.equal(readlinkSync(plistOf('local.bootstrap.paseo')), join(root, 'target'));
+  assert.deepEqual([...new Set(readFileSync(join(fake, 'calls'), 'utf8').trim().split('\n').map(line => line.split(' ')[0]))], ['print'], 'launchctl은 조회만');
+  assert.equal(readFileSync(join(home, '.config/bootstrap/host-id'), 'utf8'), 'ORCA-1\n');
+  assert.equal(readlinkSync(join(bin2, 'paseo')), '/Applications/Paseo.app/Contents/Resources/bin/paseo');
+  assert.equal(readFileSync(plistOf('local.bootstrap.paseo-upgrade'), 'utf8'), '<string>my own job</string>');
 });
 
-test('autoupdate 단계: 자동 갱신·위험 경로 리뷰 등록 뒤 예전 Paseo 자동 시작을 정리하고 결과를 전달한다', t => {
-  const run = code => mockStep(t, '80-autoupdate.sh', [
-    'has() { [[ "$1" == node ]]; }',
-    'is_laptop() { return 1; }',
-    `node() { printf "%s\\n" "\${*:2}" >>"$BOOTSTRAP_ROOT/calls"; [[ " $* " == *" --retired "* ]] && return ${'${'}RETIRE_CODE:-0}; return 0; }`,
-  ].join('\n'), { BOOTSTRAP_UNATTENDED: '1', RETIRE_CODE: String(code) });
-  const ok = run(0);
-  assert.equal(ok.result.status, 0, ok.result.stdout + ok.result.stderr);
-  assert.deepEqual(readFileSync(join(ok.root, 'calls'), 'utf8').trim().split('\n'),
-    ['--only update --desktop --no-restart', '--only risk-review --desktop --no-restart', '--retired']);
-  assert.equal(run(2).result.status, 2, '정리 대기(2)를 전달');
-  assert.equal(run(1).result.status, 1, '정리 실패를 전달');
+test('macos 단계: dock-autohide 파일이 있으면 Dock을 숨기고, 없으면 기기에서 정한 숨김 값을 바꾸지 않는다', t => {
+  const run = ({ autohide, file, xdg }) => {
+    const fake = mkdtempSync(join(tmpdir(), 'bootstrap-dock-'));
+    t.after(() => rmSync(fake, { recursive: true, force: true }));
+    // defaults 대역: autohide 현재 값만 돌려주고 모든 호출을 남긴다.
+    writeFileSync(join(fake, 'defaults'), `#!/bin/sh\nprintf '%s\\n' "$*" >>"${fake}/calls"\n` +
+      `[ "$1 $3" = "read autohide" ] && { echo ${autohide}; exit 0; }\nexit 1\n`, { mode: 0o755 });
+    const config = xdg ? join(fake, 'xdg') : null;
+    const step = mockStep(t, '30-macos.sh', '', { PATH: `${fake}:/usr/bin:/bin`, DRY_RUN: '1', BOOTSTRAP_UNATTENDED: '1',
+      XDG_CONFIG_HOME: config || '' });
+    if (file) {
+      const dir = join(config || join(step.root, 'home/.config'), 'bootstrap');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'dock-autohide'), '');
+    }
+    const result = file ? step.rerun() : step.result;
+    const calls = readFileSync(join(fake, 'calls'), 'utf8');
+    assert.doesNotMatch(calls, /^write/m, 'dry-run은 쓰지 않는다');
+    return result.stdout + result.stderr;
+  };
+  for (const autohide of [0, 1]) {
+    const out = run({ autohide, file: false });
+    assert.doesNotMatch(out, /autohide/, `파일이 없으면 현재 값(${autohide})을 바꾸지 않는다`);
+  }
+  assert.match(run({ autohide: 0, file: true }), /\[dry-run\] defaults write com\.apple\.dock autohide -bool true/);
+  assert.match(run({ autohide: 0, file: true, xdg: true }), /\[dry-run\] defaults write com\.apple\.dock autohide -bool true/, 'XDG_CONFIG_HOME의 파일');
+  assert.match(run({ autohide: 1, file: true }), /Dock 자동 숨김 \(dock-autohide\)/);
 });
 
 test('role 명령은 scripts/role.sh로 넘기고, roles 단계는 켠 역할이 없으면 아무것도 하지 않는다', t => {

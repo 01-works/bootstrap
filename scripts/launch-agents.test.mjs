@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, lstatS
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { AGENT_CHROME_URL, LABELS, RISK_REVIEW_INTERVAL, RISK_REVIEW_REPO, riskReviewConfig, RETIRED_LABELS, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist, retire } from './launch-agents.mjs';
+import { AGENT_CHROME_URL, LABELS, RISK_REVIEW_INTERVAL, RISK_REVIEW_REPO, riskReviewConfig, ROLE_DISABLED, UPDATE_INTERVAL, activeRoles, apply, definitions, harnessEnvPath, plist } from './launch-agents.mjs';
 
 function fixture(t) {
   const home = mkdtempSync(join(tmpdir(), 'bootstrap-launch-test-'));
@@ -16,14 +16,33 @@ function fixture(t) {
   const running = new Set();
   const calls = [];
   let bootoutFails = false;
+  let bootstrapFails = 0;
+  let bootstrapNoLoad = false;
+  let bootstrapCount = 0;
+  let onBootstrap = null;
+  const printOverrides = new Map();
   const run = (cmd, args) => {
     assert.equal(cmd, '/bin/launchctl');
     calls.push(args[0]);
     const label = args[1].split('/').pop();
-    if (args[0] === 'print') return { status: loaded.has(label) ? 0 : 113, stdout: running.has(label) ? `${label} = {\n\tstate = running\n\tpid = 4242\n}\n` : '' };
-    if (args[0] === 'bootstrap') { loaded.add(args[2].split('/').pop().replace(/\.plist$/, '')); return { status: 0 }; }
+    if (args[0] === 'print') {
+      if (!loaded.has(label)) return { status: 113, stdout: '' };
+      if (printOverrides.has(label)) return { status: 0, stdout: printOverrides.get(label) };
+      const plistPath = join(home, 'Library/LaunchAgents', `${label}.plist`);
+      const state = running.has(label) ? '\tstate = running\n\tpid = 4242\n' : '\tstate = not running\n';
+      return { status: 0, stdout: `gui/501/${label} = {\n\tpath = ${plistPath}\n${state}}\n` };
+    }
+    if (args[0] === 'bootstrap') {
+      bootstrapCount += 1;
+      const bootLabel = args[2].split('/').pop().replace(/\.plist$/, '');
+      if (onBootstrap) onBootstrap(bootstrapCount, bootLabel);
+      if (bootstrapFails > 0) { bootstrapFails -= 1; return { status: 5, stderr: 'Bootstrap failed: 5: Input/output error' }; }
+      if (bootstrapNoLoad) return { status: 0 };
+      loaded.add(bootLabel); return { status: 0 };
+    }
     if (args[0] === 'bootout') {
       if (bootoutFails === 'stuck') return { status: 0 };
+      if (bootoutFails === 'unloaded-error') { loaded.delete(label); running.delete(label); return { status: 5, stderr: 'Boot-out failed after unload' }; }
       if (bootoutFails) return { status: 5, stderr: 'Boot-out failed: 5: Input/output error' };
       loaded.delete(label); running.delete(label); return { status: 0 };
     }
@@ -35,7 +54,10 @@ function fixture(t) {
   const roleFile = join(home, '.config/bootstrap/roles/verifier');
   const setRole = on => on ? (mkdirSync(join(roleFile, '..'), { recursive: true }), writeFileSync(roleFile, 'colima_memory=6\n'))
     : rmSync(roleFile, { force: true });
-  return { home, options, calls, loaded, running, agentPath, setRole, failBootout: on => { bootoutFails = on; } };
+  return { home, options, calls, loaded, running, agentPath, setRole, failBootout: on => { bootoutFails = on; },
+    failBootstrap: n => { bootstrapFails = typeof n === 'number' ? n : n ? 1 : 0; }, bootstrapNoLoad: on => { bootstrapNoLoad = on; },
+    onBootstrap: fn => { onBootstrap = fn; },
+    printOverride: (label, text) => text === null ? printOverrides.delete(label) : printOverrides.set(label, text) };
 }
 
 test('기기 종류별 정의: 데스크톱은 로그인 시 시작, 노트북은 Chrome만 필요할 때', () => {
@@ -139,6 +161,9 @@ test('자동 갱신 중(noRestart)에는 실행 중인 등록을 내렸다 올�
   assert.equal(apply({ ...f.options, laptop: false, noRestart: true, chromeBinary: join(f.home, 'missing') }), 1, '실패가 대기보다 우선');
   const xdg = plist(definitions({ home: '/h', laptop: false, env: { XDG_STATE_HOME: '/s' } }).update);
   assert.match(xdg, /<key>XDG_STATE_HOME<\/key><string>\/s<\/string>/, '셸의 상태 위치를 launchd에도 줌');
+  const config = plist(definitions({ home: '/h', laptop: false, env: { XDG_CONFIG_HOME: '/c' } }).update);
+  assert.match(config, /<key>XDG_CONFIG_HOME<\/key><string>\/c<\/string>/, '역할·dock-autohide 등 설정 위치도 셸과 같게 줌');
+  assert.doesNotMatch(plist(definitions({ home: '/h', laptop: false }).update), /EnvironmentVariables/, '기본 위치면 환경 변수를 넣지 않아 기존 등록이 바뀌지 않음');
 });
 
 test('verifier 역할: 에이전트 Chrome 정의는 null이고 자동 갱신은 그대로다', t => {
@@ -254,81 +279,212 @@ test('위험 경로 리뷰는 설정 파일이 있는 기기에서만 등록하�
   assert.equal(existsSync(f.agentPath(LABELS['risk-review'])), false);
 });
 
-test('없앤 Paseo 자동 시작: 남은 등록을 내리고 plist를 지운다. check·dry-run은 무변경, 다시 실행하면 조회만 한다', t => {
+test('등록 복구는 설치 뒤 외부 편집을 덮어쓰지 않는다', t => {
   const f = fixture(t);
-  const opts = { home: f.home, run: f.options.run, uid: 501 };
-  assert.deepEqual(RETIRED_LABELS, ['local.bootstrap.paseo', 'local.bootstrap.paseo-upgrade']);
-  assert.equal(retire(opts), 0, '없으면 할 일 없음');
-  assert.equal(retire({ ...opts, check: true }), 0);
-  assert.ok(f.calls.every(call => call === 'print'));
   assert.equal(apply({ ...f.options, laptop: false }), 0);
-  mkdirSync(join(f.home, 'Library/LaunchAgents'), { recursive: true });
-  for (const label of RETIRED_LABELS) { writeFileSync(f.agentPath(label), 'legacy'); f.loaded.add(label); }
+  const path = f.agentPath(LABELS.update);
+  writeFileSync(path, 'old update plist\n');
   f.calls.length = 0;
-  assert.equal(retire({ ...opts, check: true }), 1);
-  assert.equal(retire({ ...opts, dryRun: true }), 0);
-  assert.ok(f.calls.every(call => call === 'print'), 'check·dry-run은 내리지 않음');
-  for (const label of RETIRED_LABELS) assert.ok(existsSync(f.agentPath(label)) && f.loaded.has(label), label);
-  assert.equal(retire(opts), 0);
-  assert.equal(f.calls.filter(call => call === 'bootout').length, 2);
-  for (const label of RETIRED_LABELS) {
-    assert.equal(f.loaded.has(label), false, label);
-    assert.equal(existsSync(f.agentPath(label)), false, `${label} plist`);
-  }
-  for (const name of ['agent-chrome', 'update']) assert.ok(f.loaded.has(LABELS[name]) && existsSync(f.agentPath(LABELS[name])), `${name}는 그대로`);
-  f.calls.length = 0;
-  assert.equal(retire(opts), 0);
-  assert.equal(retire({ ...opts, check: true }), 0);
-  assert.ok(f.calls.every(call => call === 'print'), '다시 실행하면 조회만');
-  // plist만 남았거나 등록만 남은 경우도 각각 정리한다.
-  writeFileSync(f.agentPath(RETIRED_LABELS[0]), 'legacy');
-  f.loaded.add(RETIRED_LABELS[1]);
-  f.calls.length = 0;
-  assert.equal(retire(opts), 0);
-  assert.equal(f.calls.filter(call => call === 'bootout').length, 1, '로드된 것만 내림');
-  assert.equal(existsSync(f.agentPath(RETIRED_LABELS[0])), false);
-  assert.equal(f.loaded.has(RETIRED_LABELS[1]), false);
+  const originalRun = f.options.run;
+  const run = (cmd, args) => {
+    if (args[0] === 'bootstrap' && args[2] === path) {
+      writeFileSync(path, 'user update edit\n');
+      return { status: 5, stderr: 'bootstrap failed' };
+    }
+    return originalRun(cmd, args);
+  };
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'update', run }), /launchctl bootstrap 실패/);
+  assert.equal(readFileSync(path, 'utf8'), 'user update edit\n');
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 1);
 });
 
-test('없앤 Paseo 자동 시작: 실행 중이면 끝내지 않고 plist만 지우고, 끝난 뒤 다시 실행하면 내린다', t => {
+test('교체 검증이 일시 실패해도 새로 실행된 작업을 복구 bootout으로 끄지 않는다', t => {
   const f = fixture(t);
-  const opts = { home: f.home, run: f.options.run, uid: 501 };
-  const [label] = RETIRED_LABELS;
-  mkdirSync(join(f.home, 'Library/LaunchAgents'), { recursive: true });
-  writeFileSync(f.agentPath(label), 'legacy');
-  f.loaded.add(label);
-  f.running.add(label);
-  assert.equal(retire({ ...opts, check: true }), 1, 'plist가 남아 있으면 남은 것으로 본다');
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS['agent-chrome']);
+  writeFileSync(path, 'old chrome plist\n');
   f.calls.length = 0;
-  assert.equal(retire(opts), 0);
+  const originalRun = f.options.run;
+  let failVerifyPrint = false;
+  let verifyFailed = false;
+  f.onBootstrap((count, label) => {
+    if (label === LABELS['agent-chrome']) {
+      f.running.add(LABELS['agent-chrome']);
+      failVerifyPrint = true;
+    }
+  });
+  const run = (cmd, args) => {
+    if (args[0] === 'print' && failVerifyPrint && args[1].endsWith(LABELS['agent-chrome'])) {
+      failVerifyPrint = false;
+      verifyFailed = true;
+      return { status: 1, stdout: '', stderr: 'temporary print failure' };
+    }
+    return originalRun(cmd, args);
+  };
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'agent-chrome', run }), /launchctl bootstrap 확인 실패/);
+  assert.equal(verifyFailed, true);
+  assert.equal(f.running.has(LABELS['agent-chrome']), true, '실행 중 작업 유지');
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 1, '복구 bootout 없음');
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} })['agent-chrome']));
+});
+
+test('plist가 없고 실행 중인 작업이 있으면 수동 재생성은 작업을 내리지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS['agent-chrome']);
+  rmSync(path);
+  f.running.add(LABELS['agent-chrome']);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'agent-chrome' }), 0);
   assert.ok(!f.calls.includes('bootout'), '실행 중인 작업을 내리지 않음');
-  assert.ok(f.loaded.has(label));
-  assert.equal(existsSync(f.agentPath(label)), false, '다음 로그인부터 시작하지 않게 plist를 지움');
-  assert.equal(retire({ ...opts, check: true }), 0, '실행 중인 등록만 남으면 기다린다');
-  f.running.delete(label);
-  assert.equal(retire({ ...opts, check: true }), 1);
-  assert.equal(retire(opts), 0);
-  assert.equal(f.loaded.has(label), false, '끝난 뒤에는 내림');
+  assert.equal(f.loaded.has(LABELS['agent-chrome']), true);
+  assert.equal(f.running.has(LABELS['agent-chrome']), true, '실행 유지');
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} })['agent-chrome']));
 });
 
-test('없앤 Paseo 자동 시작: plist 자리의 링크는 건드리지 않고 대기로 알리며, 내리지 못하면 실패한다', t => {
+test('복구는 같은 레이블의 다른 경로 등록을 내리지 않는다', t => {
   const f = fixture(t);
-  const opts = { home: f.home, run: f.options.run, uid: 501 };
-  const [label, other] = RETIRED_LABELS;
-  mkdirSync(join(f.home, 'Library/LaunchAgents'), { recursive: true });
-  const target = join(f.home, 'target.plist');
-  writeFileSync(target, 'keep');
-  symlinkSync(target, f.agentPath(label));
-  assert.equal(retire(opts), 2);
-  assert.equal(retire({ ...opts, check: true }), 1);
-  assert.equal(readFileSync(target, 'utf8'), 'keep');
-  assert.ok(lstatSync(f.agentPath(label)).isSymbolicLink());
-  rmSync(f.agentPath(label));
-  writeFileSync(f.agentPath(other), 'legacy');
-  f.loaded.add(other);
-  f.failBootout(true);
-  assert.throws(() => retire(opts), /launchctl bootout 실패/);
-  assert.ok(existsSync(f.agentPath(other)), '내리지 못하면 plist를 남겨 다음 실행에서 다시 시도한다');
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS['agent-chrome']);
+  writeFileSync(path, 'old chrome plist\n');
+  const originalRun = f.options.run;
+  let bootedOut = false;
+  let injected = false;
+  const run = (cmd, args) => {
+    const result = originalRun(cmd, args);
+    if (args[0] === 'bootout' && args[1].endsWith(LABELS['agent-chrome'])) bootedOut = true;
+    if (bootedOut && !injected && args[0] === 'print' && args[1].endsWith(LABELS['agent-chrome'])) {
+      injected = true;
+      f.loaded.add(LABELS['agent-chrome']);
+      f.printOverride(LABELS['agent-chrome'], `gui/501/${LABELS['agent-chrome']} = {\n\tpath = /tmp/other-chrome.plist\n\tstate = not running\n}\n`);
+    }
+    return result;
+  };
+  f.calls.length = 0;
+  assert.throws(() => apply({ ...f.options, laptop: false, only: 'agent-chrome', run }), /등록 작업이 이미 로드됨/);
+  assert.equal(injected, true);
+  assert.equal(f.calls.filter(call => call === 'bootout').length, 1, '다른 경로 등록을 추가 bootout하지 않음');
+  assert.equal(f.loaded.has(LABELS['agent-chrome']), true, '다른 경로 등록 유지');
+});
+
+test('원하는 plist가 다른 경로의 같은 레이블 작업과 충돌하면 실패 반복 대신 수동 대기로 남긴다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.update);
+  f.printOverride(LABELS.update, `gui/501/${LABELS.update} = {\n\tpath = /tmp/other-update.plist\n\tstate = not running\n}\n`);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'update', noRestart: true }), 2);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'update', check: true }), 1, '--check 거짓 성공 금지');
+  assert.equal(apply({ ...f.options, laptop: false, only: 'update' }), 2, '수동도 다른 작업을 건드리지 않고 대기');
+  assert.ok(!f.calls.includes('bootout'));
+  assert.equal(f.loaded.has(LABELS.update), true);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).update));
+});
+
+test('plist가 없고 로드 작업만 있으면 자동 갱신은 보류하고, 다른 경로의 작업이면 수동도 보류한다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.update);
+  rmSync(path);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'update', noRestart: true }), 2);
+  assert.ok(f.calls.every(call => call === 'print'));
+  assert.equal(existsSync(path), false, '파일을 만들지 않음');
+  f.printOverride(LABELS.update, `gui/501/${LABELS.update} = {\n\tpath = /tmp/other-update.plist\n\tstate = not running\n}\n`);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'update' }), 2);
+  assert.ok(!f.calls.includes('bootout'));
+  assert.equal(existsSync(path), false);
+  assert.equal(f.loaded.has(LABELS.update), true, '로드된 작업 유지');
+});
+
+test('없던 plist 자리에 그사이 다른 파일이나 링크가 생기면 덮어쓰지 않고 보류한다', t => {
+  for (const kind of ['file', 'link']) {
+    const f = fixture(t);
+    const path = f.agentPath(LABELS.update);
+    const victim = join(f.home, 'victim.txt');
+    writeFileSync(victim, 'keep\n');
+    const originalRun = f.options.run;
+    let created = false;
+    const run = (cmd, args) => {
+      const result = originalRun(cmd, args);
+      if (!created && args[0] === 'print' && args[1].endsWith(LABELS.update)) {
+        created = true;
+        mkdirSync(join(path, '..'), { recursive: true });
+        if (kind === 'file') writeFileSync(path, 'concurrent user file\n'); else symlinkSync(victim, path);
+      }
+      return result;
+    };
+    assert.equal(apply({ ...f.options, laptop: false, only: 'update', run }), 2, kind);
+    assert.equal(readFileSync(victim, 'utf8'), 'keep\n', '링크 대상 보존');
+    if (kind === 'file') assert.equal(readFileSync(path, 'utf8'), 'concurrent user file\n', '기존 파일 보존');
+    else assert.ok(lstatSync(path).isSymbolicLink());
+    assert.ok(!f.calls.includes('bootstrap'), '보류된 파일을 등록하지 않음');
+  }
+});
+
+test('교체 실패 뒤 복구: 정상이면 이전 등록을 되살리고, 다른 경로·실행 중인 작업이나 확인 불가면 두 번째 bootout 없이 실패로 남긴다', t => {
+  const other = running => `gui/501/${LABELS['agent-chrome']} = {\n\tpath = /tmp/other-chrome.plist\n\tstate = ${running ? 'running\n\tpid = 4242' : 'not running'}\n}\n`;
+  const captureErrors = fn => {
+    const errors = [];
+    const original = console.error;
+    console.error = (...args) => errors.push(args.join(' '));
+    try { fn(); } finally { console.error = original; }
+    return errors;
+  };
+  const setup = () => {
+    const f = fixture(t);
+    assert.equal(apply({ ...f.options, laptop: false }), 0);
+    writeFileSync(f.agentPath(LABELS['agent-chrome']), 'old chrome plist\n');
+    f.calls.length = 0;
+    return f;
+  };
+  const bootouts = f => f.calls.filter(call => call === 'bootout').length;
+
+  // 새 등록이 실패하면 이전 plist와 등록을 되살린다.
+  const normal = setup();
+  normal.failBootstrap(1);
+  let errors = captureErrors(() => {
+    assert.throws(() => apply({ ...normal.options, laptop: false, only: 'agent-chrome' }), /launchctl bootstrap 실패/);
+  });
+  assert.equal(bootouts(normal), 1);
+  assert.equal(normal.calls.filter(call => call === 'bootstrap').length, 2);
+  assert.equal(readFileSync(normal.agentPath(LABELS['agent-chrome']), 'utf8'), 'old chrome plist\n');
+  assert.equal(normal.loaded.has(LABELS['agent-chrome']), true);
+  assert.ok(errors.some(line => line.includes('이전 등록 복구됨')));
+
+  // 새 등록이 실패한 사이 같은 레이블의 다른 경로 작업이 실행 중이면 내리지 않는다.
+  const failed = setup();
+  failed.failBootstrap(1);
+  failed.onBootstrap((count, label) => {
+    if (label !== LABELS['agent-chrome']) return;
+    failed.loaded.add(LABELS['agent-chrome']);
+    failed.printOverride(LABELS['agent-chrome'], other(true));
+  });
+  errors = captureErrors(() => {
+    assert.throws(() => apply({ ...failed.options, laptop: false, only: 'agent-chrome' }), /launchctl bootstrap 실패/);
+  });
+  assert.equal(bootouts(failed), 1, '복구 bootout 없음');
+  assert.equal(failed.loaded.has(LABELS['agent-chrome']), true, '다른 경로 작업 유지');
+  assert.ok(errors.some(line => line.includes('복구 오류') && line.includes('실행 중이거나 다른 경로')));
+  assert.ok(errors.some(line => line.includes('이전 등록 복구 실패')));
+  assert.equal(apply({ ...failed.options, laptop: false, only: 'agent-chrome', check: true }), 1, '새 plist만 남은 상태를 성공으로 보지 않음');
+  assert.equal(apply({ ...failed.options, laptop: false, only: 'agent-chrome' }), 2, '재실행도 다른 경로 작업을 건드리지 않고 대기');
+  assert.equal(bootouts(failed), 1);
+  failed.onBootstrap(null);
+  failed.printOverride(LABELS['agent-chrome'], null);
+  failed.loaded.delete(LABELS['agent-chrome']);
+  assert.equal(apply({ ...failed.options, laptop: false, only: 'agent-chrome' }), 0, '다른 작업이 사라지면 정상 경로에 올린다');
+  assert.equal(bootouts(failed), 1);
+
+  // 등록 직후 print가 다른 경로를 가리키면 성공으로 보지 않고, 그 작업도 내리지 않는다.
+  const mismatch = setup();
+  mismatch.onBootstrap((count, label) => { if (label === LABELS['agent-chrome']) mismatch.printOverride(LABELS['agent-chrome'], other(false)); });
+  errors = captureErrors(() => {
+    assert.throws(() => apply({ ...mismatch.options, laptop: false, only: 'agent-chrome' }), /launchctl bootstrap 확인 실패/);
+  });
+  assert.equal(bootouts(mismatch), 1, '복구 bootout 없음');
+  assert.equal(mismatch.loaded.has(LABELS['agent-chrome']), true);
+  assert.ok(errors.some(line => line.includes('이전 등록 복구 실패')), '잘못된 경로를 복구 성공으로 보지 않음');
 });
 
 test('위험 경로 리뷰 실행 명령: 확인한 전용 clone을 origin/main으로 맞춰 실행하고, 실패하면 실행하지 않는다', t => {

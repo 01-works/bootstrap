@@ -9,7 +9,7 @@ import { physical, present, skillDestinations } from './skill-paths.mjs';
 const sourceRoot = resolve(fileURLToPath(new URL('../agents/skills/', import.meta.url)));
 const samePath = (a, b) => physical(a) === physical(b);
 // 이 저장소가 예전에 연결하던 스킬 중 지금 원본 폴더가 없는 이름.
-const RETIRED = ['yw-supervisor', 'yw-chief-supervisor', 'yw-paseo-cleanup'];
+const RETIRED = ['yw-supervisor', 'yw-chief-supervisor'];
 
 function main() {
   const args = process.argv.slice(2);

@@ -271,8 +271,7 @@ test('스킬 삭제 갱신은 기존 설치 링크만 정리하고 사용자 스
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
   f.calls();
-  const oldSkills = { 'agents/skills/yw-supervisor/SKILL.md': 'old supervisor\n', 'agents/skills/yw-chief-supervisor/SKILL.md': 'old chief\n',
-    'agents/skills/yw-paseo-cleanup/SKILL.md': 'old paseo cleanup\n' };
+  const oldSkills = { 'agents/skills/yw-supervisor/SKILL.md': 'old supervisor\n', 'agents/skills/yw-chief-supervisor/SKILL.md': 'old chief\n' };
   f.push(oldSkills);
   assert.equal(f.update('--auto').status, 0);
   f.calls();
@@ -285,10 +284,6 @@ test('스킬 삭제 갱신은 기존 설치 링크만 정리하고 사용자 스
   writeFileSync(join(personal, 'SKILL.md'), 'personal');
   symlinkSync(realpathSync(join(f.work, 'agents/skills/yw-supervisor')), join(agents, 'yw-supervisor'), 'dir');
   symlinkSync(realpathSync(join(f.work, 'agents/skills/yw-chief-supervisor')), join(claude, 'yw-chief-supervisor'), 'dir');
-  for (const dir of [agents, claude]) symlinkSync(realpathSync(join(f.work, 'agents/skills/yw-paseo-cleanup')), join(dir, 'yw-paseo-cleanup'), 'dir');
-  // Paseo가 관리하던 스킬 폴더는 이 저장소가 만든 것이 아니라 그대로 둔다.
-  mkdirSync(join(agents, 'paseo-managed'));
-  writeFileSync(join(agents, 'paseo-managed/SKILL.md'), 'paseo managed');
   symlinkSync(personal, join(agents, 'my-skill'), 'dir');
   symlinkSync(join(f.work, 'agents/skills/yw-supervisor'), join(agents, 'my-alias'), 'dir');
   mkdirSync(join(claude, 'my-file'));
@@ -308,7 +303,6 @@ test('스킬 삭제 갱신은 기존 설치 링크만 정리하고 사용자 스
     'agents/skills/yw-supervisor/SKILL.md': null,
     'agents/skills/yw-chief-supervisor/SKILL.md': null,
     'agents/skills/yw-workspace/SKILL.md': readFileSync(join(repo, 'agents/skills/yw-workspace/SKILL.md'), 'utf8'),
-    'agents/skills/yw-paseo-cleanup/SKILL.md': null,
     'scripts/agent-skills.mjs': readFileSync(join(repo, 'scripts/agent-skills.mjs'), 'utf8'),
     'scripts/skill-paths.mjs': readFileSync(join(repo, 'scripts/skill-paths.mjs'), 'utf8'),
     'scripts/steps/64-orca.sh': orcaStep,
@@ -316,14 +310,13 @@ test('스킬 삭제 갱신은 기존 설치 링크만 정리하고 사용자 스
   const result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.calls(), ['orca 1']);
-  for (const stale of [join(agents, 'yw-supervisor'), join(claude, 'yw-chief-supervisor'), join(agents, 'yw-paseo-cleanup'), join(claude, 'yw-paseo-cleanup')]) {
+  for (const stale of [join(agents, 'yw-supervisor'), join(claude, 'yw-chief-supervisor')]) {
     assert.throws(() => lstatSync(stale), { code: 'ENOENT' });
   }
   assert.equal(readlinkSync(join(agents, 'my-skill')), personal);
   assert.equal(readlinkSync(join(agents, 'my-alias')), join(f.work, 'agents/skills/yw-supervisor'), '개인 별칭은 보존');
   assert.equal(readFileSync(join(claude, 'my-file/SKILL.md'), 'utf8'), 'user skill');
   assert.equal(readlinkSync(join(agents, 'yw-workspace')), realpathSync(join(f.work, 'agents/skills/yw-workspace')));
-  assert.equal(readFileSync(join(agents, 'paseo-managed/SKILL.md'), 'utf8'), 'paseo managed');
   assert.equal(readFileSync(join(launch, 'local.bootstrap.update.plist'), 'utf8'), 'update plist');
   assert.equal(readFileSync(join(launch, 'com.example.user.plist'), 'utf8'), 'user service');
   assert.equal(readFileSync(heavyBin, 'utf8'), '#!/bin/bash\n# 공용 heavy 대기열\n');
@@ -906,6 +899,19 @@ test('저장소에서 없앤 예전 Paseo 단계가 실패·대기로 남아 있
   assert.equal(f.status().result, 'ok');
   assert.equal(f.status().failed, '');
   assert.equal(f.status().pending, '');
+  // 자동 갱신은 남은 단계의 대기를 지우지 않는다. 실행할 단계가 없을 때와 새 커밋을 적용할 때 모두.
+  stale('', 'paseo power');
+  result = f.update('--auto');
+  assert.equal(result.status, 0, output(result));
+  assert.deepEqual(f.calls(), []);
+  assert.equal(f.status().result, 'pending');
+  assert.equal(f.status().pending, 'power');
+  stale('', 'paseo-launch power');
+  f.push({ 'home/zsh/.zshrc': '# stale\n' });
+  result = f.update('--auto');
+  assert.equal(result.status, 2, output(result));
+  assert.deepEqual(f.calls(), ['dotfiles 1']);
+  assert.equal(f.status().pending, 'power', '대기 단계는 자동으로 다시 실행하지 않고 남긴다');
   stale('power paseo-launch', 'paseo dotfiles');
   result = f.update();
   assert.equal(result.status, 0, output(result));
