@@ -9,9 +9,7 @@
 #   4. 결과를 상태 파일에 남기고, --auto는 결과가 바뀔 때만 알린다 (macOS 알림, 설정했으면 휴대폰).
 #   5. 실패해도 적용 기록은 앞으로 옮기고, 실패한 단계만 이어서 다시 시도한다 (같은 커밋은 한 시간 뒤).
 #   6. 저장소와 별개로 CLI(Claude Code·Codex·Cloudflare CLI)를 단계보다 먼저 올린다. --auto는 하루에 한 번, 터미널에서는 매번 확인한다.
-#   7. 받은 뒤 매번 개인 Mac의 01 Sites CLI 연결을 확인한다. Paseo가 없어도 한다 (scripts/sites-cli.mjs).
-#      Paseo가 있으면 저장소 밖 개인 배치표로 Paseo Tailscale 연결과 host의 work 값을 맞춘다 (scripts/paseo-tailnet.mjs, scripts/paseo-host-work.mjs).
-#      Infisical /ai의 GPT 키로 Paseo 음성 키도 맞추고, 예전 Paseo API provider·프로필을 지운다 (scripts/paseo-api-key.py --infisical).
+#   7. 받은 뒤 매번 개인 Mac의 01 Sites CLI 연결을 확인한다 (scripts/sites-cli.mjs).
 # pull로 이 파일이 바뀌어도 읽던 내용이 섞이지 않도록 전체를 함수로 정의한 뒤 맨 끝에서 부른다.
 
 BOOTSTRAP_ROOT="${BOOTSTRAP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
@@ -48,25 +46,20 @@ auto_steps() {
 }
 
 # 바뀐 파일(한 줄에 하나) → 다시 실행할 단계. 문서·테스트·doctor처럼 기기에 적용할 것이 없는 파일은 고르지 않는다.
-# paseo-profiles는 단계가 아니라 기존 프로필까지 저장소 값으로 갱신하는 일이다 (agents/paseo.md#설치와-갱신).
 steps_for_paths() {
   local path out=''
   while IFS= read -r path; do
     case "$path" in
       home/*) out="$out dotfiles" ;;
-      agents/skills/*) out="$out orca paseo" ;;
+      agents/skills/*) out="$out orca" ;;
       agents/orca-plugins.json) out="$out orca" ;;
-      agents/paseo-profiles.json) out="$out paseo paseo-profiles" ;;
-      agents/paseo-plugins.json) out="$out paseo" ;;
       Brewfile) out="$out homebrew" ;;
       bootstrap.sh | scripts/lib.sh) out="$out $(auto_steps)" ;;
-      scripts/launch-agents.mjs) out="$out browser paseo autoupdate" ;;
-      scripts/skill-paths.mjs) out="$out browser orca paseo" ;;
+      scripts/launch-agents.mjs) out="$out browser autoupdate" ;;
+      scripts/skill-paths.mjs) out="$out browser orca" ;;
       scripts/orca-serve.mjs | scripts/orca-plugins.mjs) out="$out orca" ;;
-      scripts/agent-skills.mjs) out="$out orca paseo" ;;
+      scripts/agent-skills.mjs) out="$out orca" ;;
       scripts/security-audit-skill.mjs) out="$out orca" ;;
-      scripts/paseo-desktop-settings.mjs | scripts/paseo-daemon-ensure.sh | scripts/paseo-profiles.mjs | scripts/paseo-plugins.mjs | scripts/paseo-skills.mjs | scripts/paseo-skills-client.mjs | scripts/paseo-plugins-settings-client.mjs | scripts/paseo-app-connect.mjs | scripts/paseo-tailnet.mjs | scripts/paseo-tailnet-client.mjs | scripts/paseo-host-work.mjs | scripts/host-table.mjs | scripts/infisical.mjs) out="$out paseo" ;;
-      scripts/paseo-api-key.py | scripts/pi-api-key.py) out="$out paseo" ;;
       scripts/browser-use-setup.mjs) out="$out browser" ;;
       scripts/agent-memory.mjs) out="$out agents" ;;
       scripts/brew-outside-casks.sh) out="$out homebrew" ;;
@@ -86,8 +79,6 @@ ordered() {
   local name out=''
   for name in $(all_steps); do
     if contains "$name" "$@"; then out="$out $name"; fi
-    if [[ "$name" == paseo ]] && contains paseo-launch "$@"; then out="$out paseo-launch"; fi
-    if [[ "$name" == paseo ]] && contains paseo-profiles "$@"; then out="$out paseo-profiles"; fi
   done
   printf '%s' "${out# }"
 }
@@ -138,7 +129,7 @@ header() {
 }
 
 # 자체 업데이트 명령이 있는 CLI를 올린다. 공식 설치 스크립트의 자체 업데이트는 CLI를 직접 실행할 때 돌아서,
-# Paseo·exec로만 쓰는 기기에서는 오래 멈춰 있을 수 있다. 새 모델은 최신 CLI에서만 열리기도 한다 (agents/codex.md).
+# Orca·exec로만 쓰는 기기에서는 오래 멈춰 있을 수 있다. 새 모델은 최신 CLI에서만 열리기도 한다 (agents/codex.md).
 # Cloudflare CLI(cloudflare)는 공식 업데이트 명령 self-update가 있어 여기서 하루에 한 번 올린다 (TOOLS.md).
 # cf 이름은 다른 도구와 겹칠 수 있어 cloudflare 명령을 쓴다.
 # Claude Code·Codex는 새 버전을 따로 설치하고 링크만 바꾸므로 실행 중인 세션은 그대로 둔다.
@@ -189,7 +180,7 @@ codex_uses_default_standalone() {
 update_clis() {
   # 받은 커밋의 update.sh로 다시 시작하기 전에 이미 확인했으면 건너뛴다. 다시 시작했다는 것만으로 건너뛰면 안 된다.
   # 이 함수가 없던 update.sh가 새 커밋을 받아 다시 시작할 때는 확인한 적이 없다. 그 실행이 바로 이어서
-  # 새 CLI가 필요한 프로필(paseo-profiles)을 적용할 수 있으므로 단계보다 먼저 올린다.
+  # 새 CLI가 필요한 단계를 적용할 수 있으므로 단계보다 먼저 올린다.
   [[ "${BOOTSTRAP_CLIS_CHECKED:-0}" != 1 ]] || return 0
   if [[ "$AUTO" == 1 && -n "$(find "$STATE/cli-updated" -mmin -$((CLI_UPDATE_HOURS * 60)) 2>/dev/null)" ]]; then
     return 0
@@ -247,44 +238,7 @@ update_clis() {
   export BOOTSTRAP_CLIS_CHECKED=1
 }
 
-# 개인 배치표대로 Paseo 기기 연결과 host의 work 값을 맞춘다. 배치표가 저장소 밖이라 바뀐 파일과 관계없이 매번 확인한다.
-# 먼저 Tailscale 연결(scripts/paseo-tailnet.mjs: 데몬 비밀번호·Tailscale 주소·relay 끄기, 배치표 기기 host 등록, ui 기기 Dock),
-# 다음에 work 값(scripts/paseo-host-work.mjs), 끝으로 음성 키(scripts/paseo-api-key.py). 결과는 단계 성공·실패에 넣지 않고 각자 상태 파일에 남긴다. 출력이 있을 때만 기록한다.
-# host work는 Paseo 호출을 20초 안에 SIGKILL로 끝내고, 스크립트 자체가 25초를 넘기면 limited가 끝낸다.
-# Tailscale 연결은 30초 제한 안에서 Infisical을 읽고, 앱 런타임에서 기기마다 4초까지 접속해 본다. 45초를 넘기면 끝낸다.
-sync_host_work() {
-  has node || return 0
-  has paseo || return 0  # Paseo를 설치하지 않은 기기 (agents/orca.md)
-  if [[ "$DRY_RUN" == 1 ]]; then
-    info '[dry-run] 개인 배치표로 Paseo Tailscale 연결·host work 맞춤 확인'
-    return 0
-  fi
-  local out tailnet line flag='' st=0
-  [[ "$AUTO" != 1 ]] || flag=--auto
-  tailnet="$(mktemp "$STATE/tailnet-out.XXXXXX")" || return 0
-  limited 45 "$tailnet" node "$BOOTSTRAP_ROOT/scripts/paseo-tailnet.mjs" ${flag:+"$flag"} || st=$?
-  [[ "$st" != 124 ]] || printf 'Tailscale 연결 시간 초과(45초): 끝내고 넘어갑니다\n' >>"$tailnet"
-  st=0
-  out="$(mktemp "$STATE/host-work-out.XXXXXX")" || { rm -f "$tailnet"; return 0; }
-  limited 25 "$out" node "$BOOTSTRAP_ROOT/scripts/paseo-host-work.mjs" ${flag:+"$flag"} || st=$?
-  [[ "$st" != 124 ]] || printf 'host work 맞춤 시간 초과(25초): 끝내고 넘어갑니다\n' >>"$out"
-  # Infisical에서 키를 추가·교체·삭제하면 다음 주기에 반영된다. 준비되지 않은 기기와 바뀐 것이 없을 때는 출력하지 않는다.
-  local keys_script="$BOOTSTRAP_ROOT/scripts/paseo-api-key.py"
-  if has python3 && [[ -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
-    st=0
-    limited 90 "$out.keys" python3 "$keys_script" --infisical --if-ready || st=$?
-    [[ "$st" != 124 ]] || printf 'API 키 맞춤 시간 초과(90초): 끝내고 넘어갑니다\n' >>"$out.keys"
-    cat "$out.keys" >>"$out"
-    rm -f "$out.keys"
-  fi
-  if [[ -s "$tailnet" || -s "$out" ]]; then
-    header
-    while IFS= read -r line; do info "$line"; done < <(cat "$tailnet" "$out")
-  fi
-  rm -f "$tailnet" "$out"
-}
-
-# 배치표에 있는 개인 Mac을 01 Sites CLI에 연결한다 (README "01 Sites"). Paseo 없이 Orca만 쓰는 기기에서도 실행한다.
+# 배치표에 있는 개인 Mac을 01 Sites CLI에 연결한다 (README "01 Sites"). 배치표가 저장소 밖이라 바뀐 파일과 관계없이 매번 확인한다.
 # 대상이 아닌 기기(기기 ID 없음·공용·미등록·Infisical 미로그인)는 스크립트가 거른다. 결과는 단계 성공·실패에 넣지 않는다.
 sync_sites() {
   has node || return 0
@@ -432,7 +386,6 @@ main() {
     fi
   fi
   target="$(git_ rev-parse "$target")"
-  sync_host_work
   sync_sites
 
   # 다시 실행할 단계: 마지막 적용 이후 바뀐 파일 + 실패했던 단계 + (터미널에서) 대기로 남은 단계.
@@ -447,37 +400,8 @@ main() {
     steps="$(git_ diff --name-only "$applied" "$target" | steps_for_paths)"
   fi
   steps="$steps $prev_failed"
-  local candidate kept='' paseo_launch_allowed=0
-  if [[ "$AUTO" == 1 ]]; then
-    if ! contains paseo $steps && { contains paseo-launch $prev_failed || { contains paseo-launch $prev_pending && ! contains paseo-launch $steps; }; } &&
-      has node && node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --paseo-reload-pending "$(device_flag)" >/dev/null 2>&1; then
-      paseo_launch_allowed=1
-    fi
-    # 전체 paseo 단계가 이미 예정돼 있으면 등록 전용 예약을 중복하지 않는다.
-    for candidate in $steps; do
-      if [[ "$candidate" == paseo-launch ]]; then
-        contains paseo $steps && continue
-        [[ "$paseo_launch_allowed" == 1 ]] || continue
-      fi
-      kept="$kept $candidate"
-    done
-    steps="$kept"
-    # 등록 전용 대기(paseo-launch)만 새 커밋 없이 다음 주기에 등록 작업만 다시 확인한다.
-    # 전체 paseo 대기(paseo)는 upgrade 등 다른 사유와 섞일 수 있어 보수적으로 자동 재시도하지 않는다.
-    if contains paseo-launch $prev_pending && ! contains paseo $steps && ! contains paseo-launch $steps && [[ "$paseo_launch_allowed" == 1 ]]; then
-      steps="$steps paseo-launch"
-    fi
-  else
-    # 수동 update는 이전 paseo-launch를 기존 paseo 단계로 정규화하고 전체 목록의 중복을 제거한다.
-    for candidate in $steps $prev_pending; do
-      [[ "$candidate" == paseo-launch ]] && candidate=paseo
-      case " $kept " in
-        *" $candidate "*) ;;
-        *) kept="$kept $candidate" ;;
-      esac
-    done
-    steps="$kept"
-  fi
+  # 터미널에서는 수동 작업 대기로 남은 단계도 다시 실행한다.
+  [[ "$AUTO" == 1 ]] || steps="$steps $prev_pending"
   # shellcheck disable=SC2086
   steps="$(ordered $steps)"
 
@@ -513,60 +437,22 @@ main() {
 
   header
   info "실행할 단계: $steps ($(git_ rev-parse --short HEAD))"
-  local results="$STATE/results" only='' name st
+  local results="$STATE/results" name st
   : >"$results"
-  rm -f "$results.paseo-launch"
-  for name in $steps; do
-    [[ "$name" == paseo-profiles || "$name" == paseo-launch ]] || only="$only,$name"
-  done
-  if [[ -n "$only" ]]; then
-    BOOTSTRAP_UNATTENDED="$AUTO" BOOTSTRAP_RESULTS="$results" bash "$BOOTSTRAP_ROOT/bootstrap.sh" --only "${only#,}" || true
-  fi
-  if contains paseo-profiles $steps; then
-    if has paseo || [[ -f "${PASEO_HOME:-$HOME/.paseo}/config.json" ]]; then
-      step 'Paseo 기존 프로필을 저장소 값으로 갱신'
-      st=0
-      node "$BOOTSTRAP_ROOT/scripts/paseo-profiles.mjs" --update || st=$?
-    else
-      info 'Paseo 없음: Paseo 프로필 갱신을 건너뜁니다 (에이전트 관리는 Orca, agents/orca.md)'
-      st=0
-    fi
-    printf 'paseo-profiles %s\n' "$st" >>"$results"
-  fi
-  if contains paseo-launch $steps; then
-    st=0
-    migrate=''
-    if [[ "$AUTO" == 1 && -z "${PASEO_AGENT_ID:-}" ]]; then migrate=--auto-migrate-paseo; fi
-    node "$BOOTSTRAP_ROOT/scripts/launch-agents.mjs" --only paseo "$(device_flag)" --no-restart --paseo-existing-only $migrate || st=$?
-    printf 'paseo-launch %s\n' "$st" >>"$results"
-  fi
+  BOOTSTRAP_UNATTENDED="$AUTO" BOOTSTRAP_RESULTS="$results" bash "$BOOTSTRAP_ROOT/bootstrap.sh" --only "${steps// /,}" || true
 
   # 결과가 없는 단계는 앞 단계(xcode·homebrew) 실패로 실행되지 않은 것이다. 실패로 남겨 다시 실행한다.
   # 적용 기록은 실패해도 앞으로 옮긴다. 실패한 단계는 상태의 failed로 이어서 다시 실행하고, 성공한 단계는 반복하지 않는다.
-  local failed='' pending='' result paseo_launch_only=0
-  if [[ -f "$results.paseo-launch" ]]; then paseo_launch_only=1; rm -f "$results.paseo-launch"; fi
+  local failed='' pending='' result
   for name in $steps; do
     st="$(awk -v n="$name" '$1 == n {s = $2} END {print s}' "$results")"
-    if [[ "$name" == paseo && "$st" == 2 && "$paseo_launch_only" == 1 ]]; then
-      pending="$pending paseo-launch"
-      continue
-    fi
-    case "$name:$st" in
-      paseo-launch:0) ;;
-      paseo-launch:2) pending="$pending paseo-launch" ;;
-      paseo-launch:*) failed="$failed paseo-launch" ;;
-      *:0) ;;
-      *:2) pending="$pending $name" ;;
+    case "$st" in
+      0) ;;
+      2) pending="$pending $name" ;;
       *) failed="$failed $name" ;;
     esac
   done
-  for name in $prev_failed; do
-    if [[ "$name" == paseo-launch ]] && ! contains paseo-launch $steps && ! contains paseo $steps; then
-      failed="$failed $name"
-    fi
-  done
   for name in $prev_pending; do
-    if [[ "$name" == paseo-launch ]] && { contains paseo-launch $steps || contains paseo $steps; }; then continue; fi
     contains "$name" $steps || pending="$pending $name"
   done
   failed="${failed# }"

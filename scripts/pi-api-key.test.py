@@ -45,7 +45,7 @@ class PiKeyTests(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, stdout='fixture-profile')
             if command[1:3] == ['secrets', 'get']:
                 return subprocess.CompletedProcess(command, lookup_code, stdout=f'{secret}\n')
-            self.fail(f'예상하지 않은 명령: {command[:3]}')  # Paseo를 포함해 다른 명령은 부르지 않는다
+            self.fail(f'예상하지 않은 명령: {command[:3]}')  # 다른 명령은 부르지 않는다
 
         # 예외로 끝나도 출력을 남기고 키가 섞이지 않았는지 본다.
         try:

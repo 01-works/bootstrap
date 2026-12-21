@@ -63,7 +63,6 @@ flowchart LR
     PI["Pi<br/>DeepSeek 공식 API"]
     AGY["Antigravity CLI (agy)<br/>Gemini 모델·Opus"]
     ORCA["Orca<br/>앱 · CLI · Remote Server"]
-    PASEO["Paseo (기존 기기 유지)<br/>앱 · CLI · 스킬"]
   end
   CHATGPT -->|브라우저 · 컴퓨터 사용 도구| CODEX
   CC --> ORCA
@@ -71,8 +70,6 @@ flowchart LR
   PNPM -->|전역 설치| PI
   PI --> ORCA
   AGY --> ORCA
-  CC -.-> PASEO
-  CODEX -.-> PASEO
 
   subgraph sgBrowser["브라우저"]
     ORCAB["Orca 내장 브라우저<br/>기본"]
@@ -100,7 +97,7 @@ flowchart LR
 
   class BREW,CC,CODEX,PNPM script
   class CLT,NODE,NPM,VM,VERCEL,CFCLI,PI,BU,ORCAB bundled
-  class FNM,COLIMA,DOCKER,CLAUDEAPP,CHATGPT,ORCA,PASEO,AGY,CF,GH,GL,TSAPP,CHROME,CHROMEBETA,UV brew
+  class FNM,COLIMA,DOCKER,CLAUDEAPP,CHATGPT,ORCA,AGY,CF,GH,GL,TSAPP,CHROME,CHROMEBETA,UV brew
   class PP,NP,GIT,HOOK,LOCAL use
 ```
 
@@ -156,9 +153,8 @@ flowchart LR
 | Codex CLI | `agents` 단계 (공식 설치 스크립트) | [learn.chatgpt.com](https://learn.chatgpt.com/docs/codex/cli) | 공식 기본 방법. `~/.local/bin`에 설치된다. 자체 업데이트는 직접 실행할 때만 돌아서 자동 갱신이 하루에 한 번 `codex update`를 실행한다 ([agents/codex.md](agents/codex.md)) | 2026-11-18 |
 | ChatGPT 앱 | `cask "chatgpt"` | [learn.chatgpt.com](https://learn.chatgpt.com/docs/app) | 2026-07부터 Codex 앱이 ChatGPT 앱에 합쳐졌다 ([changelog](https://learn.chatgpt.com/docs/changelog)). 업데이트가 잦아 Homebrew가 OpenAI보다 먼저 새 버전으로 올라가 설치가 실패할 때가 있다. 하루쯤 뒤 다시 하거나 공식 페이지에서 받는다 | 2026-10-07 |
 | Orca | `cask "stablyai/orca/orca"` (`stablyai/orca` tap) | [Orca 설치](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/install.mdx) | 공식 tap. cask가 앱 안의 `orca` CLI도 연결한다. 그냥 `orca`는 다른 앱 | 2026-12-17 |
-| Paseo | 새 기기에는 설치하지 않음 (예전 `cask "paseo"`) | [paseo.sh/download](https://paseo.sh/download), [paseo.sh/docs](https://paseo.sh/docs) | 이미 설치된 기기만 유지 ([Orca](agents/orca.md)로 전환) | 2026-12-17 |
-| Antigravity CLI (`agy`) | `cask "antigravity-cli"` (Apple Silicon·Intel) | [antigravity.google](https://antigravity.google/product/antigravity-cli), [Paseo](https://paseo.sh/docs/supported-providers/antigravity.md) | Orca·Paseo의 Antigravity 에이전트가 Gemini 모델을 쓰는 경로(Paseo는 Gemini Cross-check·Scan Reviewer와 `Opus (agy)`, Orca는 Builder·Explorer·Logic·Architect 리뷰 대체와 Scan Reviewer / Cross-check). Gemini CLI는 개인 Google 계정 로그인이 막혀(Antigravity로 이전 안내) 쓰지 않는다. Homebrew 설치는 `agy update`가 꺼져 있어 `brew upgrade --cask antigravity-cli`로 갱신한다. 로그인은 기기마다 `agy`를 한 번 실행해 사용자가 한다 | 2026-11-21 |
-| Pi | 직접 설치 (`pnpm add -g --ignore-scripts @earendil-works/pi-coding-agent`, [agents/orca.md](agents/orca.md#deepseek-가져오기-pi)) | [pi.dev](https://pi.dev), [Paseo](https://paseo.sh/docs/supported-providers/pi.md) | Orca `Builder` 워커가 한도 오류 때 대체로 DeepSeek 공식 API(`deepseek/deepseek-flash`)를 쓰는 경로. 쓸 기기에만 설치하며 bootstrap이 설치·갱신하지 않는다. 공식 설치 스크립트(`pi.dev/install.sh`)는 대화형이고, 공식 문서의 npm 전역 설치는 Node 버전별로 깔려서 Vercel CLI처럼 pnpm 전역(`~/Library/pnpm`)을 쓴다. Node 22.19 이상이 필요하다. 갱신은 `pi update`(pnpm 설치를 알아보고 `pnpm install -g --ignore-scripts`로 다시 설치). 공통 지시는 `~/.pi/agent/AGENTS.md` 링크로 읽는다. API 키는 기기마다 한 번 `pi-api-key.py --deepseek`(Infisical)로 `~/.pi/agent/auth.json`에 넣는다 | 2026-12-18 |
+| Antigravity CLI (`agy`) | `cask "antigravity-cli"` (Apple Silicon·Intel) | [antigravity.google](https://antigravity.google/product/antigravity-cli) | Orca의 Antigravity 에이전트가 Gemini 모델을 쓰는 경로(Builder·Explorer·Logic·Architect 리뷰 대체와 Scan Reviewer / Cross-check). Gemini CLI는 개인 Google 계정 로그인이 막혀(Antigravity로 이전 안내) 쓰지 않는다. Homebrew 설치는 `agy update`가 꺼져 있어 `brew upgrade --cask antigravity-cli`로 갱신한다. 로그인은 기기마다 `agy`를 한 번 실행해 사용자가 한다 | 2026-11-21 |
+| Pi | 직접 설치 (`pnpm add -g --ignore-scripts @earendil-works/pi-coding-agent`, [agents/orca.md](agents/orca.md#deepseek-가져오기-pi)) | [pi.dev](https://pi.dev) | Orca `Builder` 워커가 한도 오류 때 대체로 DeepSeek 공식 API(`deepseek/deepseek-flash`)를 쓰는 경로. 쓸 기기에만 설치하며 bootstrap이 설치·갱신하지 않는다. 공식 설치 스크립트(`pi.dev/install.sh`)는 대화형이고, 공식 문서의 npm 전역 설치는 Node 버전별로 깔려서 Vercel CLI처럼 pnpm 전역(`~/Library/pnpm`)을 쓴다. Node 22.19 이상이 필요하다. 갱신은 `pi update`(pnpm 설치를 알아보고 `pnpm install -g --ignore-scripts`로 다시 설치). 공통 지시는 `~/.pi/agent/AGENTS.md` 링크로 읽는다. API 키는 기기마다 한 번 `pi-api-key.py --deepseek`(Infisical)로 `~/.pi/agent/auth.json`에 넣는다 | 2026-12-18 |
 
 ripgrep은 따로 설치하지 않는다. Claude Code는 `rg`가 없으면 내장 ripgrep으로 대신하고, Codex CLI는 ripgrep을 함께 설치한다.
 

@@ -33,12 +33,12 @@ brew install <이름>              # 설치하고
 
 ## 동작 방식
 
-- `homebrew` 단계는 `brew bundle --no-upgrade`로 설치한다. 이미 깔린 건 업그레이드하지 않으므로 다시 실행해도 아무것도 바뀌지 않는다. 업그레이드는 따로 `brew upgrade`. 예외로 데스크톱의 Paseo는 `paseo-upgrade`가 올린다 ([Paseo 새 버전](../agents/paseo.md#paseo-새-버전)).
+- `homebrew` 단계는 `brew bundle --no-upgrade`로 설치한다. 이미 깔린 건 업그레이드하지 않으므로 다시 실행해도 아무것도 바뀌지 않는다. 업그레이드는 따로 `brew upgrade`.
 - 한 항목이 실패해도 다음 단계로 넘어간다. 빠진 항목은 `doctor`가 보여준다.
 
 ## 기존 앱 옮기기
 
-Brewfile에 있는 앱을 이미 Homebrew 밖에서 설치한 기기(직접 받았거나 스스로 업데이트하는 앱)에서는 `homebrew` 단계가 그 앱을 설치하지 않고 그대로 둔다. `/Applications`·`~/Applications`의 앱이나 pkg 설치 기록으로 판단하며(`scripts/brew-outside-casks.sh`), `doctor`도 검사에서 빼고 "유지"로 표시한다. 덮어쓰면 실행 중인 앱(예: Paseo 데몬)이 바뀌고, 무인 자동 갱신에서는 관리자 비밀번호를 받을 수 없기 때문이다.
+Brewfile에 있는 앱을 이미 Homebrew 밖에서 설치한 기기(직접 받았거나 스스로 업데이트하는 앱)에서는 `homebrew` 단계가 그 앱을 설치하지 않고 그대로 둔다. `/Applications`·`~/Applications`의 앱이나 pkg 설치 기록으로 판단하며(`scripts/brew-outside-casks.sh`), `doctor`도 검사에서 빼고 "유지"로 표시한다. 덮어쓰면 실행 중인 앱(예: Orca 서버)이 바뀌고, 무인 자동 갱신에서는 관리자 비밀번호를 받을 수 없기 때문이다.
 
 Homebrew 관리로 옮기고 싶으면 기기 앞에서 직접 한다:
 

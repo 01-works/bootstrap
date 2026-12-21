@@ -1,6 +1,6 @@
 # Orca
 
-여러 기기의 에이전트·workspace를 한 앱에서 다루는 agent IDE ([공식 문서](https://github.com/stablyai/orca/tree/main/docs/site/content/docs)). 에이전트 관리는 Orca로 옮긴다. Paseo는 새 기기에 설치하지 않고, 이미 설치된 기기의 Paseo는 그대로 둔다([Paseo](paseo.md)).
+여러 기기의 에이전트·workspace를 한 앱에서 다루는 agent IDE ([공식 문서](https://github.com/stablyai/orca/tree/main/docs/site/content/docs)). 에이전트 관리는 Orca로 한다.
 
 ## 설치
 
@@ -55,13 +55,25 @@
    - 서버 하나만 연결할 때는 서버에서 `orca pair --address <Tailscale 주소>`로 링크를 만들어 클라이언트의 설정 → 원격 Orca 서버 → 서버 추가에 붙여 넣는다.
 
 - 원격 터미널로만 설치한 기기에서는 Orca를 처음 실행하면 프로세스가 CPU를 쓰지 않고 멈춰 `orca` 명령이 끝나지 않을 수 있다. 시스템 로그에는 `ASP: Security policy would not allow process`가 남는다. 사람이 그 기기 화면에 한 번 들어가면 풀리고, 그 뒤로는 화면 없이 쓴다. 격리 표시를 지우거나 다시 설치해도 풀리지 않았다.
-- 등록 이름에 그 기기가 맡는 일을 붙여 둔다(예: `<기기> (외주·verifier)`). 작업 종류에 따라 기기를 자동으로 고르지 않고 표시용으로만 쓴다.
+- 등록 이름에 그 기기가 맡는 일을 붙여 둔다(예: `<기기> (외주·verifier)`). 작업 종류에 따라 기기를 자동으로 고르지 않고 표시용으로만 쓴다. 이름은 기기 배치표([README](../README.md#새-mac에서)의 `HOST_WORK`)의 work 값을 쓴다.
+
+  | work 값 | 맡는 일 |
+  |---|---|
+  | `외주` | 외주(고객사 프로젝트). 모든 외주를 기기 한 대에 모은다 |
+  | 제품 저장소 값 | 비공개 제품 저장소. 무거운 빌드·전체 테스트는 이 값이 붙은 기기에서 하고, 검증 기기 제한은 그 저장소 runbook을 따른다 |
+  | `실험` | 그 밖의 내부 서비스·실험 |
+  | `ui` | 사용자가 직접 화면을 보는 메인 기기. UI/UX 변경이나 실제 화면 확인이 완료 조건인 작업은 같은 저장소의 `ui` 기기에서 한다. 저장소 값과 함께 붙인다 |
+  | `verifier` | `role add verifier`를 켠 검증 기기([verifier](../README.md#verifier)). 공유 역할이면 함께 붙은 값의 작업도 받는다 |
+  | `후순위` | 다른 값과 함께 붙여, 급하지 않은 일(P3급)만 받는다. 급하거나 중요한 일은 `후순위`가 없는 기기에서 한다 |
+  | `공용` | 다른 사람도 연결하는 기기. 01 Sites 자동 연결 대상이 아니다 |
+
+- 디스크가 부족하면 새 worktree·패키지 설치·전체 빌드가 필요한 작업은 배치 기준이 허용하고 디스크 여유가 있는 서버에서 한다.
 - 클라이언트의 사이드바 한곳에 모든 서버의 workspace가 기기 표시와 함께 보인다. CLI는 `--environment <이름>`으로 서버를 고른다(`orca worktree list`는 기기별로 나온다).
 
 ## 계정과 자동 전환
 
-- Orca는 기기마다 계정을 따로 저장한다. Claude·Codex 계정은 Orca를 쓸 기기(서버 포함)에서 `orca account add --agent claude|codex`로 로그인한다(브라우저 로그인은 사람). 등록하지 않으면 그 기기의 기본 로그인을 쓴다. Paseo의 [ZeroSub](paseo.md#플러그인) 계정은 가져올 수 없다.
-- Claude 관리형 계정을 등록할 때는 `Orca.app`을 Paseo·ZeroSub나 Claude 래퍼 셸 안에서 띄우지 않고, Finder·Spotlight 또는 `CLAUDE_CONFIG_DIR`·`CLAUDE_SECURESTORAGE_CONFIG_DIR`이 비어 있는 일반 셸에서 실행한다. `CLAUDE_SECURESTORAGE_CONFIG_DIR`이 상속된 상태로 Claude 계정을 추가하면 프로필별 키체인 대신 상속된 경로의 키체인을 덮어써 관리형 계정이 인증 유실(`Sign in again`) 상태가 된다.
+- Orca는 기기마다 계정을 따로 저장한다. Claude·Codex 계정은 Orca를 쓸 기기(서버 포함)에서 `orca account add --agent claude|codex`로 로그인한다(브라우저 로그인은 사람). 등록하지 않으면 그 기기의 기본 로그인을 쓴다.
+- Claude 관리형 계정을 등록할 때는 `Orca.app`을 Claude 래퍼 셸 안에서 띄우지 않고, Finder·Spotlight 또는 `CLAUDE_CONFIG_DIR`·`CLAUDE_SECURESTORAGE_CONFIG_DIR`이 비어 있는 일반 셸에서 실행한다. `CLAUDE_SECURESTORAGE_CONFIG_DIR`이 상속된 상태로 Claude 계정을 추가하면 프로필별 키체인 대신 상속된 경로의 키체인을 덮어써 관리형 계정이 인증 유실(`Sign in again`) 상태가 된다.
 - 이미 등록된 Codex 계정을 다시 추가하면(`orca account add --agent codex` 등) 기존 항목을 갱신하지 않고 새 항목으로 중복 등록하며 활성 계정을 즉시 바꾼다. 계정을 전환할 때는 재추가 대신 `orca account select --agent codex --account <id|email|label>`나 UI에서 기존 계정을 고른다.
 - 설정 → AI 공급자 계정 → 계정 자동 전환(베타)을 켠다. 사용 통계는 앱의 설정 → 개인정보 및 텔레메트리에서 끈다(서버는 위 2단계). 나머지 설정은 Orca 기본값을 쓴다. 오른쪽 위 기기 선택기로 서버마다 켠다. 공식 문서는 Codex만 적지만 Claude도 동작한다: 한도에 걸린 대화가 다음 계정으로 넘어가 "Continue where you left off" 메시지와 함께 이어진다.
 - 상주 운영·조율 역할(예: `Fleet Ops`, `Release Ops`, 필요 시 코디네이터 봇 1개)만 기기에서 Orca bot으로 직접 만든다(봇 설정은 저장소에 두지 않는다). 실행 역할(구현·프론트엔드·리뷰·설계)은 봇으로 만들지 않고 아래 역할표를 기준으로 `orca orchestration worker-start` 일회성 워커로 띄운다.
@@ -84,7 +96,7 @@
 
 - **일반 작업:** `Builder` 구현 → `Logic Reviewer` 1차 리뷰 → `Builder` 지적 반영 → PR.
 - **읽기 전용 탐색:** `Explorer`가 맡고, 그 결과를 바탕으로 구현은 `Builder` 또는 `Advanced Builder`가 이어 맡는다.
-- **UI 포함 작업:** `Frontend Builder` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer` 로직 리뷰 → 수정 → PR.
+- **UI 포함 작업:** `Frontend Builder` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer` 로직 리뷰 → 수정 → PR. 완료 근거에는 실제 브라우저에서 확인한 렌더링·반응형·키보드 조작·주요 흐름을 넣는다. 사용자 화면 확인은 01 Sites에 `sites candidate add`로 올리고, 고객 자료는 사용자가 허용한 범위만 올린다. Sites에 연결되지 않은 기기는 연결된 기기의 워커에 맡기고, Sites를 쓸 수 없으면 사용자에게 알리고 영향받는 작업만 보류한다.
 - **큰 변경:** `Advanced Builder` 구현 → `Logic Reviewer` 1차 리뷰 → `Architect / Deep Review` 심층 리뷰와 별도 세션 교차검증(`Scan Reviewer / Cross-check`) → 수정 → PR. 워크플로·정책 변경이면 `Policy Reviewer`를 더한다.
 - **보안 감사:** 범위를 정한 수동 감사는 [security-audit](security-audit.md) 스킬을 `claude`/`claude-opus-5-5`/`medium`으로만 돌린다. PR마다 붙이지 않는다.
 - **후속 회차:** UI가 아닌 리뷰 반영·병합·배포 회차는 원래 구현 워커를 이어 쓰지 않고 역할표에서 다시 고른 워커(보통 Builder)로 새로 띄운다.
@@ -96,6 +108,7 @@
 
 - `deepseek/deepseek-flash`(Builder 대체)에는 `medium`이 없다.
 - `gemini-4-neon`은 구독 1계정이라 용량이 작다. 스캔·교차검증 결과는 결함 후보로 다룬다.
+- 리뷰·스캔은 읽기 전용이다. 권한 확인 없이 도는 워커(예: `antigravity`)에는 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 `git status`로 확인한다. `Scan Reviewer / Cross-check`는 비밀값이 있는 저장소에 쓰지 않는다.
 - `claude-fable-5-2`는 작업당 비용이 커서 워크플로·정책 변경 리뷰에만 쓴다.
 - 표에 적힌 상황 밖에서 `high`나 심층 리뷰를 쓰지 않는다.
 

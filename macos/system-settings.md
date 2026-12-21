@@ -14,7 +14,7 @@
 | 스크롤 속도 | `com.apple.scrollwheel.scaling 1` | 〃 | `macos` (재로그인 후 반영) |
 | Dock 아이콘 크기 | 42 | | `macos` |
 | Dock 최근 사용한 앱 | 숨김 | 고정 항목만 보이게 | `macos` |
-| Dock 자동 숨김 | `~/.config/bootstrap/dock-autohide` 파일이 있거나(Paseo 기기는 배치표 work에 `ui`) 켬. 나머지는 끔 | 메인 화면을 넓게. 아래로 마우스를 내리면 올라온다 | `macos` (`dock-autohide` 파일), 기존 Paseo 기기는 `paseo`·자동 갱신 ([Tailscale 연결](../agents/paseo.md#tailscale-연결)) |
+| Dock 자동 숨김 | `~/.config/bootstrap/dock-autohide` 파일이 있으면 켬. 없으면 기기 설정을 그대로 둠(macOS 기본값은 끔) | 메인 화면을 넓게. 아래로 마우스를 내리면 올라온다 | `macos` (`dock-autohide` 파일) |
 | Dock 고정 항목 | 노트북: 앱, Google Chrome, Claude, ChatGPT, Orca, 터미널, 시스템 설정 \| 다운로드. 데스크톱: 앱, Google Chrome, 터미널, 시스템 설정 \| 다운로드 | 데스크톱은 원격으로 쓰는 기기라 기본 앱만. Chrome Beta는 고정하지 않는다(Dock에서 띄우면 에이전트 전용 프로필이 아님) | `macos`, 처음 한 번만. 이후 직접 바꾼 Dock은 유지. 다시 적용하려면 `~/.local/state/bootstrap/dock-applied`를 지우고 `./bootstrap.sh --only macos` |
 | 트랙패드 드래그 | 세 손가락으로 드래그하기 | 누른 채로 힘주지 않고 창·파일 이동 | `macos` |
 | 배경화면 | 검정 단색 | | `macos` (처음 바꿀 때 System Events 제어 허용을 한 번 묻는다) |
@@ -27,7 +27,7 @@
 | 정전 후 자동 켜기 (데스크톱) | 켬 (`pmset autorestart 1`) | 전기가 돌아오면 스스로 켜진다 | `power` |
 | 원격 로그인, 화면 공유 (데스크톱) | 켬 | 원격 작업 | 손으로, `power`·doctor가 확인 ([원격 접속](#원격-접속)) |
 | FileVault | 노트북 켬, 데스크톱 끔 | 데스크톱은 정전 뒤 원격 복구를 위해 끈다 ([원격 접속](#원격-접속)) | 손으로, doctor가 확인 |
-| 자동 로그인 (데스크톱) | 켬 | 켜지면 바로 로그인해 Remote Orca Server·에이전트 Chrome·Tailscale(기존 Paseo 기기는 Paseo 데몬 포함)이 뜬다 | `auth` (로그인 비밀번호를 한 번 물음) |
+| 자동 로그인 (데스크톱) | 켬 | 켜지면 바로 로그인해 Remote Orca Server·에이전트 Chrome·Tailscale이 뜬다 | `auth` (로그인 비밀번호를 한 번 물음) |
 | Tailscale 키 만료 (데스크톱) | 끔 | 기본 180일 뒤 만료되면 밖에서 붙을 수 없다 | 손으로 (관리 콘솔), doctor가 확인 ([원격 접속](#원격-접속)) |
 | iCloud 사진·메시지 | 끔 | 기기마다 사진·대화 기록을 받지 않는다 | 손으로 (공식 설정 명령 없음) |
 
@@ -37,7 +37,7 @@
 
 | 하려는 일 | 경로 |
 |---|---|
-| 에이전트 작업·워크스페이스·파일·터미널 | Tailscale + Remote Orca Server ([Orca 서버](../agents/orca.md#서버-늘-켜두는-기기)). 기존 Paseo 기기는 Tailscale + Paseo 직접 연결([Tailscale 연결](../agents/paseo.md#tailscale-연결)) |
+| 에이전트 작업·워크스페이스·파일·터미널 | Tailscale + Remote Orca Server ([Orca 서버](../agents/orca.md#서버-늘-켜두는-기기)) |
 | 화면 조작 | Tailscale + 화면 공유: Finder > 이동 > 서버에 연결(⌘K)에서 `vnc://<이 기기 Tailscale 이름>` |
 | 터미널만 | Tailscale + `ssh <사용자>@<이 기기 Tailscale 이름>` ([SSH 키](../development/git.md#ssh-키)) |
 

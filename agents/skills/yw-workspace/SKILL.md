@@ -1,6 +1,6 @@
 ---
 name: yw-workspace
-description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·공고·거래처와 일정을 찾거나, 프로젝트에 진행 메모·마일스톤·할 일을 남길 때 `ws` CLI로 처리한다. 사용자가 workspace에 기록·메모·마일스톤·할 일을 남기거나 workspace의 프로젝트 내용·다가오는 일정이나 AI API 키 크레딧(잔액·사용량)을 확인해 달라고 하거나, 큰 파일을 workspace에 연결된 Drive 계정의 폴더로 올려 달라고 할 때 쓴다. Paseo workspace 작업에는 쓰지 않는다.
+description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·공고·거래처와 일정을 찾거나, 프로젝트에 진행 메모·마일스톤·할 일을 남길 때 `ws` CLI로 처리한다. 사용자가 workspace에 기록·메모·마일스톤·할 일을 남기거나 workspace의 프로젝트 내용·다가오는 일정이나 AI API 키 크레딧(잔액·사용량)을 확인해 달라고 하거나, 큰 파일을 workspace에 연결된 Drive 계정의 폴더로 올려 달라고 할 때 쓴다. Orca workspace 작업에는 쓰지 않는다.
 ---
 
 # YW Workspace

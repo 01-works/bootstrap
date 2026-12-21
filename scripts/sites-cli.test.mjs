@@ -43,32 +43,26 @@ test('개인 Mac만 등록하고 응답 유실 때 같은 키를 쓴다. 공용 
   assert.equal(existsSync(roster), false);
 });
 
-test('기기 ID: Paseo CLI가 있으면 기본 home의 server-id, 아니면 host-id. 값이 다르면 고르지 않고, 잘못된 값은 없는 것으로 본다', t => {
+test('기기 ID: host-id만 쓰고 고치지 않으며, 비었거나 일반 파일이 아니면 고르지 않는다', t => {
   const home = mkdtempSync(join(tmpdir(), 'sites-cli-id-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const bin = join(home, 'bin'), host = join(home, '.config/bootstrap/host-id'), server = join(home, '.paseo/server-id');
-  for (const dir of [bin, join(home, '.config/bootstrap'), join(home, '.paseo')]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(bin, 'paseo'), '#!/bin/sh\n', { mode: 0o755 });
-  const orca = { PATH: '/nonexistent' }, paseo = { PATH: bin };
-  assert.deepEqual(hostId(home, paseo), { id: null });
-  writeFileSync(server, 'srv_a\n');
-  assert.deepEqual(hostId(home, paseo), { id: 'srv_a' });
-  mkdirSync(join(home, 'linked'));
-  symlinkSync(join(bin, 'paseo'), join(home, 'linked/paseo'));
-  assert.deepEqual(hostId(home, { PATH: join(home, 'linked') }), { id: 'srv_a' }, '링크된 CLI');
-  assert.deepEqual(hostId(home, { ...paseo, PASEO_HOME: join(home, '.paseo') }), { id: 'srv_a' });
-  assert.deepEqual(hostId(home, { ...paseo, PASEO_HOME: join(home, 'other') }), { id: null });
-  assert.deepEqual(hostId(home, orca), { id: null }, 'Paseo를 지운 기기에 남은 server-id는 쓰지 않는다');
+  const host = join(home, '.config/bootstrap/host-id');
+  mkdirSync(join(home, '.config/bootstrap'), { recursive: true });
+  assert.deepEqual(hostId(home), { id: null });
   writeFileSync(host, 'srv_a\n');
-  assert.deepEqual(hostId(home, orca), { id: 'srv_a' }, '기존 ID를 host-id로 옮긴 기기');
-  assert.deepEqual(hostId(home, { ...orca, XDG_CONFIG_HOME: join(home, 'xdg') }), { id: 'srv_a' }, 'XDG_CONFIG_HOME과 관계없이 같은 파일');
-  writeFileSync(host, 'ORCA-1\n');
-  for (const env of [orca, paseo]) assert.deepEqual(hostId(home, env), { conflict: true });
-  rmSync(host);
-  for (const bad of ['', 'a b', '../x']) {
-    writeFileSync(server, bad);
-    assert.deepEqual(hostId(home, paseo), { id: null }, bad);
+  assert.deepEqual(hostId(home), { id: 'srv_a' });
+  for (const [content, reason] of [['', 'host-id 형식 오류'], ['a b\n', 'host-id 형식 오류']]) {
+    writeFileSync(host, content);
+    assert.deepEqual(hostId(home), { id: null, reason }, JSON.stringify(content));
+    assert.equal(readFileSync(host, 'utf8'), content);
   }
+  rmSync(host);
+  mkdirSync(host);
+  assert.deepEqual(hostId(home), { id: null, reason: 'host-id가 일반 파일이 아님' });
+  rmSync(host, { recursive: true });
+  writeFileSync(join(home, 'target'), 'srv_a\n');
+  symlinkSync(join(home, 'target'), host);
+  assert.deepEqual(hostId(home), { id: null, reason: 'host-id가 일반 파일이 아님' }, '링크는 따라가지 않는다');
 });
 
 test('철회: cli.json이 손상돼도 pending과 서버 roster를 정리하고, 손상 파일과 수동 키는 남긴다', async t => {
@@ -89,8 +83,8 @@ test('철회: cli.json이 손상돼도 pending과 서버 roster를 정리하고,
   }
 });
 
-// 실제 스크립트를 가짜 infisical과 fetch로 실행한다. paseo를 켜지 않으면 PATH에 paseo가 없다.
-function cli(t, { paseo = false } = {}) {
+// 실제 스크립트를 가짜 infisical과 fetch로 실행한다.
+function cli(t) {
   const root = mkdtempSync(join(tmpdir(), 'sites-cli-run-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, 'home'), bin = join(root, 'bin');
@@ -106,7 +100,6 @@ if (args[0] === 'secrets') {
   else console.log(args.includes('--secret-overriding=true') ? 'a'.repeat(64) : 'disabled');
 }
 `, { mode: 0o755 });
-  if (paseo) writeFileSync(join(bin, 'paseo'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   writeFileSync(join(root, 'fetch.mjs'), `import { appendFileSync } from 'node:fs';
 globalThis.fetch = async url => { appendFileSync(${at('requests')}, url + '\\n'); return Response.json({ connected: true }); };\n`);
   const env = { HOME: home, PATH: bin };
@@ -115,7 +108,6 @@ globalThis.fetch = async url => { appendFileSync(${at('requests')}, url + '\\n')
     root, home, read, key: join(home, '.01-sites/cli.json'),
     table: text => writeFileSync(join(root, 'table'), text),
     id: text => writeFileSync(join(home, '.config/bootstrap/host-id'), text),
-    serverId(text) { mkdirSync(join(home, '.paseo'), { recursive: true }); writeFileSync(join(home, '.paseo/server-id'), text); },
     // 자동으로 만든 키·pending과 서버 roster를 두고, 그대로인지 확인하는 함수를 돌려준다.
     enrolled() {
       const server = join(home, 'Library/Application Support/01-sites/hosted/data');
@@ -134,7 +126,7 @@ globalThis.fetch = async url => { appendFileSync(${at('requests')}, url + '\\n')
   };
 }
 
-test('CLI: Paseo 없는 개인 Mac은 host-id로 연결하고, 공용·미등록으로 바뀌면 등록을 거둔다', t => {
+test('CLI: 개인 Mac은 host-id로 연결하고, 공용·미등록으로 바뀌면 등록을 거둔다', t => {
   const f = cli(t);
   f.table('ORCA-1 ui 맥\n');
   f.id('ORCA-1\n');
@@ -174,41 +166,26 @@ test('CLI: 기기 ID 없음·미로그인·빈 표·형식 오류는 기존 연�
   skipped(/infisical 미로그인/, '미로그인');
 });
 
-for (const directory of [false, true]) {
-  test(`CLI: Paseo를 지운 기기에 남은 server-id가 배치표에 없어도 자동 키와 roster를 보존한다${directory ? ' (PATH에 paseo 디렉터리만 있음)' : ''}`, t => {
-    const f = cli(t);
-    if (directory) mkdirSync(join(f.root, 'bin/paseo'));
-    const unchanged = f.enrolled();
-    f.serverId('srv_old\n');
-    f.table('other ui\n');
-    assert.equal(f.run('--auto'), '');
-    assert.match(f.run(), /기기 ID 없음/);
-    unchanged();
-    assert.equal(f.read('calls'), '');
-  });
-}
-
-for (const paseo of [true, false]) {
-  test(`CLI: server-id와 host-id가 다르면 Paseo CLI가 ${paseo ? '있어도' : '없어도'} 연결·해제를 보류하고 자동 갱신에서도 경고한다`, t => {
-    const f = cli(t, { paseo });
-    const unchanged = f.enrolled();
-    f.serverId('srv_a\n');
-    f.id('ORCA-1\n');
-    for (const table of ['other ui\n', 'srv_a ui\n', 'ORCA-1 ui\n']) {
-      f.table(table);
-      assert.match(f.run('--auto'), /^Sites CLI 연결 보류: .*server-id.*host-id/);
-      unchanged();
-    }
-    assert.equal(f.read('calls') + f.read('requests'), '');
-  });
-}
-
-test('CLI: Paseo 기기는 server-id로 찾고 배치표에서 빠지면 기존처럼 등록을 거둔다', t => {
-  const f = cli(t, { paseo: true });
-  f.serverId('srv_a\n');
-  f.table('srv_a ui\n');
-  assert.equal(f.run('--auto'), 'Sites CLI 연결됨\n');
+test('CLI: host-id가 없거나 비었거나 일반 파일이 아니면 연결·해제를 보류하고 파일·자동 키·roster를 고치지 않으며, 서버 Mac은 자동 갱신에서도 알린다', t => {
+  const f = cli(t);
+  const unchanged = f.enrolled();
+  const host = join(f.home, '.config/bootstrap/host-id');
   f.table('other ui\n');
-  assert.equal(f.run('--auto'), '');
-  assert.equal(existsSync(f.key), false);
+  assert.match(f.run('--auto'), /^Sites CLI 연결 건너뜀: 기기 ID 없음 .*Sites 서버라 24시간/);
+  unchanged();
+  assert.equal(existsSync(host), false);
+  for (const [make, check] of [
+    [() => writeFileSync(host, ''), () => assert.equal(readFileSync(host, 'utf8'), '')],
+    [() => mkdirSync(host), () => assert.ok(statSync(host).isDirectory())],
+    [() => symlinkSync(join(f.root, 'elsewhere'), host), () => assert.equal(existsSync(join(f.root, 'elsewhere')), false)],
+  ]) {
+    rmSync(host, { recursive: true, force: true });
+    make();
+    assert.match(f.run('--auto'), /^Sites CLI 연결 건너뜀: 기기 ID 없음: host-id.*Sites 서버라 24시간/);
+    check();
+    unchanged();
+  }
+  assert.equal(f.read('calls') + f.read('requests'), '');
+  rmSync(join(f.home, 'Library'), { recursive: true });
+  assert.equal(f.run('--auto'), '', '서버가 아닌 Mac은 자동 갱신에서 조용하다');
 });

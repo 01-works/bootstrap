@@ -117,7 +117,6 @@ mark_applied() {
 }
 
 # 자동 갱신 상태 파일 (doctor·새 터미널이 읽는다): write_update_status <결과> <실패 단계> <대기 단계> <새 터미널에 보일 한 줄>
-# paseo-upgrade.sh에는 자기 상태 파일을 쓰는 write_status가 따로 있어 이름을 나눈다.
 write_update_status() {
   [[ "$DRY_RUN" == 1 ]] && return 0
   mkdir -p "$BOOTSTRAP_UPDATE_STATE"

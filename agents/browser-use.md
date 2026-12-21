@@ -11,9 +11,9 @@
 
 ### 탭 owner
 
-공유 daemon은 `BH_OWNER`별로 탭·current tab을 기억한다. 모든 호출에 작업별로 같은 고유 값을 쓴다. Paseo는 `"$PASEO_AGENT_ID"`, 동시 하위 작업은 부모가 지정한 `"$PASEO_AGENT_ID-<접미사>"`, 그 외는 세션별 고유 이름이다. 아래 예시의 `<세션 고유 이름>`은 실행 전에 실제 값(예: `fix-login-a1b2`)으로 바꾸고, 같은 작업의 모든 호출에 그대로 쓴다.
+공유 daemon은 `BH_OWNER`별로 탭·current tab을 기억한다. 모든 호출에 작업별로 같은 고유 값(세션별 고유 이름)을 쓴다. 동시 하위 작업은 부모가 지정한 `<부모 값>-<접미사>`를 쓴다. 아래 예시의 `<세션 고유 이름>`은 실행 전에 실제 값(예: `fix-login-a1b2`)으로 바꾸고, 같은 작업의 모든 호출에 그대로 쓴다.
 
-생략 시 부모 탭 오조작, Paseo Claude 경고·닫기·반납 거부가 생긴다. 타 owner는 URL·제목이 숨겨지며 전환·닫기·활성화가 막힌다(`tab-taken`).
+생략 시 부모 탭 오조작, 경고·닫기·반납 거부가 생긴다. 타 owner는 URL·제목이 숨겨지며 전환·닫기·활성화가 막힌다(`tab-taken`).
 
 - 에이전트 Chrome에서는 `BU_NAME`과 공유 daemon의 `--reload`를 쓰지 않는다.
 - `capture_screenshot()`에는 작업별 경로를 준다. 기본 `shot.png`는 다른 작업과 겹친다.
@@ -23,7 +23,7 @@
 - 첫 페이지와 추가 페이지는 포커스를 뺏지 않는 별도 창으로 열고 target ID를 기록한다. 뒤쪽 탭은 hidden이라 플래그와 무관하게 `requestAnimationFrame`·지연 렌더링이 멈출 수 있다.
 
   ```sh
-  BH_OWNER="${PASEO_AGENT_ID:-<세션 고유 이름>}" browser-use <<'PY'
+  BH_OWNER="<세션 고유 이름>" browser-use <<'PY'
   tid = cdp("Target.createTarget", url="about:blank", newWindow=True, background=True)["targetId"]
   switch_tab(tid)
   goto_url("https://example.com"); wait_for_load()
@@ -52,7 +52,7 @@
 
   ```sh
   lsof -nP -iTCP -sTCP:LISTEN -Fcn | awk '/^c/{c=substr($0,2)} /^n/ && c=="Google Chrome"{sub(/^n/,""); print}'   # 예: 127.0.0.1:9222
-  BU_CDP_URL= BU_CDP_WS=ws://127.0.0.1:9222/devtools/browser BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 BH_OWNER="${PASEO_AGENT_ID:-<세션 고유 이름>}" browser-use <<'PY'
+  BU_CDP_URL= BU_CDP_WS=ws://127.0.0.1:9222/devtools/browser BU_NAME=personal BH_NAMED_LOCAL_DAEMON=1 BH_OWNER="<세션 고유 이름>" browser-use <<'PY'
   print(page_info())
   PY
   ```
@@ -81,7 +81,7 @@
 
 ## Claude Code 명령 권한
 
-`Bash(browser-use:*)`는 파일·셸·네트워크에 접근하는 stdin Python까지 허용한다. `Bash(browser-use mac-approve:*)` deny는 해당 명령만 막는다. [Claude 권한](https://code.claude.com/docs/en/permissions)상 안전 목록 밖 환경변수 접두어는 allow와 일치하지 않아 매번 확인할 수 있다(Paseo `full-access`·`bypassPermissions` 제외).
+`Bash(browser-use:*)`는 파일·셸·네트워크에 접근하는 stdin Python까지 허용한다. `Bash(browser-use mac-approve:*)` deny는 해당 명령만 막는다. [Claude 권한](https://code.claude.com/docs/en/permissions)상 안전 목록 밖 환경변수 접두어는 allow와 일치하지 않아 매번 확인할 수 있다(`bypassPermissions` 제외).
 
 ## 별도 context
 
@@ -127,7 +127,7 @@ node scripts/launch-agents.mjs --check --only agent-chrome --desktop   # 노트�
 ### 이전 구성을 쓰던 기기
 
 - 에이전트 Chrome 프로필에 남은 로그인은 그 프로필을 쓰는 작업이 없을 때 사용자가 수동으로 로그아웃한다.
-- 예전 bootstrap은 agent-browser와 그 스킬을 설치하고 Paseo Browser(`daemon.browserTools.enabled`)를 켰다. `brew uninstall agent-browser`, 스킬 폴더 `~/.agents/skills/agent-browser`와 `~/.claude/skills/agent-browser`를 지우고, Paseo Browser가 필요 없으면 Paseo 설정에서 끈다.
+- 예전 bootstrap은 agent-browser와 그 스킬을 설치했다. `brew uninstall agent-browser`, 스킬 폴더 `~/.agents/skills/agent-browser`와 `~/.claude/skills/agent-browser`를 지운다.
 - 개인 Chrome에 붙어 있던 기본 daemon은 설정을 바꿔도 그대로 재사용된다. 그 daemon을 쓰던 작업이 끝난 뒤 `browser-use --reload`로 내리면 다음 실행부터 에이전트 Chrome에 연결된다.
-- 에이전트마다 이름 있는 daemon(`BU_NAME="$PASEO_AGENT_ID"`)을 띄우던 방식에서 넘어올 때: 브라우저를 쓰는 에이전트가 없을 때 위의 갱신 절차로 browser-use를 올린다. 이전 버전의 default daemon이 남아 있으면 첫 호출이 `daemon-outdated`로 거부되므로, 그때 한 번만 `browser-use --reload`한다. 그 뒤 작업부터 [탭 owner](#탭-owner)를 쓴다. 남은 이름 있는 daemon은 [yw-paseo-cleanup](skills/yw-paseo-cleanup/SKILL.md)으로 정리한다.
+- 에이전트마다 이름 있는 daemon(`BU_NAME`)을 띄우던 방식에서 넘어올 때: 브라우저를 쓰는 에이전트가 없을 때 위의 갱신 절차로 browser-use를 올린다. 이전 버전의 default daemon이 남아 있으면 첫 호출이 `daemon-outdated`로 거부되므로, 그때 한 번만 `browser-use --reload`한다. 그 뒤 작업부터 [탭 owner](#탭-owner)를 쓴다. 남은 이름 있는 daemon은 그 이름을 쓰던 작업이 끝났고 남은 작업이 없으며 사용자가 승인한 것만 `BU_NAME=<이름> BH_NAMED_LOCAL_DAEMON=1 browser-use --reload`로 하나씩 내린다. 실행 직전에 runtime 폴더의 `bu-<이름>.pid`로 PID·실행 파일 이름·CDP 연결 대상을 다시 확인하고, 실행 셸에 `BH_HOME`·`BH_RUNTIME_DIR`·`BH_TMP_DIR`이 설정돼 있으면 다른 socket을 내릴 수 있으므로 보류한다. `default`·`personal`과 개인 Chrome 포트에 붙었거나 소유자를 모르는 daemon은 남기고, `pkill`이나 PID 직접 종료는 쓰지 않는다.
 - 실행 플래그가 추가되면 plist가 바뀐다. 자동 갱신은 실행 중인 에이전트 Chrome을 다시 시작하지 않고 수동 작업 대기로 알린다. 브라우저를 쓰는 에이전트가 없을 때 터미널에서 `./bootstrap.sh --only browser`를 실행하면 에이전트 Chrome이 다시 시작된다. 이때 열린 탭은 닫힌다. 노트북은 자동으로 다시 뜨지 않으므로 위의 `launchctl kickstart`로 시작한다.

@@ -15,7 +15,6 @@ CLI·API·MCP로 처리할 수 있으면 그것을 우선한다. macOS 시스템
 | Claude 앱 / Cowork·데스크톱 Claude Code | 앱에서 Computer use 활성화, Pro/Max ([공식](https://support.claude.com/en/articles/14128542-let-claude-use-your-computer-in-cowork)) | Claude 앱이 요청하는 권한; 대상 앱 접근 승인은 별도 |
 | ChatGPT 앱 / Work·Codex | 지원 지역에서 Computer Use 플러그인 활성화 ([공식](https://learn.chatgpt.com/docs/computer-use)) | `Codex Computer Use`: 화면 기록·손쉬운 사용; 앱 접근 승인은 별도 |
 | Codex CLI / 터미널 | 공식 문서에 CLI 지원이 명시되어 있지 않음. 실제 노출된 도구로 확인 | 미확인 |
-| Paseo 작업자 | 내장 Computer Use 없음. Orca가 설치된 기기라면 `orca computer`를 쓰고, 없으면 위의 대화형 CLI·앱 경로를 안내 | 실행 경로 확인 전 가정하지 않음 |
 
 ## Orca Computer Use (기본·빠른 실행)
 
@@ -46,7 +45,7 @@ CLI·API·MCP로 처리할 수 있으면 그것을 우선한다. macOS 시스템
 
 무인으로 조작할 기기는 화면이 잠기면 안 된다. 잠긴 동안 `orca computer`는 `screen_locked`로 멈춘다. 디스플레이가 꺼지는 것은 괜찮다(꺼진 상태에서 동작 확인). 시스템 설정 > 잠금 화면 > "화면 보호기 시작 후 또는 디스플레이가 꺼진 후 암호 요구"를 "안 함"으로 둔다. 명령(`sysadminctl -screenLock off`)도 사용자 암호를 물어서 사람이 바꾼다. 사람이 직접 잠근 화면은 사람이 다시 풀어야 하고, 노트북은 덮개를 닫거나 배터리로 잠들면 멈춘다.
 
-Claude Code CLI의 Computer Use는 대화형 세션에서만 동작하고 프로젝트마다 `/mcp`로 켜며 세션마다 앱 접근을 승인해야 해서, Paseo 작업자 같은 무인 실행에는 쓰지 않는다.
+Claude Code CLI의 Computer Use는 대화형 세션에서만 동작하고 프로젝트마다 `/mcp`로 켜며 세션마다 앱 접근을 승인해야 해서, 무인 실행에는 쓰지 않는다.
 
 ## 수동 활성화
 

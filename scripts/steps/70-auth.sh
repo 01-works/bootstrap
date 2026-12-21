@@ -42,16 +42,9 @@ fi
 
 # 직접 해야 하는 로그인을 마지막에 한 번에 보여 준다.
 printf '\n    남은 로그인:\n'
-if has paseo; then
-  printf '      %s\n' \
-    'orca            계정마다 orca account add --agent claude|codex (데스크톱은 Tailscale 로그인 후 ./bootstrap.sh --only orca → orca pair)' \
-    'infisical       infisical login 후 ./bootstrap.sh --only paseo (Paseo Tailscale 연결·음성 키)'
-else
-  printf '      %s\n' \
-    'orca            계정마다 orca account add --agent claude|codex (데스크톱은 Tailscale 로그인 후 ./bootstrap.sh --only orca → orca pair)' \
-    'infisical       infisical login (비밀값·API 키 조회)'
-fi
 printf '      %s\n' \
+  'orca            계정마다 orca account add --agent claude|codex (데스크톱은 Tailscale 로그인 후 ./bootstrap.sh --only orca → orca pair)' \
+  'infisical       infisical login (비밀값·API 키 조회)' \
   'claude          터미널에서 처음 실행하면 로그인 안내' \
   'codex           터미널에서 처음 실행하면 "Sign in with ChatGPT"' \
   'agy             터미널에서 처음 실행하면 Google 로그인 (Antigravity 에이전트)' \

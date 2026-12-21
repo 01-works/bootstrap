@@ -1,5 +1,5 @@
 // Claude Code·Codex 로컬 메모리를 끄고, 이전 기본값과 같은 Claude 자동 요약 창을 지워 모델별 기본값(auto)을 쓰게 하며, Codex 자동 요약 한도가 없으면 넣는다. 사용: node scripts/agent-memory.mjs [--check|--dry-run]
-// ZeroSub 계정 홈은 ~/.claude/settings.json에서 생성되고 ~/.codex/config.toml을 링크하므로 기본 홈만 고친다.
+// 기본 홈(~/.claude, ~/.codex)만 고친다.
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';

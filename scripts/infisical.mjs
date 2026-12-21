@@ -1,8 +1,8 @@
-// Infisical bootstrap 프로젝트의 값을 로그인한 CLI 프로필로 읽는다. Orca·Sites·Paseo 스크립트가 함께 쓴다.
+// Infisical bootstrap 프로젝트의 값을 로그인한 CLI 프로필로 읽는다. Orca·Sites 스크립트가 함께 쓴다.
 import { spawn } from 'node:child_process';
 
-// 기본 위치는 기기 배치표다. 경로 이름(/paseo-hosts)은 기존 기기와 맞추려고 유지한다.
-export const INFISICAL = { domain: 'https://app.infisical.com/api', projectId: '3ce526b3-d09b-4c7e-b116-873ce8a9cd2f', env: 'prod', path: '/paseo-hosts', key: 'HOST_WORK' };
+// 기본 위치는 기기 배치표다.
+export const INFISICAL = { domain: 'https://app.infisical.com/api', projectId: '3ce526b3-d09b-4c7e-b116-873ce8a9cd2f', env: 'prod', path: '/hosts', key: 'HOST_WORK' };
 // Infisical CLI(v0.45.13 packages/util/secrets.go)가 백업 값을 낼 때 stderr에 쓰는 경고.
 const OFFLINE_BACKUP = /serving secrets from last successful fetch|Unable to fetch the latest secret/i;
 
@@ -29,7 +29,7 @@ export function runGroup(command, args, options, deadline) {
   });
 }
 
-// Infisical /paseo-hosts에서 값 하나를 읽는다(기본 배치표). { text } 또는 { code }(짧은 건너뜀 이유). 키가 없으면 CLI는 종료 0에 빈 값을 낸다.
+// Infisical /hosts에서 값 하나를 읽는다(기본 배치표). { text } 또는 { code }(짧은 건너뜀 이유). 키가 없으면 CLI는 종료 0에 빈 값을 낸다.
 // 읽기 전에 로그인·프로젝트 접근을 확인한다. 만료된 세션에서
 // secrets get이 재로그인을 띄우지 않게 하고, 오프라인이면 CLI의 백업 값 대신 건너뛴다.
 export async function readSecret(run, key = INFISICAL.key, personal = false) {

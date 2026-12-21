@@ -9,7 +9,6 @@
 | [Codex CLI](codex.md) | 터미널·Orca 코딩 작업 | 공식 설치 스크립트 (`agents` 단계) | `AGENTS.md` (링크), `config.toml` (seed) | `codex` 실행 |
 | ChatGPT 앱 (Codex 앱) | Work·Codex | `cask "chatgpt"` | | 앱에서 |
 | [Orca](orca.md) | 여러 기기의 에이전트·workspace 관리 (Remote Orca Server) | `cask "stablyai/orca/orca"`, 데스크톱 서비스·텔레메트리 차단은 `orca` 단계 | [사용자 스킬](#사용자-스킬) (`orca` 단계가 링크), Orca `orchestration` 스킬 (`orca` 단계가 강제 덮어쓰기 없이 설치). 서버 등록·계정·bot은 기기에서 관리 | 계정마다 `orca account add` |
-| [Paseo](paseo.md) | 작업자·workspace 조율. 새 기기에는 설치하지 않고 이미 설치된 기기만 유지 | 예전 `cask "paseo"` | 프로필·도구 설정 (병합), 기본 플러그인 (목록 버전으로 맞춤), [사용자 스킬](#사용자-스킬) (`paseo` 단계도 링크) | 앱에서. 데스크톱은 `paseo-upgrade`가 한 시간마다 확인(최신 버전 조회는 하루 한 번) ([새 버전](paseo.md#paseo-새-버전)) |
 | [위험 경로 PR 리뷰](risk-review.md) | 돈·권한 등 위험 경로를 바꾼 PR만 이 기기의 Codex로 읽기 전용 리뷰하고 커밋 상태 `risk-review`로 남김 | 설정 파일이 있는 기기 한 대 (`autoupdate` 단계, LaunchAgent) | 원본 `scripts/risk-review.mjs` | `gh`·`codex` |
 | [보안 감사 스킬](security-audit.md) | 위험 경로를 크게 바꾼 뒤나 릴리스 전 범위를 정한 수동 보안 감사 (매 PR 자동 실행 안 함). Claude Code(`claude-opus-5-5`, `medium`) 고정 | 외부 스킬을 고정 커밋으로 `~/.agents/skills`·`~/.claude/skills`에 실폴더 설치 (`orca` 단계) | 고정 커밋 `scripts/security-audit-skill.mjs` | |
 | [브라우저 작업](browser.md) | 기본은 Orca 내장 브라우저(계정별 인증 프로필과 비인증 프로필 분리). [Browser Use](browser-use.md)의 에이전트 Chrome·개인 Chrome은 예비 | Chrome·Chrome Beta·uv (`homebrew` 단계), Browser Use CLI·공식 스킬 (`browser` 단계) | 에이전트 Chrome 자동 시작 | [Orca 인증 프로필](browser.md#기기-준비-사용자)마다 사용자가 로그인 |
@@ -24,21 +23,19 @@
 |---|---|
 | [yw-model-routing](skills/yw-model-routing/SKILL.md) | Orca 워커의 `--agent`·`--model`·`--effort` 선택 |
 | [yw-workspace](skills/yw-workspace/SKILL.md) | workspace 기록·일정 CLI `ws` |
-| [yw-paseo-cleanup](skills/yw-paseo-cleanup/SKILL.md) | Paseo archive로 지워지지 않은 잔재 정리 (기존 Paseo 기기) |
 
-`orca` 단계와 `paseo` 단계가 모두 `scripts/agent-skills.mjs`로 각 스킬의 같은 원본 폴더를 `~/.agents/skills/<스킬 이름>`과 `~/.claude/skills/<스킬 이름>`에 연결한다. Paseo가 없어도 연결된다. `~/.codex/skills`에는 중복 설치하지 않는다. 다른 내용의 같은 이름 스킬이나 Codex 중복 경로가 있으면 덮어쓰지 않고 중단한다.
+`orca` 단계가 `scripts/agent-skills.mjs`로 각 스킬의 같은 원본 폴더를 `~/.agents/skills/<스킬 이름>`과 `~/.claude/skills/<스킬 이름>`에 연결한다. `~/.codex/skills`에는 중복 설치하지 않는다. 다른 내용의 같은 이름 스킬이나 Codex 중복 경로가 있으면 덮어쓰지 않고 중단한다.
 
 ## ChatGPT 앱과 Codex
 
 - **앱**: Codex 데스크톱 앱은 2026-07부터 ChatGPT 앱에 합쳐졌다. ChatGPT 앱 하나만 설치하면 된다.
-- **터미널용 Codex CLI는 따로 설치한다.** ChatGPT 앱 안에도 `codex` 실행 파일이 있지만 앱 내부용이라 터미널에서 쓸 수 없다. 공식 문서도 CLI 설치를 따로 안내한다. 터미널에서 `codex`를 쓰거나 Orca·Paseo가 Codex를 돌릴 때는 이 CLI가 필요하다.
+- **터미널용 Codex CLI는 따로 설치한다.** ChatGPT 앱 안에도 `codex` 실행 파일이 있지만 앱 내부용이라 터미널에서 쓸 수 없다. 공식 문서도 CLI 설치를 따로 안내한다. 터미널에서 `codex`를 쓰거나 Orca가 Codex를 돌릴 때는 이 CLI가 필요하다.
 
 ## 메모리
 
 Claude Code 자동 메모리와 Codex 메모리는 모든 기기에서 끈다. 기기마다 따로 쌓이고 두 도구가 공유하지 않아 같은 작업의 규칙이 달라진다. 기억할 내용은 해당 저장소의 지침·문서나 이슈에 남긴다(공통 지시에 같은 규칙).
 
 - 끄기: `agents` 단계가 `scripts/agent-memory.mjs`로 `~/.claude/settings.json`의 `autoMemoryEnabled`를 `false`로 바꾸고 `codex features disable memories`를 실행한다. 이미 있는 설정 파일에서도 이 값만 바꾸고 예전에 넣은 [자동 요약](claude-code.md#자동-요약) 창 값을 지우며, Codex `config.toml`에 자동 요약 한도가 없으면 넣는다. Claude Code는 이 값이 `false`이면 메모리를 읽지도 쓰지도 않는다. 새 기기 초기값도 같다.
-- ZeroSub 계정 홈: `settings.json`은 `~/.claude/settings.json`에서 생성되고 Codex `config.toml`은 링크라 따로 고치지 않는다. 계정별 설정(`settings.account.json`)에서 켠 값은 우선하므로 켜지 않는다.
 - 적용 시점: 새 세션부터. 다시 켜진 기기는 `doctor`가 알리고 `./bootstrap.sh --only agents`로 끈다.
 - 기존 메모리 파일은 지우지 않는다. 필요한 내용은 확인해서 저장소로 옮긴다.
 - Orca 봇: 봇의 `MEMORY.md`와 `memory/`도 쓰지 않는다. 새로 기록하지 않고 남은 내용을 근거로 삼지 않는다. Orca에는 이 기능을 끄는 설정이 없어 공통 지침(`CLAUDE.md`)으로 막는다. 봇 설정의 자동 정리(Tidy-up)는 봇마다 끈다. Orca가 스스로 쓰는 `memory/journal/`은 그대로 둔다.
