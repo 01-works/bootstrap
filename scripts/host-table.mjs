@@ -1,4 +1,4 @@
-// 기기 배치표(Infisical /paseo-hosts의 HOST_WORK)의 형식. 줄마다 "기기ID work값 [이름]", #부터 줄 끝은 주석이다.
+// 기기 배치표(Infisical /hosts의 HOST_WORK)의 형식. 줄마다 "기기ID work값 [이름]", #부터 줄 끝은 주석이다.
 export const SERVER_ID = /^[A-Za-z0-9_-]+$/;
 const WORK = /^[가-힣A-Za-z0-9_-]+(,[가-힣A-Za-z0-9_-]+)*$/;
 const WORK_MAX = 256;

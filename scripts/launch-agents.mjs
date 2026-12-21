@@ -185,7 +185,13 @@ function ensureHarnessEnv({ home, env, check, dryRun }) {
 function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
   const path = join(home, 'Library/LaunchAgents', `${def.label}.plist`);
   const want = plist(def);
-  const current = existsSync(path) ? readFileSync(path, 'utf8') : null;
+  // plist 자리에 링크·디렉터리가 있으면 따라가 덮어쓰지 않는다. 사람이 정리할 때까지 대기한다.
+  const fileState = plistFileState(path);
+  if (fileState === 'blocked') {
+    console.error(`자동 시작 plist 자리가 일반 파일이 아님(링크 등): ${def.label}. 덮어쓰지 않음 → ${path} 확인 후 ./bootstrap.sh update`);
+    return check ? 1 : 2;
+  }
+  const current = fileState === 'file' ? readFileSync(path, 'utf8') : null;
   const domain = `gui/${uid}`;
   const inspect = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' });
   const loaded = () => inspect().status === 0;
@@ -213,9 +219,11 @@ function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
     keepLoadedMissingPlist = true;
   }
   if (current !== null && current !== want) {
-    replaceLoaded = inspect().status === 0;
-    if (replaceLoaded && noRestart) {
-      console.error(`자동 시작 내용이 바뀜: ${def.label}. 재등록 대기 → 터미널에서 ./bootstrap.sh update`);
+    const job = inspect();
+    replaceLoaded = job.status === 0;
+    // 같은 레이블을 다른 경로에서 로드한 작업은 이 기기의 등록이 아니므로 내리지 않는다.
+    if (replaceLoaded && (noRestart || !jobLoadedPathMatches(job, path))) {
+      console.error(`자동 시작 내용이 바뀜: ${def.label}. ${noRestart ? '' : '같은 레이블의 다른 경로 등록이 있어 '}재등록 대기 → 터미널에서 ./bootstrap.sh update`);
       return 2;
     }
   }
@@ -266,7 +274,8 @@ function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
           throw new Error(`plist 쓰기 실패: ${def.label} ${writeError.message}`);
         }
       } else {
-        writeFileSync(path, want);
+        // 새 파일로 바꿔 넣는다. 그사이 plist 자리에 링크가 생겨도 링크 대상은 덮어쓰지 않는다.
+        renameSync(writeExclusiveStaging(`${path}.new.${process.pid}`, want), path);
       }
       wroteNewPlist = true;
       diskExpected = want;
@@ -331,6 +340,11 @@ function removeAgent(label, role, { home, check, dryRun, run, uid }) {
   const running = loaded && /^\s*pid = \d+/m.test(printed.stdout || '');
   const present = existsSync(path);
   if (!loaded && !present) { console.log(`${role}: 자동 시작 꺼짐 ${label}`); return 0; }
+  // 같은 레이블을 다른 경로에서 로드한 작업은 이 기기의 등록이 아니므로 내리지 않고 plist도 그대로 둔다.
+  if (loaded && !jobLoadedPathMatches(printed, path)) {
+    console.error(`${role}: ${label} 다른 경로에서 로드된 등록이라 내리지 않음 (확인: launchctl print ${target})`);
+    return check ? 1 : 2;
+  }
   if (running) {
     if (check && present) { console.error(`${role}: 자동 시작이 남아 있음 ${label}`); return 1; }
     console.error(`${role}: ${label} 실행 중이라 내리지 않음. ${present ? 'plist를 지워 ' : ''}다음 로그인부터 시작하지 않습니다` +

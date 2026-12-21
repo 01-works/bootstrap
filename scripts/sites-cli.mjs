@@ -4,7 +4,7 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SERVER_ID, parseHosts, personalHosts } from './host-table.mjs';
 import { readSecret, runGroup } from './infisical.mjs';
@@ -78,24 +78,19 @@ function readId(path) {
 }
 const hostIdFile = home => join(home, '.config/bootstrap/host-id');
 
-// 배치표에서 이 기기를 찾는 ID (README "01 Sites"): { id, reason } | { legacy } | { conflict: true }.
+// 배치표에서 이 기기를 찾는 ID (README "01 Sites"): { id } | { id: null, reason? }.
 // 사람이 만든 host-id를 쓰고 고치지 않는다. 자동 갱신(launchd)과 터미널이 같은 파일을 보도록 XDG_CONFIG_HOME과 관계없이 ~/.config에 둔다.
-// host-id가 없고 예전 Paseo serverId(~/.paseo/server-id)만 있으면 legacy로 돌려준다. 배치표에 있는지 확인한 뒤에만 옮긴다(sync).
-// 두 파일의 값이 다르면 어느 쪽이 배치표의 ID인지 알 수 없으므로 고르지 않는다. 비거나 일반 파일이 아닌 host-id는 고치지 않고 건너뛴다.
+// 비거나 일반 파일이 아닌 host-id는 고치지 않고 건너뛴다.
 export function hostId(home) {
-  const host = readId(hostIdFile(home)), server = readId(join(home, '.paseo/server-id'));
+  const host = readId(hostIdFile(home));
   if (host === null) return { id: null, reason: 'host-id가 일반 파일이 아님' };
-  if (host !== undefined) {
-    if (server && host && server !== host) return { conflict: true };
-    return SERVER_ID.test(host) ? { id: host } : { id: null, reason: 'host-id 형식 오류' };
-  }
-  return SERVER_ID.test(server ?? '') ? { legacy: server } : { id: null };
+  if (host === undefined) return { id: null };
+  return SERVER_ID.test(host) ? { id: host } : { id: null, reason: 'host-id 형식 오류' };
 }
 
 async function sync(home) {
-  let { id: self, legacy, conflict, reason } = hostId(home);
-  if (conflict) return { message: 'Sites CLI 연결 보류: ~/.paseo/server-id와 ~/.config/bootstrap/host-id가 다릅니다. 배치표에 있는 ID로 맞추세요 (README "01 Sites")' };
-  if (!self && !legacy) return { skipped: `기기 ID 없음${reason ? `: ${reason}` : ''} (README "01 Sites")` };
+  const { id: self, reason } = hostId(home);
+  if (!self) return { skipped: `기기 ID 없음${reason ? `: ${reason}` : ''} (README "01 Sites")` };
   const deadline = Date.now() + TIMEOUT_MS;
   const run = (command, args, options = {}) => runGroup(command, args, options, deadline);
   const { text, code } = await readSecret(run);
@@ -103,17 +98,6 @@ async function sync(home) {
   let table;
   try { table = parseHosts(text); } catch (error) { return { skipped: `배치표 형식 오류 (${error.message})` }; }
   if (!table.size) return { skipped: '배치표가 비어 있음' };
-  // 예전 Paseo serverId는 배치표에 있을 때만 host-id로 옮긴다. 없으면 이 기기인지 알 수 없어 연결·해제 모두 하지 않는다.
-  if (legacy) {
-    if (!table.has(legacy)) return { skipped: '기기 ID 없음: ~/.paseo/server-id가 배치표에 없음 (README "01 Sites")' };
-    mkdirSync(dirname(hostIdFile(home)), { recursive: true });
-    // 그사이 생긴 파일·링크는 덮어쓰지 않는다(O_EXCL은 링크도 따라가지 않는다). 다음 갱신이 그 파일로 다시 판단한다.
-    try { writeFileSync(hostIdFile(home), legacy + '\n', { flag: 'wx' }); } catch (error) {
-      if (error?.code === 'EEXIST') return { skipped: 'host-id가 그사이 생김. 다음 갱신에서 다시 확인합니다' };
-      throw error;
-    }
-    self = legacy;
-  }
   const message = await syncSites(home, self, personalHosts(table), async () => {
     const key = 'SITES_CLI_ENROLLMENT';
     // 공유값은 비활성 표식만 허용한다. 개인 override가 없는 프로필은 등록하지 않는다.

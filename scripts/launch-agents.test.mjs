@@ -381,6 +381,52 @@ test('원하는 plist가 다른 경로의 같은 레이블 작업과 충돌하�
   assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} }).update));
 });
 
+test('내용이 다른 plist라도 같은 레이블을 다른 경로에서 로드한 작업은 내리지 않고, plist 자리의 링크는 따라가 덮어쓰지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  const path = f.agentPath(LABELS.update);
+  const other = `gui/501/${LABELS.update} = {\n\tpath = /tmp/other-update.plist\n\tstate = running\n\tpid = 7\n}\n`;
+  writeFileSync(path, 'old update plist\n');
+  f.printOverride(LABELS.update, other);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'update' }), 2, '수동도 다른 경로 작업은 대기');
+  assert.ok(!f.calls.includes('bootout'));
+  assert.equal(f.loaded.has(LABELS.update), true);
+  assert.equal(readFileSync(path, 'utf8'), 'old update plist\n', 'plist도 그대로');
+  f.printOverride(LABELS.update, null);
+
+  // plist 자리가 링크면 대상 파일을 바꾸지 않고, 등록도 건드리지 않는다.
+  const target = join(f.home, 'my-own.plist');
+  writeFileSync(target, 'my own job\n');
+  rmSync(path);
+  symlinkSync(target, path);
+  f.calls.length = 0;
+  for (const [options, expected] of [[{ check: true }, 1], [{ noRestart: true }, 2], [{}, 2]]) {
+    assert.equal(apply({ ...f.options, laptop: false, only: 'update', ...options }), expected, JSON.stringify(options));
+  }
+  assert.ok(f.calls.every(call => call === 'print'), '내리거나 올리지 않음');
+  assert.equal(readFileSync(target, 'utf8'), 'my own job\n');
+  assert.ok(lstatSync(path).isSymbolicLink());
+});
+
+test('역할이 끈 등록도 다른 경로에서 로드된 작업이면 내리지 않고 plist를 지우지 않는다', t => {
+  const f = fixture(t);
+  assert.equal(apply({ ...f.options, laptop: false }), 0);
+  f.setRole(true);
+  const label = LABELS['agent-chrome'], path = f.agentPath(label);
+  f.printOverride(label, `gui/501/${label} = {\n\tpath = /tmp/other-chrome.plist\n\tstate = not running\n}\n`);
+  f.calls.length = 0;
+  assert.equal(apply({ ...f.options, laptop: false, only: 'agent-chrome', check: true }), 1);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'agent-chrome' }), 2);
+  assert.ok(!f.calls.includes('bootout'));
+  assert.equal(f.loaded.has(label), true);
+  assert.equal(existsSync(path), true);
+  f.printOverride(label, null);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'agent-chrome' }), 0, '이 기기 경로의 등록이면 기존처럼 내린다');
+  assert.equal(f.loaded.has(label), false);
+  assert.equal(existsSync(path), false);
+});
+
 test('plist가 없고 로드 작업만 있으면 자동 갱신은 보류하고, 다른 경로의 작업이면 수동도 보류한다', t => {
   const f = fixture(t);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
