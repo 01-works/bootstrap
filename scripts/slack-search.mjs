@@ -87,13 +87,16 @@ async function attributes(tools, home, account, comment) {
   return r.stdout;
 }
 
-/** 키체인 등록 상태. { team, user } · { none } · { pending }(setup 진행 중이거나 중단) · { broken }(팀·사용자 기록이 다름).
+/** 키체인 등록 상태. { team, user, mark } · { none } · { pending }(setup 진행 중이거나 중단) · { broken }(팀·사용자 기록이 다름).
+ *  예약이 있으면 등록이 있어도 setup이 아직 확인하지 않은 것일 수 있어 pending이다. 등록을 먼저 보고 예약을 본다
+ *  (setup은 예약을 잡은 뒤에만 등록을 넣고, 확인하지 못한 등록은 예약을 풀기 전에 지운다).
  *  이 서비스의 다른 계정 항목은 보지 않는다. */
 export async function registration(tools, home) {
   const attrs = await attributes(tools, home, ACCOUNT);
-  if (attrs === null) return (await attributes(tools, home, PENDING)) === null ? { none: true } : { pending: true };
-  const [team, user] = parseComment(attrs);
-  return TEAM.test(team ?? '') && USER.test(user ?? '') ? { team, user } : { broken: true };
+  if (await attributes(tools, home, PENDING) !== null) return { pending: true };
+  if (attrs === null) return { none: true };
+  const [team, user, mark] = parseComment(attrs);
+  return TEAM.test(team ?? '') && USER.test(user ?? '') ? { team, user, mark } : { broken: true };
 }
 
 /** setup·검색 전에 등록 상태를 확인한다. */
@@ -337,11 +340,14 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
     try {
       deferred.interrupt = false;
       releasePending = null;
+      // 확인하지 못한 등록(쓰기가 실패로 끝났어도 써졌을 수 있다, 다시 읽기 거부·시간 초과·불일치, 신호로 중단)은 예약을 풀기 전에 지워
+      // 검색이 예약 없는 미확인 등록을 보지 않게 한다. 자기 예약이 없어졌으면(지워졌거나 다른 setup의 새 예약) 그 사이 forget이
+      // 실행된 것이라 그 뒤에 지운다. 어느 경우든 자기 등록(주석까지 같은 항목)만 지운다.
+      const unverified = state.writing && (!verified || deferred.signaled);
+      const undone = unverified ? await removeItem(tools, home, ACCOUNT, comment) : null;
       const released = await removeItem(tools, home, PENDING, comment);
-      // 자기 예약이 없어졌으면(지워졌거나 다른 setup의 새 예약) 그 사이 forget이 실행된 것이다. 쓰기가 실패로 끝났어도(신호로 끊긴 경우 등)
-      // 써졌을 수 있다. 다시 읽기가 거부·시간 초과·불일치이거나 신호로 중단돼도 되돌린다. 어느 경우든 자기 등록(주석까지 같은 항목)만 지운다.
-      if (state.writing && (!verified || released !== 'ok' || deferred.signaled)) {
-        if (await removeItem(tools, home, ACCOUNT, comment) === 'failed') {
+      if (unverified || (state.writing && released !== 'ok')) {
+        if ((undone ?? await removeItem(tools, home, ACCOUNT, comment)) === 'failed') {
           throw new Refused('setup을 끝내지 못했고 방금 넣은 키체인 등록도 지우지 못했습니다. slack-search forget을 다시 하세요.');
         }
         if (stored && !deferred.signaled) {
@@ -358,6 +364,13 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
   write([`등록했습니다: ${acct}. 이후 검색은 Infisical을 읽지 않습니다.`,
     `이제 Infisical ${SECRET.path} ${SECRET.key}의 개인 override 값을 지우세요(공유값 disabled는 그대로).`,
     '키체인 확인 창에서는 "허용"만 누르세요. "항상 허용"을 누르면 그 뒤 검색은 확인 없이 토큰을 읽습니다.', ''].join('\n'));
+}
+
+/** 예약이 아직 이 setup의 것인지 본다. forget으로 지워졌으면(다른 setup의 새 예약 포함) 그 단계부터 멈춘다. */
+async function stillMine(tools, home, comment, note) {
+  if (await attributes(tools, home, PENDING, comment) === null) {
+    throw new Refused(`setup 도중 forget이 실행되어 등록하지 않았습니다. ${note ? `${note} ` : ''}필요하면 setup을 다시 하세요.`);
+  }
 }
 
 /** 예약을 잡은 setup의 Infisical 조회·확인·저장. 넣은 토큰을 돌려준다. */
@@ -377,6 +390,8 @@ async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, 
   if (shared.code === '키 없음') throw new Refused(`Infisical ${SECRET.path}에 ${SECRET.key} 항목이 없습니다(공유값 disabled로 만드세요).`);
   if (shared.code) throw new Refused(`공유값을 읽지 못했습니다(${shared.code}).`);
   if (shared.text.trim() !== 'disabled') throw new Refused(`${SECRET.key}의 공유값이 disabled가 아닙니다. 개인값은 읽지 않았습니다.`);
+  // 배치표·공유값을 읽는 사이 forget으로 철회됐으면 개인값을 읽지 않는다.
+  await stillMine(tools, home, comment, '개인값은 읽지 않았습니다.');
   // Infisical CLI는 로그인 세션으로 읽을 때마다 그 경로의 응답을 ~/.infisical/secrets-backup에 암호화해 남기고, 파일 이름에
   // 개인 override 여부를 넣지 않는다(v0.45 packages/util/secrets.go). 같은 경로를 공유값으로 다시 읽어 개인값 없는 내용으로 덮는다.
   // 그 사이 Ctrl+C·터미널 닫기·SIGTERM은 미룬다(조회는 분리된 그룹이라 터미널 신호를 받지 않고, 위 기한 안에 끝난다).
@@ -398,10 +413,12 @@ async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, 
   const token = personal.text.trim();
   if (token === 'disabled') throw new Refused(`${SECRET.key}에 본인 개인 override가 없습니다.`);
   if (!TOKEN.test(token)) throw new Refused(`${SECRET.key} 개인값이 Slack 사용자 토큰(xoxp-) 형식이 아닙니다.`);
+  // 개인값을 읽는 사이(백업은 위에서 덮었다) 철회됐으면 Slack에 보내지 않는다.
+  await stillMine(tools, home, comment, 'Slack에 보내지 않았습니다.');
   await verifyOwner(fetchImpl, { token, team, user });
   // 등록을 넣고 다시 읽어 확인한 뒤 예약을 정리(또는 되돌리기)할 때까지 신호를 미룬다. 넣기 직전에 예약이 아직 자기 것인지 본다(forget이면 넣지 않음).
   deferred.active = true;
-  if (await attributes(tools, home, PENDING, comment) === null) throw new Refused('setup 도중 forget이 실행되어 등록하지 않았습니다. 필요하면 setup을 다시 하세요.');
+  await stillMine(tools, home, comment, '');
   state.writing = true;
   if (await addItem(tools, home, ACCOUNT, comment, token) !== 'ok') throw new Refused('키체인에 넣지 못했습니다. 아무것도 덮어쓰지 않았습니다.');
   return token;
@@ -422,6 +439,8 @@ async function find({ home, tools, fetchImpl, write, types, limit, context }) {
   if (reg.none) throw new Refused('이 기기에 등록이 없습니다. 사람이 터미널에서 slack-search setup을 한 번 실행하세요. Infisical은 읽지 않았습니다.');
   write('키체인 확인 창이 뜨면 허용하세요. 그다음 검색어 대화상자가 뜹니다.\n');
   const token = await readToken(tools, home);
+  // 읽는 사이 등록이 바뀌었으면(forget 뒤 새 setup 등) 확인되지 않은 값일 수 있어 쓰지 않는다.
+  if ((await registration(tools, home)).mark !== reg.mark) throw new Refused('키체인 등록이 바뀌는 중이라 검색하지 않았습니다. 잠시 뒤 다시 실행하세요.');
   const asked = await ask(tools);
   if (asked.closed) { write(`${asked.closed} 검색하지 않았습니다.\n`); return; }
   if (!asked.query.trim()) { write('검색어가 비어 검색하지 않았습니다.\n'); return; }

@@ -46,6 +46,10 @@ if (a[0] === 'secrets' && a[1] === 'get' && mode === 'hang') {
   const backup = process.env.FAKE_INF_BACKUP, saved = fs.existsSync(backup) ? JSON.parse(fs.readFileSync(backup, 'utf8')) : {};
   fs.writeFileSync(backup, JSON.stringify({ ...saved, [path]: value }));
   const finish = () => { process.stdout.write(value); process.exit(0); };
+  // slowshared: 처음 공유값 조회 중에 forget할 수 있게 1초 걸린다.
+  if (modes.includes('slowshared') && over === 'false' && path === ${JSON.stringify(SECRET.path)} && !personalBefore) {
+    fs.writeFileSync(process.env.FAKE_PID, String(process.pid)); setTimeout(finish, 1000);
+  } else
   // slowpersonal: 개인값 조회 중에 신호를 보낼 수 있게 1초 걸린다. stuckpersonal: 백업을 남긴 뒤 응답하지 않는다(기한 초과).
   if (over === 'true' && (modes.includes('slowpersonal') || modes.includes('stuckpersonal'))) {
     fs.writeFileSync(process.env.FAKE_PID, String(process.pid));
@@ -356,9 +360,13 @@ test('setup: 등록 없음 확인 → 배치표 → 공유값 disabled → 개�
   assert.ok(!readFileSync(f.env.FAKE_INF_BACKUP, 'utf8').includes(TOKEN), 'CLI 백업에 개인값이 남지 않음');
   assert.ok(inf.flat().every(x => !x.includes('xoxp-')));
   const after = log.slice(log.findLastIndex(x => x.tool === 'infisical') + 1);
-  assert.deepEqual(after, [{ ...find(PENDING), match: comment }, ...add(ACCOUNT, comment), find(ACCOUNT, true),
+  const mine = { ...find(PENDING), match: comment };
+  assert.deepEqual(after, [mine, mine, ...add(ACCOUNT, comment), find(ACCOUNT, true),
     { tool: 'security', cmd: 'delete-generic-password', acct: PENDING, match: comment }],
-    '예약이 아직 자기 것인지 확인 → 등록 → 다시 읽어 확인 → 주석까지 같은 자기 예약만 지움');
+    '예약이 아직 자기 것인지 확인(Slack 전·넣기 전) → 등록 → 다시 읽어 확인 → 주석까지 같은 자기 예약만 지움');
+  const sharedAt = log.findIndex(x => x.tool === 'infisical' && x.args.includes('--secret-overriding=false') && x.args.includes(SECRET.path));
+  const personalAt = log.findIndex(x => x.tool === 'infisical' && x.args.includes('--secret-overriding=true'));
+  assert.deepEqual(log.slice(sharedAt + 1, personalAt), [mine], '공유값 확인 뒤, 개인값 전에 예약이 아직 자기 것인지 본다');
   assert.deepEqual(f.keychain(), { [`${SERVICE}|${ACCOUNT}`]: { acct: ACCOUNT, comment, value: TOKEN } }, '고정 계정 한 건, 예약은 지움');
   assert.deepEqual(seen.map(s => [s.url, s.auth]), [[`${SLACK_API}auth.test`, `Bearer ${TOKEN}`]], JSON.stringify(seen.map(s => [s.method, s.type])));
   assert.deepEqual(listing(f.home), ['.config', '.config/bootstrap', '.config/bootstrap/host-id'], 'HOME에 파일을 만들지 않음');
@@ -431,8 +439,10 @@ test('검색: 재시작 포함 Infisical 0회, 확인 창 뒤 대화상자에서
   }
   const log = f.log();
   assert.deepEqual(tools(f, 'infisical'), [], '런타임 Infisical 0회(두 번 실행)');
-  const order = log.map(x => x.tool === 'security' ? `security:${x.secret ? 'secret' : 'attrs'}` : `osascript:${x.kind}`);
-  assert.deepEqual(order, Array(2).fill(['security:attrs', 'security:secret', 'osascript:ask', 'osascript:show']).flat());
+  const order = log.map(x => x.tool === 'security' ? `security:${x.secret ? 'secret' : `attrs:${x.acct}`}` : `osascript:${x.kind}`);
+  const attrs = [`security:attrs:${ACCOUNT}`, `security:attrs:${PENDING}`];
+  assert.deepEqual(order, Array(2).fill([...attrs, 'security:secret', ...attrs, 'osascript:ask', 'osascript:show']).flat(),
+    '등록·예약 확인 → 토큰 읽기 → 같은 등록이고 예약이 없는지 다시 확인한 뒤에만 사용');
   assert.ok(log.filter(x => x.kind).every(x => !x.args || x.args.join(' ') === '-l JavaScript -'), '스크립트는 stdin으로만');
   const shown = log.filter(x => x.kind === 'show').map(x => x.pages.join('\n'));
   assert.ok(shown.every(p => p.includes(CONTENT) && !p.includes('\x1b') && !p.includes('evil-title\x07')));
@@ -593,8 +603,24 @@ test('forget 경합·중단·실패 뒤 재시도: 진행 중 setup에 forget하
   assert.equal(r.status, 0, r.out);
   r = await running;
   assert.equal(r.status, 2, r.out);
-  assert.match(r.out, /forget이 실행되어 등록하지 않았습니다/);
+  assert.match(r.out, /forget이 실행되어 등록하지 않았습니다\. Slack에 보내지 않았습니다/);
   assert.deepEqual(f.keychain(), {}, 'setup 도중 forget: 미등록으로 끝남');
+  assert.deepEqual(seen, [], '개인값 조회 중 철회: Slack 인증 안 함');
+  assert.ok(!readFileSync(f.env.FAKE_INF_BACKUP, 'utf8').includes(TOKEN), '이미 읽은 개인값의 백업은 그대로 덮음');
+  // 배치표·공유값 조회 중 철회되면 개인값을 읽지 않는다.
+  reset();
+  f = fixture({ env: { FAKE_INF_MODE: 'slowshared' } });
+  const early = tty(f, argv);
+  for (let i = 0; i < 200 && !existsSync(f.pid); i++) await new Promise(res => setTimeout(res, 20));
+  assert.equal((await tty(fixture({ env: { FAKE_KC: f.env.FAKE_KC } }), ['forget'])).status, 0);
+  r = await early;
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /forget이 실행되어 등록하지 않았습니다\. 개인값은 읽지 않았습니다/);
+  assert.ok(!tools(f, 'infisical').some(x => x.args.includes('--secret-overriding=true')), '개인값 조회 없음');
+  assert.deepEqual(seen, [], 'Slack 인증 없음');
+  assert.deepEqual(f.keychain(), {});
+  r = await tty(fixture({ env: { FAKE_KC: f.env.FAKE_KC } }), argv);
+  assert.equal(r.status, 0, `철회 뒤 재시도: ${r.out}`);
 
   reset({ 'auth.test': [200, okAuth, scoped('search:read.public')] });
   f = fixture();
@@ -709,7 +735,7 @@ test('다시 읽기 실패: 거부·시간 초과·값 다름·중단이면 이�
   assert.match(r.out, /forget이 실행되어/);
   assert.deepEqual(Object.values(o.keychain()).map(x => [x.acct, x.comment]), [[ACCOUNT, `${TEAM}:U0SYNTH2:fedcba9876543210`]], '다른 setup의 등록 보존');
   assert.deepEqual(tools(o, 'security').filter(x => x.cmd === 'delete-generic-password').map(x => [x.acct, x.match?.endsWith(':U0SYNTH2:fedcba9876543210')]),
-    [[PENDING, false], [ACCOUNT, false]], '자기 표식으로만 지움');
+    [[ACCOUNT, false], [PENDING, false]], '자기 표식으로만 지움(확인 못 한 등록 먼저)');
   // 지우기까지 실패하면 토큰 없이 그대로 알리고, forget 한 번이면 미등록이다.
   reset();
   const d = fixture({ env: { FAKE_KC_MODE: 'deny,deletefail' } });
@@ -720,6 +746,34 @@ test('다시 읽기 실패: 거부·시간 초과·값 다름·중단이면 이�
   r = await tty(fixture({ env: { FAKE_KC: d.env.FAKE_KC } }), ['forget']);
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(d.keychain(), {});
+});
+
+test('미확인 등록: setup 확인 전·검색 중 등록이 바뀌면 검색이 토큰을 읽거나 쓰지 않는다', async () => {
+  // setup이 다시 읽기(확인 창)를 기다리는 동안 등록은 있지만 예약이 남아 있다.
+  reset();
+  const a = fixture({ env: { FAKE_KC_MODE: 'hang' } });
+  const running = tty(a, ['setup', '--team', TEAM, '--user', USER], [['file', a.pid], ['sleep', 3], ['send', '\x03']]);
+  for (let i = 0; i < 300 && !existsSync(a.pid); i++) await new Promise(res => setTimeout(res, 20));
+  assert.ok(Object.keys(a.keychain()).includes(`${SERVICE}|${ACCOUNT}`), '확인 전 등록이 있는 상태');
+  const authBefore = seen.length;
+  const s = fixture({ env: { FAKE_KC: a.env.FAKE_KC } });
+  let r = await tty(s, []);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /다른 setup이 진행 중이거나 중단되었습니다/);
+  assert.ok(!s.log().some(x => x.secret || x.tool === 'osascript'), '토큰을 읽지 않고 대화상자도 없음');
+  assert.equal(seen.length, authBefore, 'Slack 호출 없음');
+  r = await running;
+  assert.equal(r.status, 130, r.out);
+  assert.deepEqual(a.keychain(), {}, '확인 못 한 setup은 되돌림');
+  // 토큰을 읽는 사이 forget 뒤 다른 setup의 등록으로 바뀌면 읽은 값을 쓰지 않는다.
+  reset();
+  const f = fixture({ registered: true, env: { FAKE_KC_MODE: 'readswap' } });
+  r = await tty(f, []);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /등록이 바뀌는 중이라 검색하지 않았습니다/);
+  assert.ok(!f.log().some(x => x.tool === 'osascript'));
+  assert.deepEqual(seen, []);
+  assert.ok(!r.out.includes('xoxp-'));
 });
 
 test('HTTP·응답 오류는 이유 한 줄로, 본문·토큰·검색어 없이. 운영 주소는 고정', async () => {
