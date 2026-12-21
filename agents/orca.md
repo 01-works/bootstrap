@@ -80,12 +80,12 @@
 
 ## 역할별 모델과 워크플로우
 
-별도 프로필 없이 `orca orchestration` 워커에 `--agent`·`--model`·`--effort`를 넘겨 실행한다. Orca 봇·에이전트는 공용 스킬 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 통해 이 표를 참조한다. 역할마다 모델은 하나로 정하고, 리뷰어는 구현과 다른 계열로 두며, 대체 모델은 실제로 한도 오류가 났을 때만 쓴다. Frontend Builder·Advanced Builder에 해당하지 않는 구현은 Builder가 맡는다.
+별도 프로필 없이 `orca orchestration` 워커에 `--agent`·`--model`·`--effort`를 넘겨 실행한다. Orca 봇·에이전트는 공용 스킬 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 통해 이 표를 참조한다. 역할마다 모델은 하나로 정하고, 리뷰어는 구현과 다른 계열로 두며, 대체 모델은 배정한 모델에서 실제로 한도·용량 오류가 났을 때만 쓴다. Frontend Builder·Advanced Builder에 해당하지 않는 구현은 Builder가 맡는다.
 
-| 역할 | 하는 일 | `--agent` / `--model` | `--effort` | 한도 오류 시 대체 |
+| 역할 | 하는 일 | `--agent` / `--model` | `--effort` | 한도·용량 오류 시 대체 |
 |---|---|---|---|---|
 | 코디네이터 | 작업 분해, 워커 배정, 병합 판단 | `claude` / `claude-opus-5-5` | `medium` | 기다림 |
-| Builder | 일반 구현(로직·백엔드 포함), 리뷰 반영, CI, 병합·배포 후속, 에셋 생성(이미지·3D 모델·도트 픽셀 등) | `codex` / `gpt-6.3-astra` | `medium` *(단순 `low`, 복잡 `high`)* | 단순 → `pi` / `deepseek/deepseek-flash`(`low`), 그 밖 → `antigravity` / `gemini-helium` |
+| Builder | 일반 구현(로직·백엔드 포함), 리뷰 반영, CI, 병합·배포 후속, 에셋 생성(이미지·3D 모델·도트 픽셀 등) | `codex` / `gpt-6.3-astra` | `medium` *(단순 `low`, 복잡 `high`)* | 단순 → `pi` / `gpt-6.3-astra`(`low`) → 같은 사유로 막히면 마지막으로 `pi` / DeepSeek Flash(`low`), 그 밖 → `antigravity` / `gemini-helium` |
 | Frontend Builder | 시각 완성도가 중요한 UI 구현과 [Orca 내장 브라우저](browser.md)(`orca tab`·`snapshot`) 검증 | `claude` / `claude-opus-5-5` | `medium` | `codex` / `gpt-6.3-astra` |
 | Advanced Builder | 범위가 모호하거나 설계 판단이 필요한 구현, 돈·권한·보안 | `claude` / `claude-opus-5-5` | `medium` *(복잡 `high`)* | 기다림 |
 | Explorer | 읽기 전용 탐색(로그 분석·코드 지도·조사) | `codex` / `gpt-6.3-astra` | `medium` | `antigravity` / `gemini-4-neon` |
@@ -106,7 +106,7 @@
 
 ### 제약과 주의
 
-- `deepseek/deepseek-flash`(Builder 대체)에는 `medium`이 없다.
+- 단순 Builder의 Pi 모델은 실행 기기에서 `orca agent models --agent pi --json`으로 확인한다. Astra는 `isDefault`가 참이고 `/gpt-6.3-astra`로 끝나는 전체 ID를 `--model`에 넘긴다. DeepSeek Flash는 `deepseek/deepseek-flash`, OpenRouter만 쓰는 기기에서는 `openrouter/deepseek/deepseek-v4.1-flash`를 쓴다.
 - `gemini-4-neon`은 구독 1계정이라 용량이 작다. 스캔·교차검증 결과는 결함 후보로 다룬다.
 - 리뷰·스캔은 읽기 전용이다. 권한 확인 없이 도는 워커(예: `antigravity`)에는 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 `git status`로 확인한다. `Scan Reviewer / Cross-check`는 비밀값이 있는 저장소에 쓰지 않는다.
 - `claude-fable-5-2`는 작업당 비용이 커서 워크플로·정책 변경 리뷰에만 쓴다.
@@ -121,13 +121,12 @@ python3 scripts/pi-api-key.py --deepseek
 pi update --models
 ```
 
-- Pi CLI 기본 모델을 `deepseek/deepseek-flash`로 두려면 `~/.pi/agent/settings.json`에 `{"defaultProvider": "deepseek", "defaultModel": "deepseek-flash", "defaultThinkingLevel": "high"}`를 넣는다.
 - 확인: `pi auth check --provider deepseek`, `orca agent models --agent pi`에 `deepseek/deepseek-flash`가 있는지.
 
 ## 에이전트에서 쓸 때 주의
 
 - 결과 확인: `orca agent show`·`read`는 실패를 드러내지 않는다(응답 없이 `done`). `orca agent send`가 준 요청 ID로 `orca agent wait <id>`를 부르면 `outcome: "failure"`가 나온다. `agent launch`의 첫 요청은 요청 ID가 없어 `wait`로 확인할 수 없다.
-- 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 `--model deepseek/deepseek-flash`.
+- 원격 서버에서 Pi는 채팅으로 열리지 않아 `--surface terminal`로 띄운다. 모델은 역할표에 따라 지정한다.
 - 채팅 에이전트는 30분 동안 쉬면 멈춘다(대화는 남는다).
 - 채팅 이름 분류: 봇이 새로 열거나 처음 맡은 채팅은 `orca chat rename`으로 이름 앞에 🔵 01sw · 🟣 게임(soil 포함) · ⚪ 내부 서비스(01.works·Sites·ws·Porta·Hermes 등) · 🟠 외주 · 🟡 기기·인프라·비용 중 해당 이모지 하나를 붙인다. 탭 색은 CLI로 정할 수 없어 이모지로 대신하며, 애매하면 붙이지 않고 묻는다.
 
