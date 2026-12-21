@@ -5,7 +5,11 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 
 # YW Model Routing
 
+봇 홈에서 워커를 띄우면 백그라운드 워커도 봇 채팅 목록에 나타난다. 봇에서 배정할 때는 홈을 가리키는 `current`나 같은 폴더를 피하고, `worker-start --worktree`로 작업 대상 저장소의 적합한 워크트리를 지정한다.
+
 `orca orchestration`으로 워커를 배정하기 전에 `orca skills get orchestration`을 읽고, 아래 표대로 `worker-start`에 `--agent`·`--model`·`--effort`를 넘긴다. 원본 표는 `agents/orca.md`의 `역할별 모델과 워크플로우`이며, 충돌하면 그쪽을 우선한다.
+
+새 항목은 `orca bot item add` 응답을 기다린 뒤 반환된 번호만 쓴다. 기존 항목을 포함해 `worker-start --item <번호>`로 배정하기 전에 `orca bot item show <번호>`로 소유 채팅과 제목이 배정 대상과 모두 일치하는지 확인한다. 번호를 추측하거나 일치 여부를 확인하지 못한 항목에 배정하지 않는다.
 
 ## 상황별 선택
 
