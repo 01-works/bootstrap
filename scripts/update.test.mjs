@@ -343,17 +343,21 @@ test('orca 단계가 있으면 orca-serve·orca-plugins·스킬 변경 시 orca 
   const f = fixture(t);
   assert.equal(f.update('--auto').status, 0);
   f.calls();
+  f.exitWith('orca', 2);
   f.push({
-    'scripts/steps/64-orca.sh': '#!/usr/bin/env bash\nprintf "orca %s\\n" "${BOOTSTRAP_UNATTENDED:-0}" >>"$MOCK/calls"\nexit 0\n',
+    'scripts/steps/64-orca.sh': mockStep('orca'),
     'scripts/orca-serve.mjs': '// v1\n',
   });
   let result = f.update('--auto');
-  assert.equal(result.status, 0, output(result));
+  assert.equal(result.status, 2, output(result));
   assert.deepEqual(f.calls(), ['orca 1']);
-  f.push({ 'agents/orca-plugins.json': '{"plugins":[]}\n' });
+  assert.equal(f.status().pending, 'orca');
+  f.exitWith('orca', null);
+  f.push({ 'agents/orca-plugins.json': readFileSync(join(repo, 'agents/orca-plugins.json'), 'utf8') });
   result = f.update('--auto');
   assert.equal(result.status, 0, output(result));
   assert.deepEqual(f.calls(), ['orca 1']);
+  assert.equal(f.status().pending, '', '목록 변경 후 성공한 orca 단계의 기존 대기를 해소한다');
   f.push({ 'scripts/orca-plugins.mjs': '// v1\n' });
   result = f.update('--auto');
   assert.equal(result.status, 0, output(result));

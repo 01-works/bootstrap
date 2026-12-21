@@ -12,14 +12,14 @@
       "source": "https://github.com/01-works/orca-fleet-jobs",
       "kind": "git",
       "repository": "https://github.com/01-works/orca-fleet-jobs",
-      "scope": "all"
+      "scope": "optional"
     },
     {
       "key": "01-works.hosted-domains",
       "source": "https://github.com/01-works/orca-hosted-domains",
       "kind": "git",
       "repository": "https://github.com/01-works/orca-hosted-domains",
-      "scope": "hosting"
+      "scope": "optional"
     }
   ]
 }

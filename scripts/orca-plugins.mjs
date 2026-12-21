@@ -1,8 +1,7 @@
-// Orca 플러그인 목록(agents/orca-plugins.json)을 기기 역할(공통·호스팅)에 맞춰 멱등적으로 확인·설치한다 (agents/orca.md#플러그인).
+// Orca 플러그인 목록(agents/orca-plugins.json)에서 공통 항목과 명시적으로 승인한 선택 항목만 멱등적으로 확인·설치한다 (agents/orca.md#플러그인).
 // 이미 설치된 플러그인은 건너뛰고, orca CLI가 없거나 Orca 런타임이 꺼져 있으면 실패로 bootstrap을 깨지 않고 안내 후 건너뛴다.
 // trusted-worker 플러그인은 자동 승인하지 않고, orca plugin install의 approval_required(종료 3) 결과를 보여 준 뒤 수동 작업 대기(2)로 남긴다.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -14,7 +13,7 @@ export const LIST_TIMEOUT_MS = 15_000;
 export const INSTALL_TIMEOUT_MS = 60_000;
 
 const VALID_KINDS = new Set(['marketplace', 'git']);
-const VALID_SCOPES = new Set(['all', 'hosting']);
+const VALID_SCOPES = new Set(['all', 'optional']);
 const RUNTIME_OFF_RE = /econnrefused|econnreset|enotfound|not running|cannot connect|failed to connect|connect\s|socket|offline|unavailable|unreachable|no local orca|start orca/i;
 
 export function validateManifest(manifest) {
@@ -37,33 +36,9 @@ export function validateManifest(manifest) {
   return manifest;
 }
 
-// 호스팅 기기 판별: 명시적 표시 파일(~/.config/bootstrap/hosting)이 있거나
-// ~/.cloudflared/에 Cloudflare Tunnel 설정 파일(*.yml, *.yaml)이 있으면 호스팅 기기로 본다.
-// 디렉터리와 Cloudflare Access 클라이언트 토큰(*-jwks, *-token)은 제외한다.
-export function isHostingMachine({
-  home = homedir(),
-  configHome = process.env.XDG_CONFIG_HOME || join(home, '.config'),
-} = {}) {
-  if (existsSync(join(configHome, 'bootstrap', 'hosting'))) return true;
-  const cloudflaredDir = join(home, '.cloudflared');
-  if (!existsSync(cloudflaredDir)) return false;
-  try {
-    return readdirSync(cloudflaredDir, { withFileTypes: true }).some(entry => {
-      if (!/\.ya?ml$/i.test(entry.name)) return false;
-      if (entry.isFile()) return true;
-      if (entry.isSymbolicLink()) {
-        try { return statSync(join(cloudflaredDir, entry.name)).isFile(); } catch { return false; }
-      }
-      return false;
-    });
-  } catch {
-    return false;
-  }
-}
-
-export function selectPlugins(manifest, { hosting = false } = {}) {
+export function selectPlugins(manifest, approveMap = new Map()) {
   validateManifest(manifest);
-  return manifest.plugins.filter(plugin => plugin.scope === 'all' || (plugin.scope === 'hosting' && hosting));
+  return manifest.plugins.filter(plugin => plugin.scope === 'all' || approveMap.has(plugin.key));
 }
 
 export function parseInstalledPlugins(stdout) {
@@ -162,9 +137,6 @@ function runOrca(run, { orcaCommand, fallbackCli = ORCA_CLI }, args, timeout) {
 
 export function syncPlugins({
   manifest = JSON.parse(readFileSync(MANIFEST_PATH, 'utf8')),
-  home = homedir(),
-  configHome = process.env.XDG_CONFIG_HOME || join(home, '.config'),
-  hosting = isHostingMachine({ home, configHome }),
   dryRun = false,
   check = false,
   approveMap = new Map(),
@@ -176,7 +148,7 @@ export function syncPlugins({
   listTimeoutMs = LIST_TIMEOUT_MS,
   installTimeoutMs = INSTALL_TIMEOUT_MS,
 } = {}) {
-  const wanted = selectPlugins(manifest, { hosting });
+  const wanted = selectPlugins(manifest, approveMap);
   const listed = runOrca(run, { orcaCommand, fallbackCli }, ['plugin', 'list', '--environment', 'local', '--json'], listTimeoutMs);
 
   if (listed.error?.code === 'ENOENT') {
@@ -289,15 +261,12 @@ export function syncPlugins({
 export function parseCliArgs(args) {
   let check = false;
   let dryRun = false;
-  let hosting;
   const approveMap = new Map();
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--check') check = true;
     else if (arg === '--dry-run') dryRun = true;
-    else if (arg === '--hosting') hosting = true;
-    else if (arg === '--no-hosting') hosting = false;
     else if (arg === '--approve' || arg.startsWith('--approve=')) {
       const value = arg === '--approve' ? args[++i] : arg.slice('--approve='.length);
       const eq = value ? value.indexOf('=') : -1;
@@ -309,7 +278,7 @@ export function parseCliArgs(args) {
       throw new Error(`알 수 없는 인자: ${arg}`);
     }
   }
-  return { check, dryRun, hosting, approveMap };
+  return { check, dryRun, approveMap };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -318,7 +287,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const result = syncPlugins({
       check: parsed.check,
       dryRun: parsed.dryRun || process.env.DRY_RUN === '1',
-      hosting: parsed.hosting,
       approveMap: parsed.approveMap,
     });
     process.exitCode = result.status;
