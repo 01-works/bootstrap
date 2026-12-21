@@ -7,14 +7,14 @@
 //   slack-search forget                            키체인의 등록을 지움(그 뒤에만 setup을 다시 할 수 있음)
 //
 // - Infisical은 setup에서만, 키체인에 등록이 없음을 확인한 뒤에만 읽는다. 검색·재시작·오류·등록 없음에서는 읽지 않는다.
-// - 토큰은 로그인 키체인(서비스 SERVICE, 계정 "<팀>:<사용자>")에 확인 없이 읽을 앱 없이(-T "") 넣어 읽을 때 macOS 확인 창이
+// - 토큰은 로그인 키체인(서비스 SERVICE, 고정 계정 ACCOUNT, 주석 "<팀>:<사용자>")에 확인 없이 읽을 앱 없이(-T "") 넣어 읽을 때 macOS 확인 창이
 //   뜨게 한다. 사람이 "항상 허용"을 누르면 그 뒤로는 확인 없이 읽히므로 매번 확인을 보장하지는 않는다.
 //   넣을 때는 `security -i`의 stdin(16진수 -X)으로만 넘겨 인자·셸 기록·파일에 남지 않는다.
 // - 검색어 입력과 결과는 macOS 대화상자(osascript, 스크립트는 stdin)에만 보인다. 터미널에는 검색어·결과를 쓰지 않고
 //   화면을 지우는 제어 문자도 보내지 않는다. 검색어·결과는 파일·로그에 남지 않는다.
 // - 매 검색마다 auth.test로 팀·사용자·사용자 토큰과 x-oauth-scopes(읽기 범위 네 개와 정확히 같음)를 확인한다.
 // 패키지 없음, Node 18+.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -29,6 +29,9 @@ const TOOLS = { security: '/usr/bin/security', osascript: '/usr/bin/osascript' }
 const CHANNEL_TYPES = { public: 'public_channel', private: 'private_channel', im: 'im', mpim: 'mpim' };
 const TEAM = /^T[A-Z0-9]{2,20}$/, USER = /^[UW][A-Z0-9]{2,20}$/, TOKEN = /^xoxp-[A-Za-z0-9-]{10,250}$/;
 const NOT_FOUND = 44;  // security: 항목 없음
+// 계정 이름을 고정해 키체인이 서비스·계정당 한 항목만 받게 한다. 팀·사용자는 주석(-j)에 둔다.
+// setup은 Infisical을 읽기 전에 예약 항목을 먼저 넣어, 동시에 시작한 setup 중 하나만 진행한다.
+export const ACCOUNT = 'registration', PENDING = 'setup-pending';
 const USAGE = `개인 Mac에서 내 Slack 메시지를 찾는다(읽기 전용, 검색어·결과는 대화상자에만).
   slack-search setup --team <T…> --user <U…>   처음 한 번: Infisical 개인 override의 토큰을 로그인 키체인에 저장
   slack-search [--in public,private,im,mpim] [--limit 1~20] [--context]
@@ -44,7 +47,8 @@ const keychain = home => join(home, 'Library/Keychains/login.keychain-db');
 const children = new Set();
 let stopInfisical = () => {};  // setup이 infisical.mjs를 불러온 뒤에만 그 그룹 정리로 바뀐다(검색은 불러오지 않음)
 const stopAll = () => { stopInfisical(); for (const c of children) c.kill('SIGTERM'); };
-const exitOnSignal = () => { stopAll(); process.exit(130); };
+let releasePending = null;  // setup이 예약을 잡은 동안만: 신호로 끝날 때 그 예약을 지운다
+const exitOnSignal = () => { stopAll(); releasePending?.(); process.exit(130); };
 // setup의 개인값 조회부터 CLI 백업 덮기까지는 신호를 미뤘다가 덮은 뒤 끝낸다.
 const deferred = { active: false, signaled: false };
 function exec(command, args, { input, timeout = 30_000 } = {}) {
@@ -64,34 +68,51 @@ function exec(command, args, { input, timeout = 30_000 } = {}) {
   });
 }
 
-const MANUAL = `"키체인 접근" 앱의 로그인 키체인에서 이름이 ${SERVICE}인 암호 항목만 직접 지운 뒤 setup을 다시 하세요.`;
-
-/** 키체인 등록 상태. 비밀값을 읽지 않는 속성 조회(확인 창 없음).
- *  { acct, team, user } · { none } · { acct, invalid }(계정 형식만 다름, forget으로 정확히 지움) · { unknown }(계정을 읽을 수 없음, 수동 복구). 조회 실패는 Refused. */
-export async function registration(tools, home) {
-  const r = await exec(tools.security, ['find-generic-password', '-s', SERVICE, keychain(home)], { timeout: 15_000 });
+/** 고정 계정 항목의 속성(비밀값을 읽지 않아 확인 창 없음). 없으면 null. 조회 실패는 Refused. */
+async function attributes(tools, home, account) {
+  const r = await exec(tools.security, ['find-generic-password', '-s', SERVICE, '-a', account, keychain(home)], { timeout: 15_000 });
   if (r.error || r.timedOut) throw new Refused('키체인 등록 상태를 확인하지 못했습니다.');
-  if (r.status === NOT_FOUND) return { none: true };
+  if (r.status === NOT_FOUND) return null;
   // 지정한 키체인을 열지 못하면 security가 경고만 stderr에 내고 다른 키체인 결과를 돌려줄 수 있다(risk-review와 같은 판단).
   if (r.status !== 0 || r.stderr.trim()) throw new Refused(`키체인 등록 상태를 확인하지 못했습니다(종료 ${r.status}).`);
-  const acct = /^\s*"acct"<blob>="([^"\\]*)"\s*$/m.exec(r.stdout)?.[1];
-  // 빈 값·<NULL>·16진 표기·따옴표나 역슬래시가 든 값은 정확한 계정을 알 수 없다. 넓게 지우지 않고 수동 복구로 넘긴다.
-  if (!acct) return { unknown: true };
-  const [team, user, extra] = acct.split(':');
-  if (extra !== undefined || !TEAM.test(team ?? '') || !USER.test(user ?? '')) return { acct, invalid: true };
-  return { acct, team, user };
+  return r.stdout;
 }
 
-/** setup·검색 전에 등록이 쓸 수 있는 형식인지. 계정 값은 출력하지 않는다. */
+/** 키체인 등록 상태. { team, user } · { none } · { pending }(setup 진행 중이거나 중단) · { broken }(팀·사용자 기록이 다름).
+ *  이 서비스의 다른 계정 항목은 보지 않는다. */
+export async function registration(tools, home) {
+  const attrs = await attributes(tools, home, ACCOUNT);
+  if (attrs === null) return (await attributes(tools, home, PENDING)) === null ? { none: true } : { pending: true };
+  const [, team, user] = /^\s*"icmt"<blob>="([^":]*):([^":]*)"\s*$/m.exec(attrs) ?? [];
+  return TEAM.test(team ?? '') && USER.test(user ?? '') ? { team, user } : { broken: true };
+}
+
+/** setup·검색 전에 등록 상태를 확인한다. */
 function usable(reg) {
-  if (reg.invalid) throw new Refused('키체인 등록의 계정 형식이 다릅니다. slack-search forget으로 지운 뒤 setup을 다시 하세요.');
-  if (reg.unknown) throw new Refused(`키체인 등록의 계정을 읽을 수 없습니다. ${MANUAL}`);
+  if (reg.broken) throw new Refused('키체인 등록의 팀·사용자 기록이 다릅니다. slack-search forget으로 지운 뒤 setup을 다시 하세요.');
+  if (reg.pending) throw new Refused('다른 setup이 진행 중이거나 중단되었습니다. 진행 중인 setup이 없으면 slack-search forget 뒤 다시 하세요. Infisical은 읽지 않았습니다.');
   return reg;
 }
 
+/** security -i 한 줄로 고정 계정 항목을 넣는다(값은 16진, 인자·기록에 남지 않음). -T "": 확인 없이 읽을 앱을 두지 않는다.
+ *  -U 없음: 같은 계정 항목이 있으면 덮어쓰지 않고 'exists'. */
+async function addItem(tools, home, account, comment, value) {
+  const hex = Buffer.from(value, 'utf8').toString('hex');
+  const r = await exec(tools.security, ['-i'], { input: `add-generic-password -s ${SERVICE} -a ${account} -j ${comment} -T "" -X ${hex} ${keychain(home)}\n`, timeout: 120_000 });
+  // 대화형 모드는 명령이 실패해도 0으로 끝날 수 있어 stderr가 조금이라도 있으면 실패로 본다.
+  if (!r.error && !r.timedOut && r.status === 0 && !r.stderr.trim()) return 'ok';
+  return !r.error && !r.timedOut && /already exists/i.test(r.stderr) ? 'exists' : 'failed';
+}
+
+/** 고정 계정 항목 하나를 정확히 지운다. 'ok' · 'none' · 'failed'. */
+async function removeItem(tools, home, account) {
+  const r = await exec(tools.security, ['delete-generic-password', '-s', SERVICE, '-a', account, keychain(home)], { timeout: 120_000 });
+  return r.error || r.timedOut ? 'failed' : r.status === 0 ? 'ok' : r.status === NOT_FOUND ? 'none' : 'failed';
+}
+
 /** 토큰 읽기. 확인 없이 읽을 앱이 없으면 macOS 확인 창에서 사람이 허용해야 한다(최대 2분). "항상 허용" 뒤에는 창이 뜨지 않는다. */
-async function readToken(tools, home, acct) {
-  const r = await exec(tools.security, ['find-generic-password', '-s', SERVICE, '-a', acct, '-w', keychain(home)], { timeout: 120_000 });
+async function readToken(tools, home) {
+  const r = await exec(tools.security, ['find-generic-password', '-s', SERVICE, '-a', ACCOUNT, '-w', keychain(home)], { timeout: 120_000 });
   if (r.error || r.timedOut) throw new Refused('키체인 확인이 끝나지 않았습니다. 다시 실행하세요.');
   if (r.status !== 0 || r.stderr.trim()) throw new Refused(`키체인에서 토큰을 읽지 못했습니다(종료 ${r.status}). 확인 창에서 거부했으면 다시 실행하세요.`);
   const token = r.stdout.replace(/\n$/, '');
@@ -282,6 +303,36 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
   const { hostId } = await import('./sites-cli.mjs');
   const { id } = hostId(home);
   if (!id) throw new Refused('이 기기의 ID를 정하지 못했습니다(README "01 Sites"의 host-id). Infisical은 읽지 않았습니다.');
+  const acct = `${team}:${user}`;
+  const reserved = await addItem(tools, home, PENDING, acct, 'pending');
+  if (reserved === 'exists') usable({ pending: true });
+  if (reserved !== 'ok') throw new Refused('키체인에 setup 예약을 넣지 못했습니다. Infisical은 읽지 않았습니다.');
+  releasePending = () => spawnSync(tools.security, ['delete-generic-password', '-s', SERVICE, '-a', PENDING, keychain(home)], { stdio: 'ignore', timeout: 15_000 });
+  let stored = '';  // 넣은 토큰
+  try {
+    // 확인과 예약 사이에 다른 setup이 등록을 마쳤을 수 있다.
+    if (await attributes(tools, home, ACCOUNT) !== null) throw new Refused('이미 등록되어 있습니다. 다시 가져오려면 먼저 slack-search forget을 하세요. Infisical은 읽지 않았습니다.');
+    stored = await fetchAndStore({ home, team, user, acct, id, tools, fetchImpl, timeouts });
+  } finally {
+    releasePending = null;
+    const released = await removeItem(tools, home, PENDING);
+    // 예약이 없어졌으면 그 사이 forget이 실행된 것이다. 방금 넣은 등록도 지워 forget을 따른다.
+    if (stored && released !== 'ok') {
+      await removeItem(tools, home, ACCOUNT);
+      throw new Refused(released === 'none' ? 'setup 도중 forget이 실행되어 방금 넣은 등록을 지웠습니다. 필요하면 setup을 다시 하세요.'
+        : 'setup 예약을 지우지 못해 방금 넣은 등록도 지웠습니다. slack-search forget 뒤 다시 하세요.');
+    }
+  }
+  write('키체인에 넣었습니다. macOS 확인 창이 뜨면 "허용"을 누르세요. 창이 뜨지 않으면 확인 없이 읽히는 상태이니 forget 하세요.\n');
+  const back = await readToken(tools, home).catch(() => '');
+  if (back !== stored) throw new Refused('다시 읽은 값을 확인하지 못했습니다. slack-search forget 뒤 다시 하세요.');
+  write([`등록했습니다: ${acct}. 이후 검색은 Infisical을 읽지 않습니다.`,
+    `이제 Infisical ${SECRET.path} ${SECRET.key}의 개인 override 값을 지우세요(공유값 disabled는 그대로).`,
+    '키체인 확인 창에서는 "허용"만 누르세요. "항상 허용"을 누르면 그 뒤 검색은 확인 없이 토큰을 읽습니다.', ''].join('\n'));
+}
+
+/** 예약을 잡은 setup의 Infisical 조회·확인·저장. 넣은 토큰을 돌려준다. */
+async function fetchAndStore({ home, team, user, acct, id, tools, fetchImpl, timeouts }) {
   const { parseHosts, personalHosts } = await import('./host-table.mjs');
   const { openSecrets, runGroup, killGroups } = await import('./infisical.mjs');
   stopInfisical = killGroups;
@@ -319,28 +370,15 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
   if (token === 'disabled') throw new Refused(`${SECRET.key}에 본인 개인 override가 없습니다.`);
   if (!TOKEN.test(token)) throw new Refused(`${SECRET.key} 개인값이 Slack 사용자 토큰(xoxp-) 형식이 아닙니다.`);
   await verifyOwner(fetchImpl, { token, team, user });
-  const acct = `${team}:${user}`;
-  const hex = Buffer.from(token, 'utf8').toString('hex');
-  // -T "" : 확인 없이 읽을 앱을 두지 않는다. -U 없음: 같은 항목이 생겼으면 덮어쓰지 않고 실패한다.
-  const added = await exec(tools.security, ['-i'], { input: `add-generic-password -s ${SERVICE} -a ${acct} -T "" -X ${hex} ${keychain(home)}\n`, timeout: 120_000 });
-  // 대화형 모드는 명령이 실패해도 0으로 끝날 수 있어 stderr가 조금이라도 있으면 실패로 본다.
-  if (added.error || added.timedOut || added.status !== 0 || added.stderr.trim()) {
-    throw new Refused('키체인에 넣지 못했습니다. 아무것도 덮어쓰지 않았습니다.');
-  }
-  write('키체인에 넣었습니다. macOS 확인 창이 뜨면 "허용"을 누르세요. 창이 뜨지 않으면 확인 없이 읽히는 상태이니 forget 하세요.\n');
-  const back = await readToken(tools, home, acct).catch(() => '');
-  if (back !== token) throw new Refused('다시 읽은 값을 확인하지 못했습니다. slack-search forget 뒤 다시 하세요.');
-  write([`등록했습니다: ${acct}. 이후 검색은 Infisical을 읽지 않습니다.`,
-    `이제 Infisical ${SECRET.path} ${SECRET.key}의 개인 override 값을 지우세요(공유값 disabled는 그대로).`,
-    '키체인 확인 창에서는 "허용"만 누르세요. "항상 허용"을 누르면 그 뒤 검색은 확인 없이 토큰을 읽습니다.', ''].join('\n'));
+  if (await addItem(tools, home, ACCOUNT, acct, token) !== 'ok') throw new Refused('키체인에 넣지 못했습니다. 아무것도 덮어쓰지 않았습니다.');
+  return token;
 }
 
 async function forget({ home, tools, write }) {
-  const reg = await registration(tools, home);
-  if (reg.none) { write('등록이 없습니다.\n'); return; }
-  if (reg.unknown) throw new Refused(`키체인 등록의 계정을 읽을 수 없어 지우지 않았습니다. ${MANUAL}`);
-  const r = await exec(tools.security, ['delete-generic-password', '-s', SERVICE, '-a', reg.acct, keychain(home)], { timeout: 120_000 });
-  if (r.error || r.timedOut || r.status !== 0) throw new Refused('키체인에서 지우지 못했습니다.');
+  // 예약 먼저, 등록 나중: 진행 중인 setup은 예약이 없어진 것을 보고 자기가 넣은 등록을 지운다. 이 서비스의 다른 계정 항목은 건드리지 않는다.
+  const results = [await removeItem(tools, home, PENDING), await removeItem(tools, home, ACCOUNT)];
+  if (results.includes('failed')) throw new Refused('키체인에서 지우지 못했습니다.');
+  if (!results.includes('ok')) { write('등록이 없습니다.\n'); return; }
   write('이 기기의 키체인 등록을 지웠습니다. Slack 쪽 승인 취소는 앱 설정에서 하세요.\n');
 }
 
@@ -348,7 +386,7 @@ async function find({ home, tools, fetchImpl, write, types, limit, context }) {
   const reg = usable(await registration(tools, home));
   if (reg.none) throw new Refused('이 기기에 등록이 없습니다. 사람이 터미널에서 slack-search setup을 한 번 실행하세요. Infisical은 읽지 않았습니다.');
   write('키체인 확인 창이 뜨면 허용하세요. 그다음 검색어 대화상자가 뜹니다.\n');
-  const token = await readToken(tools, home, reg.acct);
+  const token = await readToken(tools, home);
   const asked = await ask(tools);
   if (asked.closed) { write(`${asked.closed} 검색하지 않았습니다.\n`); return; }
   if (!asked.query.trim()) { write('검색어가 비어 검색하지 않았습니다.\n'); return; }
