@@ -27,7 +27,7 @@ const hang = `fs.writeFileSync(process.env.FAKE_PID, String(process.pid)); for (
 writeFileSync(join(bin, 'infisical'), `${node}
 const a = process.argv.slice(2);
 note({ tool: 'infisical', args: a });
-const mode = process.env.FAKE_INF_MODE || '';
+const modes = (process.env.FAKE_INF_MODE || '').split(','), mode = modes[0];
 if (a[0] === 'profile') { if (mode === 'nologin') process.exit(1); process.stdout.write('tester\\n'); process.exit(0); }
 if (a[0] === 'login') process.exit(0);
 if (a[0] === 'secrets-manager') process.exit(mode === 'noproject' ? 1 : 0);
@@ -40,18 +40,17 @@ if (a[0] === 'secrets' && a[1] === 'get' && mode === 'hang') {
   const s = JSON.parse(process.env.FAKE_SECRETS || '{}');
   const path = a[a.indexOf('--path') + 1], over = a.find(x => x.startsWith('--secret-overriding=')).split('=')[1];
   const personalBefore = fs.readFileSync(process.env.FAKE_LOG, 'utf8').includes('"--secret-overriding=true"');
-  if (mode === 'scrubfail' && over === 'false' && personalBefore) process.exit(1);
+  if (modes.includes('scrubfail') && over === 'false' && personalBefore) process.exit(1);
   const value = s[path + ':' + a[2] + ':' + over] ?? '';
   // 실제 CLI(v0.45 packages/util/secrets.go)처럼 성공한 조회마다 경로별 백업을 덮어쓴다(파일 이름에 개인 override 여부가 없음).
-  const finish = () => {
-    const backup = process.env.FAKE_INF_BACKUP, saved = fs.existsSync(backup) ? JSON.parse(fs.readFileSync(backup, 'utf8')) : {};
-    fs.writeFileSync(backup, JSON.stringify({ ...saved, [path]: value }));
-    process.stdout.write(value);
-    process.exit(0);
-  };
-  // slowpersonal: 개인값 조회 중에 신호를 보낼 수 있게 1초 걸린다(백업은 응답 직전에 남긴다).
-  if (mode === 'slowpersonal' && over === 'true') { fs.writeFileSync(process.env.FAKE_PID, String(process.pid)); setTimeout(finish, 1000); }
-  else finish();
+  const backup = process.env.FAKE_INF_BACKUP, saved = fs.existsSync(backup) ? JSON.parse(fs.readFileSync(backup, 'utf8')) : {};
+  fs.writeFileSync(backup, JSON.stringify({ ...saved, [path]: value }));
+  const finish = () => { process.stdout.write(value); process.exit(0); };
+  // slowpersonal: 개인값 조회 중에 신호를 보낼 수 있게 1초 걸린다. stuckpersonal: 백업을 남긴 뒤 응답하지 않는다(기한 초과).
+  if (over === 'true' && (modes.includes('slowpersonal') || modes.includes('stuckpersonal'))) {
+    fs.writeFileSync(process.env.FAKE_PID, String(process.pid));
+    if (modes.includes('slowpersonal')) setTimeout(finish, 1000); else setInterval(() => {}, 1000);
+  } else finish();
 } else process.exit(1);
 `, { mode: 0o755 });
 writeFileSync(join(bin, 'security'), `${node}
@@ -128,7 +127,7 @@ const fetchImpl = (url, init) => {
   if (!String(url).startsWith(SLACK_API)) throw new Error('unexpected url');
   return fetch(process.env.FAKE_SLACK + String(url).slice(SLACK_API.length), { ...init, headers: { ...init.headers, 'x-test-url': String(url) } });
 };
-process.exit(await cli(process.argv.slice(2), { fetchImpl, platform: 'darwin',
+process.exit(await cli(process.argv.slice(2), { fetchImpl, platform: 'darwin', timeouts: process.env.FAKE_TIMEOUTS ? JSON.parse(process.env.FAKE_TIMEOUTS) : undefined,
   tools: { security: ${JSON.stringify(join(bin, 'security'))}, osascript: process.env.FAKE_OSASCRIPT_PATH || ${JSON.stringify(join(bin, 'osascript'))} } }));
 `);
 
@@ -539,6 +538,8 @@ test('HTTP·응답 오류는 이유 한 줄로, 본문·토큰·검색어 없이
   assert.throws(() => checkScopes(' search:read.public , search:read.private,search:read.im,search:read.mpim,identify'), /초과 identify/);
   assert.doesNotThrow(() => checkScopes(' search:read.public , search:read.private,search:read.im,search:read.mpim'));
   assert.throws(() => channelTypes('public,all'), /--in/);
+  for (const empty of ['', ' ', ',', ' , ']) assert.throws(() => channelTypes(empty), /--in/, `빈 --in(${JSON.stringify(empty)})은 넓히지 않고 거절`);
+  assert.equal(channelTypes(undefined).length, 4, '--in을 빼면 전체');
   assert.throws(() => channelTypes('__proto__'), /--in/);
   assert.equal(SLACK_API, 'https://slack.com/api/');
   const source = readFileSync(SCRIPT, 'utf8');
@@ -575,6 +576,22 @@ test('setup 신호 미룸: 개인값 조회 중 Ctrl+C·터미널 닫기에도 C
     assert.deepEqual(f.keychain(), {}, `${how}: 키체인에 넣지 않음`);
     assert.deepEqual(seen, [], `${how}: Slack 호출 없음`);
   }
+  // 덮기에 실패하면 미룬 신호보다 먼저 그 사실을 알린다.
+  reset();
+  let f = fixture({ env: { FAKE_INF_MODE: 'slowpersonal,scrubfail' } });
+  let r = await tty(f, ['setup', '--team', TEAM, '--user', USER], [['file', f.pid], ['sleep', 0.2], ['send', '\x03']]);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /백업을 공유값으로 덮지 못했습니다.*키체인에 넣지 않았습니다/s);
+  assert.deepEqual(f.keychain(), {});
+  // 개인값 조회가 setup 기한을 다 써도 덮기는 따로 기한을 받는다.
+  f = fixture({ env: { FAKE_INF_MODE: 'stuckpersonal', FAKE_TIMEOUTS: JSON.stringify({ setup: 2000, cleanup: 10_000 }) } });
+  r = await tty(f, ['setup', '--team', TEAM, '--user', USER]);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /개인값을 읽지 못했습니다\(시간 초과\)/);
+  assert.ok(await gone(f.pid), '멈춘 조회는 끝남');
+  assert.ok(!readFileSync(f.env.FAKE_INF_BACKUP, 'utf8').includes(TOKEN), '기한 초과 뒤에도 CLI 백업을 덮음');
+  assert.deepEqual(f.keychain(), {});
+  assert.deepEqual(seen, []);
 });
 
 test('대화상자 실행 실패는 취소·표시 성공이 아니라 오류(종료 1)이고, 오류에 검색어·결과를 싣지 않는다', async () => {

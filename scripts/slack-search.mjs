@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SERVICE = 'bootstrap.slack-search';
+const TIMEOUTS = { setup: 90_000, cleanup: 30_000 };  // setup의 Infisical 조회 전체, 개인값 뒤 백업 덮기
 export const SECRET = { path: '/slack', key: 'SLACK_PERSONAL_USER_TOKEN' };
 export const SLACK_API = 'https://slack.com/api/';
 export const SCOPES = ['search:read.im', 'search:read.mpim', 'search:read.private', 'search:read.public'];
@@ -160,8 +161,10 @@ export async function verifyOwner(fetchImpl, { token, team, user }) {
 }
 
 export function channelTypes(spec) {
-  const names = String(spec ?? '').split(',').map(s => s.trim()).filter(Boolean);
-  if (!names.length) return Object.values(CHANNEL_TYPES);
+  if (spec === undefined) return Object.values(CHANNEL_TYPES);
+  // 빈 값을 준 --in은 전체로 넓히지 않고 거절한다.
+  const names = String(spec).split(',').map(s => s.trim()).filter(Boolean);
+  if (!names.length) throw new Refused(`--in은 ${Object.keys(CHANNEL_TYPES).join(',')} 중에서 고릅니다.`);
   return [...new Set(names.map(n => {
     if (!Object.hasOwn(CHANNEL_TYPES, n)) throw new Refused(`--in은 ${Object.keys(CHANNEL_TYPES).join(',')} 중에서 고릅니다.`);
     return CHANNEL_TYPES[n];
@@ -270,7 +273,7 @@ function args(argv) {
 const isTerminal = (stdin, stdout) => Boolean(stdin.isTTY && stdout.isTTY);
 
 /** setup: 등록이 없을 때만, 개인 Mac에서, 공유값 disabled 확인 뒤 개인값을 읽어 키체인에 넣는다. */
-async function setup({ home, team, user, tools, fetchImpl, write }) {
+async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
   if (!TEAM.test(team ?? '') || !USER.test(user ?? '')) throw new Refused('setup --team T… --user U…(Slack 팀 ID와 본인 멤버 ID)가 필요합니다.');
   if (/\s/.test(keychain(home))) throw new Refused('홈 경로에 공백이 있어 키체인 명령을 안전하게 만들 수 없습니다.');
   const reg = usable(await registration(tools, home));
@@ -281,7 +284,7 @@ async function setup({ home, team, user, tools, fetchImpl, write }) {
   const { parseHosts, personalHosts } = await import('./host-table.mjs');
   const { openSecrets, runGroup, killGroups } = await import('./infisical.mjs');
   stopInfisical = killGroups;
-  const deadline = Date.now() + 90_000;
+  let deadline = Date.now() + timeouts.setup;
   const opened = await openSecrets((command, argv, options = {}) => runGroup(command, argv, options, deadline));
   if (opened.code) throw new Refused(`Infisical을 쓸 수 없습니다(${opened.code}).`);
   const table = await opened.get('HOST_WORK');
@@ -300,14 +303,16 @@ async function setup({ home, team, user, tools, fetchImpl, write }) {
   deferred.active = true;
   try {
     personal = await opened.get(SECRET.key, true, SECRET.path);
+    deadline = Date.now() + timeouts.cleanup;  // 개인값 조회가 기한을 다 써도 덮기는 따로 시간을 받는다
     scrub = await opened.get(SECRET.key, false, SECRET.path);
   } finally {
     deferred.active = false;
   }
-  if (deferred.signaled) exitOnSignal();
+  // 덮지 못했으면 미룬 신호보다 먼저 알린다.
   if (scrub.code || scrub.text.trim() !== 'disabled') {
     throw new Refused(`개인값을 읽은 뒤 Infisical CLI 백업을 공유값으로 덮지 못했습니다(${scrub.code ?? '공유값 다름'}). 키체인에 넣지 않았습니다. 온라인에서 setup을 다시 하세요.`);
   }
+  if (deferred.signaled) exitOnSignal();
   if (personal.code) throw new Refused(`개인값을 읽지 못했습니다(${personal.code}).`);
   const token = personal.text.trim();
   if (token === 'disabled') throw new Refused(`${SECRET.key}에 본인 개인 override가 없습니다.`);
@@ -356,7 +361,7 @@ async function find({ home, tools, fetchImpl, write, types, limit, context }) {
  * 반환값은 종료 코드.
  */
 export async function cli(argv, { home = homedir(), stdin = process.stdin, stdout = process.stdout, stderr = process.stderr,
-  fetchImpl = fetch, tools = TOOLS, platform = process.platform } = {}) {
+  fetchImpl = fetch, tools = TOOLS, platform = process.platform, timeouts = TIMEOUTS } = {}) {
   const write = s => stdout.write(s);
   const onSignal = () => { if (deferred.active) deferred.signaled = true; else exitOnSignal(); };
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
@@ -367,7 +372,7 @@ export async function cli(argv, { home = homedir(), stdin = process.stdin, stdou
     if (platform !== 'darwin') throw new Refused('macOS 로그인 키체인이 있는 개인 Mac에서만 씁니다.');
     if (!isTerminal(stdin, stdout)) throw new Refused('사람이 연 터미널에서만 실행합니다(입력·출력이 파이프이면 거절).');
     const [cmd, ...rest] = o._;
-    if (cmd === 'setup' && !rest.length) { await setup({ home, team: o.team, user: o.user, tools, fetchImpl, write }); return 0; }
+    if (cmd === 'setup' && !rest.length) { await setup({ home, team: o.team, user: o.user, tools, fetchImpl, write, timeouts }); return 0; }
     if (cmd === 'forget' && !rest.length) { await forget({ home, tools, write }); return 0; }
     if (o._.length) throw new Refused('검색어는 인자로 받지 않습니다(셸 기록에 남음). 인자 없이 실행하면 대화상자에서 입력합니다.');
     if (o.team || o.user) throw new Refused('--team·--user는 setup에서만 씁니다.');
