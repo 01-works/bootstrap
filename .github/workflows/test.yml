@@ -47,11 +47,13 @@ jobs:
           for file in "${files[@]}"; do
             # bootstrap.test.mjs checks every scripts/*.sh path, including nested step scripts.
             # This includes lib.sh, doctor.sh, 40-dotfiles.sh and 62-browser.sh.
+            # List only repo files the macOS tests read or run; scripts/ci-selection.test.mjs checks representative paths.
             case "$file" in
-              bootstrap.sh|install.sh|Brewfile|.githooks/*|home/*|macos/*|scripts/*.sh|scripts/fixtures/*|\
-              agents/orca-plugins.json|scripts/browser-use-setup.mjs|scripts/launch-agents.mjs|\
-              scripts/orca-plugins.mjs|scripts/orca-serve.mjs|scripts/slack-search.mjs|scripts/infisical.mjs|\
-              scripts/host-table.mjs|scripts/sites-cli.mjs|\
+              bootstrap.sh|install.sh|home/bootstrap/.local/bin/bootstrap|home/claude/.claude/settings.json|\
+              scripts/*.sh|scripts/fixtures/*|\
+              scripts/agent-skills.mjs|agents/orca-plugins.json|scripts/browser-use-setup.mjs|scripts/launch-agents.mjs|\
+              scripts/orca-plugins.mjs|scripts/orca-serve.mjs|\
+              home/bootstrap/.local/bin/slack-search|scripts/slack-search.mjs|scripts/infisical.mjs|scripts/host-table.mjs|scripts/sites-cli.mjs|\
               scripts/skill-paths.mjs|scripts/verifier-clock.mjs|.github/workflows/test.yml)
                 macos=true ;;
             esac

@@ -302,7 +302,8 @@ test('스킬 삭제 갱신은 기존 설치 링크만 정리하고 사용자 스
   f.push({
     'agents/skills/yw-supervisor/SKILL.md': null,
     'agents/skills/yw-chief-supervisor/SKILL.md': null,
-    'agents/skills/yw-workspace/SKILL.md': readFileSync(join(repo, 'agents/skills/yw-workspace/SKILL.md'), 'utf8'),
+    // 남는 저장소 스킬의 대역. 내용은 결과와 무관하고, 실제 스킬 파일을 옮기거나 지워도 이 테스트는 그대로 돈다.
+    'agents/skills/yw-workspace/SKILL.md': '---\nname: yw-workspace\ndescription: fixture\n---\n',
     'scripts/agent-skills.mjs': readFileSync(join(repo, 'scripts/agent-skills.mjs'), 'utf8'),
     'scripts/skill-paths.mjs': readFileSync(join(repo, 'scripts/skill-paths.mjs'), 'utf8'),
     'scripts/steps/64-orca.sh': orcaStep,
