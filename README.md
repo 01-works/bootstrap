@@ -259,7 +259,6 @@ scripts/sites-cli.mjs  개인 Mac의 01 Sites CLI 자동 연결 (자동 갱신�
 scripts/pi-api-key.py  Infisical의 DeepSeek 키를 Pi에 등록
 scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/bin/ws로 연결)
 scripts/api-credits.py  API 사용액을 조회해 workspace 설정 › AI › 사용량에 반영 (check는 조회만, push는 반영까지)
-scripts/ui-review-deliver.mjs  결정의 새 답을 물어본 Paseo 에이전트에게 알림 (Sites·검토함 서버가 실행)
 scripts/role.sh       기기 역할 (./bootstrap.sh role, roles 단계)
 scripts/verifier-logs.sh  verifier 기기의 읽기 전용 SSH 강제 명령
 scripts/doctor.sh     검증
