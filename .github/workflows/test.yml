@@ -15,6 +15,7 @@ env:
     scripts/dotfiles.test.mjs
     scripts/install.test.mjs
     scripts/role.test.mjs
+    scripts/slack-search.test.mjs
     scripts/update.test.mjs
     scripts/uv.test.mjs
     scripts/verifier-logs.test.mjs
@@ -52,6 +53,7 @@ jobs:
               scripts/*.sh|scripts/fixtures/*|\
               scripts/agent-skills.mjs|agents/orca-plugins.json|scripts/browser-use-setup.mjs|scripts/launch-agents.mjs|\
               scripts/orca-plugins.mjs|scripts/orca-serve.mjs|\
+              home/bootstrap/.local/bin/slack-search|scripts/slack-search.mjs|scripts/infisical.mjs|scripts/host-table.mjs|scripts/sites-cli.mjs|\
               scripts/skill-paths.mjs|scripts/verifier-clock.mjs|.github/workflows/test.yml)
                 macos=true ;;
             esac

@@ -84,6 +84,8 @@ test('macOS 테스트가 읽거나 실행하는 파일, macOS 테스트, 워크�
     ['home/bootstrap/.local/bin/bootstrap'],
     ['scripts/steps/40-dotfiles.sh'],
     ['scripts/update.test.mjs'],
+    ['home/bootstrap/.local/bin/slack-search'],
+    ['scripts/sites-cli.mjs'],
     ['README.md', 'scripts/lib.sh'],
   ]) assert.equal(s.macos(files), 'true', files.join(', '));
 });
