@@ -345,7 +345,8 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
       // 실행된 것이라 그 뒤에 지운다. 어느 경우든 자기 등록(주석까지 같은 항목)만 지운다.
       const unverified = state.writing && (!verified || deferred.signaled);
       const undone = unverified ? await removeItem(tools, home, ACCOUNT, comment) : null;
-      const released = await removeItem(tools, home, PENDING, comment);
+      // 되돌리지 못했으면 예약을 남겨 검색·새 setup이 그 등록을 쓰지 않게 한다(forget은 등록부터 지운다).
+      const released = undone === 'failed' ? 'kept' : await removeItem(tools, home, PENDING, comment);
       if (unverified || (state.writing && released !== 'ok')) {
         if ((undone ?? await removeItem(tools, home, ACCOUNT, comment)) === 'failed') {
           throw new Refused('setup을 끝내지 못했고 방금 넣은 키체인 등록도 지우지 못했습니다. slack-search forget을 다시 하세요.');
@@ -427,8 +428,10 @@ async function fetchAndStore({ home, team, user, comment, id, tools, fetchImpl, 
 async function forget({ home, tools, write }) {
   // 지정한 키체인을 열지 못하면 security가 다른 키체인으로 넘어갈 수 있다. 지우기 전에 경고 없는 조회로 확인한다(경고면 Refused).
   for (const account of [PENDING, ACCOUNT]) await attributes(tools, home, account);
-  // 예약 먼저, 등록 나중: 진행 중인 setup은 예약이 없어진 것을 보고 자기가 넣은 등록을 지운다. 이 서비스의 다른 계정 항목은 건드리지 않는다.
-  const results = [await removeItem(tools, home, PENDING), await removeItem(tools, home, ACCOUNT)];
+  // 등록 먼저, 예약 나중: 등록을 지우지 못하거나 그 사이 끊기면 예약이 남아 검색·새 setup이 남은 등록을 쓰지 않는다.
+  // 진행 중인 setup은 예약이 없어진 것을 보고 자기가 넣은 등록을 지운다. 이 서비스의 다른 계정 항목은 건드리지 않는다.
+  const results = [await removeItem(tools, home, ACCOUNT)];
+  if (results[0] !== 'failed') results.push(await removeItem(tools, home, PENDING));
   if (results.includes('failed')) throw new Refused('키체인에서 지우지 못했습니다.');
   if (!results.includes('ok')) { write('등록이 없습니다.\n'); return; }
   write('이 기기의 키체인 등록을 지웠습니다. Slack 쪽 승인 취소는 앱 설정에서 하세요.\n');
@@ -438,12 +441,16 @@ async function find({ home, tools, fetchImpl, write, types, limit, context }) {
   const reg = usable(await registration(tools, home));
   if (reg.none) throw new Refused('이 기기에 등록이 없습니다. 사람이 터미널에서 slack-search setup을 한 번 실행하세요. Infisical은 읽지 않았습니다.');
   write('키체인 확인 창이 뜨면 허용하세요. 그다음 검색어 대화상자가 뜹니다.\n');
+  // 읽는 사이·검색어를 받는 사이 등록이 바뀌었으면(forget, 그 뒤 새 setup 등) 읽은 값을 쓰지 않는다.
+  const unchanged = async () => {
+    if ((await registration(tools, home)).mark !== reg.mark) throw new Refused('키체인 등록이 바뀌어 검색하지 않았습니다. 필요하면 다시 실행하세요.');
+  };
   const token = await readToken(tools, home);
-  // 읽는 사이 등록이 바뀌었으면(forget 뒤 새 setup 등) 확인되지 않은 값일 수 있어 쓰지 않는다.
-  if ((await registration(tools, home)).mark !== reg.mark) throw new Refused('키체인 등록이 바뀌는 중이라 검색하지 않았습니다. 잠시 뒤 다시 실행하세요.');
+  await unchanged();
   const asked = await ask(tools);
   if (asked.closed) { write(`${asked.closed} 검색하지 않았습니다.\n`); return; }
   if (!asked.query.trim()) { write('검색어가 비어 검색하지 않았습니다.\n'); return; }
+  await unchanged();
   const pages = render(await search(fetchImpl, { token, team: reg.team, user: reg.user }, { query: asked.query, types, limit, context }));
   await show(tools, pages);
   write('끝났습니다.\n');

@@ -143,6 +143,7 @@ if (script.includes('defaultAnswer')) {
   else if (mode === 'fail') { process.stderr.write('execution error: ' + process.env.FAKE_QUERY + ' 비밀 (-2741)\\n'); process.exit(1); }
   else if (mode === 'crash') process.kill(process.pid, 'SIGKILL');
   else if (mode === 'weird') { process.stdout.write('?\\n'); process.exit(0); }
+  else if (mode === 'forget') { fs.writeFileSync(process.env.FAKE_KC, '{}'); process.stdout.write('=' + process.env.FAKE_QUERY + '\\n'); process.exit(0); }  // 입력하는 사이 다른 터미널에서 forget
   else { process.stdout.write('=' + process.env.FAKE_QUERY + '\\n'); process.exit(0); }
 } else {
   const pages = JSON.parse(/const pages = (.*);\\n/.exec(script)[1]);
@@ -441,8 +442,8 @@ test('검색: 재시작 포함 Infisical 0회, 확인 창 뒤 대화상자에서
   assert.deepEqual(tools(f, 'infisical'), [], '런타임 Infisical 0회(두 번 실행)');
   const order = log.map(x => x.tool === 'security' ? `security:${x.secret ? 'secret' : `attrs:${x.acct}`}` : `osascript:${x.kind}`);
   const attrs = [`security:attrs:${ACCOUNT}`, `security:attrs:${PENDING}`];
-  assert.deepEqual(order, Array(2).fill([...attrs, 'security:secret', ...attrs, 'osascript:ask', 'osascript:show']).flat(),
-    '등록·예약 확인 → 토큰 읽기 → 같은 등록이고 예약이 없는지 다시 확인한 뒤에만 사용');
+  assert.deepEqual(order, Array(2).fill([...attrs, 'security:secret', ...attrs, 'osascript:ask', ...attrs, 'osascript:show']).flat(),
+    '등록·예약 확인 → 토큰 읽기 → 같은 등록이고 예약이 없는지 다시 확인 → 검색어 받은 뒤 다시 확인하고 사용');
   assert.ok(log.filter(x => x.kind).every(x => !x.args || x.args.join(' ') === '-l JavaScript -'), '스크립트는 stdin으로만');
   const shown = log.filter(x => x.kind === 'show').map(x => x.pages.join('\n'));
   assert.ok(shown.every(p => p.includes(CONTENT) && !p.includes('\x1b') && !p.includes('evil-title\x07')));
@@ -522,9 +523,17 @@ test('forget: 이 도구 항목만 지우고, 그 뒤에만 setup이 다시 Infi
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(f.keychain(), {});
   assert.deepEqual(f.log().map(x => [x.cmd, x.acct, x.secret]), [['find-generic-password', PENDING, false], ['find-generic-password', ACCOUNT, false],
-    ['delete-generic-password', PENDING, undefined], ['delete-generic-password', ACCOUNT, undefined]], '경고 없는 조회로 키체인 확인 → 예약 먼저, 등록 나중');
+    ['delete-generic-password', ACCOUNT, undefined], ['delete-generic-password', PENDING, undefined]], '경고 없는 조회로 키체인 확인 → 등록 먼저, 예약 나중');
   r = await tty(f, ['forget']);
   assert.match(r.out, /등록이 없습니다/);
+  // 등록을 지우지 못하면 예약을 남겨, 남은 등록을 검색이 쓰지 않는다.
+  const k = fixture({ registered: true, items: [{ acct: PENDING, comment: `${TEAM}:${USER}:${MARK}`, value: 'pending' }], env: { FAKE_KC_MODE: 'deletefail' } });
+  r = await tty(k, ['forget']);
+  assert.equal(r.status, 2, r.out);
+  assert.deepEqual(Object.keys(k.keychain()).sort(), [`${SERVICE}|${PENDING}`, `${SERVICE}|${ACCOUNT}`].sort(), '예약 유지');
+  assert.match((await tty(fixture({ env: { FAKE_KC: k.env.FAKE_KC } }), [])).out, /다른 setup이 진행 중이거나 중단되었습니다/);
+  assert.equal((await tty(fixture({ env: { FAKE_KC: k.env.FAKE_KC } }), ['forget'])).status, 0);
+  assert.deepEqual(k.keychain(), {}, '다시 forget하면 미등록');
   // 지정한 키체인을 열지 못해 경고가 나면 다른 키체인을 지울 수 있으므로 아무것도 지우지 않는다.
   const w = fixture({ registered: true, env: { FAKE_KC_MODE: 'warn' } });
   const before = JSON.stringify(w.keychain());
@@ -743,6 +752,11 @@ test('다시 읽기 실패: 거부·시간 초과·값 다름·중단이면 이�
   assert.equal(r.status, 2, r.out);
   assert.match(r.out, /setup을 끝내지 못했고 방금 넣은 키체인 등록도 지우지 못했습니다\. slack-search forget을 다시 하세요/);
   assert.ok(!r.out.includes('xoxp-'));
+  assert.deepEqual(Object.keys(d.keychain()).sort(), [`${SERVICE}|${PENDING}`, `${SERVICE}|${ACCOUNT}`].sort(), '되돌리지 못하면 예약을 남김');
+  const ds = fixture({ env: { FAKE_KC: d.env.FAKE_KC } });
+  r = await tty(ds, []);
+  assert.match(r.out, /다른 setup이 진행 중이거나 중단되었습니다/, '남은 미확인 등록을 검색이 쓰지 않음');
+  assert.ok(!ds.log().some(x => x.secret));
   r = await tty(fixture({ env: { FAKE_KC: d.env.FAKE_KC } }), ['forget']);
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(d.keychain(), {});
@@ -770,10 +784,18 @@ test('미확인 등록: setup 확인 전·검색 중 등록이 바뀌면 검색�
   const f = fixture({ registered: true, env: { FAKE_KC_MODE: 'readswap' } });
   r = await tty(f, []);
   assert.equal(r.status, 2, r.out);
-  assert.match(r.out, /등록이 바뀌는 중이라 검색하지 않았습니다/);
+  assert.match(r.out, /등록이 바뀌어 검색하지 않았습니다/);
   assert.ok(!f.log().some(x => x.tool === 'osascript'));
   assert.deepEqual(seen, []);
   assert.ok(!r.out.includes('xoxp-'));
+  // 검색어 대화상자가 열린 사이 forget하면 읽어 둔 토큰·검색어를 Slack에 보내지 않는다.
+  reset();
+  const q = fixture({ registered: true, env: { FAKE_OSA_MODE: 'forget' } });
+  r = await tty(q, []);
+  assert.equal(r.status, 2, r.out);
+  assert.match(r.out, /등록이 바뀌어 검색하지 않았습니다/);
+  assert.deepEqual(seen, [], 'Slack 호출 없음');
+  assert.ok(!q.log().some(x => x.kind === 'show'));
 });
 
 test('HTTP·응답 오류는 이유 한 줄로, 본문·토큰·검색어 없이. 운영 주소는 고정', async () => {
