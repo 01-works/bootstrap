@@ -12,7 +12,7 @@
 
 ```sh
 guide=$(realpath ~/.claude/CLAUDE.md) &&
-  awk '/^## / { show = ($0 == "## 자사 서비스 공통 기준") } show' "${guide%/home/claude/.claude/CLAUDE.md}/README.md"
+  LC_ALL=C awk '/^## / { show = ($0 == "## 자사 서비스 공통 기준") } show' "${guide%/home/claude/.claude/CLAUDE.md}/README.md"
 ```
 
 ## 서비스 이름
