@@ -338,7 +338,8 @@ async function setup({ home, team, user, tools, fetchImpl, write, timeouts }) {
     // 다시 읽기까지 예약·되돌리기 보호 안에서 한다. 확인 창을 기다리는 중 신호가 오면 읽기를 끊고 되돌린다.
     write('키체인에 넣었습니다. macOS 확인 창이 뜨면 "허용"을 누르세요. 창이 뜨지 않으면 확인 없이 읽히는 상태이니 forget 하세요.\n');
     deferred.interrupt = true;
-    verified = await readToken(tools, home, timeouts.read).catch(() => '') === stored;
+    // 넣는 사이 이미 신호가 왔으면 확인 창을 띄우지 않고 바로 되돌린다.
+    if (!deferred.signaled) verified = await readToken(tools, home, timeouts.read).catch(() => '') === stored;
   } finally {
     try {
       deferred.interrupt = false;
@@ -449,8 +450,15 @@ export async function lockedStep(step, { tools, home, comment }) {
   const out = o => process.stdout.write(`${JSON.stringify(o)}\n`);
   if (step === 'forget') {
     // 등록 먼저, 예약 나중: 등록을 지우지 못하면 예약이 남아 검색·새 setup이 남은 등록을 쓰지 않는다.
-    const results = [await removeItem(tools, home, ACCOUNT)];
-    if (results[0] !== 'failed') results.push(await removeItem(tools, home, PENDING));
+    // 지정한 키체인을 열지 못하면 security가 다른 키체인으로 넘어갈 수 있어, 잠금 안에서 지우기 직전마다 경고 없는 조회로 확인한다.
+    const results = [];
+    try {
+      for (const account of [ACCOUNT, PENDING]) {
+        await attributes(tools, home, account);
+        results.push(await removeItem(tools, home, account));
+        if (results.at(-1) === 'failed') break;
+      }
+    } catch (e) { return out({ results, message: e instanceof Refused ? e.message : undefined }); }
     return out({ results });
   }
   if (step !== 'publish') return out({ step: 'error' });
@@ -469,13 +477,12 @@ export async function lockedStep(step, { tools, home, comment }) {
 }
 
 async function forget({ home, tools, write, timeouts }) {
-  // 지정한 키체인을 열지 못하면 security가 다른 키체인으로 넘어갈 수 있다. 지우기 전에 경고 없는 조회로 확인한다(경고면 Refused).
-  for (const account of [PENDING, ACCOUNT]) await attributes(tools, home, account);
   // 삭제는 setup의 예약 확인·넣기와 같은 잠금 안에서 한다. 진행 중인 setup은 예약이 없어진 것을 보고 멈추거나 자기 등록을 지운다.
   // 이 서비스의 다른 계정 항목은 건드리지 않는다.
   const r = await locked(tools, home, timeouts, 'forget', {});
   if (r.busy) throw new Refused('다른 slack-search가 키체인을 바꾸는 중이라 잠금을 얻지 못했습니다. 지우지 않았습니다. 잠시 뒤 forget을 다시 하세요.');
   const results = Array.isArray(r.results) ? r.results : ['failed'];
+  if (r.message) throw new Refused(`${r.message}${results.includes('ok') ? ' 등록은 지웠지만 예약은 남았습니다. forget을 다시 하세요.' : ' 지우지 않았습니다.'}`);
   if (results.includes('failed')) throw new Refused('키체인에서 지우지 못했습니다.');
   if (!results.includes('ok')) { write('등록이 없습니다.\n'); return; }
   write('이 기기의 키체인 등록을 지웠습니다. Slack 쪽 승인 취소는 앱 설정에서 하세요.\n');

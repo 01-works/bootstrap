@@ -536,9 +536,8 @@ test('forget: 이 도구 항목만 지우고, 그 뒤에만 setup이 다시 Infi
   let r = await tty(f, ['forget']);
   assert.equal(r.status, 0, r.out);
   assert.deepEqual(f.keychain(), {});
-  assert.deepEqual(f.log().map(x => [x.cmd, x.acct, x.secret]), [['find-generic-password', PENDING, false], ['find-generic-password', ACCOUNT, false],
-    ['delete-generic-password', ACCOUNT, undefined], ['delete-generic-password', PENDING, undefined]],
-    '경고 없는 조회로 키체인 확인 → (잠금 안에서) 등록 먼저, 예약 나중');
+  assert.deepEqual(f.log().map(x => [x.cmd, x.acct, x.secret]), [['find-generic-password', ACCOUNT, false], ['delete-generic-password', ACCOUNT, undefined],
+    ['find-generic-password', PENDING, false], ['delete-generic-password', PENDING, undefined]], '잠금 안에서 지우기 직전마다 경고 없는 조회로 키체인 확인, 등록 먼저 예약 나중');
   r = await tty(f, ['forget']);
   assert.match(r.out, /등록이 없습니다/);
   // 등록을 지우지 못하면 예약을 남겨, 남은 등록을 검색이 쓰지 않는다.
@@ -879,6 +878,13 @@ test('키체인 잠금: setup의 넣기 구간과 forget의 삭제가 끼어들�
   assert.ok(added > 0 && forgot > added, `forget 삭제는 넣기가 끝난 뒤: ${added} ${forgot}`);
   assert.deepEqual(f.keychain(), {}, 'forget 뒤 미등록');
 
+  // 넣는 사이 신호가 오면 확인 창(다시 읽기)을 띄우지 않고 바로 되돌린다.
+  reset();
+  f = fixture({ env: { FAKE_KC_MODE: 'slowcheck' } });
+  r = await tty(f, argv, [['file', f.pid], ['term']]);
+  assert.equal(r.status, 130, r.out);
+  assert.ok(!f.log().some(x => x.secret), '다시 읽기 없음');
+  assert.deepEqual(f.keychain(), {}, '넣은 등록과 예약을 되돌림');
   // 넣기 직전 확인에서 setup 본체가 강제 종료돼도 잠금 아래 자식이 넣기·직후 확인을 끝낸다. 예약이 남아 검색은 막히고, forget 한 번이면 미등록이다.
   reset();
   f = fixture({ env: { FAKE_KC_MODE: 'slowcheck' } });
