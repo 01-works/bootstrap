@@ -1,7 +1,7 @@
 // 사용자 LaunchAgent: 에이전트 전용 Chrome, (모든 기기) 저장소 자동 갱신, (설정 파일이 있는 기기) 위험 경로 PR 리뷰.
 // plist에는 이 기기의 절대 경로가 들어가므로 저장소에 두지 않고 여기서 만든다.
 // 기기 역할(scripts/role.sh)이 끈 등록은 만들지 않고, 있으면 내린다.
-import { chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, closeSync, constants as fsConstants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -99,10 +99,12 @@ const jobLoadedPathMatches = (job, path) => {
   return !!match && samePath(match[1], path);
 };
 
-function writeExclusiveStaging(staging, content) {
+// mode: 바꿔 넣을 파일의 기존 권한. 주면 umask와 관계없이 그대로 둔다.
+function writeExclusiveStaging(staging, content, mode = null) {
   const fd = openSync(staging, 'wx');
   try {
     writeFileSync(fd, content);
+    if (mode !== null) fchmodSync(fd, mode);
     closeSync(fd);
   } catch (error) {
     try { closeSync(fd); } catch {}
@@ -192,6 +194,7 @@ function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
     return check ? 1 : 2;
   }
   const current = fileState === 'file' ? readFileSync(path, 'utf8') : null;
+  const currentMode = fileState === 'file' ? lstatSync(path).mode & 0o7777 : null;
   const domain = `gui/${uid}`;
   const inspect = () => run('/bin/launchctl', ['print', `${domain}/${def.label}`], { encoding: 'utf8' });
   const loaded = () => inspect().status === 0;
@@ -219,6 +222,11 @@ function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
     keepLoadedMissingPlist = true;
   }
   if (current !== null && current !== want) {
+    // 쓰기 권한이 없는 plist는 사람이 막아 둔 것이다. 바꾸지 않고 등록도 하지 않는다.
+    try { accessSync(path, fsConstants.W_OK); } catch {
+      console.error(`자동 시작 plist에 쓰기 권한이 없음: ${def.label}. 바꾸지 않고 등록하지 않음 → ${path} 확인 후 ./bootstrap.sh update`);
+      return 2;
+    }
     const job = inspect();
     replaceLoaded = job.status === 0;
     // 같은 레이블을 다른 경로에서 로드한 작업은 이 기기의 등록이 아니므로 내리지 않는다.
@@ -275,7 +283,7 @@ function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
         }
       } else {
         // 새 파일로 바꿔 넣는다. 그사이 plist 자리에 링크가 생겨도 링크 대상은 덮어쓰지 않는다.
-        renameSync(writeExclusiveStaging(`${path}.new.${process.pid}`, want), path);
+        renameSync(writeExclusiveStaging(`${path}.new.${process.pid}`, want, currentMode), path);
       }
       wroteNewPlist = true;
       diskExpected = want;
@@ -311,7 +319,7 @@ function ensureAgent(def, { home, check, dryRun, noRestart, run, uid }) {
           }
           if (!unchangedOnDisk(diskExpected)) throw new Error('plist가 외부에서 변경됨');
           if (!unchangedOnDisk(current)) {
-            restoreTemp = writeExclusiveStaging(`${path}.restore.${process.pid}`, current);
+            restoreTemp = writeExclusiveStaging(`${path}.restore.${process.pid}`, current, currentMode);
             if (!unchangedOnDisk(diskExpected)) throw new Error('plist가 외부에서 변경됨');
             renameSync(restoreTemp, path);
             restoreTemp = null;

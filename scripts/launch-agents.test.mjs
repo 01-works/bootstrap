@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, lstatSync, statSync, rmSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, lstatSync, statSync, rmSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -407,6 +407,37 @@ test('내용이 다른 plist라도 같은 레이블을 다른 경로에서 로�
   assert.ok(f.calls.every(call => call === 'print'), '내리거나 올리지 않음');
   assert.equal(readFileSync(target, 'utf8'), 'my own job\n');
   assert.ok(lstatSync(path).isSymbolicLink());
+});
+
+test('plist 권한: 쓰기 권한이 없는 plist는 바꾸지 않고 등록하지 않으며, 바꿔 넣는 plist와 복구본은 기존 권한을 유지한다', t => {
+  const f = fixture(t);
+  const label = LABELS['agent-chrome'], path = f.agentPath(label);
+  const mode = () => statSync(path).mode & 0o777;
+  mkdirSync(join(path, '..'), { recursive: true });
+  writeFileSync(path, 'my own chrome plist\n', { mode: 0o444 });
+  chmodSync(path, 0o444);
+  for (const noRestart of [true, false]) {
+    assert.equal(apply({ ...f.options, laptop: false, only: 'agent-chrome', noRestart }), 2, `noRestart=${noRestart}`);
+  }
+  assert.ok(f.calls.every(call => call === 'print'), '내리거나 올리지 않음');
+  assert.equal(f.loaded.has(label), false);
+  assert.equal(readFileSync(path, 'utf8'), 'my own chrome plist\n');
+  assert.equal(mode(), 0o444);
+
+  chmodSync(path, 0o600);
+  assert.equal(apply({ ...f.options, laptop: false, only: 'agent-chrome' }), 0);
+  assert.equal(readFileSync(path, 'utf8'), plist(definitions({ home: f.home, laptop: false, env: {} })['agent-chrome']));
+  assert.equal(mode(), 0o600, '권한을 넓히지 않는다');
+
+  // 교체 뒤 등록이 실패하면 이전 내용과 권한으로 되살린다.
+  writeFileSync(path, 'old chrome plist\n');
+  f.failBootstrap(1);
+  const original = console.error;
+  console.error = () => {};
+  try { assert.throws(() => apply({ ...f.options, laptop: false, only: 'agent-chrome' }), /launchctl bootstrap 실패/); } finally { console.error = original; }
+  assert.equal(readFileSync(path, 'utf8'), 'old chrome plist\n');
+  assert.equal(mode(), 0o600);
+  assert.equal(f.loaded.has(label), true, '이전 등록 복구');
 });
 
 test('역할이 끈 등록도 다른 경로에서 로드된 작업이면 내리지 않고 plist를 지우지 않는다', t => {
