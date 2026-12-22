@@ -223,7 +223,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 | `/ai` | `GPT_API_KEY_*`, `ANTHROPIC_API_KEY_*` | 일반 API 호출. GPT 키는 Codex에서 거절되는 계정이 있어 Pi 등 일반 API로 부른다([risk-review](agents/risk-review.md)) |
 | `/ai` | `DEEPSEEK_API_KEY` | [Pi에 DeepSeek 등록](agents/orca.md#deepseek-가져오기-pi) |
 | `/ai` | `ELEVENLABS_API_KEY`, `FAL_AI_API_KEY`, `FIRECRAWL_API_KEY`, `FIREWORKS_API_KEY`, `TRIPO_API_KEY` | 각 서비스 API |
-| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 현재 `scripts/api-credits.py`의 `check`(사용량 확인)와 `push`(workspace 반영)는 모두 실행할 때마다 Infisical에서 키와 기준 정보를 다시 읽어 초기 1회 원칙에 어긋난다. `CREDIT_META`는 계정별 기준액과 집계 시작일이다. 모든 계정에 둘 다 있어야 전송하고, 계정을 없앨 때는 키와 함께 그 항목도 지운다(남아 있으면 전송하지 않음). `*`는 대문자·숫자·밑줄 1~60자이며 어긋난 이름이 있으면 조회·전송하지 않는다 |
+| `/ai-admin` | `GPT_ADMIN_KEY_*`, `ANTHROPIC_ADMIN_KEY_*`, `CREDIT_META` | 초기 설정 때만 가져온다. `scripts/api-credits.py`는 해당 환경 변수가 하나라도 있으면 환경만, 없으면 로그인 키체인의 서비스 `bootstrap.api-credits`·계정 `sync`에 등록한 이름→문자열 값 JSON만 사용한다. `CREDIT_META`는 계정별 기준액과 집계 시작일이다. 모든 계정에 둘 다 있어야 전송하고, 계정을 없앨 때는 키와 함께 그 항목도 지운다(남아 있으면 전송하지 않음). `*`는 대문자·숫자·밑줄 1~60자이며 어긋난 이름이 있으면 조회·전송하지 않는다 |
 | `/cloudflare` | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Cloudflare 계정과 API 접근 |
 | `/figma` | `ADMIN_TOKEN`, `COMMENT_READ_TOKEN` | Figma 관리와 댓글 조회 |
 | `/npm` | `NPM_TOKEN` | npm 인증 |
@@ -240,6 +240,27 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 | `/slack` | `SLACK_PERSONAL_USER_TOKEN` | [Slack 개인 검색](#slack-개인-검색)의 초기 1회 가져오기. 공유값은 `disabled`, 토큰은 본인 개인 override에만 두고 가져온 뒤 지운다 |
 | `/verifier` | `VERIFIER_HEARTBEAT_URL`, `VERIFIER_STATUS_TOKEN` | verifier 상태 보고 |
 | `/workspace` | `WORKSPACE_MASTER_KEY_B64` | workspace 마스터 키 |
+
+## API 사용액 전송용 로그인 키체인 초기 등록
+
+1. 예약을 멈춘 상태에서 해당 Mac의 로그인 사용자로 진행한다. `kc`는 실제 `~/Library/Keychains/login.keychain-db`의 절대 경로다. 파일이 없거나 경로에 공백·따옴표·역슬래시가 있으면 중단한다. `/usr/bin/security find-generic-password -s bootstrap.api-credits -a sync KC`로 기존 등록을 확인하고, 항목 없음(종료 44)일 때만 진행한다. 기존 항목을 덮어쓰지 않는다.
+2. `/ai-admin`에서 위 관리자 키와 `CREDIT_META`만 고른다. 관리자 키 형식과 계정 목록이 메타데이터와 일치하는지 확인하고 각 계정의 `budget`과 `since`를 검증한다. `CREDIT_META`도 공백 없는 JSON **문자열**로 넣는다. 초기 설정 프로세스에서만 로그인한 Infisical CLI로 `services` 프로젝트의 `prod`를 읽는다(`--output json --expand=false --include-imports=false --silent`). 로그인 만료·오프라인 백업·중복 이름·빈 값이면 중단한다. 응답과 키체인 명령의 stdout·stderr는 모두 프로세스 안에서 캡처한다. 값과 오류 원문을 출력하거나 명령 인자·셸 기록·파일·plist에 넣지 않는다.
+3. 아래는 메모리의 이름→문자열 사전 `values`를 등록할 때 쓰는 Python 입력 구성이다. 긴 JSON은 16진수 `-X`로 두 배가 되면 잘릴 수 있다. `-w`와 값이 들어간 **한 줄 전체**를 `/usr/bin/security -i`의 표준 입력으로만 보낸다. 개행과 경로까지 포함해 3,999바이트 이상이면 쓰기 전에 중단한다. 분할하거나 잘라 넣지 않는다.
+
+```python
+import json, secrets, subprocess
+
+service, account = "bootstrap.api-credits", "sync"
+tag = "initial-" + secrets.token_hex(10)
+blob = json.dumps(values, separators=(",", ":"), ensure_ascii=True)
+safe = blob.replace('\\', '\\\\').replace('"', '\\"')
+line = f"add-generic-password -s {service} -a {account} -j {tag} -w {safe} {kc}\n".encode()
+if any(c.isspace() or c == "'" for c in safe) or len(line) >= 3999:
+    raise ValueError("키체인 입력 형식이나 길이를 확인하세요")
+result = subprocess.run(["/usr/bin/security", "-i"], input=line, capture_output=True, timeout=30)
+```
+
+4. 같은 서비스·계정과 이번 주석 `-j TAG`로 `find-generic-password`에 `-w KC`를 붙여 읽는다. 두 명령 모두 종료 0, stderr 없음, 읽은 stdout에서 끝 개행을 뺀 바이트가 `blob.encode()`와 같을 때만 성공이다. 중단·시간 초과·불일치 때는 `delete-generic-password -s bootstrap.api-credits -a sync -j TAG KC`로 이번 항목만 정리하고 삭제 결과를 확인한다. 예약은 검증 뒤 복원한다. 이후 실행·재시작·예약에서는 Infisical에 접근하지 않는다.
 
 ## Slack 개인 검색
 

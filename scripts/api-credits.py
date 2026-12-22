@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Infisical /ai-admin의 Admin Key로 API 사용액을 조회해 workspace(설정 › AI › 사용량)에 올린다.
+"""로컬 Admin Key로 API 사용액을 조회해 workspace(설정 › AI › 사용량)에 올린다.
 
   api-credits.py check   조회만 하고 결과 JSON을 출력한다
   api-credits.py push    모든 계정을 조회했을 때만 scripts/ws.mjs credits-sync로 올린다
 
-Infisical에는 쓰지 않는다. 키 등록·수정은 Infisical 화면에서 한다. 키 값은 요청 헤더로만 쓰고 출력·오류·전송에 넣지 않는다.
+키 값은 요청 헤더로만 쓰고 출력·오류·전송에 넣지 않는다.
 workspace는 받은 현황으로 전체를 바꾸므로, 실패하거나 빠진 계정이 하나라도 있으면 올리지 않고 기존 현황을 둔다.
 push하려면 모든 계정의 기준액과 시작일이 CREDIT_META에 있어야 한다. 없으면 check만 기본값으로 계산해
 "checkOnly": true를 붙여 보여 준다(ws credits-sync는 이 출력을 거절한다).
@@ -32,11 +32,7 @@ import urllib.parse
 import urllib.request
 
 
-INFISICAL_DOMAIN = "https://app.infisical.com/api"
-INFISICAL_PROJECT_ID = "7cc30bec-94ce-45b0-b1c7-e1613de839fd"
-INFISICAL_PATH = "/ai-admin"
-# 오프라인이면 CLI가 마지막 백업을 내고 stderr에만 알린다(scripts/infisical.mjs와 같은 판정).
-OFFLINE_BACKUP = re.compile(r"serving secrets from last successful fetch|Unable to fetch the latest secret", re.I)
+SECURITY = "/usr/bin/security"
 
 # 계정별 기준액·집계 시작일: {"GPT_ADMIN_KEY_<계정>": {"budget": "200", "since": "2026-01-01"}}.
 # 기본값은 check에서만 쓴다. push에 쓰면 항목이 지워졌을 때 틀린 잔액이 맞는 값을 덮어쓴다.
@@ -78,41 +74,23 @@ def child_env():
     return {name: os.environ[name] for name in CHILD_ENV if name in os.environ}
 
 
-def infisical_secrets():
-    """/ai-admin 시크릿을 {이름: 값}으로 읽는다. 온전한 최신 목록이 아니면 멈춘다."""
-    cli = shutil.which("infisical")
-    if not cli:
-        raise SyncError("Infisical CLI가 없습니다.")
-    env = child_env()
-
-    def run(*args, timeout=10):
-        return subprocess.run([cli, *args, "--silent"], cwd="/", env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
-
+def local_secrets():
+    """환경과 키체인의 서로 다른 계정 목록을 섞지 않는다."""
+    values = {k: v for k, v in os.environ.items() if k == META_SECRET or k.startswith(ADMIN_PREFIXES)}
+    if values:
+        return values
     try:
-        current = run("profile", "current", "--plain")
-        profile = current.stdout.strip()
-        if current.returncode or not profile or "\n" in profile:
-            raise SyncError("Infisical에 로그인되어 있지 않습니다. `infisical login`이 필요합니다.")
-        login = ["--profile", profile, "--domain", INFISICAL_DOMAIN]
-        for command in (["login", "status"], ["secrets-manager", "projects", "get", INFISICAL_PROJECT_ID]):
-            if run(*command, *login).returncode:
-                raise SyncError("Infisical 로그인이 만료됐거나 프로젝트 접근 권한이 없습니다.")
-        got = run("secrets", *login, "--projectId", INFISICAL_PROJECT_ID, "--env", "prod", "--path", INFISICAL_PATH,
-                  "--output", "json", "--expand=false", timeout=20)
-    except subprocess.TimeoutExpired:
-        raise SyncError("Infisical 응답 시간이 초과됐습니다.") from None
-    if got.returncode:
-        raise SyncError(f"Infisical {INFISICAL_PATH} 목록을 읽지 못했습니다.")
-    if OFFLINE_BACKUP.search(got.stderr):
-        raise SyncError(f"Infisical {INFISICAL_PATH}의 최신 목록 대신 오프라인 백업을 받아 쓰지 않습니다.")
-    try:
-        secrets = {s["secretKey"]: s["secretValue"] for s in json.loads(got.stdout)}
-    except (ValueError, TypeError, KeyError):
-        secrets = None
-    if secrets is None or not all(isinstance(text, str) for pair in secrets.items() for text in pair):
-        raise SyncError(f"Infisical {INFISICAL_PATH} 목록의 형식을 읽지 못했습니다.")
-    return secrets
+        result = subprocess.run([SECURITY, "find-generic-password", "-s", "bootstrap.api-credits",
+                                 "-a", "sync", "-w", str(Path.home() / "Library/Keychains/login.keychain-db")],
+                                stdin=subprocess.DEVNULL, capture_output=True, env=child_env(), timeout=15)
+        if result.returncode or result.stderr:
+            raise SyncError("로그인 키체인에서 API 사용액 설정을 읽지 못했습니다.")
+        values = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise SyncError("로컬 API 사용액 설정을 읽지 못했습니다.") from None
+    if not isinstance(values, dict) or not all(isinstance(v, str) for v in values.values()):
+        raise SyncError("로컬 API 사용액 설정 형식이 잘못됐습니다.")
+    return values
 
 
 def accounts_of(secrets):
@@ -125,7 +103,7 @@ def accounts_of(secrets):
         raise SyncError(f"{META_SECRET}가 비었거나 JSON 객체가 아닙니다.")
     # 틀린 이름을 버리면 그 계정만 빠진 현황이 전체를 덮는다. 이름에 키를 붙여 넣었을 수 있어 이름은 되풀이하지 않는다.
     if any(name.startswith(ADMIN_PREFIXES) and not ADMIN_SECRET.fullmatch(name) for name in secrets):
-        raise SyncError(f"Infisical {INFISICAL_PATH}에 이름 형식이 틀린 Admin Key가 있어 조회하지 않았습니다(기존 현황 유지). "
+        raise SyncError("로컬 설정에 이름 형식이 틀린 Admin Key가 있어 조회하지 않았습니다(기존 현황 유지). "
                         "이름은 GPT_ADMIN_KEY_ 또는 ANTHROPIC_ADMIN_KEY_ 뒤에 대문자·숫자·밑줄 1~60자여야 합니다.")
     accounts = []
     for name in sorted(secrets):
@@ -144,7 +122,7 @@ def accounts_of(secrets):
         accounts.append({"name": name, "tag": match[1], "label": match[2], "key": secrets[name].strip(),
                          "budget": Fraction(budget), "since": since, "defaulted": not {"budget", "since"} <= set(entry)})
     if not accounts:
-        raise SyncError(f"Infisical {INFISICAL_PATH}에 Admin Key가 없습니다.")
+        raise SyncError("로컬 설정에 Admin Key가 없습니다.")
     if len(accounts) > MAX_ACCOUNTS:
         raise SyncError(f"계정이 {MAX_ACCOUNTS}개를 넘습니다.")
     missing = set(meta) - {account["name"] for account in accounts}
@@ -325,7 +303,7 @@ def push(snapshot, lock):
 
 def sync(command):
     with push_lock() if command == "push" else nullcontext() as lock:
-        accounts = accounts_of(infisical_secrets())
+        accounts = accounts_of(local_secrets())
         defaulted = ", ".join(account["name"] for account in accounts if account["defaulted"])
         if defaulted and command == "push":
             raise SyncError(f"{META_SECRET}에 기준액(budget)이나 시작일(since)이 없는 계정이 있어 올리지 않았습니다(기존 현황 유지): {defaulted}")

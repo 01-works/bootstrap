@@ -39,20 +39,14 @@ def with_meta(keys, **over):
 
 
 LISTING = with_meta(KEYS)
-READ_ONLY = [["profile", "current"], ["login", "status"], ["secrets-manager", "projects", "get"], ["secrets", "--profile"]]
-
-# 받은 인자를 남기고, LISTING_MODE에 따라 목록 조회만 실패시키는 가짜 infisical.
-FAKE_INFISICAL = f"""#!{sys.executable}
+FAKE_SECURITY = f"""#!{sys.executable}
 import json, os, sys
 home = os.environ['HOME']
-with open(home + '/infisical.log', 'a') as log:
+with open(home + '/security.log', 'a') as log:
     log.write(json.dumps({{'args': sys.argv[1:], 'env': dict(os.environ)}}) + '\\n')
-if sys.argv[1] == 'profile':
-    print('fixture-profile')
-elif sys.argv[1] == 'secrets':
-    sys.stdout.write(open(home + '/listing').read())
-    sys.stderr.write(open(home + '/listing-err').read())
-    sys.exit(int(open(home + '/listing-code').read()))
+sys.stdout.write(open(home + '/listing').read())
+sys.stderr.write(open(home + '/listing-err').read())
+sys.exit(int(open(home + '/listing-code').read()))
 """
 
 
@@ -62,6 +56,7 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location('api_credits', sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
+mod.SECURITY = "security"
 real = mod.http_get_json
 mod.http_get_json = lambda url, headers: real(
     url.replace('https://api.openai.com', sys.argv[2]).replace('https://api.anthropic.com', sys.argv[2]), headers)
@@ -117,7 +112,11 @@ class SyncTests(unittest.TestCase):
         (self.home / "bin").mkdir()
         (self.home / ".config/ws").mkdir(parents=True)
         (self.home / ".config/ws/url").write_text(self.ws.url)
-        self.executable("infisical", FAKE_INFISICAL)
+        self.executable("infisical", '#!/bin/sh\ntouch "$HOME/infisical.log"\nexit 1\n')
+        self.executable("security", FAKE_SECURITY)
+        self.enter_security = patch.object(mod, "SECURITY", "security")
+        self.enter_security.start()
+        self.addCleanup(self.enter_security.stop)
         self.executable("cloudflared", "#!/bin/sh\nenv > \"$HOME/cloudflared-env\"\nprintf test-token\n")
         self.executable("node", f'#!/bin/sh\nenv > "$HOME/node-env"\nexec "{shutil.which("node")}" "$@"\n')
         self.listing(LISTING)
@@ -128,14 +127,13 @@ class SyncTests(unittest.TestCase):
         path.chmod(0o755)
 
     def listing(self, secrets, code=0, stderr=""):
-        text = secrets if isinstance(secrets, str) else json.dumps(
-            [{"secretKey": k, "secretValue": v} for k, v in secrets.items()])
+        text = secrets if isinstance(secrets, str) else json.dumps(secrets)
         (self.home / "listing").write_text(text)
         (self.home / "listing-err").write_text(stderr)
         (self.home / "listing-code").write_text(str(code))
 
     def run_main(self, *argv, openai=None, anthropic=None):
-        """실제 main을 돌린다. 바꾸는 것은 API 응답뿐이고 가짜 infisical과 실제 ws.mjs를 자식 프로세스로 실행한다."""
+        """실제 main을 돌린다. 바꾸는 것은 API 응답뿐이고 가짜 security와 실제 ws.mjs를 자식 프로세스로 실행한다."""
         self.api_urls = []
 
         def api(url, headers):
@@ -156,14 +154,16 @@ class SyncTests(unittest.TestCase):
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = mod.main(list(argv))
         text = out.getvalue()
-        log = self.home / "infisical.log"
+        self.assertFalse((self.home / "infisical.log").exists())
+        log = self.home / "security.log"
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-        # 모든 시험에 공통: 키 원문·일부가 출력·전송·명령 인자에 없고 Infisical에는 읽기 명령만 보낸다.
+        # 모든 시험에 공통: 키 원문·일부가 출력·전송·명령 인자에 없고 키체인은 지정된 등록만 읽는다.
         for leaked in (text, json.dumps(self.ws.requests), json.dumps(calls)):
             for part in ("sk-", "fixture-openai", "fixture-anthropic"):
                 self.assertNotIn(part, leaked)
         for call in calls:
-            self.assertTrue(any(call["args"][:len(c)] == c for c in READ_ONLY), call)
+            self.assertEqual(call["args"], ["find-generic-password", "-s", "bootstrap.api-credits", "-a", "sync", "-w",
+                                            str(self.home / "Library/Keychains/login.keychain-db")])
             self.assertEqual(call["env"]["HOME"], str(self.home))
             self.assertNotIn("planted", call["env"].values())
         for seen in (self.home / "node-env", self.home / "cloudflared-env"):
@@ -172,6 +172,14 @@ class SyncTests(unittest.TestCase):
 
     def pushed(self):
         return [json.loads(r["body"]) for r in self.ws.requests]
+
+    def test_environment_never_mixes_with_keychain(self):
+        with patch.dict(os.environ, LISTING, clear=True):
+            self.assertEqual(mod.local_secrets(), LISTING)
+        with patch.dict(os.environ, {"CREDIT_META": LISTING["CREDIT_META"]}, clear=True):
+            with self.assertRaises(mod.SyncError):
+                mod.accounts_of(mod.local_secrets())
+        self.assertFalse((self.home / "security.log").exists())
 
     def test_push_sends_costs_through_ws(self):
         self.listing({**with_meta(KEYS, ANTHROPIC_ADMIN_KEY_B={"budget": "300", "since": "2026-02-01"}), "OTHER": "x"})
@@ -196,16 +204,16 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.pushed(), [])
 
     def test_unreadable_listing_never_queries_or_sends(self):
-        good = json.dumps([{"secretKey": k, "secretValue": v} for k, v in LISTING.items()])
+        good = json.dumps(LISTING)
         cases = {
             "명령 실패": (good, 1, OPENAI),
-            "오프라인 백업": (good, 0, "Unable to fetch the latest secret(s) due to connection error, serving secrets from last successful fetch"),
+            "키체인 경고": (good, 0, OPENAI),
             "깨진 JSON": (good[:-5], 0, ""),
             "빈 출력": ("", 0, ""),
             "null": ("null", 0, ""),
             "객체": (json.dumps({"error": OPENAI}), 0, ""),
             "값 없는 항목": (json.dumps([{"secretKey": "GPT_ADMIN_KEY_A"}]), 0, ""),
-            "문자열이 아닌 값": (json.dumps([{"secretKey": "GPT_ADMIN_KEY_A", "secretValue": None}]), 0, ""),
+            "문자열이 아닌 값": (json.dumps({"GPT_ADMIN_KEY_A": None}), 0, ""),
             "빈 목록": ("[]", 0, ""),
             "대상 없음": ({"GPT_API_KEY_A": "x"}, 0, ""),
         }
@@ -370,7 +378,7 @@ class SyncTests(unittest.TestCase):
                 self.ws.requests.clear()
                 code, text = self.run_main(command, openai=openai_page(1), anthropic=anthropic_page("100"))
                 self.assertEqual((code, self.api_urls, self.ws.requests), (1, [], []), text)
-                self.assertEqual(text, "오류: Infisical /ai-admin에 이름 형식이 틀린 Admin Key가 있어 조회하지 않았습니다(기존 현황 유지). "
+                self.assertEqual(text, "오류: 로컬 설정에 이름 형식이 틀린 Admin Key가 있어 조회하지 않았습니다(기존 현황 유지). "
                                        "이름은 GPT_ADMIN_KEY_ 또는 ANTHROPIC_ADMIN_KEY_ 뒤에 대문자·숫자·밑줄 1~60자여야 합니다.\n")
         # 접두사가 다른 이름은 그대로 무시하고, 60자 라벨은 정상 계정이다.
         longest = "ANTHROPIC_ADMIN_KEY_" + "Z" * 60
