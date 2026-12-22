@@ -115,6 +115,51 @@ test('tasks: --due today/week 변환, 필터 요청 본문, 결과 web_url과 �
   assert.deepEqual(requests[2].body, { op: 'tasks' });
 });
 
+test('알림: task·edit-task의 --remind-at과 reminders 요청, 빈 값은 해제', async (t) => {
+  const reminder = { remind_at: '2026-12-23T00:00:00.000Z', remind_at_kst: '2026-12-23 09:00', fired_at: null, outcome: null };
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: req.body.op === 'reminders'
+    ? { count: 1, reminders: [{ task_id: 8, title: '할 일', ...reminder }] }
+    : { id: 8, title: '할 일', due_date: null, labels: [], reminder: req.body.remind_at ? reminder : null } }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  const made = await runWs(['task', '3', '휙 담당자에게 전화', '2026-12-24', '--remind-at', 'due-1d'], { home });
+  assert.equal(made.code, 0, made.stderr);
+  assert.deepEqual(requests[0].body, { op: 'task', project_id: '3', title: '휙 담당자에게 전화', due_date: '2026-12-24', remind_at: 'due-1d' });
+  const at = await runWs(['edit-task', '8', '--remind-at', '2026-12-23 15:00'], { home });
+  assert.equal(at.code, 0, at.stderr);
+  assert.deepEqual(requests[1].body, { op: 'task_edit', task_id: '8', remind_at: '2026-12-23 15:00' });
+  const clear = await runWs(['edit-task', '8', '--remind-at', ''], { home });
+  assert.equal(clear.code, 0, clear.stderr);
+  assert.deepEqual(requests[2].body, { op: 'task_edit', task_id: '8', remind_at: '' });
+  const list = await runWs(['reminders'], { home });
+  assert.equal(list.code, 0, list.stderr);
+  assert.equal(JSON.parse(list.stdout).reminders[0].web_url, `${url}/?m=tasks&id=8`);
+  const one = await runWs(['reminders', '--all', '--task', '8'], { home });
+  assert.equal(one.code, 0, one.stderr);
+  assert.deepEqual(requests.slice(3).map((r) => r.body), [{ op: 'reminders' }, { op: 'reminders', all: true, task_id: '8' }]);
+  const count = requests.length;
+  for (const bad of [['reminders', '--task', 'x'], ['reminders', 'extra'], ['edit-task', '8', '--remind-at']]) {
+    const r = await runWs(bad, { home });
+    assert.equal(r.code, 1, bad.join(' '));
+  }
+  assert.equal(requests.length, count, '잘못된 사용은 서버로 보내지 않는다');
+  assert.match((await runWs(['help'], { home })).stdout, /--remind-at/);
+});
+
+test('알림: remind_at을 모르는 예전 서버면 일부만 처리됐다고 알리고 1로 끝난다', async (t) => {
+  const { url } = await withServer(t, (req, res) => json(res, { ok: true, data: { id: 8, title: '할 일', due_date: null, labels: [] } }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  for (const args of [['task', '3', '전화', '--remind-at', 'due'], ['edit-task', '8', '--remind-at', '2026-12-23 15:00']]) {
+    const r = await runWs(args, { home });
+    assert.equal(r.code, 1, args.join(' '));
+    assert.match(r.stderr, /일부만 처리됨/);
+    assert.equal(JSON.parse(r.stdout).id, 8, '저장된 할 일은 그대로 출력한다');
+  }
+  const plain = await runWs(['edit-task', '8', '--title', '새 제목'], { home });
+  assert.equal(plain.code, 0, plain.stderr);
+});
+
 test('edit-task: --status 요청, 끝이 잘린 내용 거절과 본문 중간 …(잘림) 인용 허용', async (t) => {
   const { url, requests } = await withServer(t, (req, res) => {
     json(res, { ok: true, data: {

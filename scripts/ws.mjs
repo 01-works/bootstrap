@@ -19,9 +19,13 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
                                                --work는 Google 캘린더 일정을 빼고 업무 항목만
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
-  ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>]
-  ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용>]
-                                               제목·마감일(""는 지움)·라벨 전체·상태·내용 전체를 새 값으로
+  ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>] [--remind-at <시각>]
+  ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용>] [--remind-at <시각>]
+                                               제목·마감일(""는 지움)·라벨 전체·상태·내용 전체·알림을 새 값으로
+                                               --remind-at: 이 계정에만 보이는 1회 알림(workspace 화면의 알림, 누르면 할 일로).
+                                               "YYYY-MM-DD HH:MM"(한국 시간), YYYY-MM-DD(그날 09:00), due(마감일 09:00),
+                                               due-1d(마감 하루 전 09:00), ""·none(해제). 마감일과 별개, 마감 없어도 됨
+  ws reminders [--all] [--task <할 일 번호>]    내 할 일 알림(기본 아직 안 온 것, 빠른 순). --all은 지난 것도
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
                                                task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
   ws estimating                                견적 산정 공통 기준
@@ -104,14 +108,14 @@ const localDay = (offset = 0) => {
 };
 // Options after the positional arguments, one `--name value` pair at a time from the left (so a value may look like
 // an option), and the arguments left over. A named option with no value, or an empty one, is a usage error
-// (`--due ""` is allowed: it clears the date). A name in `many` may repeat and collects a list.
+// (`--due ""` and `--remind-at ""` are allowed: they clear). A name in `many` may repeat and collects a list.
 function options(rest, names, usage, many = []) {
   const opts = {}; const left = [];
   for (let i = 0; i < rest.length; i += 1) {
     const name = rest[i];
     if (!names.includes(name)) { left.push(name); continue; }
     const value = rest[i += 1];
-    if (value === undefined || (value === '' && name !== '--due')) fail(usage);
+    if (value === undefined || (value === '' && name !== '--due' && name !== '--remind-at')) fail(usage);
     if (many.includes(name)) (opts[name.slice(2)] ??= []).push(value);
     else opts[name.slice(2)] = value;
   }
@@ -300,25 +304,35 @@ function request(cmd, args) {
       return { op: 'schedule', ...(from ? { from } : {}), ...(to ? { to } : {}), ...(query ? { query } : {}) };
     }
     case 'task': {
-      const usage = 'ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--milestone <번호>] [--label <이름>]… [--body <내용 또는 ->] (제목에 공백이 있으면 따옴표로)';
-      const { opts, left } = options(args.slice(2), ['--milestone', '--label', '--body'], usage, ['--label']); // after the title, so a title may be anything
+      const usage = 'ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--milestone <번호>] [--label <이름>]… [--body <내용 또는 ->] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d>] (제목에 공백이 있으면 따옴표로)';
+      const { opts, left } = options(args.slice(2), ['--milestone', '--label', '--body', '--remind-at'], usage, ['--label']); // after the title, so a title may be anything
       const milestone = opts.milestone;
       const labels = opts.label;
       const body = bodyOf(opts.body, usage);
       args = [...args.slice(0, 2), ...left];
       if (args.length < 2 || args.length > 3) fail(usage);
-      return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(labels ? { labels } : {}), ...(body ? { body } : {}) };
+      // The server reads the time (Korean time unless a zone is written) and refuses a past one; '' sets none.
+      const remind = opts['remind-at'];
+      return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(labels ? { labels } : {}), ...(body ? { body } : {}), ...(remind ? { remind_at: remind } : {}) };
     }
     case 'edit-task': {
-      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용 또는 ->] (라벨은 전체를 바꿈)';
-      const { opts, left } = options(args.slice(1), ['--title', '--due', '--label', '--status', '--body'], usage, ['--label']);
+      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용 또는 ->] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
+      const { opts, left } = options(args.slice(1), ['--title', '--due', '--label', '--status', '--body', '--remind-at'], usage, ['--label']);
       const { title, due, label: labels, status } = opts;
+      const remind = opts['remind-at'];
       if (status !== undefined && !TASK_STATUSES.includes(status)) fail(usage);
-      if (args.length < 1 || left.length || [title, due, labels, status, opts.body].every((v) => v === undefined)) fail(usage); // before stdin is read
+      if (args.length < 1 || left.length || [title, due, labels, status, opts.body, remind].every((v) => v === undefined)) fail(usage); // before stdin is read
       const body = bodyOf(opts.body, usage);
       // A truncated read (`ws get task` from an older server) must not be saved back over the whole body.
       if (body?.trimEnd().endsWith('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
-      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body } : {}) };
+      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
+    }
+    case 'reminders': {
+      const usage = 'ws reminders [--all] [--task <할 일 번호>]';
+      const all = args.includes('--all');
+      const { opts, left } = options(args.filter((a) => a !== '--all'), ['--task'], usage);
+      if (left.length || (opts.task !== undefined && !/^\d+$/.test(opts.task))) fail(usage);
+      return { op: 'reminders', ...(all ? { all: true } : {}), ...(opts.task ? { task_id: opts.task } : {}) };
     }
     case 'style':
     case 'estimating':
@@ -417,6 +431,9 @@ function decorate(baseUrl, body, data, workOnly) {
     return data;
   }
   if (body.op === 'task' || body.op === 'task_edit') return withLink(baseUrl, 'task', data);
+  if (body.op === 'reminders') {
+    return Array.isArray(data.reminders) ? { ...data, reminders: data.reminders.map((r) => (r?.task_id ? { ...r, web_url: page(baseUrl, 'tasks', r.task_id) } : r)) } : data;
+  }
   // A quote shows in its project's detail.
   const quoteLink = (q) => (q && typeof q === 'object' && q.project_id ? { ...q, web_url: page(baseUrl, 'projects', q.project_id) } : q);
   if (body.op === 'quote_list') return Array.isArray(data.quotes) ? { ...data, quotes: data.quotes.map(quoteLink) } : data;
@@ -723,6 +740,10 @@ if (body.op === 'quote_render') {
   const saved = saveRendered(body, out.data);
   if (saved.problems?.length) process.stderr.write(`${saved.problems.map((p) => `ws: 확인 필요: ${p}`).join('\n')}\n`);
   finishWith(saved.project_id ? { ...saved, web_url: page(url, 'projects', saved.project_id) } : saved, saved.problems?.length ? 1 : 0);
+} else if ((body.op === 'task' || body.op === 'task_edit') && body.remind_at !== undefined && !Object.hasOwn(out.data ?? {}, 'reminder')) {
+  // A server from before 할 일 알림 ignores remind_at: the rest was saved, the reminder was not. Said, and exit 1.
+  process.stderr.write('ws: 일부만 처리됨: 할 일은 저장됐지만 이 workspace 서버는 알림(--remind-at)을 지원하지 않아 알림은 정해지지 않았습니다. 서버를 업데이트한 뒤 ws edit-task <할 일 번호> --remind-at …으로 다시 정해 주세요.\n');
+  finishWith(decorate(url, body, out.data, workOnly), 1);
 } else {
   process.stdout.write(`${JSON.stringify(decorate(url, body, out.data, workOnly), null, process.stdout.isTTY ? 2 : 0)}\n`);
 }
