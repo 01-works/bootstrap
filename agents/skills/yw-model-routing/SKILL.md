@@ -42,5 +42,6 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 
 - 단순 Builder의 Pi 모델은 실행 기기에서 `orca agent models --agent pi --json`으로 확인한다. Astra는 `isDefault`가 참이고 `/gpt-6.3-astra`로 끝나는 전체 ID를 `--model`에 넘긴다. DeepSeek Flash는 `deepseek/deepseek-flash`, OpenRouter만 쓰는 기기에서는 `openrouter/deepseek/deepseek-v4.1-flash`를 쓴다.
 - `gemini-4-neon`은 구독 1계정이라 용량이 작다. 스캔·교차검증 결과는 결함 후보로 다룬다.
+- **Scan Reviewer / Cross-check:** 권한 확인 없이 도는 워커(예: `antigravity`)에는 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 `git status`로 확인한다. `Scan Reviewer / Cross-check`는 비밀값이 있는 저장소에 쓰지 않는다.
 - Fable은 기본 배정과 자동 대체에서 제외한다. 수동 선택은 가능하다.
 - 표에 적힌 상황 밖에서 `high`나 심층 리뷰를 쓰지 않는다.
