@@ -22,11 +22,12 @@ VM에 준 메모리는 macOS에서 그만큼 빠진다. 16GB 기기에서 8GB VM
 
 Colima VM(VZ·virtiofs)의 공유 폴더에서 `pnpm install` 등으로 파일을 대량으로 다루면 폴더를 지운 뒤에도 게스트 캐시 때문에 macOS 파일 핸들이 열린 채로 남을 수 있다. 열린 파일 수가 시스템 한도(`kern.maxfiles`)에 도달하면 `ENFILE` 오류로 새 프로세스 실행이 실패하고, Orca 데몬이 종료돼 모든 에이전트의 연결이 끊길 수 있다.
 
-평소 `kern.num_files`는 `kern.maxfiles`의 몇 % 수준이다. VM을 중단하지 않고 파일 핸들을 반환하려면 두 번째 명령으로 게스트 캐시를 비운다. 다른 프로필을 쓰면 `default`를 해당 프로필 이름으로 바꾼다.
+평소 `kern.num_files`는 `kern.maxfiles`의 몇 % 수준이다. 다음 명령으로 사용량과 한도를 확인한다.
 
 ```sh
 sysctl kern.num_files kern.maxfiles
-colima ssh -p default -- sudo sh -c 'sync; echo 2 > /proc/sys/vm/drop_caches'
 ```
 
-Resource Ops 자동화는 15분마다 열린 파일 수를 확인하고 한도의 20%를 초과하면 위 명령으로 게스트 캐시를 비운다.
+공유 환경에서는 유휴 상태라도 VM을 자동으로 중지하지 않는다. 어느 한 곳에라도 대기·예약·점유 중인 작업이 있거나 Docker가 응답하지 않거나 상태를 확인할 수 없으면 모든 VM 조작과 수동 캐시 비우기를 보류한다. 작업 큐나 잠금은 강제로 해제하지 않는다.
+
+유일한 예외는 승인된 일부 대상에 15분 간격의 타이머를 설치하고 그 타이머로 게스트의 dentry·inode 캐시를 회수하는 것이다. 첫 실행 후 열린 파일 수가 줄었지만 장기 효과는 아직 확인되지 않았다.
