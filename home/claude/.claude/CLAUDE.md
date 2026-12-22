@@ -18,15 +18,20 @@ guide=$(realpath ~/.claude/CLAUDE.md) &&
 
 ## 서비스 이름
 
-아래 이름은 따옴표가 없어도 이 서비스를 뜻한다. 쓰는 법은 진입점을 따른다.
+아래 이름은 따옴표가 없어도 이 서비스를 뜻한다. 접속 주소는 각 제품의 안내 문서에서 확인한다.
 
-| 이름 | 서비스 | 진입점 |
+| 이름 | 용도 | 진입점과 로그인 |
 |---|---|---|
-| ws | 회사 업무 앱 workspace(프로젝트·할 일·일정) | `yw-workspace` 스킬 |
-| sites | 01 Sites(웹사이트 기획·검수 편집기, 새 화면 확인, 사이트별 시트) | `sites` CLI(`sites --help`), 그 저장소 README |
-| review | 사용자 결정·화면 확인. 일반·운영 결정은 Orca 봇(`Needs you`), 화면 확인은 01 Sites(`sites candidate add`) | `agents/orca.md`, `sites` CLI |
-| media | 콘텐츠 제작 파이프라인 | 그 저장소 README |
-| 01sw, sw | 01 SOFTWARE 제품 | 그 저장소 AGENTS.md |
+| ws | 회사 업무 앱 workspace(프로젝트·할 일·일정, 관리자·직원용 Hermes 대화) | workspace 저장소 README에서 앱을 연다. Cloudflare Access 인증 코드는 초대된 이메일로 온다. CLI는 `yw-workspace` 스킬과 `ws login <workspace 주소>` |
+| office-watch | 사무실 매물 수집·지도·비교 | workspace 저장소 README의 별도 앱. 회사 계정과 ws 관리자가 Cloudflare Access로 접속 |
+| 01sw, sw | 01 SOFTWARE의 사이트·콘텐츠 관리와 결제 | 웹에서 Google 또는 이메일·비밀번호로 로그인 후 대시보드. 개발은 제품 저장소 AGENTS.md |
+| sites | 01 Sites(웹사이트 기획·검수 편집기, 새 화면 확인, 사이트별 시트) | 01sw 로그인 후 조직·프로젝트 권한으로 이용. CLI는 `sites --help`, 계정 연결은 ‘내 컴퓨터’. 운영 안내는 `feat/sites-workflows` 브랜치 README |
+| review | 사용자 결정·화면 확인 | 일반·운영 결정은 Orca 봇의 `Needs you`, 화면 확인은 01 Sites의 `sites candidate add`. `agents/orca.md`와 `sites` CLI 참고 |
+| media | 콘텐츠 제작 파이프라인과 영상 편집기 | README ‘브라우저에서 고치기’. 기존 주소는 Cloudflare Access. 새 주소로 전환 중에는 같은 브라우저에서 허용된 01sw 계정으로 먼저 로그인한 뒤 새 주소를 연다 |
+| Porta | 3D 미팅·화면 공유 | CLOUDFLARE.md의 미팅룸에서 이메일·비밀번호로 로그인. 초대 전용 방은 초대 링크로 참여 |
+| 01 Works | 회사 소개·포트폴리오 | 공개 웹은 로그인 없이 열람. 운영 웹 안내는 `apps/web/README.md` |
+| Soil | 협동 게임·맵 제작 | `map-editor/docs/OPERATIONS.md`의 공개 게임은 로그인 없이 플레이. 에디터는 Cloudflare Access로 접속 |
+| 게임 사전 | 게임 장르 사전과 내 라이브러리(전환 중) | 사전은 로그인 없이 열람한다. 기존 주소의 ‘내 라이브러리’는 브라우저 백업 내보내기·가져오기를 지원한다. 새 주소의 라이브러리는 이메일을 인증한 01sw 운영자 전용이다. 자동 복귀 적용 전에는 로그인 후 새 주소를 다시 연다 |
 
 - 그냥 "workspace"는 Orca workspace다. 메모·할 일·일정 이야기면 ws로 본다. 갈리면 묻는다.
 - review는 "review에 올려·review에서 확인해"처럼 장소로 쓰면 위 표의 결정·화면 확인 장소이고, "review해·리뷰해"처럼 동사로 쓰면 코드 리뷰다. 갈리면 묻는다.

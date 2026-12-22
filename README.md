@@ -2,6 +2,8 @@
 
 새 Mac을 받아서 내 작업 환경으로 만드는 저장소. macOS 초기 설정, 개발 도구, 코딩 에이전트까지.
 
+사내 업무 앱과 자사 제품의 용도·접속 방법은 [서비스 이름](home/claude/.claude/CLAUDE.md#서비스-이름)에서 확인한다.
+
 ## 새 Mac에서
 
 고를 것 없이 정해진 값으로 진행한다. 사람이 할 일은 본인 확인(비밀번호·로그인·macOS 권한 허용)뿐이다. 순서와 값은 [macos/initial-setup.md](macos/initial-setup.md).
