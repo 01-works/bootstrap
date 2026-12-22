@@ -29,9 +29,9 @@ guide=$(realpath ~/.claude/CLAUDE.md) &&
 | review | 사용자 결정·화면 확인 | 일반·운영 결정은 Orca 봇의 `Needs you`, 화면 확인은 01 Sites의 `sites candidate add`. `agents/orca.md`와 `sites` CLI 참고 |
 | media | 콘텐츠 제작 파이프라인과 영상 편집기 | README ‘브라우저에서 고치기’. 기존 주소는 Cloudflare Access. 새 주소로 전환 중에는 같은 브라우저에서 허용된 01sw 계정으로 먼저 로그인한 뒤 새 주소를 연다 |
 | Porta | 3D 미팅·화면 공유 | CLOUDFLARE.md의 미팅룸에서 이메일·비밀번호로 로그인. 초대 전용 방은 초대 링크로 참여 |
-| 01 Works | 회사 소개·포트폴리오 | 공개 웹은 로그인 없이 열람. 운영 웹 안내는 `apps/web/README.md` |
+| 01 Works | 회사 소개·포트폴리오 | 공개 웹은 로그인 없이 열람. 운영 웹 안내는 `01.works` 저장소 `production/works-web` 브랜치의 `apps/web/README.md` |
 | Soil | 협동 게임·맵 제작 | `map-editor/docs/OPERATIONS.md`의 공개 게임은 로그인 없이 플레이. 에디터는 Cloudflare Access로 접속 |
-| 게임 사전 | 게임 장르 사전과 내 라이브러리(전환 중) | 사전은 로그인 없이 열람한다. 기존 주소의 ‘내 라이브러리’는 브라우저 백업 내보내기·가져오기를 지원한다. 새 주소의 라이브러리는 이메일을 인증한 01sw 운영자 전용이다. 자동 복귀 적용 전에는 로그인 후 새 주소를 다시 연다 |
+| 게임 사전 | 게임 장르 사전과 내 라이브러리 | 기존 주소에서는 로그인 없이 사전을 보고 브라우저 백업을 내보내거나 가져온다. 새 주소의 라이브러리는 이메일을 인증한 01sw 운영자 전용이다. 로그인 후 자동 복귀가 적용될 때까지 새 주소를 직접 다시 연다. 문서는 `playground` 저장소 `game-genre-research-web` 브랜치의 `genre-atlas/README.md`에 있다. 문서의 자체 가입·로그인 안내는 이전 방식이다 |
 
 - 그냥 "workspace"는 Orca workspace다. 메모·할 일·일정 이야기면 ws로 본다. 갈리면 묻는다.
 - review는 "review에 올려·review에서 확인해"처럼 장소로 쓰면 위 표의 결정·화면 확인 장소이고, "review해·리뷰해"처럼 동사로 쓰면 코드 리뷰다. 갈리면 묻는다.
