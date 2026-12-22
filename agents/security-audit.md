@@ -20,7 +20,7 @@
 
 ## 하네스
 
-드라이버와 모든 리뷰 에이전트를 **Claude Code**(`claude`, `claude-opus-5-5`, effort `medium`)로 돌린다. 에이전트 프로세스를 띄울 때는 `delegate/run-agents.cjs --harness claude --model claude-opus-5-5 --effort medium`을 쓴다.
+드라이버와 모든 리뷰 에이전트를 **Claude Code**(`claude`, `claude-opus-5-6`, effort `medium`)로 돌린다. 에이전트 프로세스를 띄울 때는 `delegate/run-agents.cjs --harness claude --model claude-opus-5-6 --effort medium`을 쓴다.
 
 | 하네스 | 쓰지 않는 이유 |
 |---|---|
