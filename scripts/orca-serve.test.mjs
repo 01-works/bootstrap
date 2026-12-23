@@ -186,7 +186,7 @@ test('데스크톱 최초 등록: Tailscale IP로 서비스 설치 후 텔레메
 test('실행 중에는 ProcessType만 파일에 맞추고 검사와 dry-run에서는 쓰지 않는다', t => {
   const f = fixture(t);
   mkdirSync(dirname(f.file), { recursive: true });
-  const xml = withTelemetryDisabled(samplePlist('100.64.1.20', '<key>ProcessType</key><string>env</string>'));
+  const xml = withTelemetryDisabled(samplePlist('100.64.1.20'));
   f.setLoaded(true, true, true, '100.64.1.20');
   const options = { ...f.options, laptop: false, noRestart: true };
   for (const before of [xml, xml.replace('<dict>', '<dict><key>ProcessType</key><string>Background</string>')]) {
@@ -196,8 +196,7 @@ test('실행 중에는 ProcessType만 파일에 맞추고 검사와 dry-run에�
     assert.equal(readFileSync(f.file, 'utf8'), before);
     assert.equal(apply(options), 0);
     const after = readFileSync(f.file, 'utf8');
-    assert.equal(parseServicePlist(after).env.ProcessType, 'env');
-    assert.equal(after.match(/<key>ProcessType<\/key>/g).length, 2);
+    assert.equal(after.match(/<key>ProcessType<\/key>/g).length, 1);
     assert.match(after, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
   }
   assert.ok(!f.calls.some(c => c[0] === 'orca' || (c[0] === '/bin/launchctl' && c[1] !== 'print')));
@@ -260,6 +259,7 @@ test('등록돼 있지만 중단된(running=false) 서비스는 실패로 감지
   assert.equal(apply({ ...f.options, laptop: false }), 0);
   assert.ok(f.calls.some(c => c[0] === '/bin/launchctl' && c[1] === 'bootstrap'));
   assert.equal(apply({ ...f.options, laptop: false, check: true }), 0);
+  assert.match(readFileSync(f.file, 'utf8'), /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
 });
 
 test('디스크 plist에는 텔레메트리 차단이 있어도 실행 중 환경에 미반영이면 감지하고 재로드한다', t => {

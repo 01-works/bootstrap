@@ -84,20 +84,11 @@ export function withTelemetryDisabled(xml) {
 }
 
 function withInteractiveProcessType(xml) {
-  // EnvironmentVariables 등 하위 사전의 동명 키는 그대로 둔다.
-  let depth = 0;
-  const tokens = /<dict>|<\/dict>|<key>ProcessType<\/key>\s*(<\w+\s*\/>|<(\w+)>[^<]*<\/\2>)/g;
-  for (const match of xml.matchAll(tokens)) {
-    if (match[0] === '<dict>') depth++;
-    else if (match[0] === '</dict>') depth--;
-    else if (depth === 1) {
-      const end = match.index + match[0].length;
-      return xml.slice(0, end - match[1].length) + '<string>Interactive</string>' + xml.slice(end);
-    }
-  }
+  const valueRe = /(<key>ProcessType<\/key>\s*<string>)[^<]*/;
+  if (valueRe.test(xml)) return xml.replace(valueRe, '$1Interactive');
   const end = xml.lastIndexOf('</dict>');
   if (end === -1) throw new Error('유효하지 않은 plist 형식');
-  return xml.slice(0, end) + '  <key>ProcessType</key>\n  <string>Interactive</string>\n' + xml.slice(end);
+  return `${xml.slice(0, end)}  <key>ProcessType</key>\n  <string>Interactive</string>\n${xml.slice(end)}`;
 }
 
 function readPlistXml(file, run) {
@@ -284,18 +275,9 @@ export function apply({
     }
   }
 
-  const nextXml = withInteractiveProcessType(needsTelemetry ? withTelemetryDisabled(currentXml) : currentXml);
+  const nextXml = withInteractiveProcessType(withTelemetryDisabled(currentXml));
   if (nextXml !== currentXml) writeAtomic(file, nextXml);
-  if (needsTelemetry && nextXml === currentXml) {
-    const after = inspectLaunchctl(run, uid);
-    const afterBindOk = !after.hasLiveArgs
-      || (after.liveBind === network.ip && after.livePairingAddress === network.ip);
-    if (!after.loaded || !after.running || !afterBindOk || after.liveTelemetryDisabled === false) {
-      reloadService(file, run, uid, wait);
-    }
-  } else if (needsReload) {
-    reloadService(file, run, uid, wait);
-  }
+  reloadService(file, run, uid, wait);
 
   console.log(`Remote Orca Server 등록됨: ${ORCA_SERVICE_LABEL} (텔레메트리 끔)`);
   return 0;
