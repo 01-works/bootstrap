@@ -19,15 +19,7 @@ CLI·API·MCP로 처리할 수 있으면 그것을 우선한다. macOS 시스템
 ## Orca Computer Use (기본·빠른 실행)
 
 - **원격 실행 원칙**: 페어링된 원격 Orca 서버라면 로컬에서 `orca computer --environment <서버이름> ...`로 직접 호출하거나, 대상 기기 에이전트에 위임한다. 원격 터미널 `send-keys + sleep + capture`로 한 줄씩 중계하지 않는다(불가피할 때도 SSH 직접 실행이나 스크립트 일괄 실행을 쓴다).
-- **조회·대기**:
-  - `orca computer list-apps` / `list-windows --app <이름|bundle|pid:N>`
-  - `orca computer get-app-state --app <app> --session <id> [--query <텍스트> | --element-index <n>] [--no-screenshot]`
-  - `orca computer wait --app <app> (--text <텍스트> | --enabled <텍스트> | --window-title <텍스트>) [--timeout <ms>]`
-- **조작**:
-  - `orca computer click --app <app> (--element-index <n> | --x <x> --y <y>) [--click-count <n>] [--mouse-button <left|right|middle>] [--modifiers <chord>]`
-  - `orca computer set-value --app <app> --element-index <n> (--value <텍스트> | --value-stdin)`
-  - `orca computer press-key --app <app> --key <Return|Escape|Tab|Space|Up|Down|Left|Right|...>`
-  - 그 밖에 `type-text`, `paste-text`, `hotkey`, `scroll`, `drag`, `perform-secondary-action --element-index <n> --action <이름>`
+- 명령과 옵션은 `orca computer --help`로 본다.
 - **속도·턴 수 절약**:
   - 접근성 트리만으로 충분하면 `--no-screenshot`과 `--query`/`--element-index`를 붙여 출력과 지연을 줄인다.
   - 시각 확인이 필요할 때만 스크린샷을 찍고, `--screenshot-format jpeg --screenshot-scale 1 --screenshot-max-edge 1280`으로 크기를 줄인다.
@@ -37,15 +29,12 @@ CLI·API·MCP로 처리할 수 있으면 그것을 우선한다. macOS 시스템
 
 ## 늘 켜두는 기기 (맥미니 등)
 
-설치는 bootstrap이 하고(Claude 앱, ChatGPT 앱), 활성화와 권한은 처음 한 번 손으로 한다. macOS가 화면 기록·손쉬운 사용 권한을 프로그램이 스스로 허용하지 못하게 막고, 각 앱의 켜기 스위치도 공식 설정 명령이 없기 때문이다. doctor가 마지막에 이 항목을 "직접 확인할 것"으로 보여 준다.
+macOS가 화면 기록·손쉬운 사용 권한을 프로그램이 스스로 허용하지 못하게 막고, 각 앱의 켜기 스위치도 공식 설정 명령이 없기 때문이다. doctor가 마지막에 이 항목을 "직접 확인할 것"으로 보여 준다.
 
 - Claude 앱: 설정 > 이 컴퓨터에서 Computer use 켜기. 원격에서 Dispatch로 시킬 때 이 경로를 쓴다.
-- ChatGPT 앱: Plugins > Computer Use 설치·활성화.
 - 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Claude와 Codex Computer Use, Orca 서버라면 `Orca Computer Use`를 허용(`orca computer permissions --json`으로 확인).
 
 무인으로 조작할 기기는 화면이 잠기면 안 된다. 잠긴 동안 `orca computer`는 `screen_locked`로 멈춘다. 디스플레이가 꺼지는 것은 괜찮다(꺼진 상태에서 동작 확인). 시스템 설정 > 잠금 화면 > "화면 보호기 시작 후 또는 디스플레이가 꺼진 후 암호 요구"를 "안 함"으로 둔다. 명령(`sysadminctl -screenLock off`)도 사용자 암호를 물어서 사람이 바꾼다. 사람이 직접 잠근 화면은 사람이 다시 풀어야 하고, 노트북은 덮개를 닫거나 배터리로 잠들면 멈춘다.
-
-Claude Code CLI의 Computer Use는 대화형 세션에서만 동작하고 프로젝트마다 `/mcp`로 켜며 세션마다 앱 접근을 승인해야 해서, 무인 실행에는 쓰지 않는다.
 
 ## 수동 활성화
 
@@ -70,7 +59,6 @@ Claude Code CLI의 Computer Use는 대화형 세션에서만 동작하고 프로
 
 - 담당자가 기기·대상 앱/창·소유자·조작 순서를 정한다. 같은 앱을 브라우저 도구와 GUI 도구가 동시에 조작하지 않게 하고, 사용자 조작과 겹치면 멈추고 조율한다.
 - 제품별 세션 잠금은 OS 화면 잠금이나 도구 간 배타 제어를 보장하지 않는다.
-- Chrome Allow·macOS 권한·앱 접근 승인 등 도구 자신의 권한을 GUI로 대신 승인하지 않는다. 필요하면 사용자에게 절차를 안내한다.
 - 설치, 활성화·권한 설정, 실제 동작 확인을 구분해 보고한다.
 
 ## 저장소에 넣지 않는 기기 상태

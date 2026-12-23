@@ -26,7 +26,7 @@ guide=$(realpath ~/.claude/CLAUDE.md) &&
 | office-watch | 사무실 매물 수집·지도·비교 | workspace 저장소 README의 별도 앱. 회사 계정과 ws 관리자가 Cloudflare Access로 접속 |
 | 01sw, sw | 01 SOFTWARE의 사이트·콘텐츠 관리와 결제 | 웹에서 Google 또는 이메일·비밀번호로 로그인 후 대시보드. 개발은 제품 저장소 AGENTS.md |
 | sites | 01 Sites(웹사이트 기획·검수 편집기, 새 화면 확인, 사이트별 시트) | 01sw 로그인 후 조직·프로젝트 권한으로 이용. CLI는 `sites --help`, 계정 연결은 ‘내 컴퓨터’. 운영 안내는 `feat/sites-workflows` 브랜치 README |
-| review | 사용자 결정·화면 확인 | 일반·운영 결정은 Orca 봇의 `Needs you`, 화면 확인은 01 Sites의 `sites candidate add`. `agents/orca.md`와 `sites` CLI 참고 |
+| review | 사용자 결정·화면 확인 | 일반·운영 결정은 Orca 봇의 `Needs you`, 화면 확인은 01 Sites의 `sites candidate add`. `agents/skills/yw-model-routing/SKILL.md`와 `sites` CLI 참고 |
 | media | 콘텐츠 제작 파이프라인과 영상 편집기 | README ‘브라우저에서 고치기’. 기존 주소는 Cloudflare Access. 새 주소로 전환 중에는 같은 브라우저에서 허용된 01sw 계정으로 먼저 로그인한 뒤 새 주소를 연다 |
 | Porta | 3D 미팅·화면 공유 | CLOUDFLARE.md의 미팅룸에서 이메일·비밀번호로 로그인. 초대 전용 방은 초대 링크로 참여 |
 | 01 Works | 회사 소개·포트폴리오 | 공개 웹은 로그인 없이 열람. 운영 웹 안내는 `01.works` 저장소 `production/works-web` 브랜치의 `apps/web/README.md` |
@@ -38,7 +38,7 @@ guide=$(realpath ~/.claude/CLAUDE.md) &&
 
 ## Orca
 
-- `orca orchestration`으로 워커를 배정하기 전에 `orca skills get orchestration`을 읽고 따르며, 역할별 `--agent`·`--model`·`--effort`와 구현·리뷰 흐름은 `agents/orca.md`의 역할표를 우선한다.
+- `orca orchestration`으로 워커를 배정하기 전에 `orca skills get orchestration`을 읽고 따르며, 역할별 `--agent`·`--model`·`--effort`와 구현·리뷰 흐름은 `yw-model-routing` 스킬의 역할표를 우선한다.
 - 에이전트를 다른 workspace나 기기에 띄우면 사용자에게 위치를 알린다.
 - 개발 후 고객 전달·고객 검수·일정 조율 등 대외 조치가 남을 때만 워커는 그 내용을 완료 보고에만 남기고, 사용자 대화 세션만 사용자가 맡긴 범위에서 `yw-workspace`를 따라 같은 건으로 확인된 기존 ws 할 일의 링크를 덧붙인다. 실제 인계 때 담당자 수락 여부와 확정 기한은 사용자가 확인한 내용만 적으며, 별도 지시 없이 ws 기록을 생성·수정하거나 외부에 연락하지 않고 Orca 종료에 따른 자동 종결이나 양쪽 상태 복제도 하지 않는다.
 - Orca CLI 등이 돌려주는 UTC 시각(`createdAt`·`updatedAt` 등)은 사용자에게 KST나 "N분 전"으로 바꿔 말한다.
@@ -46,18 +46,18 @@ guide=$(realpath ~/.claude/CLAUDE.md) &&
 
 ## 로컬 Next dev·build
 
-`~/.config/next-local.py`가 있는 기기에서만 따른다. 이 제어기는 같은 환경·작업공간의 dev를 재사용하고, 같은 저장소의 build를 차례로 돌리며, 메모리 압력이 높으면 정상이 될 때까지 기다렸다 시작한다.
+`~/.config/next-local.py`가 있는 기기에서만 따른다. 이 제어기는 같은 저장소의 build를 차례로 돌린다.
 
 - 제품 문서·`package.json`이 정한 공식 명령(`corepack pnpm dev`·`build`, `predev` 검사와 `-H 127.0.0.1` 같은 옵션 포함)을 바꾸지 않고 앱 디렉터리에서 `/usr/bin/python3 -I "$HOME/.config/next-local.py"` 뒤에 붙인다. 공식 경로를 건너뛰고 `next`를 직접 부르지 않는다. 공식 명령이 `--filter`·`-C`·루트 Turbo·복합 명령이라 제어되지 않으면 그 명령을 그대로 실행한다.
-- 저장소의 Node 버전 파일(01sw는 루트 `.nvmrc`)을 따라야 하면 `fnm exec --using "$(git rev-parse --show-toplevel)/.nvmrc"`처럼 실제 경로를 주고 제어기 앞(바깥)에 둔다. 제어기 뒤에 두면 제어를 건너뛴다.
+- 저장소의 Node 버전 파일(01sw는 루트 `.nvmrc`)을 따라야 하면 `fnm exec --using "$(git rev-parse --show-toplevel)/.nvmrc"`처럼 실제 경로를 주고 제어기 앞(바깥)에 둔다.
 - 제품 잠금(`SOFTWARE_HEAVY_LOCK_TOKEN`)이나 바깥 build 안에서는 끝나는 작업만 제어기로 부르고 오래 도는 dev를 띄우지 않는다. 제품 스크립트가 스스로 Next를 띄우는 경로(01sw console E2E 등)는 감싸지 않고 그대로 실행한다.
 
 ## 브라우저·GUI
 
 `agents/` 경로는 이 지침 파일의 실제 링크 대상이 속한 bootstrap 저장소 기준이다. 찾지 못하면 추측하지 않는다.
 
-- 브라우저 작업 전에는 `agents/browser.md`를 읽고 따른다. 로컬 지침이 공식 스킬보다 우선한다.
-- Orca가 있는 기기는 내장 브라우저(`orca tab`·`goto`·`snapshot`)가 기본이다. `orca skills get orca-cli --reference references/browser.md`도 읽고, 탭을 열 때 프로필을 항상 명시한다. 사용자 계정 작업은 지시받은 계정의 기기별 인증 프로필(라벨이 계정 메일)에서만 하고, 로그인·MFA·본인 확인은 그 탭을 띄워 사용자에게 넘긴다.
+- 브라우저 작업 전에는 `agents/browser.md`를 읽고 따른다(기본은 Orca 내장 브라우저). 로컬 지침이 공식 스킬보다 우선한다.
+- 탭을 열 때 프로필을 항상 명시한다. 사용자 계정 작업은 지시받은 계정의 기기별 인증 프로필(라벨이 계정 메일)에서만 하고, 로그인·MFA·본인 확인은 그 탭을 띄워 사용자에게 넘긴다.
 - Orca가 없는 기기와 `agents/browser.md`가 정한 예외에서는 `agents/browser-use.md`와 공식 `browser-use` 스킬을 읽고 쓴다. 개인 Chrome은 사용자가 쓰라고 한 작업에만 연결한다.
 - 네이티브 GUI 작업 전에는 `agents/computer-use.md`를 읽고 따른다.
 - Chrome Allow·macOS 권한·앱 접근 승인 등 도구 자신의 권한을 GUI로 대신 승인하지 않는다.

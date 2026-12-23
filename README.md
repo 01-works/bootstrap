@@ -47,7 +47,7 @@
 
 - [ ] **등록과 선언** — `sites orgs`와 `sites`로 소속 조직과 기존 프로젝트를 찾는다. 프로젝트가 없으면 `sites project create <조직ID> <이름> --login <이메일>`로 주소 없이도 시작한다. 조직도 새로 만들 때만 `sites org create <이름> --login <이메일>`을 먼저 쓴다. 프로젝트 관리자가 핵심 화면·상태·흐름을 `sites declaration <프로젝트ID> --set new < sites.json`으로 처음 저장한다. 기존 선언은 `sites declaration <프로젝트>`로 읽고 반환된 기준값으로 갱신한다.
 - [ ] **UI 설계** — Astryx 공식 페이지 템플릿에서 가까운 흐름을 고르고 Neutral 테마와 기본 컴포넌트를 직접 쓴다. 목록 순서 변경은 드래그를 기본으로 하고 위·아래 단추를 따로 두지 않으며, 끌기 손잡이는 키보드로도 조작할 수 있어야 한다.
-- [ ] **화면 검수** — [브라우저 확인과 리뷰](agents/orca.md)를 거치고 사용자가 확인할 화면은 `sites candidate add`로 올린다. `sites feedback`으로 미해결 의견을 확인하고 수정·검증 뒤 `sites reply`와 `sites resolve`로 처리한다.
+- [ ] **화면 검수** — [브라우저 확인과 리뷰](agents/skills/yw-model-routing/SKILL.md)를 거치고 사용자가 확인할 화면은 `sites candidate add`로 올린다. `sites feedback`으로 미해결 의견을 확인하고 수정·검증 뒤 `sites reply`와 `sites resolve`로 처리한다.
 - [ ] **앱 안 피드백** — 피드백 SDK를 허용된 사용자에게만 제공한다. 앱에서 대상 권한을 확인하고 Sites에서 프로젝트와 정확한 원본을 허용한다. 저장에는 본인의 Sites 프로젝트 피드백 권한이 필요하다. 복사 길게 누르기는 별도 일회 허가가 필요하다. 민감한 영역은 선택에서 제외한다.
 - [ ] **배포 후 자동 갱신** — 배포 성공 뒤 같은 빌드의 합성 데이터 예시로 `sites deployed`를 실행한다. 선언한 화면을 1280·768·390 폭으로 다시 찍고 누락·실패는 배포를 되돌리지 않고 재시도한다. 자동 갱신과 사용자 화면 확인은 별개다.
 
