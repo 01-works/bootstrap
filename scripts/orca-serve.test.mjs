@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
@@ -161,7 +162,10 @@ test('데스크톱 최초 등록: Tailscale IP로 서비스 설치 후 텔레메
   assert.equal(apply({ ...f.options, laptop: false, check: true }), 1);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
   assert.ok(existsSync(f.file));
-  const parsed = parseServicePlist(readFileSync(f.file, 'utf8'));
+  const xml = readFileSync(f.file, 'utf8');
+  if (process.platform === 'darwin') execFileSync('/usr/bin/plutil', ['-lint', f.file]);
+  assert.match(xml, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+  const parsed = parseServicePlist(xml);
   assert.equal(parsed.bind, '100.64.1.20');
   assert.equal(parsed.pairingAddress, '100.64.1.20');
   assert.equal(parsed.telemetryDisabled, true);
@@ -170,11 +174,33 @@ test('데스크톱 최초 등록: Tailscale IP로 서비스 설치 후 텔레메
   assert.ok(f.calls.some(c => c[0] === '/bin/launchctl' && c[1] === 'bootstrap'));
 
   // 이미 일치하면 다시 실행해도 재시작하지 않고 0
+  const inode = statSync(f.file).ino;
   f.calls.length = 0;
   assert.equal(apply({ ...f.options, laptop: false, check: true }), 0);
   assert.equal(apply({ ...f.options, laptop: false }), 0);
+  assert.equal(statSync(f.file).ino, inode);
   assert.ok(!f.calls.some(c => c[0] === 'orca'));
   assert.ok(!f.calls.some(c => c[0] === '/bin/launchctl' && (c[1] === 'bootout' || c[1] === 'bootstrap')));
+});
+
+test('실행 중에는 ProcessType만 파일에 맞추고 검사와 dry-run에서는 쓰지 않는다', t => {
+  const f = fixture(t);
+  mkdirSync(dirname(f.file), { recursive: true });
+  const xml = withTelemetryDisabled(samplePlist('100.64.1.20', '<key>ProcessType</key><string>env</string>'));
+  f.setLoaded(true, true, true, '100.64.1.20');
+  const options = { ...f.options, laptop: false, noRestart: true };
+  for (const before of [xml, xml.replace('<dict>', '<dict><key>ProcessType</key><string>Background</string>')]) {
+    writeFileSync(f.file, before);
+    assert.equal(apply({ ...options, check: true }), 0);
+    assert.equal(apply({ ...options, dryRun: true }), 0);
+    assert.equal(readFileSync(f.file, 'utf8'), before);
+    assert.equal(apply(options), 0);
+    const after = readFileSync(f.file, 'utf8');
+    assert.equal(parseServicePlist(after).env.ProcessType, 'env');
+    assert.equal(after.match(/<key>ProcessType<\/key>/g).length, 2);
+    assert.match(after, /<key>ProcessType<\/key>\s*<string>Interactive<\/string>/);
+  }
+  assert.ok(!f.calls.some(c => c[0] === 'orca' || (c[0] === '/bin/launchctl' && c[1] !== 'print')));
 });
 
 test('실행 중인 서비스에 변경이 필요할 때 --no-restart면 끊지 않고 대기(2)로 남긴다', t => {

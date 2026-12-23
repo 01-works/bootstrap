@@ -1,7 +1,7 @@
 // 늘 켜두는 기기(데스크톱)의 Remote Orca Server 서비스(com.stablyai.orca.serve)를 Tailscale IPv4로 자동 등록하고
 // 사용 통계 전송(ORCA_TELEMETRY_DISABLED=1)을 끈다 (agents/orca.md).
 // 노트북은 클라이언트로 쓰므로 등록하지 않는다. 이미 같은 Tailscale 주소와 텔레메트리 차단으로 등록돼 있으면
-// 실행 중인 세션을 끊지 않도록 아무것도 바꾸지 않는다. IP 주소는 출력·기록에 남기지 않는다.
+// 실행 중인 세션을 끊지 않고 다음 로드에 쓸 ProcessType만 맞춘다. IP 주소는 출력·기록에 남기지 않는다.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -81,6 +81,23 @@ export function withTelemetryDisabled(xml) {
   if (endIndex === -1) throw new Error('유효하지 않은 plist 형식');
   const block = `  <key>EnvironmentVariables</key>\n  <dict>\n    <key>${ORCA_TELEMETRY_KEY}</key>\n    <string>1</string>\n  </dict>\n`;
   return `${xml.slice(0, endIndex)}${block}${xml.slice(endIndex)}`;
+}
+
+function withInteractiveProcessType(xml) {
+  // EnvironmentVariables 등 하위 사전의 동명 키는 그대로 둔다.
+  let depth = 0;
+  const tokens = /<dict>|<\/dict>|<key>ProcessType<\/key>\s*(<\w+\s*\/>|<(\w+)>[^<]*<\/\2>)/g;
+  for (const match of xml.matchAll(tokens)) {
+    if (match[0] === '<dict>') depth++;
+    else if (match[0] === '</dict>') depth--;
+    else if (depth === 1) {
+      const end = match.index + match[0].length;
+      return xml.slice(0, end - match[1].length) + '<string>Interactive</string>' + xml.slice(end);
+    }
+  }
+  const end = xml.lastIndexOf('</dict>');
+  if (end === -1) throw new Error('유효하지 않은 plist 형식');
+  return xml.slice(0, end) + '  <key>ProcessType</key>\n  <string>Interactive</string>\n' + xml.slice(end);
 }
 
 function readPlistXml(file, run) {
@@ -204,6 +221,10 @@ export function apply({
   const liveTelemetryOk = liveTelemetryDisabled !== false;
 
   if (parsed && bindOk && telemetryOk && loaded && running && liveBindOk && liveTelemetryOk) {
+    if (!check && !dryRun) {
+      const nextXml = withInteractiveProcessType(xml);
+      if (nextXml !== xml) writeAtomic(file, nextXml);
+    }
     console.log(`Remote Orca Server 등록됨: ${ORCA_SERVICE_LABEL} (텔레메트리 끔)`);
     return 0;
   }
@@ -263,18 +284,14 @@ export function apply({
     }
   }
 
-  if (needsTelemetry) {
-    const nextXml = withTelemetryDisabled(currentXml);
-    if (nextXml !== currentXml) {
-      writeAtomic(file, nextXml);
+  const nextXml = withInteractiveProcessType(needsTelemetry ? withTelemetryDisabled(currentXml) : currentXml);
+  if (nextXml !== currentXml) writeAtomic(file, nextXml);
+  if (needsTelemetry && nextXml === currentXml) {
+    const after = inspectLaunchctl(run, uid);
+    const afterBindOk = !after.hasLiveArgs
+      || (after.liveBind === network.ip && after.livePairingAddress === network.ip);
+    if (!after.loaded || !after.running || !afterBindOk || after.liveTelemetryDisabled === false) {
       reloadService(file, run, uid, wait);
-    } else {
-      const after = inspectLaunchctl(run, uid);
-      const afterBindOk = !after.hasLiveArgs
-        || (after.liveBind === network.ip && after.livePairingAddress === network.ip);
-      if (!after.loaded || !after.running || !afterBindOk || after.liveTelemetryDisabled === false) {
-        reloadService(file, run, uid, wait);
-      }
     }
   } else if (needsReload) {
     reloadService(file, run, uid, wait);
