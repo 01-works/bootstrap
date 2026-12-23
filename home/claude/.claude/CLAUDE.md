@@ -33,7 +33,6 @@ guide=$(realpath ~/.claude/CLAUDE.md) &&
 | 01 Works | 회사 소개·포트폴리오 | 공개 웹은 로그인 없이 열람. 운영 웹 안내는 `01.works` 저장소 `production/works-web` 브랜치의 `apps/web/README.md` |
 | 하우스 영원, 01.haus | 문화 공간 프로그램·일정 | 공개 웹은 로그인 없이 열람. 회원은 이메일·비밀번호로 로그인. 웹 안내는 `01.haus` 저장소의 `apps/web/README.md` |
 | Soil | 협동 게임·맵 제작 | `map-editor/docs/OPERATIONS.md`의 공개 게임은 로그인 없이 플레이. 에디터는 Cloudflare Access로 접속 |
-| 암호문 | 4~16인 단어 카드 토론·투표 게임 | `playground` README의 `word-vault`. 로그인 없이 입장 코드와 이름으로 참가 |
 | 게임 사전 | 게임 장르 사전과 내 라이브러리 | 사전은 공개. 기존 주소의 ‘내 라이브러리’는 새 주소로 안내한다. 라이브러리는 이메일을 인증한 01sw 운영자 전용. `playground`의 `game-genre-research-web` 브랜치 `genre-atlas/README.md`의 자체 로그인 안내는 이전 방식이다 |
 
 - 그냥 "workspace"는 Orca workspace다. 메모·할 일·일정 이야기면 ws로 본다. 갈리면 묻는다.
