@@ -26,7 +26,7 @@ guide=$(realpath ~/.claude/CLAUDE.md) &&
 | office-watch | 사무실 매물 수집·지도·비교 | workspace 저장소 README의 별도 앱. 회사 계정과 ws 관리자가 Cloudflare Access로 접속 |
 | 01sw, sw | 01 SOFTWARE의 사이트·콘텐츠 관리와 결제 | 웹에서 Google 또는 이메일·비밀번호로 로그인 후 대시보드. 개발은 제품 저장소 AGENTS.md |
 | sites | 01 Sites(웹사이트 기획·검수 편집기, 새 화면 확인, 사이트별 시트) | 01sw 로그인 후 조직·프로젝트 권한으로 이용. CLI는 `sites --help`, 계정 연결은 ‘내 컴퓨터’. 운영 안내는 `feat/sites-workflows` 브랜치 README |
-| review | 사용자 결정·화면 확인 | 일반·운영 결정은 Orca 봇의 `Needs you`, 화면 확인은 01 Sites의 `sites candidate add`. `agents/orca.md`와 `sites` CLI 참고 |
+| review | 사용자 결정·화면 확인 | 일반·운영 결정은 Orca 봇의 `Needs you`, 화면 확인은 01 Sites의 `sites candidate add`. `agents/skills/yw-model-routing/SKILL.md`와 `sites` CLI 참고 |
 | media | 콘텐츠 제작 파이프라인과 영상 편집기 | README ‘브라우저에서 고치기’. 기존 주소는 Cloudflare Access. 새 주소로 전환 중에는 같은 브라우저에서 허용된 01sw 계정으로 먼저 로그인한 뒤 새 주소를 연다 |
 | Porta | 3D 미팅·화면 공유 | CLOUDFLARE.md의 미팅룸에서 이메일·비밀번호로 로그인. 초대 전용 방은 초대 링크로 참여 |
 | 01 Works | 회사 소개·포트폴리오 | 공개 웹은 로그인 없이 열람. 운영 웹 안내는 `01.works` 저장소 `production/works-web` 브랜치의 `apps/web/README.md` |
@@ -57,6 +57,7 @@ guide=$(realpath ~/.claude/CLAUDE.md) &&
 `agents/` 경로는 이 지침 파일의 실제 링크 대상이 속한 bootstrap 저장소 기준이다. 찾지 못하면 추측하지 않는다.
 
 - 브라우저 작업 전에는 `agents/browser.md`를 읽고 따른다(기본은 Orca 내장 브라우저). 로컬 지침이 공식 스킬보다 우선한다.
-- 개인 Chrome은 사용자가 쓰라고 한 작업에만 연결한다.
+- 탭을 열 때 프로필을 항상 명시한다. 사용자 계정 작업은 지시받은 계정의 기기별 인증 프로필(라벨이 계정 메일)에서만 하고, 로그인·MFA·본인 확인은 그 탭을 띄워 사용자에게 넘긴다.
+- Orca가 없는 기기와 `agents/browser.md`가 정한 예외에서는 `agents/browser-use.md`와 공식 `browser-use` 스킬을 읽고 쓴다. 개인 Chrome은 사용자가 쓰라고 한 작업에만 연결한다.
 - 네이티브 GUI 작업 전에는 `agents/computer-use.md`를 읽고 따른다.
 - Chrome Allow·macOS 권한·앱 접근 승인 등 도구 자신의 권한을 GUI로 대신 승인하지 않는다.

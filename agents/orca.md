@@ -8,8 +8,6 @@
 
 처음 실행할 때 Orca가 기기 설정에 다음을 넣는다. Orca 밖에서 실행되면 아무 일도 하지 않는다.
 
-`orca` 단계(`./bootstrap.sh --only orca`)는 `orca skills install --skill orchestration`으로 Orca 기본 `orchestration` 스킬을 설치한다. 이미 있는 다른 스킬은 `--force` 없이 보존하며, 내용은 `orca skills get orchestration`으로 읽는다.
-
 - Claude Code: 쓰고 있는 설정 디렉터리(`CLAUDE_CONFIG_DIR`)의 `settings.json`에 훅과 `statusLine` (원본은 같은 곳의 `settings.json.bak`)
 - Codex: `hooks.json` 훅과 `config.toml`의 훅 신뢰 항목 (원본은 `config.toml.bak`)
 - Pi: `~/.pi/agent/extensions/orca-*.ts`
@@ -113,14 +111,14 @@ pi update --models
 
 ### 선택 설치
 
-- Fleet Monitor는 모든 기기에 설치한다. 원격 기기에도 설치해야 코어별 CPU와 실제 메모리 사용량 등 상세 지표를 볼 수 있다.
+- Fleet Monitor는 원격 기기에도 설치해야 코어별 CPU와 실제 메모리 사용량 등 상세 지표를 볼 수 있다.
 - Fleet Jobs는 작업을 확인할 기기에 설치한다. 페어링된 원격 서버의 작업을 조회하려면 해당 서버에 사용할 수 있는 Orca 작업공간과 Node가 필요하다. 서버에도 Fleet Jobs를 설치할 필요는 없다.
 - Hosted Domains는 로컬 포트·터널·로그를 확인하거나 장애 알림을 받을 호스팅 기기에 설치한다. ‘다른 기기 터널 포함’을 켜면 같은 Cloudflare 계정에서 구성을 읽을 수 있는 다른 활성 터널의 도메인도 볼 수 있다. 다른 기기의 로컬 포트·로그·장애 알림은 포함되지 않는다.
 
 ### 설치·승인·업데이트
 
 - **`trusted-worker` 권한 승인:** 세 플러그인 모두 코드를 실행하는 `trusted-worker` 플러그인이다. `orca plugin install`은 승인 없이 설치할 때 종료 코드 `3`(`approval_required` 또는 `approval_stale`)으로 멈추고 요청 권한(`grants`: 실행 수준·권한·기여 항목)·저장소·`--approve <fingerprint>` 명령을 출력한다. `bootstrap`은 코드 실행 플러그인을 자동 승인하지 않고 수동 작업 대기(`2`)로 남긴다. 권한을 확인한 뒤 안내된 `--approve <fingerprint>` 명령을 직접 실행한다(또는 `node scripts/orca-plugins.mjs --approve <플러그인 키>=<fingerprint>`로 공통 항목과 지정한 항목을 함께 확인·설치한다).
-- **수동 설치:** 첫 명령에서 권한과 fingerprint를 확인하고, 출력된 `--approve <fingerprint>` 포함 명령을 다시 실행한다.
+- **수동 설치:**
 
   ```sh
   # 공통 (전 기기)
