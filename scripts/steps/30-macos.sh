@@ -49,11 +49,11 @@ for domain in com.apple.AppleMultitouchTrackpad com.apple.driver.AppleBluetoothM
 done
 
 # Dock 고정 항목: 처음 한 번만 저장소 구성으로 맞춘다. 이후 직접 바꾼 Dock은 그대로 두고, 없는 앱은 건너뛴다.
-# 노트북은 에이전트 앱까지, 늘 켜두는 데스크톱은 기본 앱만 둔다. Chrome Beta는 고정하지 않는다
+# 노트북은 Orca까지, 늘 켜두는 데스크톱은 기본 앱만 둔다. Chrome Beta는 고정하지 않는다
 # (Dock에서 새로 띄우면 에이전트 전용 프로필이 아닌 창이 열린다).
 dock_apps=(/System/Applications/Apps.app "/Applications/Google Chrome.app")
 if is_laptop; then
-  dock_apps+=(/Applications/Claude.app /Applications/ChatGPT.app /Applications/Orca.app)
+  dock_apps+=(/Applications/Orca.app)
 fi
 dock_apps+=(/System/Applications/Utilities/Terminal.app "/System/Applications/System Settings.app")
 dock_tile() {  # dock_tile <경로> [directory]
