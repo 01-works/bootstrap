@@ -7,7 +7,7 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 
 봇 홈에서 워커를 띄우면 백그라운드 워커도 봇 채팅 목록에 나타난다. 봇에서 배정할 때는 홈을 가리키는 `current`나 같은 폴더를 피하고, `worker-start --worktree`로 작업 대상 저장소의 적합한 워크트리를 지정한다.
 
-`orca orchestration`으로 워커를 배정하기 전에 `orca skills get orchestration`을 읽고, 아래 표대로 `worker-start`에 `--agent`·`--model`·`--effort`를 넘긴다. 원본 표는 `agents/orca.md`의 `역할별 모델과 워크플로우`이며, 충돌하면 그쪽을 우선한다.
+`orca orchestration`으로 워커를 배정하기 전에 `orca skills get orchestration`을 읽고, 아래 표대로 `worker-start`에 `--agent`·`--model`·`--effort`를 넘긴다.
 
 새 항목은 `orca bot item add` 응답을 기다린 뒤 반환된 번호만 쓴다. 기존 항목을 포함해 `worker-start --item <번호>`로 배정하기 전에 `orca bot item show <번호>`로 소유 채팅과 제목이 배정 대상과 모두 일치하는지 확인한다. 번호를 추측하거나 일치 여부를 확인하지 못한 항목에 배정하지 않는다.
 
@@ -31,8 +31,9 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 
 - **일반 작업:** `Builder` 구현 → `Logic Reviewer` 1차 리뷰 → `Builder` 지적 반영 → PR.
 - **읽기 전용 탐색:** `Explorer`가 맡고, 그 결과를 바탕으로 구현은 `Builder` 또는 `Advanced Builder`가 이어 맡는다.
-- **UI 포함 작업:** `Frontend Builder` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer` 로직 리뷰 → 수정 → PR.
+- **UI 포함 작업:** `Frontend Builder` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer` 로직 리뷰 → 수정 → PR. 완료 근거에는 실제 브라우저에서 확인한 렌더링·반응형·키보드 조작·주요 흐름을 넣는다. 사용자 화면 확인은 01 Sites에 `sites candidate add`로 올리고, 고객 자료는 사용자가 허용한 범위만 올린다. Sites에 연결되지 않은 기기는 연결된 기기의 워커에 맡기고, Sites를 쓸 수 없으면 사용자에게 알리고 영향받는 작업만 보류한다.
 - **큰 변경:** `Advanced Builder` 구현 → `Logic Reviewer` 1차 리뷰 → `Architect / Deep Review` 심층 리뷰와 별도 세션 교차검증(`Scan Reviewer / Cross-check`) → 수정 → PR. 워크플로·정책 변경이면 `Policy Reviewer`를 더한다.
+- **보안 감사:** bootstrap 저장소의 `agents/security-audit.md`를 따른다.
 - **후속 회차:** UI가 아닌 리뷰 반영·병합·배포 회차는 원래 구현 워커를 이어 쓰지 않고 역할표에서 다시 고른 워커(보통 Builder)로 새로 띄운다.
 - **1차 리뷰:** 매 회차 새 읽기 전용 세션으로 띄우고 사용자 명시 배정이 있으면 그것을 우선한다.
 - **코디네이터 봇(선택):** 작업 접수 창구로 상주 봇 1개를 둘 때는 `claude` / `claude-opus-5-6` / `medium`으로 만들고, `SOUL.md`에 직접 구현·리뷰하지 않고 이 역할표대로 `orca orchestration` 워커를 띄우도록 적는다.
@@ -42,6 +43,6 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 
 - 단순 Builder의 Pi 모델은 실행 기기에서 `orca agent models --agent pi --json`으로 확인한다. Astra는 `isDefault`가 참이고 `/gpt-6.3-astra`로 끝나는 전체 ID를 `--model`에 넘긴다. DeepSeek Flash는 `deepseek/deepseek-flash`, OpenRouter만 쓰는 기기에서는 `openrouter/deepseek/deepseek-v4.1-flash`를 쓴다.
 - `gemini-4-neon`은 구독 1계정이라 용량이 작다. 스캔·교차검증 결과는 결함 후보로 다룬다.
-- **Scan Reviewer / Cross-check:** 권한 확인 없이 도는 워커(예: `antigravity`)에는 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 `git status`로 확인한다. `Scan Reviewer / Cross-check`는 비밀값이 있는 저장소에 쓰지 않는다.
+- 리뷰·스캔은 읽기 전용이다. 권한 확인 없이 도는 워커(예: `antigravity`)에는 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 `git status`로 확인한다. `Scan Reviewer / Cross-check`는 비밀값이 있는 저장소에 쓰지 않는다.
 - Fable은 기본 배정과 자동 대체에서 제외한다. 수동 선택은 가능하다.
 - 표에 적힌 상황 밖에서 `high`나 심층 리뷰를 쓰지 않는다.

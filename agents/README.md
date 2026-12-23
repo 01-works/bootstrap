@@ -33,9 +33,9 @@
 
 ## 메모리
 
-Claude Code 자동 메모리와 Codex 메모리는 모든 기기에서 끈다. 기기마다 따로 쌓이고 두 도구가 공유하지 않아 같은 작업의 규칙이 달라진다. 기억할 내용은 해당 저장소의 지침·문서나 이슈에 남긴다(공통 지시에 같은 규칙).
+Claude Code 자동 메모리와 Codex 메모리는 모든 기기에서 끈다. 기기마다 따로 쌓이고 두 도구가 공유하지 않아 같은 작업의 규칙이 달라진다.
 
 - 끄기: `agents` 단계가 `scripts/agent-memory.mjs`로 `~/.claude/settings.json`의 `autoMemoryEnabled`를 `false`로 바꾸고 `codex features disable memories`를 실행한다. 이미 있는 설정 파일에서도 이 값만 바꾸고 예전에 넣은 [자동 요약](claude-code.md#자동-요약) 창 값을 지우며, Codex `config.toml`에 자동 요약 한도가 없으면 넣는다. Claude Code는 이 값이 `false`이면 메모리를 읽지도 쓰지도 않는다. 새 기기 초기값도 같다.
 - 적용 시점: 새 세션부터. 다시 켜진 기기는 `doctor`가 알리고 `./bootstrap.sh --only agents`로 끈다.
 - 기존 메모리 파일은 지우지 않는다. 필요한 내용은 확인해서 저장소로 옮긴다.
-- Orca 봇: 봇의 `MEMORY.md`와 `memory/`도 쓰지 않는다. 새로 기록하지 않고 남은 내용을 근거로 삼지 않는다. Orca에는 이 기능을 끄는 설정이 없어 공통 지침(`CLAUDE.md`)으로 막는다. 봇 설정의 자동 정리(Tidy-up)는 봇마다 끈다. Orca가 스스로 쓰는 `memory/journal/`은 그대로 둔다.
+- Orca 봇: Orca에는 이 기능을 끄는 설정이 없어 공통 지침(`CLAUDE.md`)으로 막는다. 봇 설정의 자동 정리(Tidy-up)는 봇마다 끈다. Orca가 스스로 쓰는 `memory/journal/`은 그대로 둔다.

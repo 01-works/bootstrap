@@ -77,41 +77,11 @@
 - Claude 관리형 계정을 등록할 때는 `Orca.app`을 Claude 래퍼 셸 안에서 띄우지 않고, Finder·Spotlight 또는 `CLAUDE_CONFIG_DIR`·`CLAUDE_SECURESTORAGE_CONFIG_DIR`이 비어 있는 일반 셸에서 실행한다. `CLAUDE_SECURESTORAGE_CONFIG_DIR`이 상속된 상태로 Claude 계정을 추가하면 프로필별 키체인 대신 상속된 경로의 키체인을 덮어써 관리형 계정이 인증 유실(`Sign in again`) 상태가 된다.
 - 이미 등록된 Codex 계정을 다시 추가하면(`orca account add --agent codex` 등) 기존 항목을 갱신하지 않고 새 항목으로 중복 등록하며 활성 계정을 즉시 바꾼다. 계정을 전환할 때는 재추가 대신 `orca account select --agent codex --account <id|email|label>`나 UI에서 기존 계정을 고른다.
 - 설정 → AI 공급자 계정 → 계정 자동 전환(베타)을 켠다. 사용 통계는 앱의 설정 → 개인정보 및 텔레메트리에서 끈다(서버는 위 2단계). 나머지 설정은 Orca 기본값을 쓴다. 오른쪽 위 기기 선택기로 서버마다 켠다. 공식 문서는 Codex만 적지만 Claude도 동작한다: 한도에 걸린 대화가 다음 계정으로 넘어가 "Continue where you left off" 메시지와 함께 이어진다.
-- 상주 운영·조율 역할(예: `Fleet Ops`, `Release Ops`, 필요 시 코디네이터 봇 1개)만 기기에서 Orca bot으로 직접 만든다(봇 설정은 저장소에 두지 않는다). 실행 역할(구현·프론트엔드·리뷰·설계)은 봇으로 만들지 않고 아래 역할표를 기준으로 `orca orchestration worker-start` 일회성 워커로 띄운다.
+- 상주 운영·조율 역할(예: `Fleet Ops`, `Release Ops`, 필요 시 코디네이터 봇 1개)만 기기에서 Orca bot으로 직접 만든다(봇 설정은 저장소에 두지 않는다). 실행 역할(구현·프론트엔드·리뷰·설계)은 봇으로 만들지 않고 역할표를 기준으로 `orca orchestration worker-start` 일회성 워커로 띄운다.
 
 ## 역할별 모델과 워크플로우
 
-별도 프로필 없이 `orca orchestration` 워커에 `--agent`·`--model`·`--effort`를 넘겨 실행한다. Orca 봇·에이전트는 공용 스킬 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 통해 이 표를 참조한다. 역할마다 모델은 하나로 정하고, 리뷰는 구현과 별도 세션에서 진행하며, 대체 모델은 배정한 모델에서 실제로 한도·용량 오류가 났을 때만 쓴다. Frontend Builder·Advanced Builder에 해당하지 않는 구현은 Builder가 맡는다.
-
-| 역할 | 하는 일 | `--agent` / `--model` | `--effort` | 한도·용량 오류 시 대체 |
-|---|---|---|---|---|
-| 코디네이터 | 작업 분해, 워커 배정, 병합 판단 | `claude` / `claude-opus-5-6` | `medium` | 기다림 |
-| Builder | 일반 구현(로직·백엔드 포함), 리뷰 반영, CI, 병합·배포 후속, 에셋 생성(이미지·3D 모델·도트 픽셀 등) | `codex` / `gpt-6.3-astra` | `medium` *(단순 `low`, 복잡 `high`)* | 단순 → `pi` / `gpt-6.3-astra`(`low`) → 같은 사유로 막히면 마지막으로 `pi` / DeepSeek Flash(`low`), 그 밖 → `antigravity` / `gemini-helium` |
-| Frontend Builder | UI 구현과 [Orca 내장 브라우저](browser.md)(`orca tab`·`snapshot`) 검증 | `claude` / `claude-opus-5-6` | `medium` | `codex` / `gpt-6.3-astra` |
-| Advanced Builder | 고난도 구현, 설계 판단이 필요한 구현, 돈·권한·보안 | `claude` / `claude-opus-5-6` | `medium` *(복잡 `high`)* | 기다림 |
-| Explorer | 읽기 전용 조사·탐색(로그 분석·코드 지도·조사) | `codex` / `gpt-6.3-astra` | `medium` | `antigravity` / `gemini-4-neon` |
-| Logic Reviewer | 1차 코드·로직·회귀 리뷰(매 회차 새 읽기 전용 세션) | `codex` / `gpt-6.3-astra` | `medium` | `antigravity` / `gemini-4-neon`(Neon 구현은 기다림) |
-| Architect / Deep Review | 주요 설계 결정, 중대 지적, 과설계·적대적 심층 리뷰, 규모와 무관한 돈·권한 경계 리뷰 | `claude` / `claude-opus-5-6` | `high` | `antigravity` / `gemini-4-neon`(Neon 구현은 기다림) |
-| Scan Reviewer / Cross-check | 타 계열 결함 후보 스캔과 반례·누락 교차검증 | `antigravity` / `gemini-4-neon` | `high` | 생략 가능 |
-| Policy Reviewer | 워크플로·정책 변경 리뷰 | `codex` / `gpt-6.3-astra` | `high` | 기다림 |
-
-- **일반 작업:** `Builder` 구현 → `Logic Reviewer` 1차 리뷰 → `Builder` 지적 반영 → PR.
-- **읽기 전용 탐색:** `Explorer`가 맡고, 그 결과를 바탕으로 구현은 `Builder` 또는 `Advanced Builder`가 이어 맡는다.
-- **UI 포함 작업:** `Frontend Builder` 구현과 Orca 내장 브라우저 확인 → `Logic Reviewer` 로직 리뷰 → 수정 → PR. 완료 근거에는 실제 브라우저에서 확인한 렌더링·반응형·키보드 조작·주요 흐름을 넣는다. 사용자 화면 확인은 01 Sites에 `sites candidate add`로 올리고, 고객 자료는 사용자가 허용한 범위만 올린다. Sites에 연결되지 않은 기기는 연결된 기기의 워커에 맡기고, Sites를 쓸 수 없으면 사용자에게 알리고 영향받는 작업만 보류한다.
-- **큰 변경:** `Advanced Builder` 구현 → `Logic Reviewer` 1차 리뷰 → `Architect / Deep Review` 심층 리뷰와 별도 세션 교차검증(`Scan Reviewer / Cross-check`) → 수정 → PR. 워크플로·정책 변경이면 `Policy Reviewer`를 더한다.
-- **보안 감사:** 범위를 정한 수동 감사는 [security-audit](security-audit.md) 스킬을 `claude`/`claude-opus-5-6`/`medium`으로만 돌린다. PR마다 붙이지 않는다.
-- **후속 회차:** UI가 아닌 리뷰 반영·병합·배포 회차는 원래 구현 워커를 이어 쓰지 않고 역할표에서 다시 고른 워커(보통 Builder)로 새로 띄운다.
-- **1차 리뷰:** 매 회차 새 읽기 전용 세션으로 띄우고 사용자 명시 배정이 있으면 그것을 우선한다.
-- **코디네이터 봇(선택):** 작업 접수 창구로 상주 봇 1개를 둘 때는 `claude` / `claude-opus-5-6` / `medium`으로 만들고, `SOUL.md`에 직접 구현·리뷰하지 않고 이 역할표대로 `orca orchestration` 워커를 띄우도록 적는다.
-- **봇 맥락:** 기본은 무맥락이다. `SOUL.md`에 역할만 적고 프로젝트 정보는 넣지 않으며, [메모리](README.md#메모리)는 쓰지 않는다고 적는다. 맥락이 필요한 기기에서만 그 봇의 `SOUL.md`에 읽을 저장소 지침의 경로를 한 줄 적는다. 내용은 복사하지 않는다.
-
-### 제약과 주의
-
-- 단순 Builder의 Pi 모델은 실행 기기에서 `orca agent models --agent pi --json`으로 확인한다. Astra는 `isDefault`가 참이고 `/gpt-6.3-astra`로 끝나는 전체 ID를 `--model`에 넘긴다. DeepSeek Flash는 `deepseek/deepseek-flash`, OpenRouter만 쓰는 기기에서는 `openrouter/deepseek/deepseek-v4.1-flash`를 쓴다.
-- `gemini-4-neon`은 구독 1계정이라 용량이 작다. 스캔·교차검증 결과는 결함 후보로 다룬다.
-- 리뷰·스캔은 읽기 전용이다. 권한 확인 없이 도는 워커(예: `antigravity`)에는 지시문에 파일·git 상태를 바꾸지 말라고 적고 끝난 뒤 `git status`로 확인한다. `Scan Reviewer / Cross-check`는 비밀값이 있는 저장소에 쓰지 않는다.
-- Fable은 기본 배정과 자동 대체에서 제외한다. 수동 선택은 가능하다.
-- 표에 적힌 상황 밖에서 `high`나 심층 리뷰를 쓰지 않는다.
+역할표와 작업 흐름은 [yw-model-routing](skills/yw-model-routing/SKILL.md) 스킬에 있다.
 
 ### DeepSeek 가져오기 (Pi)
 
@@ -146,11 +116,9 @@ pi update --models
 - Fleet Monitor는 모든 기기에 설치한다. 원격 기기에도 설치해야 코어별 CPU와 실제 메모리 사용량 등 상세 지표를 볼 수 있다.
 - Fleet Jobs는 작업을 확인할 기기에 설치한다. 페어링된 원격 서버의 작업을 조회하려면 해당 서버에 사용할 수 있는 Orca 작업공간과 Node가 필요하다. 서버에도 Fleet Jobs를 설치할 필요는 없다.
 - Hosted Domains는 로컬 포트·터널·로그를 확인하거나 장애 알림을 받을 호스팅 기기에 설치한다. ‘다른 기기 터널 포함’을 켜면 같은 Cloudflare 계정에서 구성을 읽을 수 있는 다른 활성 터널의 도메인도 볼 수 있다. 다른 기기의 로컬 포트·로그·장애 알림은 포함되지 않는다.
-- 자동 갱신과 `doctor`는 선택 항목의 설치·승인 여부를 검사하지 않는다. 기존 설치와 데이터는 그대로 두며, Cloudflare 설정 파일이나 예전 호스팅 표시 파일이 있어도 설치하지 않는다.
 
 ### 설치·승인·업데이트
 
-- **멱등적 동기화:** `orca` 단계가 `orca plugin list --environment local --json`으로 로컬 Orca의 설치 목록을 먼저 확인해 이미 설치된 플러그인은 건너뛴다. `orca` 단계(`scripts/steps/64-orca.sh`) 자체는 `orca` CLI가 설치돼 있지 않으면 기존처럼 실패(`1`, `--dry-run`은 제외)로 알리고, `scripts/orca-plugins.mjs`는 단독 실행 시 `orca` CLI가 없거나 Orca 런타임이 꺼져 있는 환경에서 전체 bootstrap을 실패시키지 않고 안내 후 안전하게 건너뛴다.
 - **`trusted-worker` 권한 승인:** 세 플러그인 모두 코드를 실행하는 `trusted-worker` 플러그인이다. `orca plugin install`은 승인 없이 설치할 때 종료 코드 `3`(`approval_required` 또는 `approval_stale`)으로 멈추고 요청 권한(`grants`: 실행 수준·권한·기여 항목)·저장소·`--approve <fingerprint>` 명령을 출력한다. `bootstrap`은 코드 실행 플러그인을 자동 승인하지 않고 수동 작업 대기(`2`)로 남긴다. 권한을 확인한 뒤 안내된 `--approve <fingerprint>` 명령을 직접 실행한다(또는 `node scripts/orca-plugins.mjs --approve <플러그인 키>=<fingerprint>`로 공통 항목과 지정한 항목을 함께 확인·설치한다).
 - **수동 설치:** 첫 명령에서 권한과 fingerprint를 확인하고, 출력된 `--approve <fingerprint>` 포함 명령을 다시 실행한다.
 
