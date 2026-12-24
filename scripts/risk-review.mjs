@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { spawnSync } from 'node:child_process';
-import { createHash, createSign } from 'node:crypto';
+import { createHash, createSign, randomUUID } from 'node:crypto';
 
 export const CONTEXT = 'risk-review';
 export const RISK_FILE = '.github/risk-paths';
@@ -399,17 +399,26 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       try { return gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`]); }
       catch (e) { if (/\bHTTP 404\b/.test(e.message)) return null; throw e; }
     };
+    const tree = ref => {
+      const data = JSON.parse(gh(['api', `repos/${repo}/git/trees/${encodeURIComponent(ref)}`]));
+      if (data.truncated || !Array.isArray(data.tree)) throw new Error('대상 트리 확인 실패');
+      return data.tree;
+    };
+    const rulesCache = new Map();
+    const rulesFor = ref => {
+      if (!rulesCache.has(ref)) {
+        const text = fromBase(ref, 'AGENTS.md');
+        if (text === null && tree(ref).some(e => e.path === 'AGENTS.md')) throw new Error('리뷰 규칙 조회 실패');
+        rulesCache.set(ref, reviewRules(text));
+      }
+      return rulesCache.get(ref);
+    };
     // `include <파일>` 줄은 그 파일(같은 브랜치)의 줄을 목록에 더한다. 저장소가 이미 관리하는 경로 목록을 다시 쓰기 위해서다.
     // 포함한 파일 자체도 위험 경로로 본다. 한 단계만 펼친다.
     const riskPatterns = ref => {
       const text = fromBase(ref, RISK_FILE);
       if (text === null) {
         // 권한·ref 문제도 404일 수 있다. 대상 트리에서 경로가 없음을 확인해야만 설정 없음으로 본다.
-        const tree = ref => {
-          const data = JSON.parse(gh(['api', `repos/${repo}/git/trees/${encodeURIComponent(ref)}`]));
-          if (data.truncated || !Array.isArray(data.tree)) throw new Error('대상 트리 확인 실패');
-          return data.tree;
-        };
         const dir = tree(ref).find(e => e.path === '.github');
         if (dir && (dir.type !== 'tree' || tree(dir.sha).some(e => e.path === 'risk-paths'))) throw new Error('위험 경로 설정 조회 실패');
         return null;
@@ -489,7 +498,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         // 비교 근거가 없는 구버전 판정은 다시 확인한다. 도구 오류·시도 횟수는 유지한다.
         for (const key of keys) {
           const entry = state[key];
-          if (!entry?.mergeBase && ['pass', 'block', 'not-risky'].includes(entry?.result)) delete state[key];
+          if (['pass', 'block', 'not-risky'].includes(entry?.result) &&
+              (!entry.mergeBase || !(entry.result === 'not-risky' ? entry.list : entry.policy))) delete state[key];
         }
         // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
         const shared = signature(keys, keys.filter(key => state[key]?.done));
@@ -524,9 +534,10 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       if (shouldHold) holdBeforeReview(sha);
     }
     const policyHash = (list, rules) => createHash('sha256').update(list).update(rules).digest('hex');
-    const samePolicy = (comment, baseSha) => {
+    const samePolicy = (entry, baseSha) => {
       const risk = patternsFor(baseSha);
-      return risk && comment.policy === policyHash(risk.list, reviewRules(fromBase(baseSha, 'AGENTS.md')));
+      if (!risk) return false;
+      return entry.result === 'not-risky' ? entry.list === risk.list : entry.policy === policyHash(risk.list, rulesFor(baseSha));
     };
     // 새 대상의 보류 처리를 모두 마친 뒤 git 작업을 시작한다. 게시 여부와 무관하게 같은 diff만 재사용한다.
     for (const [sha, group] of groups) {
@@ -549,8 +560,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             }
           }
           const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
-          // 아직 게시하지 않은 의견은 위험 경로와 리뷰 규칙까지 같을 때만 이어서 게시한다.
-          if (entry.mergeBase === base && (!entry.comment || samePolicy(entry.comment, pr.baseSha))) entry.baseSha = pr.baseSha;
+          if (entry.mergeBase === base && samePolicy(entry, pr.baseSha)) entry.baseSha = pr.baseSha;
           else {
             delete state[pr.key];
             needsHold = true;
@@ -648,7 +658,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             } else {
               if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); return; }
               hold(sha, `리뷰 중: 위험 경로 ${risky.length}개`);
-              const rules = reviewRules(fromBase(pr.baseSha, 'AGENTS.md'));
+              const rules = rulesFor(pr.baseSha);
               let result;
               try {
                 log(`${tag}: 리뷰 시작`);
@@ -668,7 +678,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               if (result) {
                 const block = blocking(result.findings).length;
                 entry = { result: block ? 'block' : 'pass', block, total: result.findings.length,
-                  comment: { policy: policyHash(list, rules), body: redact(reviewBody({ result, sha, risky }), secrets) } };
+                  policy: policyHash(list, rules), comment: { body: redact(reviewBody({ result, sha, risky }), secrets) } };
               }
             }
             if (entry.result !== 'error') Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
@@ -676,9 +686,19 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             save();
           }
           if (entry.comment) {
-            if (dryRun || !current(liveTargets(), pr)) { log(`${tag}: 의견 게시 보류`); return; }
-            entry.url = JSON.parse(post(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
-              '-f', 'event=COMMENT', '-f', `body=${entry.comment.body}`])).html_url;
+            if (dryRun) return;
+            const path = `repos/${repo}/pulls/${pr.number}/reviews`;
+            const { comment } = entry;
+            // 응답이 유실된 시도만 조회한다. 같은 본문의 이전 판정과 구분하도록 전송 전에 식별자를 저장한다.
+            const existing = comment.marker && gh(['api', '--paginate', `${path}?per_page=100`, '--jq',
+              `.[] | select(.commit_id == "${sha}" and (.body // "" | contains(${JSON.stringify(comment.marker)}))) | .html_url`]).trim();
+            if (!existing) {
+              if (!current(liveTargets(), pr)) { log(`${tag}: 의견 게시 보류`); return; }
+              comment.marker ||= `<!-- risk-review:${randomUUID()} -->`;
+              save();
+            }
+            entry.url = existing || JSON.parse(post(['api', '-X', 'POST', path, '-f', `commit_id=${sha}`,
+              '-f', 'event=COMMENT', '-f', `body=${comment.body}\n\n${comment.marker}`])).html_url;
             delete entry.comment;
             state[key] = { ...entry, at: at() };
             save();

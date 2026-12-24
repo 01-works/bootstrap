@@ -123,7 +123,13 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
     }
     if (cmd === 'gh' && a.includes('/reviews')) {
+      if (!args.includes('POST')) {
+        if (fail.reviewLookup) return { status: 1, stderr: 'HTTP 502' };
+        return ok(open.marker && a.includes(open.marker) ? 'https://x/review' : '');
+      }
+      open.marker = a.match(/<!-- risk-review:[\w-]+ -->/)?.[0];
       open.afterReview?.();
+      if (fail.reviewResponse) return { status: 1, stderr: 'timeout' };
       return ok(JSON.stringify({ html_url: 'https://x/review' }));
     }
     if (cmd === 'gh' && a.includes('/status?per_page=')) return fail.lookup ? { status: 1, stderr: 'HTTP 502' } : ok(remote.get(a.match(/commits\/(\w+)/)[1]) || '');
@@ -688,6 +694,67 @@ test('a base move before commenting defers the review and only repeats changed i
   }
 });
 
+test('posted comments and completed statuses retain the policy used to judge the diff', async () => {
+  for (const timing of ['afterComment', 'afterStatus']) for (const change of ['rules', 'paths', 'missing']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'before' });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a', 'docs/b'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    if (timing === 'afterComment') f.open.afterReview = () => { item.baseSha = 'after'; };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), timing === 'afterComment' ? 'pending' : 'success');
+    if (change === 'missing') {
+      const saved = f.state();
+      delete saved[`o/r@main@${item.sha}`].policy;
+      writeFileSync(f.p.stateFile, JSON.stringify(saved));
+    } else {
+      item.baseSha = 'after';
+      if (change === 'rules') f.open.agentsMd = '## Code Review Rules\nnew rule';
+      else f.open.riskText = 'secure/\ndocs/';
+    }
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'failure');
+    assert.equal(f.count('codex'), 2);
+    assert.equal(f.count('event=COMMENT'), 2);
+  }
+});
+
+test('unverified rules hold a posted pass until the target tree confirms absence', async () => {
+  const item = pr(1, 'a'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  item.baseSha = 'next';
+  f.fail.tree = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  f.fail.tree = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'success');
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 1);
+});
+
+test('a lost review response reuses the accepted comment after lookup recovery', async () => {
+  const item = pr(1, 'a'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  f.fail.reviewResponse = true;
+  assert.equal(await f.go(), 1);
+  f.fail.reviewResponse = false;
+  f.fail.reviewLookup = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  f.fail.reviewLookup = false;
+  item.baseSha = 'next';
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 1);
+  assert.equal(f.remote.get(item.sha), 'success');
+  assert.equal(f.state()[`o/r@main@${item.sha}`].url, 'https://x/review');
+});
+
 test('a moving base invalidates a saved review only if the merge base changes', async () => {
   for (const rewind of [true, false]) {
     const item = pr(1, 'a'.repeat(40), { baseSha: 'b'.repeat(40) });
@@ -786,7 +853,7 @@ test('legacy done records cannot leave a closed sibling’s success over a block
   const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });
   mkdirSync(f.p.state, { recursive: true });
   writeFileSync(f.p.stateFile, JSON.stringify({
-    [`o/r@main@${sha}`]: { result: 'block', block: 1, done: true, baseSha: 'main', mergeBase: 'b'.repeat(40) },
+    [`o/r@main@${sha}`]: { result: 'block', block: 1, done: true, baseSha: 'main', mergeBase: 'b'.repeat(40), policy: 'saved' },
     [`o/r@release@${sha}`]: { result: 'pass', total: 0, done: true },
   }));
   f.remote.set(sha, 'success');
@@ -857,6 +924,8 @@ cd "$HOME"
 case "$*" in
   *graphql*) cat pulls ;;
   *reviews*) echo unexpected >> unexpected; exit 1 ;;
+  *contents/AGENTS.md*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+  *git/trees/*) echo '{"tree":[]}' ;;
   *contents/.github/risk-paths*) echo secure/ ;;
   *commits/*/status*) cat remote ;;
   *statuses/*state=pending*) echo post >> holds; echo pending > remote; echo timeout >&2; exit 1 ;;
