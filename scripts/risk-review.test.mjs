@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, KEYCHAIN_SERVICE, SECURITY, loginKeychain, loadCreditSecrets, parseJsonReply, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
 
 test('glob: * stays inside a directory, ** crosses, trailing / means everything below', () => {
@@ -72,9 +72,11 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const ok = stdout => ({ status: 0, stdout, stderr: '' });
   const notFound = { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
   const tokens = [];
+  const remote = new Map();
   const opts_ = [];
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
+    if (cmd === 'git' && open.gitEnv) return spawnSync(cmd, args, { ...opts, env: open.gitEnv });
     if (cmd === 'codex' || cmd === 'pi' || cmd === 'claude') runs.push({ cmd, env: opts.env });
     if (cmd === SECURITY) {
       const name = args[args.indexOf('-a') + 1];
@@ -102,22 +104,54 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       if (a.includes('/app/installations/42/access_tokens')) return ok('{"token":"ghs_app"}\n201');
       if (a.includes('/installation')) return installed ? ok('{"id":42}\n200') : ok('{}\n404');
     }
-    if (cmd === 'gh' && /statuses|reviews/.test(a)) tokens.push(opts.env?.GH_TOKEN ?? null);
-    if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(riskText);
+    if (cmd === 'gh' && args.includes('POST') && /statuses|reviews/.test(a)) tokens.push(opts.env?.GH_TOKEN ?? null);
+    if (cmd === 'gh' && a.includes('/git/trees/')) {
+      if (fail.tree) return notFound;
+      return ok(JSON.stringify({ tree: a.endsWith('/dir') ? (fail.hidden ? [{ path: 'risk-paths' }] : []) : [{ path: '.github', type: 'tree', sha: 'dir' }] }));
+    }
+    if (cmd === 'gh' && open.noRisk && a.includes(`/contents/${RISK_FILE}?ref=release`)) return notFound;
+    if (cmd === 'gh' && fail.paths && a.includes(`/contents/${RISK_FILE}?ref=release`)) return { status: 1, stderr: 'HTTP 502' };
+    if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(open.riskText ?? riskText);
     for (const [file, text] of Object.entries(extra)) if (cmd === 'gh' && a.includes(`/contents/${file}?`)) return text === null ? notFound : ok(text);
     if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) {
       if (fail.agents) return { status: 1, stdout: '', stderr: 'HTTP 502' };
-      return agentsMd == null ? notFound : ok(agentsMd);
+      return open.agentsMd != null ? ok(open.agentsMd) : agentsMd == null ? notFound : ok(agentsMd);
     }
-    if (cmd === 'gh' && a.includes('/pulls?state=open')) {
-      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: 'main' })).join('\n'));
+    if (cmd === 'gh' && args[1] === 'graphql') {
+      if (!a.includes('baseRef { target { oid } }') || !a.includes('.baseRef.target.oid')) return { status: 1, stderr: 'missing live base' };
+      open.beforeList?.();
+      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
     }
-    if (cmd === 'gh' && a.includes('/reviews')) return ok(JSON.stringify({ html_url: 'https://x/review' }));
-    if (cmd === 'gh' && a.includes('/statuses/')) return fail.status && fail.status(a) ? { status: 1, stdout: '', stderr: 'HTTP 502' } : ok('{}');
+    if (cmd === 'gh' && a.includes('/reviews')) {
+      if (args.includes('repos/o/r/pulls/1/reviews/123')) return ok(JSON.stringify(open.prior));
+      if (!args.includes('POST')) {
+        if (fail.reviewLookup) return { status: 1, stderr: 'HTTP 502' };
+        if (fail.delayed) return ok('');
+        return ok(open.marker && a.includes(open.marker) ? 'https://x/review' : '');
+      }
+      if (Buffer.byteLength(args.find(x => x.startsWith('body=')).slice(5)) > 65536) return { status: 1, stderr: 'HTTP 422' };
+      open.marker = a.match(/<!-- risk-review:[\w-]+ -->/)?.[0];
+      open.afterReview?.();
+      if (fail.reviewResponse) return { status: 1, stderr: 'timeout' };
+      return ok(JSON.stringify({ html_url: 'https://x/review' }));
+    }
+    if (cmd === 'gh' && a.includes('/status?per_page=')) return fail.lookup ? { status: 1, stderr: 'HTTP 502' } : ok(remote.get(a.match(/commits\/(\w+)/)[1]) || '');
+    if (cmd === 'gh' && a.includes('/statuses/')) {
+      if (fail.status && fail.status(a)) return { status: 1, stdout: '', stderr: 'HTTP 502' };
+      remote.set(a.match(/statuses\/(\w+)/)[1], a.match(/state=(\w+)/)[1]);
+      return ok('{}');
+    }
     if (cmd === 'gh' && args[0] === 'repo') { mkdirSync(join(args[3], '.git'), { recursive: true }); return ok(''); }
+    if (cmd === 'git' && args.includes('fetch') && fail.baseFetch && a.includes('refs/heads/')) return { status: 1, stderr: 'fetch failed' };
+    if (cmd === 'git' && args.includes('fetch') && !a.includes('refs/pull/')) {
+      return ok('');
+    }
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
-    if (cmd === 'git' && args.includes('rev-parse')) return ok(`${head ?? prs.find(pr => pr.number === fetched).sha}\n`);
-    if (cmd === 'git' && args.includes('merge-base')) return ok(`${'b'.repeat(40)}\n`);
+    if (cmd === 'git' && args.includes('cat-file') && fail.missingHead) return { status: 1, stderr: 'missing' };
+    if (cmd === 'git' && args.includes('rev-parse')) return ok(`${open.head ?? head ?? prs.find(pr => pr.number === fetched).sha}\n`);
+    if (cmd === 'git' && args.includes('merge-base') && fail.mergeBase) return { status: 1, stderr: 'unknown revision' };
+    if (cmd === 'git' && args.includes('merge-base')) return ok(`${open.mergeBase || 'b'.repeat(40)}\n`);
+    if (cmd === 'git' && fail.diff && fetched === 2 && args.includes('--name-only')) return { status: 1, stderr: 'diff failed' };
     if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
     if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
     if (cmd === 'git') return ok('');
@@ -145,26 +179,1092 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
   const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
-  return { p, calls, runs, logs, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+  return { home, env, p, calls, runs, logs, remote, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
     setApp: a => writeFileSync(p.config, JSON.stringify({ repos: [repo], app: a })),
     go: (o = {}) => tick({ home, env, run, log: m => logs.push(m), ...o }) };
 }
 const pr = (number, sha, extra = {}) => ({ number, draft: false, sha, ...extra });
 
-test('a PR without risk paths gets success once, without running Codex', () => {
+test('CLI runs three distinct model processes, refills one slot and excludes a second tick', () => {
+  const home = mkdtempSync(join(tmpdir(), 'risk-review-cli-'));
+  const env = { HOME: home, PATH: `${home}:/usr/bin:/bin`, NODE: process.execPath, SCRIPT: resolve('scripts/risk-review.mjs') };
+  const p = paths({ home, env });
+  mkdirSync(dirname(p.config), { recursive: true });
+  writeFileSync(p.config, JSON.stringify({ repos: ['o/r', 'o/r'] }));
+  const prs = [1, 1, 2, 3, 4].map(n => pr(n, String(n).repeat(40), { headRepo: 'o/r', base: 'main', baseSha: 'main' }));
+  const fake = (cmd, body) => writeFileSync(join(home, cmd), `#!/bin/sh\nset -eu\ncd "$HOME"\n${body}\n`, { mode: 0o700 });
+  fake('gh', `case "$*" in
+    *graphql*) cat <<'PULLS'
+${prs.map(p => JSON.stringify(p)).join('\n')}
+PULLS
+    ;;
+    *contents/.github/risk-paths*) echo secure/ ;;
+    *contents/AGENTS.md*) echo rules ;;
+    'repo clone '*) mkdir -p "$4/.git" ;;
+    *reviews*) echo '{"html_url":"ok"}' ;;
+    *commits/*/status*) exit 0 ;;
+    *statuses*) echo '{}' ;;
+    *pulls/[1-4]) n=$(echo "$*" | tail -c 2)
+      printf '{"state":"open","draft":false,"head":{"sha":"%s","repo":{"full_name":"o/r"}},"base":{"ref":"main"}}' "$(printf '%040d' 0 | tr 0 "$n")" ;;
+    *) exit 1 ;;
+  esac`);
+  fake('git', `case "$3" in
+    fetch) echo "$*" | sed -E 's#.*pull/([0-9]+)/head.*#\\1#' > number ;;
+    rev-parse) printf '%040d' 0 | tr 0 "$(cat number)" ;;
+    merge-base) echo base ;;
+    diff) printf secure/file ;;
+    worktree) if [ "$4" = add ]; then echo "$8" > "$(dirname "$7")/sha"; fi ;;
+    *) exit 1 ;;
+  esac`);
+  fake('codex', `while [ "$1" != -o ]; do shift; done
+  n=$(head -c 1 "$(dirname "$2")/sha")
+  echo "start $n" >> events
+  if [ "$n" = 1 ]; then
+    if "$NODE" "$SCRIPT" tick --dry-run >/dev/null 2>&1; then exit 1; fi
+  fi
+  required=4
+  if [ "$n" = 1 ]; then required=3; fi
+  for i in $(seq 1 200); do
+    [ "$(grep -c start events)" -ge "$required" ] && break
+    sleep 0.05
+  done
+  [ "$(grep -c start events)" -ge "$required" ] || exit 1
+  echo "end $n" >> events
+  echo '{"summary":"ok","findings":[]}' > "$2"`);
+  const r = spawnSync(process.execPath, [env.SCRIPT, 'tick'], { env, encoding: 'utf8', timeout: 30000 });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const events = readFileSync(join(home, 'events'), 'utf8').trim().split('\n');
+  assert.deepEqual(events.slice(0, 3).sort(), ['start 1', 'start 2', 'start 3']);
+  assert.deepEqual(events.slice(3, 5), ['end 1', 'start 4']);
+  assert.equal(events.length, 8);
+  assert.deepEqual(Object.values(JSON.parse(readFileSync(p.stateFile))).map(e => e.result), Array(4).fill('pass'));
+});
+
+test('one verdict delivers separate comments, resumes a partial POST and covers later PRs after restart', async () => {
+  const sha = 'a'.repeat(40);
+  const items = [1, 2, 3].map(n => pr(n, sha, { base: 'main', baseSha: 'main', headRepo: 'o/r' }));
+  const f = fixture({ prs: items, files: { 1: ['secure/a'] } });
+  f.open.list = [items[0], items[0], items[1]];
+  f.open.afterReview = () => { f.fail.reviewResponse = f.count('event=COMMENT') === 2; };
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 2);
+  assert.equal(f.remote.get(sha), 'success');
+  assert.ok(!f.calls.some(c => c.some(a => a.startsWith('target_url='))));
+  for (const n of [1, 2]) assert.equal(f.calls.filter(c => c.includes(`repos/o/r/pulls/${n}/reviews`) && c.includes('POST')).length, 1);
+  const { home } = f;
+  writeFileSync(join(home, 'pulls'), items.map(item => JSON.stringify(item)).join('\n'));
+  writeFileSync(join(home, 'gh'), `#!/bin/sh
+set -eu
+cd "$HOME"
+case "$*" in
+  *graphql*) cat pulls ;;
+  *contents/.github/risk-paths*) echo secure/ ;;
+  *commits/*/status*) echo success ;;
+  *statuses/*) echo '{}' ;;
+  *POST*pulls/3/reviews*) echo "$*" >> posts; echo '{"html_url":"https://x/3"}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const env = { ...f.env, HOME: home, PATH: `${home}:/usr/bin:/bin` };
+  for (let i = 0; i < 2; i++) assert.equal(spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status, 0);
+  const posts = readFileSync(join(home, 'posts'), 'utf8');
+  assert.equal(posts.match(/event=COMMENT/g)?.length, 1);
+  assert.match(posts, /secure\/a/);
+});
+
+test('a URL-only verdict restores the original review when another PR joins or replaces it', async () => {
+  for (const replace of [false, true]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha)];
+    const f = fixture({ prs, files: { 1: ['secure/a'] } });
+    f.open.list = [prs[0]];
+    assert.equal(await f.go(), 0);
+    const saved = f.state();
+    const entry = saved[`o/r@main@${sha}`];
+    entry.url = 'https://github.com/o/r/pull/1#pullrequestreview-123';
+    f.open.prior = { commit_id: sha, html_url: entry.url, body: entry.comment.body + '\n\n<!-- risk-review:old -->' };
+    delete entry.comment;
+    writeFileSync(f.p.stateFile, JSON.stringify(saved));
+    f.open.list = replace ? [prs[1]] : prs;
+    f.calls.length = 0;
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.count('event=COMMENT'), 1);
+    const post = f.calls.find(c => c.includes('event=COMMENT'));
+    assert.ok(post.includes('repos/o/r/pulls/2/reviews'));
+    assert.ok(post.some(a => a.includes('secure/a') && !a.includes('risk-review:old')));
+    assert.ok(!f.calls.some(c => c.includes('target_url=' + entry.url)));
+  }
+});
+
+test('a failed first recipient does not starve a sibling or repeat a successful delivery', async () => {
+  const sha = 'a'.repeat(40);
+  const f = fixture({ prs: [pr(1, sha), pr(2, sha)], files: { 1: ['secure/a'] } });
+  f.open.afterReview = () => { f.fail.reviewResponse = f.count('event=COMMENT') === 1; };
+  assert.equal(await f.go(), 1);
+  assert.equal(f.count('event=COMMENT'), 2);
+  assert.equal(await f.go(), 1);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.calls.filter(c => c.includes('repos/o/r/pulls/2/reviews') && c.includes('POST')).length, 1);
+  assert.equal(f.remote.get(sha), 'success');
+});
+
+test('a new PR sharing a single posted SHA removes the old link and checks each recipient before posting', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha), pr(3, sha, { draft: true }), pr(4, sha, { headRepo: 'fork/r' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'] } });
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  f.open.list = prs;
+  f.calls.length = 0;
+  let reads = 0;
+  f.open.beforeList = () => { if (++reads === 2) prs[1].baseSha = 'changed'; };
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('event=COMMENT'), 0);
+  prs[1].baseSha = 'main';
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.count('event=COMMENT'), 1);
+  assert.ok(f.calls.some(c => c.includes('repos/o/r/pulls/2/reviews')));
+  assert.ok(f.calls.some(c => c.includes('state=success') && !c.some(a => a.startsWith('target_url='))));
+});
+
+test('a push during review suppresses the old comment and status, then reviews the new SHA', async () => {
+  const item = pr(1, '1'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] }, codexScript: [
+    { check: () => { item.sha = '2'.repeat(40); }, write: { summary: 'old', findings: [] } },
+    { write: { summary: 'new', findings: [] } },
+  ] });
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('/reviews'), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('/reviews'), 1);
+  assert.ok(f.calls.find(c => c.includes('event=COMMENT')).includes(`commit_id=${item.sha}`));
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending', 'success']);
+});
+
+test('a retarget after the comment prevents the final status and its cached retry', async () => {
+  const item = pr(1, '1'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  f.open.afterReview = () => { item.liveBase = 'other'; };
+  assert.equal(await f.go(), 0);
+  let reads = 0;
+  f.open.beforeList = () => { item.liveBase = ++reads === 1 ? 'main' : 'other'; };
+  assert.equal(await f.go(), 0);
+  assert.equal(reads, 2);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('/reviews'), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
+});
+
+test('concurrent quota errors retry independently without a success for the failed SHA', async () => {
+  const prs = [1, 2, 3].map(n => pr(n, String(n).repeat(40)));
+  const good = { write: { summary: 'ok', findings: [] } };
+  const quota = { status: 1, stderr: '429 quota exceeded' };
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'], 3: ['secure/c'] }, codexScript: [good, quota, good, quota, quota] });
+  for (let i = 0; i < MAX_ATTEMPTS; i++) assert.equal(await f.go(), 1);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 2 + MAX_ATTEMPTS);
+  assert.equal(f.count('/reviews'), 2);
+  const failed = f.calls.filter(c => c.includes(`repos/o/r/statuses/${prs[1].sha}`));
+  assert.deepEqual(failed.map(c => c.find(a => a.startsWith('state='))), ['state=pending', 'state=error']);
+});
+
+test('a new or newly ready target during review prevents shared SHA success until evaluated', async () => {
+  for (const draft of [true, false]) {
+    const sha = 'e'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release', draft })];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+      { write: { summary: 'ok', findings: [] } },
+      { write: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    if (!draft) f.open.list = [prs[0]];
+    f.open.afterReview = () => { prs[1].draft = false; f.open.list = prs; };
+    assert.equal(await f.go(), 0);
+    assert.ok(f.statuses().every(s => s.state === 'pending'));
+    assert.equal(await f.go(), 0);
+    assert.equal(f.statuses().at(-1).state, 'failure');
+    assert.equal(f.count('codex'), 2);
+    assert.equal(f.count('/reviews'), 2);
+  }
+});
+
+test('a new base loses inherited success before risk path or git failures, even after a failed pending POST', async () => {
+  for (const failure of ['paths', 'diff']) {
+    const sha = 'd'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+    f.open.list = [prs[0]];
+    assert.equal(await f.go(), 0);
+    assert.equal(f.statuses().at(-1).state, 'success');
+    f.open.list = prs;
+    f.fail[failure] = true;
+    f.fail.status = () => true;
+    assert.equal(await f.go(), 1);
+    f.fail.status = null;
+    f.calls.length = 0;
+    assert.equal(await f.go(), 1);
+    assert.equal(f.statuses().at(-1).state, 'pending');
+    assert.ok(f.calls.findIndex(c => c.includes('state=pending')) < f.calls.findIndex(c => c.some(a => a.endsWith('?ref=release'))));
+    assert.equal(await f.go(), 1);
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.statuses().at(-1).state, 'pending');
+    f.fail[failure] = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.statuses().at(-1).state, 'success');
+    assert.equal(f.count('codex'), 1);
+  }
+});
+
+test('a draft becoming ready after the old PR was pruned still clears GitHub success before lookup failure', async () => {
+  const sha = 'e'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release', draft: true })];
+  const f = fixture({ prs, files: { 1: ['README.md'], 2: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  f.open.list = [prs[1]];
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.state(), {});
+  prs[1].draft = false;
+  f.fail.paths = true;
+  assert.equal(await f.go(), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['success', 'pending']);
+  f.fail.paths = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().at(-1).state, 'success');
+  assert.equal(f.count('codex'), 1);
+});
+
+test('an unknown remote status is held and retried without running the model', async () => {
+  const f = fixture({ prs: [pr(1, 'a'.repeat(40))], files: { 1: ['secure/a'] } });
+  f.fail.lookup = true;
+  assert.equal(await f.go(), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
+  assert.equal(f.count('codex'), 0);
+  f.fail.lookup = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().at(-1).state, 'success');
+});
+
+test('only acknowledged holds survive restarts during a status read outage', () => {
+  const sha = 'a'.repeat(40);
+  const item = pr(1, sha, { headRepo: 'o/r', base: 'main', baseSha: 'main' });
+  const { home, env } = fixture({ prs: [item] });
+  const remote = join(home, 'remote');
+  writeFileSync(remote, 'success');
+  writeFileSync(join(home, 'gh'), `#!/bin/sh
+set -eu
+cd "$HOME"
+case "$*" in
+  *graphql*) echo '${JSON.stringify(item)}' ;;
+  *commits/*/status*) test "$MODE" = readable && cat remote ;;
+  *contents/.github/risk-paths*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+  *git/trees/*) echo '{"tree":[]}' ;;
+  *statuses/*state=pending*) echo pending >> posts; test "$MODE" != reject; echo pending > remote ;;
+  *statuses/*state=success*) echo success >> posts; echo success > remote; test ! -f lose ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const run = MODE => spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], {
+    env: { ...env, MODE, HOME: home, PATH: `${home}:/usr/bin:/bin` }, timeout: 10000,
+  }).status;
+  const posts = () => readFileSync(join(home, 'posts'), 'utf8').trim().split('\n');
+  assert.equal(run('reject'), 1);
+  assert.equal(run('offline'), 1);
+  assert.equal(run('offline'), 1);
+  assert.deepEqual(posts(), ['pending', 'pending']);
+  assert.equal(readFileSync(remote, 'utf8').trim(), 'pending');
+  writeFileSync(join(home, 'lose'), '');
+  assert.equal(run('readable'), 1);
+  assert.equal(readFileSync(remote, 'utf8').trim(), 'success');
+  assert.equal(run('offline'), 1);
+  assert.equal(run('offline'), 1);
+  assert.deepEqual(posts(), ['pending', 'pending', 'success', 'pending']);
+  renameSync(join(home, 'lose'), join(home, 'lost'));
+  assert.equal(run('readable'), 0);
+  assert.equal(run('offline'), 1);
+  assert.equal(run('offline'), 1);
+  assert.deepEqual(posts().slice(4), ['success', 'pending']);
+});
+
+test('a recovered lookup overrides a cached hold before another outage', async () => {
+  const sha = 'a'.repeat(40);
+  const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });
+  f.fail.lookup = true;
+  assert.equal(await f.go(), 1);
+  f.remote.set(sha, 'success');
+  f.fail.lookup = false;
+  f.fail.status = () => true;
+  assert.equal(await f.go(), 1);
+  f.fail.status = null;
+  f.fail.lookup = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  assert.equal(f.statuses().length, 3);
+  assert.equal(f.count('codex'), 0);
+  f.fail.lookup = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.remote.get(sha), 'success');
+});
+
+test('retargeting a successful SHA to only unconfigured branches holds first and clears each hold once', async () => {
+  const sha = 'd'.repeat(40);
+  const item = pr(1, sha);
+  const f = fixture({ prs: [item], files: { 1: ['README.md'] } });
+  assert.equal(await f.go(), 0);
+  item.base = 'release';
+  f.open.noRisk = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['success', 'pending', 'success']);
+  assert.ok(f.calls.findIndex(c => c.includes('state=pending')) < f.calls.findIndex(c => c.some(a => a.endsWith('?ref=release'))));
+  f.remote.set(sha, 'pending');
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['success', 'pending', 'success', 'success']);
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.count('/reviews'), 0);
+  assert.equal(f.state()[`o/r@release@${sha}`].done, undefined);
+  f.open.noRisk = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('--name-only'), 2);
+});
+
+test('a new configured sibling during an unconfigured retarget prevents clearing the hold', async () => {
+  const sha = 'd'.repeat(40);
+  const prs = [pr(1, sha, { base: 'release' }), pr(2, sha)];
+  const f = fixture({ prs, files: { 2: ['secure/a'] } });
+  f.open.list = [prs[0]];
+  f.open.noRisk = true;
+  f.remote.set(sha, 'success');
+  let reads = 0;
+  f.open.beforeList = () => { if (++reads === 2) f.open.list = prs; };
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+  assert.equal(f.count('codex'), 1);
+});
+
+test('missing settings cannot clear a pending SHA on lookup failure, ambiguous 404 or a changed HEAD', async () => {
+  for (const fault of ['paths', 'tree', 'hidden', 'push']) {
+    const sha = 'e'.repeat(40);
+    const item = pr(1, sha, { base: 'release' });
+    const f = fixture({ prs: [item], files: {}, riskText: null });
+    f.remote.set(sha, 'pending');
+    f.fail[fault] = true;
+    let reads = 0;
+    if (fault === 'push') f.open.beforeList = () => { if (++reads === 2) item.sha = 'f'.repeat(40); };
+    assert.equal(await f.go(), fault === 'push' ? 0 : 1);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.deepEqual(f.statuses(), []);
+    assert.equal(f.count('codex'), 0);
+  }
+});
+
+test('one ordinary review pins policy and diff to the same base without extra requests', async () => {
+  const baseSha = 'b'.repeat(40);
+  const f = fixture({ prs: [pr(1, 'a'.repeat(40), { baseSha })], files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('graphql'), 3);
+  assert.equal(f.count(`/contents/${RISK_FILE}?ref=${baseSha}`), 1);
+  assert.equal(f.count(`/contents/AGENTS.md?ref=${baseSha}`), 1);
+  assert.ok(f.calls.some(c => c.includes('merge-base') && c.at(-1) === baseSha));
+});
+
+test('reviews sharing a moved base fetch it once and unchanged ticks do no git or model work', async () => {
+  const prs = [1, 2].map(n => pr(n, String(n).repeat(40), { baseRefOid: 'old' + n, baseSha: 'current' }));
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('/contents/.github/risk-paths?ref=current'), 1);
+  assert.equal(f.count('codex'), 2);
+  f.calls.length = 0;
+  for (const item of prs) item.baseSha = 'next';
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('/contents/.github/risk-paths?ref=next'), 1);
+  assert.equal(f.count('fetch'), 1);
+  assert.equal(f.count('merge-base'), 2);
+  assert.equal(f.count('codex'), 0);
+  f.calls.length = 0;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('merge-base'), 0);
+  assert.equal(f.count('fetch'), 0);
+  assert.equal(f.count('codex'), 0);
+});
+
+test('posted non-risky verdicts are invalidated on rewind, including shared SHA republication', async () => {
+  for (const shared of [false, true]) {
+    const sha = 'a'.repeat(40);
+    const item = pr(1, sha, { baseSha: 'b'.repeat(40) });
+    const files = { 1: ['README.md'], 2: ['README.md'] };
+    const prs = shared ? [item, pr(2, sha, { base: 'release' })] : [item];
+    const f = fixture({ prs, files, codex: { summary: 'block', findings: [
+      { severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' },
+    ] } });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'success');
+    f.open.list = [item];
+    item.baseSha = f.open.mergeBase = 'c'.repeat(40);
+    files[1] = ['secure/a'];
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.deepEqual(f.statuses().map(s => s.state), ['success', 'pending', 'failure']);
+    assert.equal(f.count('codex'), 1);
+    assert.equal(f.count('/reviews'), 1);
+  }
+});
+
+test('a posted model verdict waits on an unknown merge base and only re-reviews a changed diff', async () => {
+  const item = pr(1, 'a'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  item.baseSha = 'c'.repeat(40);
+  f.fail.mergeBase = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  assert.equal(f.count('codex'), 1);
+  f.fail.mergeBase = false;
+  f.open.mergeBase = item.baseSha;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'success');
+  assert.equal(f.count('codex'), 2);
+  assert.equal(f.count('/reviews'), 2);
+  assert.equal(f.count('+refs/heads/main:refs/risk-review/base'), 3);
+});
+
+test('a new sibling holds the shared success before revalidating a moving base', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] } });
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  f.calls.length = 0;
+  prs[0].baseSha = 'next';
+  f.open.list = prs;
+  assert.equal(await f.go(), 0);
+  const hold = f.calls.findIndex(c => c.includes('state=pending'));
+  assert.ok(hold >= 0 && hold < f.calls.findIndex(c => c.includes('fetch')));
+  assert.equal(f.count('codex'), 0);
+});
+
+test('real git isolates a missing PR ref and restores a lost cached head only at its expected SHA', async () => {
+  const prs = [];
+  const f = fixture({ prs });
+  const env = f.open.gitEnv = { PATH: process.env.PATH, HOME: f.home, GIT_CONFIG_NOSYSTEM: '1' };
+  const origin = join(f.home, 'origin');
+  const mirror = join(f.p.mirrors, 'o__r');
+  const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
+  const src = (...args) => git('-C', origin, ...args);
+  const initMirror = () => {
+    git('init', '-q', '-b', 'main', mirror);
+    git('-C', mirror, 'remote', 'add', 'origin', origin);
+  };
+  git('init', '-q', '-b', 'main', origin);
+  src('config', 'user.name', 'Fixture');
+  src('config', 'user.email', 'fixture@example.invalid');
+  src('commit', '--allow-empty', '-qm', 'base');
+  const baseSha = src('rev-parse', 'HEAD');
+  mkdirSync(join(origin, 'secure'));
+  writeFileSync(join(origin, 'secure/a'), 'risk');
+  src('add', 'secure/a');
+  const tree = src('write-tree');
+  for (const n of [1, 2]) prs.push(pr(n, src('commit-tree', tree, '-p', baseSha, '-m', String(n)), { baseSha }));
+  const ref = 'refs/pull/1/head';
+  src('update-ref', 'refs/pull/2/head', prs[1].sha);
+  initMirror();
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(prs[1].sha), 'success');
+  assert.equal(f.remote.has(prs[0].sha), false);
+  src('update-ref', ref, prs[0].sha);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 2);
+
+  // 새 미러에는 대상 브랜치만 있고, 원격 PR ref는 목록과 다른 커밋을 가리킨다.
+  renameSync(mirror, join(f.home, 'old'));
+  initMirror();
+  src('update-ref', 'refs/heads/main', src('commit-tree', 'HEAD^{tree}', '-p', baseSha, '-m', 'advance'));
+  for (const item of prs) item.baseSha = src('rev-parse', 'HEAD');
+  src('update-ref', '-d', ref);
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(prs[0].sha), 'pending');
+  assert.equal(f.remote.get(prs[1].sha), 'success');
+  src('update-ref', ref, prs[1].sha);
+  const posts = f.statuses().length;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().length, posts);
+  assert.equal(f.remote.get(prs[0].sha), 'pending');
+  src('update-ref', ref, prs[0].sha);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(prs[0].sha), 'success');
+  assert.equal(f.count('codex'), 2);
+  assert.equal(f.count('/reviews'), 2);
+});
+
+test('a changed recovery ref holds only a SHA still shared by another open PR', async () => {
+  for (const shared of [true, false]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), ...(shared ? [pr(2, sha, { base: 'release' })] : [])];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] } });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'success');
+    f.calls.length = 0;
+    f.fail.missingHead = true;
+    f.open.head = 'd'.repeat(40);
+    for (const item of prs) item.baseSha = 'next';
+    assert.equal(await f.go(), 0);
+    assert.deepEqual(f.statuses().map(s => s.state), shared ? ['pending'] : []);
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.count('/reviews'), 0);
+  }
+});
+
+test('a failed base fetch is not repeated for sibling PRs until the next tick', async () => {
+  const prs = [1, 2].map(n => pr(n, String(n).repeat(40)));
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  f.fail.baseFetch = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.count('fetch'), 1);
+  assert.equal(f.count('codex'), 0);
+  f.fail.baseFetch = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 2);
+});
+
+test('a target fetch failure holds all affected successes and the next tick reuses the same diff', async () => {
+  const prs = [1, 2].map(n => pr(n, String(n).repeat(40)));
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  assert.equal(await f.go(), 0);
+  for (const item of prs) item.baseSha = 'next';
+  f.calls.length = 0;
+  f.fail.baseFetch = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.count('fetch'), 1);
+  for (const item of prs) assert.equal(f.remote.get(item.sha), 'pending');
+  f.fail.baseFetch = false;
+  assert.equal(await f.go(), 0);
+  for (const item of prs) assert.equal(f.remote.get(item.sha), 'success');
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.count('/reviews'), 0);
+});
+
+test('a cached blocking verdict clears once after its branch removes the last configuration', async () => {
+  const item = pr(1, 'a'.repeat(40), { base: 'release', baseSha: 'before' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] },
+    codex: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } });
+  assert.equal(await f.go(), 0);
+  item.baseSha = 'release';
+  f.open.noRisk = true;
+  f.fail.mergeBase = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success']);
+});
+
+test('a moved target skips a broken mirror only after confirmed removal and preserves sibling blocks', async () => {
+  for (const shared of [false, true]) {
+    const item = pr(1, 'a'.repeat(40), { base: 'release', baseSha: 'before' });
+    const prs = shared ? [item, pr(2, item.sha)] : [item];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] },
+      codex: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'failure');
+    f.calls.length = 0;
+    f.fail.baseFetch = true;
+    item.baseSha = 'configured';
+    assert.equal(await f.go(), 1);
+    assert.equal(f.count('fetch'), 1);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    item.baseSha = 'release';
+    f.open.noRisk = true;
+    f.fail.tree = true;
+    assert.equal(await f.go(), 1);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    f.fail.tree = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('fetch'), 1);
+    assert.equal(f.count('codex'), 0);
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', shared ? 'failure' : 'success']);
+  }
+});
+
+test('a base move before commenting defers the review and only repeats changed inputs', async () => {
+  for (const change of ['none', 'diff', 'rules', 'paths']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'before' });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a', 'docs/b'] }, codexScript: [
+      { check: () => {
+        item.baseSha = 'after';
+        if (change === 'diff') f.open.mergeBase = 'c'.repeat(40);
+        if (change === 'rules') f.open.agentsMd = '## Code Review Rules\nnew rule';
+        if (change === 'paths') f.open.riskText = 'secure/\ndocs/';
+      }, write: { summary: 'original opinion', findings: [] } },
+      { write: { summary: 'updated opinion', findings: [] } },
+    ] });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('/reviews'), 0);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), change === 'none' ? 1 : 2);
+    assert.equal(f.count('/reviews'), 1);
+    assert.ok(f.calls.find(c => c.includes('event=COMMENT')).some(a => a.includes(change === 'none' ? 'original opinion' : 'updated opinion')));
+    assert.equal(f.remote.get(item.sha), 'success');
+  }
+});
+
+test('posted comments and completed statuses retain the policy used to judge the diff', async () => {
+  for (const timing of ['afterComment', 'afterStatus']) for (const change of ['rules', 'paths', 'missing']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'before' });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a', 'docs/b'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    if (timing === 'afterComment') f.open.afterReview = () => { item.baseSha = 'after'; };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), timing === 'afterComment' ? 'pending' : 'success');
+    if (change === 'missing') {
+      const saved = f.state();
+      delete saved[`o/r@main@${item.sha}`].policy;
+      writeFileSync(f.p.stateFile, JSON.stringify(saved));
+    } else {
+      item.baseSha = 'after';
+      if (change === 'rules') f.open.agentsMd = '## Code Review Rules\nnew rule';
+      else f.open.riskText = 'secure/\ndocs/';
+    }
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'failure');
+    assert.equal(f.count('codex'), 2);
+    assert.equal(f.count('event=COMMENT'), 2);
+  }
+});
+
+test('unverified rules hold a posted pass until the target tree confirms absence', async () => {
+  const item = pr(1, 'a'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  item.baseSha = 'next';
+  f.fail.tree = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  f.fail.tree = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'success');
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 1);
+});
+
+test('NULs become visible before sizing new and cached comments, with one delivery across restarts', async () => {
+  const item = pr(1, 'a'.repeat(40), { headRepo: 'o/r', base: 'main', baseSha: 'main' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] }, codex: { summary: '구분자\0끝', findings: [] } });
+  let reads = 0;
+  f.open.beforeList = () => { if (++reads === 2) item.draft = true; };
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 0);
+  const saved = f.state();
+  const key = `o/r@main@${item.sha}`;
+  const { comment } = saved[key];
+  assert.ok(comment.body.includes('구분자\\0끝'));
+  // 치환 전에는 한도 이내였던 이전 버전의 캐시를 실제 CLI에서 다시 읽는다.
+  comment.body = comment.body.replace('\\0', '\0') + '\0'.repeat(31000);
+  writeFileSync(f.p.stateFile, JSON.stringify(saved));
+  item.draft = false;
+  writeFileSync(join(f.home, 'codex'), '#!/bin/sh\ntouch "$HOME/unexpected"\nexit 1\n', { mode: 0o700 });
+  writeFileSync(join(f.home, 'gh'), `#!/bin/sh
+case "$*" in
+  *graphql*) echo '${JSON.stringify(item)}' ;;
+  *commits/*/status*) echo pending ;;
+  *contents/.github/risk-paths*) echo secure/ ;;
+  *POST*reviews*) for body do :; done; printf '%s' "$body" >> "$HOME/posted"; echo '{"html_url":"https://x/review"}' ;;
+  *statuses/*state=success*) echo '{}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const env = { ...f.env, HOME: f.home, PATH: `${f.home}:/usr/bin:/bin` };
+  for (let i = 0; i < 2; i++) assert.equal(spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status, 0);
+  assert.equal(existsSync(join(f.home, 'unexpected')), false);
+  const body = readFileSync(join(f.home, 'posted'), 'utf8').slice(5);
+  assert.ok(Buffer.byteLength(body) <= 60000);
+  assert.ok(body.includes('구분자\\0끝') && body.includes('생략'));
+  const restored = f.state()[key].comment;
+  assert.equal(body, restored.body + '\n\n' + restored.posts[1].marker);
+});
+
+test('oversized multilingual comments prioritize blocking evidence and recover old caches across restarts', async () => {
+  const long = '검토対象📝'.repeat(15000);
+  const item = pr(1, 'a'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/' + long] }, codex: {
+    summary: '| P0 | unrelated example |\n' + long, findings: [
+      { severity: 'P2', file: 'other', line: 1, title: 'minor', detail: long },
+      { severity: 'P1', file: 'secure/a', line: 42, title: '핵심 원인', detail: long },
+      { severity: 'P0', file: 'secure/b', line: 7, title: '차단 근거', detail: long },
+    ],
+  } });
+  f.fail.reviewResponse = true;
+  assert.equal(await f.go(), 1);
+  const saved = f.state();
+  const { comment } = saved[`o/r@main@${item.sha}`];
+  const check = body => {
+    assert.ok(Buffer.byteLength(body) <= 60000);
+    assert.match(body, /차단/);
+    assert.match(body, /P1 .*secure\/a:42.*핵심 원인/);
+    assert.match(body, /P0 .*secure\/b:7.*차단 근거/);
+    assert.match(body, /생략/);
+    assert.doesNotMatch(body, /unrelated example/);
+    assert.ok(body.isWellFormed() && !body.includes('�'));
+  };
+  check(comment.body);
+  // 구버전 캐시에서 게시 거절된 본문을 복원한다.
+  comment.body = reviewBody({ result: { summary: long, findings: [
+    { severity: 'P1', file: 'secure/a', line: 42, title: '핵심 원인', detail: long },
+    { severity: 'P0', file: 'secure/b', line: 7, title: '차단 근거', detail: long },
+  ] }, sha: item.sha, risky: ['secure/a'] });
+  writeFileSync(f.p.stateFile, JSON.stringify(saved));
+  f.open.marker = null;
+  f.fail.reviewResponse = false;
+  // 별도 CLI 프로세스에서 캐시를 읽고 첫 조회가 비어도 재전송하지 않는다.
+  writeFileSync(join(f.home, 'gh'), `#!/bin/sh
+case "$*" in
+  *graphql*) echo '${JSON.stringify({ ...item, headRepo: 'o/r', base: 'main', baseSha: 'main' })}' ;;
+  *commits/*/status*) echo pending ;;
+  *contents/.github/risk-paths*) echo secure/ ;;
+  *--paginate*reviews*) exit 0 ;;
+  *) touch "$HOME/unexpected"; exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const env = { ...f.env, HOME: f.home, PATH: `${f.home}:/usr/bin:/bin` };
+  assert.equal(spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status, 1);
+  assert.equal(existsSync(join(f.home, 'unexpected')), false);
+  check(f.state()[`o/r@main@${item.sha}`].comment.body);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'failure');
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 2);
+  for (const c of f.calls.filter(c => c.includes('event=COMMENT'))) {
+    const body = c.find(a => a.startsWith('body=')).slice(5);
+    check(body);
+    assert.ok(body.endsWith(comment.posts[1].marker));
+  }
+});
+
+test('a lost review response reuses the accepted comment after lookup recovery', async () => {
+  const item = pr(1, 'a'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  f.fail.reviewResponse = true;
+  assert.equal(await f.go(), 1);
+  f.fail.reviewResponse = false;
+  f.fail.reviewLookup = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  f.fail.reviewLookup = false;
+  f.fail.delayed = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  assert.equal(f.count('event=COMMENT'), 1);
+  f.fail.delayed = false;
+  item.baseSha = 'next';
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 1);
+  assert.equal(f.remote.get(item.sha), 'success');
+  assert.equal(f.state()[`o/r@main@${item.sha}`].comment.posts[1].url, 'https://x/review');
+});
+
+test('a moving base invalidates a saved review only if the merge base changes', async () => {
+  for (const rewind of [true, false]) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'b'.repeat(40) });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+    f.open.afterReview = () => {
+      item.baseSha = 'c'.repeat(40);
+      if (rewind) f.open.mergeBase = item.baseSha;
+    };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'success');
+    assert.equal(f.count('codex'), rewind ? 2 : 1);
+    assert.equal(f.count('/reviews'), rewind ? 2 : 1);
+  }
+});
+
+test('shared SHA success waits for a changed base policy and reuses the completed model review', async () => {
+  for (const absent of [true, false]) {
+    const sha = 'a'.repeat(40);
+    const sibling = pr(1, sha, { base: 'release' });
+    const f = fixture({ prs: [sibling, pr(2, sha)], files: { 1: ['docs/a'], 2: ['secure/b'] } });
+    f.open.noRisk = absent;
+    f.open.afterReview = () => {
+      sibling.baseSha = 'updated';
+      f.open.noRisk = false;
+      f.open.riskText = 'secure/\ndocs/\n';
+    };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.equal(f.count('codex'), 1);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'success');
+    assert.equal(f.count('codex'), 2);
+    assert.equal(f.count('/reviews'), 2);
+  }
+});
+
+test('when the last configured target closes, a stale failure clears only after confirming absence', async () => {
+  const sha = 'b'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'] },
+    codex: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } });
+  f.open.noRisk = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.open.list = [prs[1]];
+  f.fail.tree = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.fail.tree = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success']);
+  assert.equal(f.count('codex'), 1);
+});
+
+test('a shared SHA with one unconfigured target stays settled until that target gains risk paths', async () => {
+  const sha = 'c'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  f.open.noRisk = true;
+  for (let i = 0; i < 3; i++) assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
+  assert.equal(f.count('codex'), 1);
+  f.open.noRisk = false;
+  f.fail.diff = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.statuses().at(-1).state, 'pending');
+  f.fail.diff = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().at(-1).state, 'success');
+  assert.equal(f.count('codex'), 2);
+});
+
+test('a legacy block without comparison evidence waits for a fresh diff before clearing', async () => {
+  const sha = 'a'.repeat(40);
+  const f = fixture({ prs: [pr(1, sha)], files: { 1: ['README.md'] } });
+  mkdirSync(f.p.state, { recursive: true });
+  writeFileSync(f.p.stateFile, JSON.stringify({ [`o/r@main@${sha}`]: { result: 'block', block: 1, done: true } }));
+  f.remote.set(sha, 'failure');
+  f.fail.mergeBase = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.fail.mergeBase = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['success']);
+  assert.equal(f.count('merge-base'), 2);
+  assert.equal(f.count('codex'), 0);
+});
+
+test('legacy done records cannot leave a closed sibling’s success over a blocking verdict', async () => {
+  const sha = 'a'.repeat(40);
+  const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });
+  mkdirSync(f.p.state, { recursive: true });
+  writeFileSync(f.p.stateFile, JSON.stringify({
+    [`o/r@main@${sha}`]: { result: 'block', block: 1, done: true, baseSha: 'main', mergeBase: 'b'.repeat(40), policy: 'saved' },
+    [`o/r@release@${sha}`]: { result: 'pass', total: 0, done: true },
+  }));
+  f.remote.set(sha, 'success');
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.count('/reviews'), 0);
+});
+
+test('removing and restoring a blocking target configuration refreshes the shared verdict once', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['README.md'], 2: ['secure/b'] },
+    codex: { summary: 'block', findings: [{ severity: 'P1', file: 'b', line: 1, title: 't', detail: 'd' }] } });
+  assert.equal(await f.go(), 0);
+  f.open.noRisk = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success']);
+  f.open.noRisk = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().at(-1).state, 'failure');
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('/reviews'), 1);
+});
+
+test('a shared commit stays blocked across targets until the blocking PR closes', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+    { write: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    { write: { summary: 'ok', findings: [] } },
+  ] });
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+  f.open.list = [prs[1]];
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().at(-1).state, 'success');
+  assert.equal(f.count('codex'), 2);
+  assert.equal(f.count('/reviews'), 2);
+});
+
+test('a shared commit cannot pass while one target is retrying or ends in error', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] }, codexFails: true });
+  for (let i = 0; i < MAX_ATTEMPTS; i++) assert.equal(await f.go(), 1);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'error']);
+  assert.equal(f.count('codex'), MAX_ATTEMPTS);
+});
+
+test('a pending POST accepted before timeout is reconciled after process restart without another review', async () => {
+  const sha = 'a'.repeat(40);
+  const item = pr(1, sha, { headRepo: 'o/r', base: 'main', baseSha: 'main' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  const key = `o/r@main@${sha}`;
+  const { home, p } = f;
+  const env = { ...f.env, HOME: home, PATH: `${home}:/usr/bin:/bin` };
+  const original = f.state()[key];
+  writeFileSync(join(home, 'remote'), 'success');
+  writeFileSync(join(home, 'gh'), `#!/bin/sh
+set -eu
+cd "$HOME"
+case "$*" in
+  *graphql*) cat pulls ;;
+  *reviews*) echo unexpected >> unexpected; exit 1 ;;
+  *contents/AGENTS.md*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+  *git/trees/*) echo '{"tree":[]}' ;;
+  *contents/.github/risk-paths*) echo secure/ ;;
+  *commits/*/status*) cat remote ;;
+  *statuses/*state=pending*) echo post >> holds; echo pending > remote; echo timeout >&2; exit 1 ;;
+  *statuses/*state=success*) echo success > remote ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  writeFileSync(join(home, 'codex'), '#!/bin/sh\necho unexpected >> "$HOME/unexpected"\nexit 1\n', { mode: 0o700 });
+  const run = prs => {
+    writeFileSync(join(home, 'pulls'), prs.map(p => JSON.stringify(p)).join('\n'));
+    return spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status;
+  };
+  assert.equal(run([item, { ...item, number: 2, base: 'release', baseSha: 'release' }]), 1);
+  assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'pending');
+  item.baseSha = 'c'.repeat(40);
+  writeFileSync(join(home, 'git'), `#!/bin/sh
+case "$*" in
+  *fetch*|*cat-file*) exit 0 ;;
+  *merge-base*) cat "$HOME/base" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  assert.equal(run([item]), 1);
+  assert.equal(run([item]), 1);
+  assert.equal(readFileSync(join(home, 'holds'), 'utf8'), 'post\n');
+  assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'pending');
+  writeFileSync(join(home, 'base'), original.mergeBase);
+  assert.equal(run([item]), 0);
+  assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'success');
+  const saved = JSON.parse(readFileSync(p.stateFile))[key];
+  assert.equal(saved.done, true);
+  assert.equal(saved.comment.posts[1].url, original.comment.posts[1].url);
+  assert.equal(existsSync(join(home, 'unexpected')), false);
+  assert.equal(f.count('codex'), 1);
+});
+
+test('a failed cache write still holds inherited success and stops review until the next tick', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  f.open.list = prs;
+  const file = f.p.stateFile;
+  f.open.beforeList = () => {
+    renameSync(file, file + '.saved');
+    mkdirSync(file);
+    delete f.open.beforeList;
+  };
+  f.fail.status = () => {
+    rmdirSync(file);
+    renameSync(file + '.saved', file);
+    f.fail.status = null;
+    return false;
+  };
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  assert.equal(f.count('codex'), 1);
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('/reviews'), 1);
+});
+
+test('a pending sibling that closes does not strand the cached successful check', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+    { write: { summary: 'ok', findings: [] } }, { status: 1, stderr: 'quota' },
+  ] });
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  f.open.list = prs;
+  assert.equal(await f.go(), 1);
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success', 'pending', 'success']);
+  assert.equal(f.count('codex'), 2);
+});
+
+test('restoring draft targets republishes their block after another base posted success', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' }), pr(3, sha, { base: 'other', draft: true })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'], 3: ['README.md'] },
+    codex: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } });
+  assert.equal(await f.go(), 0);
+  for (const item of prs) item.draft = !item.draft;
+  assert.equal(await f.go(), 0);
+  f.open.list = prs.slice(0, 2);
+  for (const item of f.open.list) item.draft = false;
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success', 'pending', 'failure']);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('/reviews'), 1);
+});
+
+test('a PR without risk paths gets success once, without running Codex', async () => {
   const f = fixture({ prs: [pr(1, '1'.repeat(40))], files: { 1: ['README.md'] } });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses(), [{ state: 'success', context: CONTEXT }]);
   assert.equal(f.count('codex'), 0);
   f.calls.length = 0;
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.count('fetch'), 0, '같은 SHA는 다시 보지 않음');
 });
 
-test('a risky PR is reviewed read-only with the diff file and base review rules, and blocked on P1', () => {
+test('a risky PR is reviewed read-only with the diff file and base review rules, and blocked on P1', async () => {
   const f = fixture({ prs: [pr(2, '2'.repeat(40))], files: { 2: ['secure/key.ts'] }, agentsMd: '## Code Review Rules\n- 결제 금액\n',
     codex: { summary: 's', findings: [{ severity: 'P1', file: 'secure/key.ts', line: 3, title: 't', detail: 'd' }] } });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
   const codex = f.calls.find(c => c[0] === 'codex');
   assert.deepEqual(codex.slice(1, 4), ['exec', '-s', 'read-only']);
@@ -175,14 +1275,14 @@ test('a risky PR is reviewed read-only with the diff file and base review rules,
   assert.equal(f.state()[`o/r@main@${'2'.repeat(40)}`].result, 'block');
 });
 
-test('the adjacent-path check is added only for 01-office/01-software from the first review', () => {
+test('the adjacent-path check is added only for 01-office/01-software from the first review', async () => {
   const target = fixture({ repo: '01-office/01-software', prs: [pr(20, '2'.repeat(39) + '0')], files: { 20: ['secure/a'] } });
-  assert.equal(target.go(), 0);
+  assert.equal(await target.go(), 0);
   const targetPrompt = target.calls.find(c => c[0] === 'codex').at(-1);
   assert.match(targetPrompt, /Starting with the first review, also check for missing adjacent paths in the same changed feature where the same condition must actually apply\./);
   for (const repo of ['o/r', '01-works/bootstrap']) {
     const other = fixture({ repo, prs: [pr(21, '2'.repeat(39) + '1')], files: { 21: ['secure/a'] } });
-    assert.equal(other.go(), 0);
+    assert.equal(await other.go(), 0);
     const actual = other.calls.find(c => c[0] === 'codex').at(-1);
     const diffPath = actual.match(/^Review the pull request diff in (.*?)\. /)[1];
     assert.equal(actual, prompt({ diffPath, risky: ['secure/a'], rules: '', repo }), '비대상 저장소는 기존 요청 원문 그대로');
@@ -190,95 +1290,95 @@ test('the adjacent-path check is added only for 01-office/01-software from the f
   }
 });
 
-test('renames count as delete+add so moving a file out of a risk path is risky', () => {
+test('renames count as delete+add so moving a file out of a risk path is risky', async () => {
   const f = fixture({ prs: [pr(3, '3'.repeat(40))], files: { 3: ['public/key.ts', 'secure/key.ts'] } });
-  f.go();
+  await f.go();
   assert.ok(f.calls.some(c => c[0] === 'git' && c.includes('--name-only') && c.includes('--no-renames') && c.includes('-z')));
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
 });
 
-test('non-ASCII file names match risk paths', () => {
+test('non-ASCII file names match risk paths', async () => {
   const f = fixture({ prs: [pr(14, '1'.repeat(39) + '4')], files: { 14: ['secure/결제.ts'] } });
-  f.go();
+  await f.go();
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
   assert.equal(f.count('codex'), 1);
 });
 
-test('git failures while preparing the review do not count as review attempts', () => {
+test('git failures while preparing the review do not count as review attempts', async () => {
   const f = fixture({ prs: [pr(15, '1'.repeat(39) + '5')], files: { 15: ['secure/a'] }, agentsMd: undefined });
   f.fail.agents = true;
-  for (let i = 0; i < MAX_ATTEMPTS + 1; i++) assert.equal(f.go(), 1);
+  for (let i = 0; i < MAX_ATTEMPTS + 1; i++) assert.equal(await f.go(), 1);
   assert.equal(f.count('codex'), 0);
   assert.equal(f.statuses().filter(s => s.state === 'error').length, 0);
   f.fail.agents = false;
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.count('codex'), 1);
 });
 
-test('drafts, forks and repos without a risk list get no status', () => {
+test('drafts, forks and repos without a risk list get no status', async () => {
   const f = fixture({ prs: [pr(4, '4'.repeat(40), { draft: true }), pr(5, '5'.repeat(40), { headRepo: 'x/r' })], files: { 4: ['secure/a'], 5: ['secure/a'] } });
-  f.go();
+  await f.go();
   assert.deepEqual(f.statuses(), []);
   const g = fixture({ prs: [pr(6, '6'.repeat(40))], files: { 6: ['secure/a'] }, riskText: null });
-  assert.equal(g.go(), 0);
+  assert.equal(await g.go(), 0);
   assert.deepEqual(g.statuses(), []);
 });
 
-test('a push after listing skips the old SHA without a status', () => {
+test('a push after listing skips the old SHA without a status', async () => {
   const f = fixture({ prs: [pr(7, '7'.repeat(40))], files: { 7: ['secure/a'] }, head: 'f'.repeat(40) });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses(), []);
   assert.equal(f.count('codex'), 0);
 });
 
-test('Codex failures retry on the next tick and end in error after the limit', () => {
+test('Codex failures retry on the next tick and end in error after the limit', async () => {
   const f = fixture({ prs: [pr(8, '8'.repeat(40))], files: { 8: ['secure/a'] }, codexFails: true });
-  for (let i = 0; i < MAX_ATTEMPTS + 1; i++) f.go();
+  for (let i = 0; i < MAX_ATTEMPTS + 1; i++) await f.go();
   const states = f.statuses().map(s => s.state);
   assert.equal(f.count('codex'), MAX_ATTEMPTS);
   assert.equal(states.at(-1), 'error');
 });
 
-test('a failed final status is retried without re-running Codex or re-posting the review', () => {
+test('a failed final status is retried without re-running Codex or re-posting the review', async () => {
   const f = fixture({ prs: [pr(9, '9'.repeat(40))], files: { 9: ['secure/a'] } });
   f.fail.status = a => !a.includes('state=pending');
-  assert.equal(f.go(), 1);
+  assert.equal(await f.go(), 1);
   assert.equal(f.state()[`o/r@main@${'9'.repeat(40)}`].result, 'pass', '리뷰 결과는 저장');
   assert.equal(f.state()[`o/r@main@${'9'.repeat(40)}`].done, undefined);
   f.fail.status = null;
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.count('codex'), 1);
   assert.equal(f.count('/reviews'), 1);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success', 'success']);
   assert.equal(f.state()[`o/r@main@${'9'.repeat(40)}`].done, true);
 });
 
-test('GitHub failures before the review do not count as review attempts', () => {
+test('GitHub failures before the review do not count as review attempts', async () => {
   const f = fixture({ prs: [pr(10, 'a'.repeat(40))], files: { 10: ['secure/a'] } });
   f.fail.status = () => true;
-  for (let i = 0; i < MAX_ATTEMPTS + 1; i++) assert.equal(f.go(), 1);
+  for (let i = 0; i < MAX_ATTEMPTS + 1; i++) assert.equal(await f.go(), 1);
   assert.equal(f.count('codex'), 0);
   f.fail.status = null;
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.count('codex'), 1);
 });
 
-test('closed PRs drop out of the state, and dry-run posts nothing', () => {
+test('closed PRs drop out of the state, and dry-run posts nothing', async () => {
   const f = fixture({ prs: [pr(12, 'd'.repeat(40))], files: { 12: ['README.md'] } });
-  f.go();
+  await f.go();
   assert.ok(f.state()[`o/r@main@${'d'.repeat(40)}`]);
   f.open.list = [];
-  f.go();
+  await f.go();
   assert.deepEqual(f.state(), {});
   const g = fixture({ prs: [pr(13, 'e'.repeat(40))], files: { 13: ['secure/a'] } });
-  g.go({ dryRun: true });
+  await g.go({ dryRun: true });
   assert.deepEqual(g.statuses(), []);
   assert.equal(g.count('codex'), 0);
 });
 
-test('missing config exits 1', () => {
+test('missing config exits 1', async () => {
   const home = mkdtempSync(join(tmpdir(), 'risk-review-'));
-  assert.equal(tick({ home, env: { XDG_CONFIG_HOME: join(home, 'none') }, run: () => { throw new Error('no'); }, log: () => {} }), 1);
+  assert.equal(await tick({ home, env: { XDG_CONFIG_HOME: join(home, 'none') }, run: () => { throw new Error('no'); }, log: () => {} }), 1);
 });
 
 test('App JWT is RS256 signed with the App ID as issuer', () => {
@@ -290,55 +1390,55 @@ test('App JWT is RS256 signed with the App ID as issuer', () => {
   assert.ok(createVerify('RSA-SHA256').update(`${h}.${b}`).verify(publicKey, sig, 'base64url'));
 });
 
-test('with an installed App, statuses and reviews are posted with the installation token', () => {
+test('with an installed App, statuses and reviews are posted with the installation token', async () => {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const dir = mkdtempSync(join(tmpdir(), 'risk-review-key-'));
   writeFileSync(join(dir, 'key.pem'), privateKey.export({ type: 'pkcs1', format: 'pem' }));
   const f = fixture({ prs: [pr(20, '2'.repeat(39) + '0')], files: { 20: ['secure/a'] }, app: { id: 7, keyFile: join(dir, 'key.pem') } });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.deepEqual(f.tokens, ['ghs_app', 'ghs_app', 'ghs_app'], 'pending·review·final 모두 App 토큰');
   assert.ok(f.calls.find(c => c[0] === 'curl').some(x => /^Authorization: Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(x)));
   const g = fixture({ prs: [pr(21, '2'.repeat(39) + '1')], files: { 21: ['README.md'] }, app: { id: 7, keyFile: join(dir, 'key.pem') }, installed: false });
-  assert.equal(g.go(), 0);
+  assert.equal(await g.go(), 0);
   assert.deepEqual(g.tokens, [null], '설치 안 된 저장소는 gh 로그인');
   const h = fixture({ prs: [pr(22, '2'.repeat(39) + '2')], files: { 22: ['README.md'] }, app: { id: 7, keyFile: join(dir, 'missing.pem') } });
-  assert.equal(h.go(), 1);
+  assert.equal(await h.go(), 1);
   assert.deepEqual(h.statuses(), [], '키를 못 읽으면 gh 로그인으로 대신 올리지 않음');
 });
 
-test('include pulls paths from a file on the target branch, and the included file itself is risky', () => {
+test('include pulls paths from a file on the target branch, and the included file itself is risky', async () => {
   const f = fixture({ prs: [pr(30, '3'.repeat(39) + '0'), pr(31, '3'.repeat(39) + '1'), pr(32, '3'.repeat(39) + '2')],
     files: { 30: ['docs/evidence.txt'], 31: ['tests/contract.test.ts'], 32: ['README.md'] },
     riskText: 'secure/\ninclude docs/evidence.txt\n', extra: { 'docs/evidence.txt': '# 증거\ntests/contract.test.ts\ninclude nested.txt\n' } });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.count('codex'), 2, '포함 파일 변경과 포함된 경로 변경');
   assert.equal(f.calls.some(c => c.join(' ').includes('nested.txt')), false, '한 단계만 펼침');
   const g = fixture({ prs: [pr(33, '3'.repeat(39) + '3')], files: { 33: ['README.md'] }, riskText: 'include missing.txt\n', extra: { 'missing.txt': null } });
-  assert.equal(g.go(), 1);
+  assert.equal(await g.go(), 1);
   assert.deepEqual(g.statuses(), []);
 });
 
-test('switching to the App re-posts stored verdicts under the App without re-reviewing', () => {
+test('switching to the App re-posts stored verdicts under the App without re-reviewing', async () => {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const dir = mkdtempSync(join(tmpdir(), 'risk-review-key-'));
   writeFileSync(join(dir, 'key.pem'), privateKey.export({ type: 'pkcs1', format: 'pem' }));
   const f = fixture({ prs: [pr(40, '4'.repeat(39) + '0'), pr(41, '4'.repeat(39) + '1')], files: { 40: ['secure/a'], 41: ['README.md'] } });
-  f.go();
+  await f.go();
   assert.equal(f.count('codex'), 1);
   f.setApp({ id: 7, keyFile: join(dir, 'key.pem') });
   f.tokens.length = 0;
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.count('codex'), 1, '다시 리뷰하지 않음');
   assert.equal(f.count('/reviews'), 1, '코멘트도 다시 달지 않음');
   assert.deepEqual(f.tokens, ['ghs_app', 'ghs_app'], '두 PR의 최종 상태를 App으로 다시 올림');
   assert.ok(f.calls.filter(c => c.includes('--name-only')).length >= 3, '위험 경로 없음 판정은 지금 목록으로 다시 계산');
   assert.ok(Object.values(f.state()).every(e => e.by === 'app:7'));
   f.tokens.length = 0;
-  f.go();
+  await f.go();
   assert.deepEqual(f.tokens, [], '그 뒤로는 건너뜀');
 });
 
-test('the installation token is refreshed after 50 minutes', () => {
+test('the installation token is refreshed after 50 minutes', async () => {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const dir = mkdtempSync(join(tmpdir(), 'risk-review-key-'));
   writeFileSync(join(dir, 'key.pem'), privateKey.export({ type: 'pkcs1', format: 'pem' }));
@@ -346,14 +1446,14 @@ test('the installation token is refreshed after 50 minutes', () => {
     app: { id: 7, keyFile: join(dir, 'key.pem') } });
   let t = 0;
   // 한 번 부를 때마다 20분이 지난다고 본다.
-  assert.equal(f.go({ now: () => (t += 20 * 60 * 1000) }), 0);
+  assert.equal(await f.go({ now: () => (t += 20 * 60 * 1000) }), 0);
   assert.ok(f.calls.filter(c => c[0] === 'curl' && c.at(-1).includes('access_tokens')).length >= 2);
 });
 
-test('include paths may contain spaces, and legacy failed records re-post error without re-reviewing', () => {
+test('include paths may contain spaces, and legacy failed records re-post error without re-reviewing', async () => {
   const f = fixture({ prs: [pr(60, '6'.repeat(39) + '0')], files: { 60: ['docs/my list.txt'] },
     riskText: 'include docs/my list.txt\n', extra: { 'docs/my%20list.txt': 'x/\n' } });
-  f.go();
+  await f.go();
   assert.equal(f.count('codex'), 1, '포함 파일 자체 변경은 위험 경로');
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const dir = mkdtempSync(join(tmpdir(), 'risk-review-key-'));
@@ -362,28 +1462,51 @@ test('include paths may contain spaces, and legacy failed records re-post error 
   mkdirSync(g.p.state, { recursive: true });
   writeFileSync(g.p.stateFile, JSON.stringify({ [`o/r@main@${'6'.repeat(39)}1`]: { done: true, attempts: MAX_ATTEMPTS, at: new Date().toISOString() } }));
   g.setApp({ id: 7, keyFile: join(dir, 'key.pem') });
-  assert.equal(g.go(), 0);
+  assert.equal(await g.go(), 0);
   assert.equal(g.count('codex'), 0);
   assert.deepEqual(g.statuses().map(s => s.state), ['error']);
 });
 
-test('a not-risky verdict is re-judged when the risk list changes, including legacy records without a list', () => {
+test('a cached non-risky success is held on lookup failure or before a changed list needs a new diff', async () => {
+  for (const failure of ['paths', 'diff']) {
+    const sha = '7'.repeat(40);
+    const f = fixture({ prs: [pr(2, sha, { base: 'release' })], files: { 2: ['docs/a.md'] } });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'success');
+    f.open.riskText = 'docs/\n';
+    f.fail[failure] = true;
+    f.calls.length = 0;
+    for (let i = 0; i < 2; i++) {
+      assert.equal(await f.go(), 1);
+      assert.equal(f.remote.get(sha), 'pending');
+    }
+    if (failure === 'diff') assert.ok(f.calls.findIndex(c => c.includes('state=pending')) < f.calls.findIndex(c => c.includes('fetch')));
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.state()[`o/r@release@${sha}`].attempts, undefined);
+    f.fail[failure] = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), 1);
+    assert.equal(f.remote.get(sha), 'success');
+  }
+});
+
+test('a not-risky verdict is re-judged when the risk list changes, including legacy records without a list', async () => {
   const sha = '7'.repeat(39) + '0';
   const f = fixture({ prs: [pr(70, sha)], files: { 70: ['docs/a.md'] } });
   mkdirSync(f.p.state, { recursive: true });
   writeFileSync(f.p.stateFile, JSON.stringify({ [`o/r@main@${sha}`]: { result: 'not-risky', done: true, by: 'gh', at: new Date().toISOString() } }));
-  f.go();
+  await f.go();
   assert.equal(f.count('--name-only'), 1, '목록 기록 없는 예전 판정은 다시 계산');
   f.calls.length = 0;
-  f.go();
+  await f.go();
   assert.equal(f.count('--name-only'), 0, '같은 목록이면 재사용');
 });
 
-test('when Codex fails, a configured Claude fallback reviews outside the checkout with read-only tools', () => {
+test('when Codex fails, a configured Claude fallback reviews outside the checkout with read-only tools', async () => {
   const finding = { severity: 'P1', file: 'secure/a', line: 3, title: 'leak', detail: 'token printed' };
   const f = fixture({ prs: [pr(80, '8'.repeat(39) + '0')], files: { 80: ['secure/a'] }, codexFails: true,
     claude: { configDir: '~/.claude-x' }, claudeOut: { is_error: false, structured_output: { summary: 's', findings: [finding] } } });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
   const c = f.calls.find(c => c[0] === 'claude');
   assert.equal(c[c.indexOf('--tools') + 1], 'Read,Grep,Glob');
@@ -397,10 +1520,10 @@ test('when Codex fails, a configured Claude fallback reviews outside the checkou
   const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
   assert.ok(body.includes('이 기기의 Claude 읽기 전용 리뷰'));
   const g = fixture({ prs: [pr(81, '8'.repeat(39) + '1')], files: { 81: ['secure/a'] }, codexFails: true, claude: {}, claudeOut: null });
-  assert.equal(g.go(), 1);
+  assert.equal(await g.go(), 1);
   assert.equal(g.state()[`o/r@main@${'8'.repeat(39)}1`].attempts, 1, '둘 다 실패하면 한 번으로 센다');
   const h = fixture({ prs: [pr(82, '8'.repeat(39) + '2')], files: { 82: ['secure/a'] }, codexFails: true });
-  h.go();
+  await h.go();
   assert.equal(h.count('claude'), 0, '설정이 없으면 예비를 쓰지 않음');
 });
 
@@ -426,37 +1549,37 @@ test('redact removes known secrets and secret-shaped strings', () => {
 
 const keyOf = o => o.env?.OPENAI_API_KEY || o.env?.ANTHROPIC_API_KEY || 'login';
 
-test('with credits on, the second key that succeeds ends the review there', () => {
+test('with credits on, the second key that succeeds ends the review there', async () => {
   const f = fixture({ prs: [pr(90, '9'.repeat(39) + '0')], files: { 90: ['secure/a'] }, credits: true, claude: {},
     codexScript: [{ status: 1, stderr: 'Quota exceeded' }, { write: { summary: 'ok', findings: [] } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.deepEqual(f.runs.filter(o => o.cmd !== 'claude').map(keyOf), ['sk-test-openai-hi-00000', 'sk-test-openai-y-000000']);
   assert.equal(f.runs.filter(o => o.cmd === 'claude').length, 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
 });
 
-test('keys in errors and in model output never reach logs or the review body', () => {
+test('keys in errors and in model output never reach logs or the review body', async () => {
   const f = fixture({ prs: [pr(91, '9'.repeat(39) + '1')], files: { 91: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'Quota exceeded for key sk-test-openai-hi-00000' },
       { status: 1, stderr: 'invalid api key sk-test-openai-y-000000' },
       { write: { summary: 'leaked sk-test-openai-y-000000 and sk-live-abcdefghijkl', findings: [] } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
   for (const text of [...f.logs, body]) assert.ok(!/sk-(test|live)/.test(text), text);
   assert.ok(f.logs.some(m => m.includes('HI 실패, 다음 계정') && m.includes('[redacted]')));
 });
 
-test('a stale result from a failed attempt is never reused, and a malformed result moves on to the next attempt', () => {
+test('a stale result from a failed attempt is never reused, and a malformed result moves on to the next attempt', async () => {
   const f = fixture({ prs: [pr(92, '9'.repeat(39) + '2')], files: { 92: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'Quota exceeded', write: { summary: 'stale pass', findings: [] } },
       { status: 0 },
       { write: { summary: 'real', findings: [{ severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' }] } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure'], '마지막(구독) 결과만 판정');
   assert.equal(f.runs.filter(o => o.cmd !== 'claude').map(keyOf).at(-1), 'login');
 });
 
-test('the subscription attempt drops inherited API credentials, and each key attempt cleans its auth folder', () => {
+test('the subscription attempt drops inherited API credentials, and each key attempt cleans its auth folder', async () => {
   const homes = [];
   const check = opts => {
     for (const h of homes) assert.equal(existsSync(h), false, '앞 시도의 인증 폴더는 지워짐');
@@ -466,35 +1589,35 @@ test('the subscription attempt drops inherited API credentials, and each key att
     codexScript: [{ status: 1, stderr: '401 Unauthorized', check }, { status: 1, stderr: 'insufficient_quota', check }, { check, write: { summary: 'ok', findings: [] } }] });
   const parent = { CODEX_HOME: join(tmpdir(), 'parent-codex-home'), OPENAI_API_KEY: 'sk-parent-openai-0000', ANTHROPIC_API_KEY: 'sk-parent-anthropic-00', ANTHROPIC_AUTH_TOKEN: 'x', CODEX_API_KEY: 'y', ANTHROPIC_BASE_URL: 'https://gw', OPENAI_BASE_URL: 'https://gw' }; // gitleaks:allow (가짜 시험 값)
   Object.assign(process.env, parent);
-  try { const rc = f.go(); assert.equal(rc, 0, f.logs.join('\n')); } finally { for (const k of Object.keys(parent)) delete process.env[k]; }
+  try { const rc = await f.go(); assert.equal(rc, 0, f.logs.join('\n')); } finally { for (const k of Object.keys(parent)) delete process.env[k]; }
   const login = f.runs.filter(o => o.cmd !== 'claude').at(-1).env;
   for (const k of Object.keys(parent).filter(k => k !== 'CODEX_HOME')) assert.equal(k in login, false, k);
   assert.equal(homes.length, 2);
   for (const h of homes) assert.equal(existsSync(h), false);
 });
 
-test('an error that a different account would not fix stops the key loop', () => {
+test('an error that a different account would not fix stops the key loop', async () => {
   const f = fixture({ prs: [pr(94, '9'.repeat(39) + '4')], files: { 94: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'spawnSync codex ETIMEDOUT' }] });
-  assert.equal(f.go(), 1);
+  assert.equal(await f.go(), 1);
   assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 1);
 });
 
-test('the per-PR time budget stops further attempts', () => {
+test('the per-PR time budget stops further attempts', async () => {
   let t = 0;
   const f = fixture({ prs: [pr(95, '9'.repeat(39) + '5')], files: { 95: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'Quota exceeded', check: () => { t += REVIEW_BUDGET_MS; } }] });
-  assert.equal(f.go({ now: () => t }), 1);
+  assert.equal(await f.go({ now: () => t }), 1);
   assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 1);
 });
 
-test('with credits on, Claude falls back key by key with its real error, and three failed cycles settle as error', () => {
+test('with credits on, Claude falls back key by key with its real error, and three failed cycles settle as error', async () => {
   const sha = '9'.repeat(39) + '6';
   const claudeFail = { status: 1, stderr: 'warning: connectors disabled', json: { is_error: true, subtype: 'success', api_error_status: 400, result: 'Credit balance is too low' } };
   const step = () => ({ status: 1, stderr: 'Quota exceeded' });
   const f = fixture({ prs: [pr(96, sha)], files: { 96: ['secure/a'] }, credits: true, claude: {},
     codexScript: Array.from({ length: 9 }, step), claudeScript: Array.from({ length: 6 }, () => ({ ...claudeFail })) });
-  for (let i = 0; i < MAX_ATTEMPTS; i++) f.go();
+  for (let i = 0; i < MAX_ATTEMPTS; i++) await f.go();
   assert.deepEqual(f.runs.filter(o => o.cmd === 'claude').slice(0, 2).map(o => o.env.ANTHROPIC_API_KEY ? 'key' : 'login'), ['key', 'login']);
   assert.ok(f.logs.some(m => m.includes('Claude CONTACT 실패, 다음 계정') && m.includes('400') && m.includes('Credit balance is too low')));
   assert.equal(f.state()[`o/r@main@${sha}`].result, 'error');
@@ -502,48 +1625,48 @@ test('with credits on, Claude falls back key by key with its real error, and thr
   assert.ok(f.logs.every(m => !m.includes('sk-test')));
 });
 
-test('a quota error on a later line of the output still moves on to the next account', () => {
+test('a quota error on a later line of the output still moves on to the next account', async () => {
   const f = fixture({ prs: [pr(97, '9'.repeat(39) + '7')], files: { 97: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'warning: something unrelated\n429 Quota exceeded' }, { write: { summary: 'ok', findings: [] } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 2);
 });
 
-test('unparseable output counts as a result format error and moves on, for Codex and Claude', () => {
+test('unparseable output counts as a result format error and moves on, for Codex and Claude', async () => {
   const f = fixture({ prs: [pr(98, '9'.repeat(39) + '8')], files: { 98: ['secure/a'] }, credits: true, claude: {},
     codexScript: [{ status: 0, writeRaw: '{not json' }, { status: 0, writeRaw: '{' }, { status: 0, writeRaw: '' }],
     claudeScript: [{ status: 0, stdout: 'not json' }, { status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.deepEqual(f.runs.map(o => o.cmd), ['pi', 'pi', 'codex', 'claude', 'claude']);
   assert.ok(f.logs.some(m => m.includes('OpenAI HI 실패, 다음 계정') && m.includes('결과 형식')));
   assert.ok(f.logs.some(m => m.includes('Claude CONTACT 실패, 다음 계정') && m.includes('결과 형식')));
 });
 
-test('Infisical is read once per PR and not at all once the time budget is spent', () => {
+test('Infisical is read once per PR and not at all once the time budget is spent', async () => {
   const f = fixture({ prs: [pr(99, '9'.repeat(39) + '9')], files: { 99: ['secure/a'] }, credits: true, claude: {},
     codexScript: [{ status: 1, stderr: 'Quota exceeded' }, { status: 1, stderr: 'Quota exceeded' }, { status: 1, stderr: 'Quota exceeded' }],
     claudeScript: [{ status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.calls.filter(c => c[0] === 'infisical' && c[1] === 'export').length, 1);
   let t = 0;
   const g = fixture({ prs: [pr(100, '8'.repeat(39) + '0')], files: { 100: ['secure/a'] }, credits: true, claude: {},
     codexScript: [{ status: 1, stderr: 'spawnSync codex ETIMEDOUT', check: () => { t += REVIEW_BUDGET_MS; } }] });
-  assert.equal(g.go({ now: () => t }), 1);
+  assert.equal(await g.go({ now: () => t }), 1);
   assert.equal(g.calls.filter(c => c[0] === 'infisical' && c[1] === 'export').length, 1, 'Codex 때 한 번뿐, Claude 앞에서는 조회 안 함');
   assert.equal(g.runs.filter(o => o.cmd === 'claude').length, 0);
 });
 
-test('a key cut at the length limit is masked before it is cut', () => {
+test('a key cut at the length limit is masked before it is cut', async () => {
   const key = 'sk-test-anthropic-contact';
   const f = fixture({ prs: [pr(101, '8'.repeat(39) + '1')], files: { 101: ['secure/a'] }, credits: true, claude: {},
     codexScript: [{ status: 1, stderr: 'Quota exceeded' }, { status: 1, stderr: 'Quota exceeded' }, { status: 1, stderr: 'Quota exceeded' }],
     claudeScript: [{ status: 1, json: { is_error: true, api_error_status: 401, result: `${'x'.repeat(190)} ${key}` } },
       { status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   for (const m of f.logs) assert.ok(!m.includes(key.slice(0, 9)), m);
 });
 
-test('Claude falls back on a status only in stderr or a balance message past 200 characters', () => {
+test('Claude falls back on a status only in stderr or a balance message past 200 characters', async () => {
   const ok = { status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } };
   const quota = () => ({ status: 1, stderr: 'Quota exceeded' });
   const f = fixture({ prs: [pr(102, '8'.repeat(39) + '2')], files: { 102: ['secure/a'] }, credits: true, claude: {},
@@ -552,33 +1675,33 @@ test('Claude falls back on a status only in stderr or a balance message past 200
     codexScript: [quota(), quota()],
     claudeScript: [{ status: 1, stderr: 'HTTP 429 Too Many Requests', json: { is_error: true, subtype: 'success', result: 'request failed' } },
       { status: 1, json: { is_error: true, subtype: 'success', result: `${'x'.repeat(250)} Credit balance is too low` } }, ok] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.runs.filter(o => o.cmd === 'claude').length, 3);
 });
 
-test('an unrelated failure whose output echoes the prompt is not retried on other accounts', () => {
+test('an unrelated failure whose output echoes the prompt is not retried on other accounts', async () => {
   const echoed = `getaddrinfo ENOTFOUND api.openai.com\nprompt: ${prompt({ diffPath: 'pr.diff', risky: ['secure/a'], rules: '' })}`;
   const f = fixture({ prs: [pr(103, '8'.repeat(39) + '3')], files: { 103: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: echoed }] });
-  assert.equal(f.go(), 1);
+  assert.equal(await f.go(), 1);
   assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 1);
 });
 
-test('authentication failed and rate-limit messages without a status fall back to the subscription', () => {
+test('authentication failed and rate-limit messages without a status fall back to the subscription', async () => {
   for (const [n, stderr] of [[4, 'API authentication failed'], [5, 'Rate-limit reached']]) {
     const f = fixture({ prs: [pr(110 + n, '8'.repeat(39) + n)], files: { [110 + n]: ['secure/a'] }, credits: true,
       accountKeys: [{ key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' }],
       codexScript: [{ status: 1, stderr }, { write: { summary: 'ok', findings: [] } }] });
-    assert.equal(f.go(), 0);
+    assert.equal(await f.go(), 0);
     assert.equal(f.runs.filter(o => o.cmd !== 'claude').length, 2);
   }
 });
 
-test('API keys go to Pi with read-only tools and no project or user config; the subscription goes to Codex', () => {
+test('API keys go to Pi with read-only tools and no project or user config; the subscription goes to Codex', async () => {
   const f = fixture({ prs: [pr(120, '7'.repeat(39) + '0')], files: { 120: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'You have no credits remaining. Add credits to continue using the API' },
       { status: 1, stderr: 'OpenAI API error (401): invalid_api_key' }, { write: { summary: 'ok', findings: [] } }] });
-  assert.equal(f.go(), 0, f.logs.join('\n'));
+  assert.equal(await f.go(), 0, f.logs.join('\n'));
   const calls = f.calls.filter(c => c[0] === 'pi' || c[0] === 'codex');
   assert.deepEqual(calls.map(c => c[0]), ['pi', 'pi', 'codex']);
   for (const c of calls.slice(0, 2)) {
@@ -590,26 +1713,26 @@ test('API keys go to Pi with read-only tools and no project or user config; the 
   assert.deepEqual(f.runs.map(keyOf), ['sk-test-openai-hi-00000', 'sk-test-openai-y-000000', 'login']);
 });
 
-test('Pi replies are read from the JSON object in the text, and a malformed finding is a format error', () => {
+test('Pi replies are read from the JSON object in the text, and a malformed finding is a format error', async () => {
   assert.deepEqual(parseJsonReply('```json\n{"summary":"s","findings":[]}\n```'), { summary: 's', findings: [] });
   assert.throws(() => parseJsonReply('no json here'));
   const finding = { severity: 'P1', file: 'secure/a', line: 3, title: 't', detail: 'd' };
   const f = fixture({ prs: [pr(121, '7'.repeat(39) + '1')], files: { 121: ['secure/a'] }, credits: true,
     codexScript: [{ writeRaw: `Here you go:\n${JSON.stringify({ summary: 'x', findings: [{ ...finding, line: '3' }] })}` },
       { writeRaw: `\`\`\`json\n${JSON.stringify({ summary: 'real', findings: [finding] })}\n\`\`\`` }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.ok(f.logs.some(m => m.includes('OpenAI HI 실패, 다음 계정') && m.includes('결과 형식')));
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
   const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
   assert.match(body, /Pi\(gpt-/);
 });
 
-test('Pi starts in an empty folder outside the checkout and is told the checkout path', () => {
+test('Pi starts in an empty folder outside the checkout and is told the checkout path', async () => {
   const seen = [];
   const check = opts => { seen.push({ cwd: opts.cwd, empty: readdirSync(opts.cwd).length === 0 }); };
   const f = fixture({ prs: [pr(122, '7'.repeat(39) + '2')], files: { 122: ['secure/a'] }, credits: true,
     codexScript: [{ check, write: { summary: 'ok', findings: [] } }] });
-  assert.equal(f.go(), 0, f.logs.join('\n'));
+  assert.equal(await f.go(), 0, f.logs.join('\n'));
   const call = f.calls.find(c => c[0] === 'pi');
   const wt = f.calls.find(c => c[0] === 'git' && c.includes('worktree') && c.includes('add')).at(-2);
   assert.equal(seen.length, 1);
@@ -619,7 +1742,7 @@ test('Pi starts in an empty folder outside the checkout and is told the checkout
   assert.equal(existsSync(seen[0].cwd), false, '끝나면 지움');
 });
 
-test('Pi replies that are not exactly one schema-conforming JSON object are format errors, never a pass', () => {
+test('Pi replies that are not exactly one schema-conforming JSON object are format errors, never a pass', async () => {
   const p1 = { severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' };
   const falsePasses = [
     `${JSON.stringify({ summary: 'ok', findings: [] })}\nOn closer look there is a P1 in secure/a.`,
@@ -631,7 +1754,7 @@ test('Pi replies that are not exactly one schema-conforming JSON object are form
     const f = fixture({ prs: [pr(130 + i, '6'.repeat(39) + i)], files: { [130 + i]: ['secure/a'] }, credits: true,
       accountKeys: [{ key: 'GPT_API_KEY_HI', value: 'sk-test-openai-hi-00000' }],
       codexScript: [{ writeRaw: raw }, { status: 1, stderr: 'spawnSync codex ETIMEDOUT' }] });
-    for (let n = 0; n < MAX_ATTEMPTS; n++) f.go();
+    for (let n = 0; n < MAX_ATTEMPTS; n++) await f.go();
     assert.ok(f.logs.some(m => m.includes('OpenAI HI 실패, 다음 계정') && m.includes('결과 형식')), raw);
     assert.ok(!f.statuses().some(s => s.state === 'success'), raw);
   }
@@ -639,25 +1762,25 @@ test('Pi replies that are not exactly one schema-conforming JSON object are form
   assert.deepEqual(parseJsonReply('{"summary":"quote \\"k\\": v","findings":[]}'), { summary: 'quote "k": v', findings: [] });
 });
 
-test('when Pi itself cannot run, the key loop goes straight to the Codex subscription; a timeout still stops', () => {
+test('when Pi itself cannot run, the key loop goes straight to the Codex subscription; a timeout still stops', async () => {
   for (const stderr of ['spawnSync pi ENOENT', 'Error: Unknown option: --no-approve']) {
     const f = fixture({ prs: [pr(140, '5'.repeat(40))], files: { 140: ['secure/a'] }, credits: true,
       codexScript: [{ status: 1, stderr }, { write: { summary: 'ok', findings: [] } }] });
-    assert.equal(f.go(), 0, f.logs.join('\n'));
+    assert.equal(await f.go(), 0, f.logs.join('\n'));
     assert.deepEqual(f.runs.map(o => o.cmd), ['pi', 'codex'], '다음 키를 건너뛰고 구독으로');
     assert.equal(keyOf(f.runs[1]), 'login');
   }
   const g = fixture({ prs: [pr(141, '5'.repeat(39) + '1')], files: { 141: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: 'spawnSync pi ETIMEDOUT' }] });
-  assert.equal(g.go(), 1);
+  assert.equal(await g.go(), 1);
   assert.deepEqual(g.runs.map(o => o.cmd), ['pi']);
 });
 
-test('a private key block quoted by a reviewer never reaches the review body or logs', () => {
+test('a private key block quoted by a reviewer never reaches the review body or logs', async () => {
   const pem = '-----BEGIN RSA PRIVATE KEY-----\nMIIEfakefakefake\n-----END RSA PRIVATE KEY-----'; // gitleaks:allow (가짜 시험 값)
   const f = fixture({ prs: [pr(142, '5'.repeat(39) + '2')], files: { 142: ['secure/a'] }, credits: true,
     codexScript: [{ status: 1, stderr: `Quota exceeded ${pem}` }, { write: { summary: `found ${pem}`, findings: [] } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   const body = f.calls.find(c => c.join(' ').includes('/reviews')).find(x => x.startsWith('body='));
   for (const text of [...f.logs, body]) assert.ok(!text.includes('MIIEfake'), text);
   assert.equal(redact('a -----BEGIN PRIVATE KEY-----\nMIIcut'), 'a [redacted]', '잘린 블록도 끝까지'); // gitleaks:allow (가짜 시험 값)
@@ -665,13 +1788,13 @@ test('a private key block quoted by a reviewer never reaches the review body or 
 
 const LONG_KEY = `sk-test-keychain-openai-${'x'.repeat(300)}`;
 
-test('keychain credits read only the named login-keychain items with /usr/bin/security, never call Infisical, keep long keys whole, and keep secrets out of argv and logs', () => {
+test('keychain credits read only the named login-keychain items with /usr/bin/security, never call Infisical, keep long keys whole, and keep secrets out of argv and logs', async () => {
   const f = fixture({ prs: [pr(150, '4'.repeat(40))], files: { 150: ['secure/a'] }, claude: {},
     credits: { keychain: ['GPT_API_KEY_MAC', 'GPT_API_KEY_GONE', 'GPT_API_KEY_SLOW', 'GPT_API_KEY_OTHER', 'ANTHROPIC_API_KEY_MAC', 'not a name'] },
     keychainKeys: { GPT_API_KEY_MAC: LONG_KEY, GPT_API_KEY_SLOW: 'TIMEOUT', GPT_API_KEY_OTHER: 'WARN', ANTHROPIC_API_KEY_MAC: 'sk-test-keychain-anthropic' },
     codexScript: [{ status: 1, stderr: `Quota exceeded for ${LONG_KEY}` }, { status: 1, stderr: 'usage limit' }],
     claudeScript: [{ status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.calls.filter(c => c[0] === 'infisical' || c[0] === 'security').length, 0, 'Infisical도, PATH의 security도 부르지 않음');
   const lookups = f.calls.filter(c => c[0] === SECURITY);
   assert.deepEqual(lookups.map(c => c[c.indexOf('-a') + 1]), ['GPT_API_KEY_MAC', 'GPT_API_KEY_GONE', 'GPT_API_KEY_SLOW', 'GPT_API_KEY_OTHER', 'ANTHROPIC_API_KEY_MAC'], '형식이 맞는 이름만 한 번씩');
@@ -686,26 +1809,26 @@ test('keychain credits read only the named login-keychain items with /usr/bin/se
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
 });
 
-test('when every keychain lookup fails or comes back with a warning, the review goes to the subscription login with no API key', () => {
+test('when every keychain lookup fails or comes back with a warning, the review goes to the subscription login with no API key', async () => {
   const f = fixture({ prs: [pr(153, '4'.repeat(39) + '3')], files: { 153: ['secure/a'] }, claude: {},
     credits: { keychain: ['GPT_API_KEY_OTHER', 'GPT_API_KEY_GONE', 'ANTHROPIC_API_KEY_OTHER'] },
     keychainKeys: { GPT_API_KEY_OTHER: 'WARN', ANTHROPIC_API_KEY_OTHER: 'WARN' },
     codexScript: [{ write: { summary: 'ok', findings: [] } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.deepEqual(f.runs.map(keyOf), ['login']);
   assert.equal(f.runs[0].cmd, 'codex');
   for (const m of f.logs) assert.ok(!m.includes('sk-test-other') && !m.includes('SecKeychain'), m);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
 });
 
-test('without keychain credits the existing paths are unchanged: true reads Infisical, other values keep credits off', () => {
+test('without keychain credits the existing paths are unchanged: true reads Infisical, other values keep credits off', async () => {
   const f = fixture({ prs: [pr(151, '4'.repeat(39) + '1')], files: { 151: ['secure/a'] }, credits: true,
     codexScript: [{ write: { summary: 'ok', findings: [] } }] });
-  assert.equal(f.go(), 0);
+  assert.equal(await f.go(), 0);
   assert.equal(f.calls.filter(c => c[0] === SECURITY).length, 0);
   assert.ok(f.calls.filter(c => c[0] === 'infisical').length > 0);
   const g = fixture({ prs: [pr(152, '4'.repeat(39) + '2')], files: { 152: ['secure/a'] }, credits: { keychain: 'GPT_API_KEY_MAC' } });
-  assert.equal(g.go(), 0);
+  assert.equal(await g.go(), 0);
   assert.equal(g.calls.filter(c => c[0] === SECURITY || c[0] === 'infisical').length, 0, '목록이 아니면 끈 것으로 본다');
   assert.deepEqual(g.runs.map(keyOf), ['login']);
 });
