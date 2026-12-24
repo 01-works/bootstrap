@@ -73,6 +73,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const notFound = { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
   const tokens = [];
   const remote = new Map();
+  const statusIds = new Map();
   const opts_ = [];
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
@@ -137,11 +138,17 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       if (fail.reviewResponse) return { status: 1, stderr: 'timeout' };
       return ok(JSON.stringify({ html_url: 'https://x/review' }));
     }
-    if (cmd === 'gh' && a.includes('/status?per_page=')) return fail.lookup ? { status: 1, stderr: 'HTTP 502' } : ok(remote.get(a.match(/commits\/(\w+)/)[1]) || '');
+    if (cmd === 'gh' && a.includes('/status?per_page=')) {
+      if (fail.lookup) return { status: 1, stderr: 'HTTP 502' };
+      const sha = a.match(/commits\/(\w+)/)[1];
+      return ok([remote.get(sha), a.includes('.node_id') && statusIds.get(sha)].filter(Boolean).join('\t'));
+    }
     if (cmd === 'gh' && a.includes('/statuses/')) {
       if (fail.status && fail.status(a)) return { status: 1, stdout: '', stderr: 'HTTP 502' };
-      remote.set(a.match(/statuses\/(\w+)/)[1], a.match(/state=(\w+)/)[1]);
-      return ok('{}');
+      const sha = a.match(/statuses\/(\w+)/)[1];
+      remote.set(sha, a.match(/state=(\w+)/)[1]);
+      statusIds.set(sha, `status-${calls.length}`);
+      return ok(JSON.stringify({ node_id: statusIds.get(sha) }));
     }
     if (cmd === 'gh' && args[0] === 'repo') { mkdirSync(join(args[3], '.git'), { recursive: true }); return ok(''); }
     if (cmd === 'git' && args.includes('fetch') && fail.baseFetch && a.includes('refs/heads/')) return { status: 1, stderr: 'fetch failed' };
@@ -185,7 +192,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
   const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
-  return { home, env, p, calls, runs, logs, remote, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+  return { home, env, p, calls, runs, logs, remote, statusIds, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
     setApp: a => writeFileSync(p.config, JSON.stringify({ repos: [repo], app: a })),
     go: (o = {}) => tick({ home, env, run, log: m => logs.push(m), ...o }) };
 }
@@ -1381,6 +1388,25 @@ test('a shared commit stays blocked across targets until the blocking PR closes'
   assert.equal(f.statuses().at(-1).state, 'success');
   assert.equal(f.count('codex'), 2);
   assert.equal(f.count('/reviews'), 2);
+});
+
+test('a closed blocking sibling cannot explain a newer or unidentified failure on the remaining target', async () => {
+  for (const id of ['newer', null]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const block = { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] };
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+      { write: block }, { write: { summary: 'ok', findings: [] } }, { write: block },
+    ] });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    f.open.list = [prs[1]];
+    f.statusIds.set(sha, id);
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), 3);
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'pending', 'failure']);
+  }
 });
 
 test('a shared commit cannot pass while one target is retrying or ends in error', async () => {

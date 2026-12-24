@@ -388,19 +388,20 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         if (s !== 'pending') throw e;
         saveError = e;
       }
-      post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
+      const response = post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
         '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
       if (saveError) throw saveError;
       if (s === 'pending') {
         state[holdKey(sha)] = { by: poster };
         save();
       }
+      if (s === 'failure' || s === 'error') return JSON.parse(response || '{}').node_id;
     };
     // 저장한 판정으로 최종 상태를 올린다.
     const finalStatus = (repo, sha, e) => {
       if (e.result === 'not-risky') return status(repo, sha, 'success', '위험 경로 없음');
       if (e.result === 'error') return status(repo, sha, 'error', `리뷰 실패 ${e.attempts}회. 새 커밋을 push하면 다시 시도`);
-      status(repo, sha, e.result === 'block' ? 'failure' : 'success',
+      return status(repo, sha, e.result === 'block' ? 'failure' : 'success',
         e.result === 'block' ? `차단: P0/P1 ${e.block}건` : `통과 (지적 ${e.total}건, 차단 없음)`, e.url);
     };
     if (config.app && !dryRun) {
@@ -549,9 +550,13 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     for (const [sha, group] of groups) {
       const bases = [...group.values()];
       const keys = bases.map(m => m.key);
-      let latest;
-      const remoteState = () => latest ??= gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
-        `.statuses[] | select(.context == "${CONTEXT}") | .state`]).trim();
+      let latest, statusId;
+      const remoteState = () => {
+        if (latest === undefined) [latest, statusId] = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
+          `.statuses[] | select(.context == "${CONTEXT}") | [.state, .node_id] | @tsv`]).trim().split('\t');
+        return latest;
+      };
+      const sameBlock = entry => statusId && entry.by === poster && entry.blockedBy === statusId;
       let shouldHold;
       try {
         // 비교 근거가 없는 구버전 판정은 다시 확인한다. 도구 오류·시도 횟수는 유지한다.
@@ -578,23 +583,21 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           // 보류 전송과 저장 사이의 장애로 로컬 done만 남아도 GitHub의 실제 상태를 확인한다.
           const results = keys.filter(posted).map(key => state[key].result);
           const expected = results.includes('block') ? 'failure' : results.includes('error') ? 'error' : 'success';
-          if (bases.every(m => m.riskStatus?.toLowerCase() === expected) || remoteState() === expected) {
+          const mixed = expected !== 'success' && results.some(r => r === 'pass' || r === 'not-risky');
+          if (mixed ? remoteState() === expected && keys.filter(posted).every(key => sameBlock(state[key]))
+            : bases.every(m => m.riskStatus?.toLowerCase() === expected) || remoteState() === expected) {
             needsReconciliation.add(sha);
             continue;
           }
         }
         const remote = remoteState();
         if (remote && remote !== 'success') needsReconciliation.add(sha);
-        // 다른 PR이 합류하는 사이에 생긴 차단 위로 이전 성공을 재게시하지 않는다.
-        // 같은 묶음에서 이미 확인한 차단은 해당 대상이 닫히면 나머지 판정을 재사용할 수 있다.
+        // 닫힌 대상의 과거 차단과 후속 차단은 상태 이름이 같다. 게시 응답과 최신 상태의 고유 ID가 같아야 재사용한다.
         if (remote === 'failure' || remote === 'error') {
-          const result = remote === 'failure' ? 'block' : 'error';
           for (const key of keys) {
             const entry = cached(key);
             if (!['pass', 'not-risky'].includes(entry?.result)) continue;
-            const known = entry.shared && Object.values(state).some(e =>
-              e.done && e.by === poster && e.shared === entry.shared && e.result === result);
-            if (!known) delete state[key];
+            if (!sameBlock(entry)) delete state[key];
           }
         }
         if (remote === 'pending') {
@@ -745,8 +748,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           || results.find(v => v.result === 'pass') || results[0];
         // 커밋 상태는 공유되므로 단일 PR에만 그 PR의 의견 링크를 제공한다.
         const url = members.length === 1 && numbers.size === 1 ? worst.comment?.posts[pr.number]?.url ?? worst.url : undefined;
-        finalStatus(repo, sha, { ...worst, url });
-        for (const m of targets) state[m.key] = { ...m.verdict, baseSha: m.checkedSha || m.verdict.baseSha, done: true, by: poster, shared, at: at() };
+        const blockedBy = finalStatus(repo, sha, { ...worst, url });
+        for (const m of targets) state[m.key] = { ...m.verdict, baseSha: m.checkedSha || m.verdict.baseSha, done: true, by: poster, shared, blockedBy, at: at() };
         save();
         log(`${tag}: ${worst.result}${url ? ` ${url}` : ''}`);
       };
