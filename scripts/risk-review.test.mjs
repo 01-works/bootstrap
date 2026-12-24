@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, KEYCHAIN_SERVICE, SECURITY, loginKeychain, loadCreditSecrets, parseJsonReply, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
 
 test('glob: * stays inside a directory, ** crosses, trailing / means everything below', () => {
@@ -76,6 +76,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const opts_ = [];
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
+    if (cmd === 'git' && open.gitEnv) return spawnSync(cmd, args, { ...opts, env: open.gitEnv });
     if (cmd === 'codex' || cmd === 'pi' || cmd === 'claude') runs.push({ cmd, env: opts.env });
     if (cmd === SECURITY) {
       const name = args[args.indexOf('-a') + 1];
@@ -141,7 +142,8 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       return ok('');
     }
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
-    if (cmd === 'git' && args.includes('rev-parse')) return ok(`${head ?? prs.find(pr => pr.number === fetched).sha}\n`);
+    if (cmd === 'git' && args.includes('cat-file') && fail.missingHead) return { status: 1, stderr: 'missing' };
+    if (cmd === 'git' && args.includes('rev-parse')) return ok(`${open.head ?? head ?? prs.find(pr => pr.number === fetched).sha}\n`);
     if (cmd === 'git' && args.includes('merge-base') && fail.mergeBase) return { status: 1, stderr: 'unknown revision' };
     if (cmd === 'git' && args.includes('merge-base')) return ok(`${open.mergeBase || 'b'.repeat(40)}\n`);
     if (cmd === 'git' && fail.diff && fetched === 2 && args.includes('--name-only')) return { status: 1, stderr: 'diff failed' };
@@ -492,7 +494,78 @@ test('a new sibling holds the shared success before revalidating a moving base',
   assert.equal(f.count('codex'), 0);
 });
 
-test('a failed combined head and base fetch is not repeated for sibling PRs until the next tick', async () => {
+test('real git isolates a missing PR ref and restores a lost cached head only at its expected SHA', async () => {
+  const prs = [];
+  const f = fixture({ prs });
+  const env = f.open.gitEnv = { PATH: process.env.PATH, HOME: f.home, GIT_CONFIG_NOSYSTEM: '1' };
+  const origin = join(f.home, 'origin');
+  const mirror = join(f.p.mirrors, 'o__r');
+  const git = (...args) => execFileSync('git', args, { env, encoding: 'utf8' }).trim();
+  const src = (...args) => git('-C', origin, ...args);
+  const initMirror = () => {
+    git('init', '-q', '-b', 'main', mirror);
+    git('-C', mirror, 'remote', 'add', 'origin', origin);
+  };
+  git('init', '-q', '-b', 'main', origin);
+  src('config', 'user.name', 'Fixture');
+  src('config', 'user.email', 'fixture@example.invalid');
+  src('commit', '--allow-empty', '-qm', 'base');
+  const baseSha = src('rev-parse', 'HEAD');
+  mkdirSync(join(origin, 'secure'));
+  writeFileSync(join(origin, 'secure/a'), 'risk');
+  src('add', 'secure/a');
+  const tree = src('write-tree');
+  for (const n of [1, 2]) prs.push(pr(n, src('commit-tree', tree, '-p', baseSha, '-m', String(n)), { baseSha }));
+  const ref = 'refs/pull/1/head';
+  src('update-ref', 'refs/pull/2/head', prs[1].sha);
+  initMirror();
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(prs[1].sha), 'success');
+  assert.equal(f.remote.has(prs[0].sha), false);
+  src('update-ref', ref, prs[0].sha);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 2);
+
+  // 새 미러에는 대상 브랜치만 있고, 원격 PR ref는 목록과 다른 커밋을 가리킨다.
+  renameSync(mirror, join(f.home, 'old'));
+  initMirror();
+  src('update-ref', 'refs/heads/main', src('commit-tree', 'HEAD^{tree}', '-p', baseSha, '-m', 'advance'));
+  for (const item of prs) item.baseSha = src('rev-parse', 'HEAD');
+  src('update-ref', '-d', ref);
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(prs[0].sha), 'pending');
+  assert.equal(f.remote.get(prs[1].sha), 'success');
+  src('update-ref', ref, prs[1].sha);
+  const posts = f.statuses().length;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().length, posts);
+  assert.equal(f.remote.get(prs[0].sha), 'pending');
+  src('update-ref', ref, prs[0].sha);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(prs[0].sha), 'success');
+  assert.equal(f.count('codex'), 2);
+  assert.equal(f.count('/reviews'), 2);
+});
+
+test('a changed recovery ref holds only a SHA still shared by another open PR', async () => {
+  for (const shared of [true, false]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), ...(shared ? [pr(2, sha, { base: 'release' })] : [])];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] } });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'success');
+    f.calls.length = 0;
+    f.fail.missingHead = true;
+    f.open.head = 'd'.repeat(40);
+    for (const item of prs) item.baseSha = 'next';
+    assert.equal(await f.go(), 0);
+    assert.deepEqual(f.statuses().map(s => s.state), shared ? ['pending'] : []);
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.count('/reviews'), 0);
+  }
+});
+
+test('a failed base fetch is not repeated for sibling PRs until the next tick', async () => {
   const prs = [1, 2].map(n => pr(n, String(n).repeat(40)));
   const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
   f.fail.baseFetch = true;
@@ -718,7 +791,7 @@ esac
   item.baseSha = 'c'.repeat(40);
   writeFileSync(join(home, 'git'), `#!/bin/sh
 case "$*" in
-  *fetch*) exit 0 ;;
+  *fetch*|*cat-file*) exit 0 ;;
   *merge-base*) cat "$HOME/base" ;;
   *) exit 1 ;;
 esac

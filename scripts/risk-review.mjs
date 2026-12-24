@@ -449,21 +449,22 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     const signature = (all, reviewed) => JSON.stringify([all.sort(), reviewed.sort()]);
     // 한 주기에 같은 저장소·대상 커밋은 한 번만 받는다. 실패해도 다른 PR에서 반복하지 않는다.
     const fetched = new Map();
-    const fetchRefs = (mirror, pr, head = false) => {
-      const { base, baseSha, number } = pr;
+    const fetch = (mirror, ref) => git(mirror, ['fetch', '--quiet', '--no-tags', 'origin', ref], { timeout: LONG_TIMEOUT_MS });
+    const fetchBase = (mirror, { base, baseSha }) => {
       if (!baseSha) throw new Error('대상 커밋 누락');
-      const first = !fetched.has(baseSha);
-      if (fetched.get(baseSha)) throw fetched.get(baseSha);
-      if (!first && !head) return;
-      try {
-        git(mirror, ['fetch', '--quiet', '--no-tags', 'origin',
-          ...(head ? [`+refs/pull/${number}/head:refs/risk-review/pr`] : []),
-          ...(first ? [`+refs/heads/${base}:refs/risk-review/base`] : [])], { timeout: LONG_TIMEOUT_MS });
-        fetched.set(baseSha, null);
-      } catch (e) {
-        if (first) fetched.set(baseSha, e);
-        throw e;
+      if (!fetched.has(baseSha)) {
+        try {
+          fetch(mirror, `+refs/heads/${base}:refs/risk-review/base`);
+          fetched.set(baseSha, null);
+        } catch (e) {
+          fetched.set(baseSha, e);
+        }
       }
+      if (fetched.get(baseSha)) throw fetched.get(baseSha);
+    };
+    const fetchHead = (mirror, { number, sha }) => {
+      fetch(mirror, `+refs/pull/${number}/head:refs/risk-review/pr`);
+      return git(mirror, ['rev-parse', 'refs/risk-review/pr']).trim() === sha;
     };
     const unavailable = new Set();
     const holdBeforeReview = sha => {
@@ -513,26 +514,37 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     // 새 대상의 보류 처리를 모두 마친 뒤 git 작업을 시작한다. 게시 여부와 무관하게 같은 diff만 재사용한다.
     for (const [sha, group] of groups) {
       if (unavailable.has(sha)) continue;
-      let changed = false;
+      let needsHold = false;
       try {
         for (const pr of group.values()) {
           const entry = state[pr.key];
           if (!entry?.mergeBase || entry.baseSha === pr.baseSha) continue;
           const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
-          fetchRefs(mirror, pr);
+          fetchBase(mirror, pr);
+          // 미러를 다시 만들었거나 이전 PR 객체가 정리된 경우에만 HEAD를 복원한다.
+          try { git(mirror, ['cat-file', '-e', sha], { env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } }); } catch {
+            if (!fetchHead(mirror, pr)) {
+              unavailable.add(sha);
+              log(`${repo}#${pr.number}: head가 바뀜, 판정 생략`);
+              // 다른 PR이 이전 SHA를 계속 쓰는 경우에만 기존 성공을 보류한다.
+              needsHold = listPulls().some(p => p.number !== pr.number && !p.draft && p.headRepo === repo && p.sha === sha);
+              break;
+            }
+          }
           const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
           if (entry.mergeBase === base) entry.baseSha = pr.baseSha;
           else {
             delete state[pr.key];
-            changed = true;
+            needsHold = true;
           }
         }
       } catch (e) {
         failed = true;
         unavailable.add(sha);
         log(`${repo}@${sha}: 비교 기준 확인 실패 ${e.message}`);
+        needsHold = true;
       }
-      if (changed || unavailable.has(sha)) holdBeforeReview(sha);
+      if (needsHold) holdBeforeReview(sha);
     }
     // 닫힌 PR과 지난 커밋의 기록은 지운다.
     const open = new Set(pulls.map(pr => `${repo}@${pr.base}@${pr.sha}`));
@@ -609,9 +621,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
           if (!entry.result) {
             const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
-            fetchRefs(mirror, pr, true);
+            fetchBase(mirror, pr);
             // 목록 조회 뒤 push됐으면 이 SHA는 건너뛴다. 새 SHA는 다음 주기에 본다.
-            if (git(mirror, ['rev-parse', 'refs/risk-review/pr']).trim() !== sha) { log(`${tag}: head가 바뀜, 다음 주기에 새 커밋을 본다`); return; }
+            if (!fetchHead(mirror, pr)) { log(`${tag}: head가 바뀜, 다음 주기에 새 커밋을 본다`); return; }
             const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
             // 이름 바꾸기를 삭제+추가로 보아 위험 경로에서 빼내는 경우도 잡는다.
             // -z: 한글 등 비ASCII 파일명을 따옴표·이스케이프 없이 받는다.
