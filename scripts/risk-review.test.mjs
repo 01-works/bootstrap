@@ -149,8 +149,12 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
     if (cmd === 'git' && args.includes('cat-file') && fail.missingHead) return { status: 1, stderr: 'missing' };
     if (cmd === 'git' && args.includes('rev-parse')) return ok(`${open.head ?? head ?? prs.find(pr => pr.number === fetched).sha}\n`);
+    if (cmd === 'git' && args.includes('--is-ancestor')) return fail.rewind ? { status: 1 } : ok('');
     if (cmd === 'git' && args.includes('merge-base') && fail.mergeBase) return { status: 1, stderr: 'unknown revision' };
-    if (cmd === 'git' && args.includes('merge-base')) return ok(`${open.mergeBase || 'b'.repeat(40)}\n`);
+    if (cmd === 'git' && args.includes('merge-base')) {
+      const bases = open.mergeBase || 'b'.repeat(40);
+      return ok((args.includes('--all') ? bases : bases.split('\n')[0]) + '\n');
+    }
     if (cmd === 'git' && fail.diff && fetched === 2 && args.includes('--name-only')) return { status: 1, stderr: 'diff failed' };
     if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
     if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
@@ -799,7 +803,7 @@ test('a moved target skips a broken mirror only after confirmed removal and pres
   }
 });
 
-test('a base move before commenting defers the review and only repeats changed inputs', async () => {
+test('a base move before commenting defers only changed inputs', async () => {
   for (const change of ['none', 'diff', 'rules', 'paths']) {
     const item = pr(1, 'a'.repeat(40), { baseSha: 'before' });
     const f = fixture({ prs: [item], files: { 1: ['secure/a', 'docs/b'] }, codexScript: [
@@ -812,14 +816,115 @@ test('a base move before commenting defers the review and only repeats changed i
       { write: { summary: 'updated opinion', findings: [] } },
     ] });
     assert.equal(await f.go(), 0);
-    assert.equal(f.count('/reviews'), 0);
-    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(f.count('/reviews'), change === 'none' ? 1 : 0);
+    assert.equal(f.remote.get(item.sha), change === 'none' ? 'success' : 'pending');
     assert.equal(await f.go(), 0);
     assert.equal(await f.go(), 0);
     assert.equal(f.count('codex'), change === 'none' ? 1 : 2);
     assert.equal(f.count('/reviews'), 1);
     assert.ok(f.calls.find(c => c.includes('event=COMMENT')).some(a => a.includes(change === 'none' ? 'original opinion' : 'updated opinion')));
     assert.equal(f.remote.get(item.sha), 'success');
+  }
+});
+
+test('consecutive equivalent advances before the comment and status preserve a block across restarts', async () => {
+  const item = pr(1, 'a'.repeat(40), { baseSha: 'initial' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] }, codex: { summary: 'blocked', findings: [
+    { severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' },
+  ] } });
+  let reads = 0;
+  f.open.beforeList = () => {
+    const next = { 2: 'second', 3: 'third', 5: 'fourth', 6: 'fifth' }[++reads];
+    if (next) item.baseSha = next;
+  };
+  assert.equal(await f.go(), 0);
+  assert.equal(reads, 7);
+  assert.equal(f.remote.get(item.sha), 'failure');
+  assert.equal(f.state()[`o/r@main@${item.sha}`].baseSha, 'fifth');
+  assert.equal(f.count('merge-base --is-ancestor'), 4);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+});
+
+test('multiple merge bases defer a live post but trigger a fresh review on the next stable tick', async () => {
+  const item = pr(1, 'a'.repeat(40), { baseSha: 'initial' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] }, codexScript: [
+    { check: () => {
+      item.baseSha = 'advanced';
+      f.open.mergeBase = 'b'.repeat(40) + '\n' + 'c'.repeat(40);
+    }, write: { summary: 'old', findings: [] } },
+    { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+  ] });
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  assert.equal(f.count('event=COMMENT'), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'failure');
+  assert.equal(f.count('codex'), 2);
+  assert.equal(f.count('event=COMMENT'), 1);
+});
+
+test('an unknown or unstable target waits and retries without repeating a verified comment or model', async () => {
+  for (const timing of ['comment', 'status']) for (const reason of ['mergeBase', 'agents', 'baseFetch', 'rewind', 'moving']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'old' });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads < (timing === 'comment' ? 2 : 3)) return;
+      item.baseSha = reason === 'moving' ? 'next' + reads : 'next';
+      f.fail[reason] = true;
+    };
+    assert.equal(await f.go(), ['rewind', 'moving'].includes(reason) ? 0 : 1);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(f.count('event=COMMENT'), timing === 'comment' ? 0 : 1);
+    assert.ok(reads <= 5);
+    delete f.open.beforeList;
+    f.fail[reason] = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'success');
+    assert.equal(f.count('event=COMMENT'), 1);
+    assert.equal(f.count('codex'), 1);
+  }
+});
+
+test('a change during revalidation prevents posting against a stale snapshot', async () => {
+  for (const timing of ['comment', 'status']) for (const change of ['push', 'new-target', 'retarget', 'draft']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'old' });
+    const prs = [item];
+    const f = fixture({ prs, files: { 1: ['secure/a'] } });
+    let reads = 0;
+    f.open.beforeList = () => {
+      const start = timing === 'comment' ? 2 : 3;
+      if (++reads === start) item.baseSha = 'next';
+      if (reads !== start + 1) return;
+      if (change === 'push') item.sha = 'c'.repeat(40);
+      if (change === 'new-target') prs.push(pr(2, item.sha, { base: 'release' }));
+      if (change === 'retarget') item.base = 'release';
+      if (change === 'draft') item.draft = true;
+    };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('event=COMMENT'), timing === 'comment' ? 0 : 1);
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
+  }
+});
+
+test('a non-risky verdict cannot pass a changed diff or an unknown live base', async () => {
+  for (const change of ['same', 'diff', 'error']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'old' });
+    const f = fixture({ prs: [item], files: { 1: ['docs/a'] } });
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== 2) return;
+      item.baseSha = 'next';
+      if (change === 'diff') f.open.mergeBase = 'c'.repeat(40);
+      if (change === 'error') f.fail.baseFetch = true;
+    };
+    assert.equal(await f.go(), change === 'error' ? 1 : 0);
+    assert.equal(f.remote.get(item.sha), change === 'same' ? 'success' : 'pending');
+    assert.equal(f.count('codex'), 0);
   }
 });
 
@@ -830,8 +935,15 @@ test('posted comments and completed statuses retain the policy used to judge the
       { write: { summary: 'old', findings: [] } },
       { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
     ] });
-    if (timing === 'afterComment') f.open.afterReview = () => { item.baseSha = 'after'; };
-    assert.equal(await f.go(), 0);
+    if (timing === 'afterComment') f.open.afterReview = () => {
+      item.baseSha = 'after';
+      if (change === 'rules') f.open.agentsMd = '## Code Review Rules\nnew rule';
+      if (change === 'paths') f.open.riskText = 'secure/\ndocs/';
+      if (change === 'missing') f.fail.status = a => a.includes('state=success');
+    };
+    assert.equal(await f.go(), timing === 'afterComment' && change === 'missing' ? 1 : 0);
+    delete f.open.afterReview;
+    f.fail.status = null;
     assert.equal(f.remote.get(item.sha), timing === 'afterComment' ? 'pending' : 'success');
     if (change === 'missing') {
       const saved = f.state();
@@ -992,7 +1104,7 @@ test('a moving base invalidates a saved review only if the merge base changes', 
       if (rewind) f.open.mergeBase = item.baseSha;
     };
     assert.equal(await f.go(), 0);
-    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(f.remote.get(item.sha), rewind ? 'pending' : 'success');
     assert.equal(await f.go(), 0);
     assert.equal(await f.go(), 0);
     assert.equal(f.remote.get(item.sha), 'success');

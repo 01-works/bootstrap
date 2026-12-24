@@ -600,6 +600,17 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       if (shouldHold) holdBeforeReview(sha);
     }
     const policyHash = (list, rules) => createHash('sha256').update(list).update(rules).digest('hex');
+    // 같은 HEAD와 유일한 merge-base가 같으면 리뷰한 diff가 같다. 비교는 브랜치 이름 대신 조회한 커밋에 고정한다.
+    const matchingBase = (mirror, sha, baseSha, entry, risk) => {
+      const base = git(mirror, ['merge-base', '--all', sha, baseSha]).trim();
+      // 복수 기준은 기존 diff와의 동일성을 보장하지 못한다. 재검토로 넘기되 누락된 기준을 추측하지 않는다.
+      if (entry.mergeBase && base.includes('\n')) return null;
+      if (!base || base.includes('\n')) throw new Error('단일 merge-base 확인 실패');
+      if (entry.mergeBase && entry.mergeBase !== base) return null;
+      const same = entry.result === 'not-risky'
+        ? entry.list === risk.list : entry.policy === policyHash(risk.list, rulesFor(baseSha));
+      return same ? base : null;
+    };
     // 새 대상의 보류 처리를 모두 마친 뒤 git 작업을 시작한다. 게시 여부와 무관하게 같은 diff만 재사용한다.
     for (const [sha, group] of groups) {
       if (unavailable.has(sha)) continue;
@@ -622,12 +633,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               break;
             }
           }
-          // 누락된 비교 기준은 양 끝에서 하나로 결정될 때만 복구한다.
-          const base = git(mirror, ['merge-base', ...(entry.mergeBase ? [] : ['--all']), sha, pr.baseSha]).trim();
-          if (!base || base.includes('\n')) throw new Error('단일 merge-base 확인 실패');
-          const reusable = (!entry.mergeBase || entry.mergeBase === base) && (entry.result === 'not-risky'
-            ? entry.list === risk.list : entry.policy === policyHash(risk.list, rulesFor(pr.baseSha)));
-          if (reusable) Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
+          const base = matchingBase(mirror, sha, pr.baseSha, entry, risk);
+          if (base) Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
           else {
             delete state[pr.key];
             needsHold = true;
@@ -656,24 +663,53 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       // 예전 기록에서 실패가 확정된 것(result 없이 done)은 error 판정으로 본다.
       if (entry.done && !entry.result) entry = { ...entry, result: 'error' };
       const liveTargets = () => listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
-      const current = (live, m, number) => live.some(p => p.number === number && p.base === m.base && p.baseSha === m.baseSha);
+      const members = [...group.values()];
+      const sameInputs = (m, baseSha) => {
+        const v = m === pr && m.verdict === undefined ? entry : m.verdict;
+        if (!v?.mergeBase || !v.baseSha) return false;
+        const risk = patternsFor(baseSha);
+        if (!risk) return false;
+        const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
+        fetchBase(mirror, { base: m.base, baseSha });
+        try { git(mirror, ['merge-base', '--is-ancestor', m.checkedSha || v.baseSha, baseSha]); }
+        catch (e) { if (e.status === 1) return false; throw e; }
+        if (v.result === 'not-risky' && rulesFor(v.baseSha) !== rulesFor(baseSha)) return false;
+        if (!matchingBase(mirror, sha, baseSha, v, risk)) return false;
+        m.checkedSha = baseSha;
+        return true;
+      };
+      // 의견과 최종 상태 모두 같은 SHA의 전체 대상을 확인한다. 검증 도중 한 번 더 전진하면 한 번만 다시 대조한다.
+      const readyToPost = () => {
+        try {
+          for (let attempt = 0; attempt <= 2; attempt++) {
+            const live = liveTargets();
+            if (!live.length) return false;
+            if (live.some(p => !group.get(p.base)?.numbers.has(p.number)) ||
+                members.some(m => [...m.numbers].some(n => !live.some(p => p.number === n && p.base === m.base)))) break;
+            const tips = new Map(live.map(p => [p.base, p.baseSha]));
+            if (live.some(p => !p.baseSha || tips.get(p.base) !== p.baseSha)) break;
+            const moved = members.filter(m => tips.get(m.base) !== (m.checkedSha || m.baseSha));
+            if (!moved.length) return true;
+            if (attempt === 2 || !moved.every(m => sameInputs(m, tips.get(m.base)))) break;
+            // git·규칙을 조회하는 사이 HEAD나 대상이 바뀌었을 수 있어 게시 직전에 목록을 다시 읽는다.
+          }
+        } catch (e) {
+          hold(sha);
+          throw e;
+        }
+        hold(sha);
+        return false;
+      };
       const finish = verdict => {
         pr.verdict = verdict;
-        const members = [...group.values()];
         if (members.some(m => m.verdict === undefined)) return;
         const targets = members.filter(m => m.verdict);
         if (!targets.length && !needsReconciliation.has(sha)) return;
         const shared = signature(members, targets.map(m => m.key));
         if (targets.length && targets.every(({ verdict: v }) => v.done && (v.by || 'gh') === poster && v.shared === shared)) return;
-        if (!dryRun) {
-          // 하나의 최신 목록으로 기존 PR의 HEAD·대상과 새로 열린/준비된 대상까지 확인한다.
-          const live = liveTargets();
-          if (live.some(p => !group.get(p.base)?.numbers.has(p.number)) ||
-              members.some(m => [...m.numbers].some(n => !current(live, m, n)))) {
-            if (live.length) hold(sha);
-            log(`${tag}: 검토 대상이 바뀜, 다음 주기에 다시 확인`);
-            return;
-          }
+        if (!dryRun && !readyToPost()) {
+          log(`${tag}: 검토 대상이 바뀜, 다음 주기에 다시 확인`);
+          return;
         }
         // 설정이 없는 그룹은 이전 상태만 해제한다. 이전 판정·시도 횟수를 유지하고 검토 완료로 기록하지 않는다.
         if (!targets.length) {
@@ -688,7 +724,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         // 커밋 상태는 공유되므로 단일 PR에만 그 PR의 의견 링크를 제공한다.
         const url = members.length === 1 && numbers.size === 1 ? worst.comment?.posts[pr.number]?.url ?? worst.url : undefined;
         finalStatus(repo, sha, { ...worst, url });
-        for (const m of targets) state[m.key] = { ...m.verdict, done: true, by: poster, shared, at: at() };
+        for (const m of targets) state[m.key] = { ...m.verdict, baseSha: m.checkedSha || m.verdict.baseSha, done: true, by: poster, shared, at: at() };
         save();
         log(`${tag}: ${worst.result}${url ? ` ${url}` : ''}`);
       };
@@ -709,7 +745,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             save();
             throw new Error('의견 게시 여부 재확인 대기');
           }
-          if (!current(liveTargets(), pr, number)) { log(`${repo}#${number}: 의견 게시 보류`); return false; }
+          if (!readyToPost()) { log(`${repo}#${number}: 의견 게시 보류`); return false; }
           delivery.marker ||= reviewMarker(randomUUID());
           delete delivery.missed;
           save();
