@@ -532,13 +532,20 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     };
     // GitHub 상태는 대상 브랜치를 구분하지 않는다. 같은 SHA의 모든 대상이 통과해야 success를 올린다.
     const groups = new Map();
+    const positiveBySha = new Map();
     const seen = new Set();
     for (const pr of pulls) {
+      // 초안도 저장된 통과를 나중에 다시 쓸 수 있다. 차단 대조에는 같은 SHA의 모든 통과를 포함한다.
+      const key = `${repo}@${pr.base}@${pr.sha}`;
+      if (['pass', 'not-risky'].includes(state[key]?.result)) {
+        if (!positiveBySha.has(pr.sha)) positiveBySha.set(pr.sha, new Set());
+        positiveBySha.get(pr.sha).add(key);
+      }
       if (pr.draft || pr.headRepo !== repo || seen.has(pr.number)) continue;
       seen.add(pr.number);
       if (!groups.has(pr.sha)) groups.set(pr.sha, new Map());
       const group = groups.get(pr.sha);
-      if (!group.has(pr.base)) group.set(pr.base, { ...pr, key: `${repo}@${pr.base}@${pr.sha}`, numbers: new Set() });
+      if (!group.has(pr.base)) group.set(pr.base, { ...pr, key, numbers: new Set() });
       group.get(pr.base).numbers.add(pr.number);
     }
     const pending = new Set();
@@ -587,6 +594,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     for (const [sha, group] of groups) {
       const bases = [...group.values()];
       const keys = bases.map(m => m.key);
+      const positives = [...(positiveBySha.get(sha) || [])];
       let latest, statusId;
       const remoteState = () => {
         if (latest === undefined) [latest, statusId] = readStatus(sha);
@@ -619,8 +627,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           // 보류 전송과 저장 사이의 장애로 로컬 done만 남아도 GitHub의 실제 상태를 확인한다.
           const results = keys.filter(posted).map(key => state[key].result);
           const expected = results.includes('block') ? 'failure' : results.includes('error') ? 'error' : 'success';
-          const mixed = expected !== 'success' && results.some(r => r === 'pass' || r === 'not-risky');
-          if (mixed ? remoteState() === expected && keys.filter(posted).every(key => sameBlock(state[key]))
+          const mixed = expected !== 'success' && positives.length > 0;
+          if (mixed ? remoteState() === expected && positives.every(key => sameBlock(state[key]))
             : (latest === undefined && bases.every(m => m.riskStatus?.toLowerCase() === expected)) || remoteState() === expected) {
             if (mixed || expected === 'success') reused.set(sha, mixed ? statusId : null);
             needsReconciliation.add(sha);
@@ -631,25 +639,19 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         if (remote && remote !== 'success') needsReconciliation.add(sha);
         // 닫힌 대상의 과거 차단과 후속 차단은 상태 이름이 같다. 게시 응답과 최신 상태의 고유 ID가 같아야 재사용한다.
         if (remote === 'failure' || remote === 'error') {
-          for (const pr of pulls) {
-            if (pr.sha !== sha) continue;
-            const key = `${repo}@${pr.base}@${sha}`;
-            const entry = state[key];
-            if (!['pass', 'not-risky'].includes(entry?.result)) continue;
-            if (!sameBlock(entry)) discard(sha, key);
-          }
+          for (const key of positives) if (!sameBlock(state[key])) discard(sha, key);
         }
         if (remote === 'pending') {
           pending.add(sha);
           // 정상 보류는 전송 전에 done을 해제한다. 저장 실패 등으로 남은 게시 완료 기록은 신뢰하지 않는다.
-          for (const key of keys) if (state[key]?.done && state[key].result === 'pass') delete state[key];
+          for (const key of positives) if (state[key]?.done && state[key].result === 'pass') delete state[key];
         } else if (state[holdKey(sha)]) {
           delete state[holdKey(sha)];
           save();
         }
         // 원격과 다른 완료 표시는 finish에서도 재게시를 막지 않도록 해제한다.
         if (settled) for (const key of keys) if (posted(key)) state[key].done = false;
-        if (keys.some(key => ['pass', 'not-risky'].includes(cached(key)?.result))) {
+        if (positives.some(key => cached(key))) {
           reused.set(sha, remote === 'failure' || remote === 'error' ? statusId : null);
         }
         // 이미 설정 부재로 보류를 해제한 동일 그룹만 재게시를 생략한다.

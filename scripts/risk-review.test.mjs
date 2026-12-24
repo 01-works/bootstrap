@@ -1739,6 +1739,28 @@ test('a pending sibling that closes does not strand the cached successful check'
   assert.equal(f.count('codex'), 2);
 });
 
+test('a settled block must not conceal a newer failure from a draft sibling before re-review', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const block = { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] };
+  const pass = { summary: 'ok', findings: [] };
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] },
+    codexScript: [block, pass, pass, block].map(write => ({ write })) });
+  assert.equal(await f.go(), 0);
+  prs[1].draft = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.statusIds.set(sha, 'newer');
+  prs[0].baseSha = 'next';
+  f.open.mergeBase = 'c'.repeat(40);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+  prs[1].draft = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  assert.equal(f.count('codex'), 4);
+});
+
 test('restoring draft targets republishes their block after another base posted success', async () => {
   const sha = 'a'.repeat(40);
   const prs = [pr(1, sha), pr(2, sha, { base: 'release' }), pr(3, sha, { base: 'other', draft: true })];
