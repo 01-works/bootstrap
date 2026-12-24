@@ -15,6 +15,8 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 
 역할마다 모델은 하나로 정하고, 리뷰는 구현과 별도 세션에서 진행하며, 대체 모델은 배정한 모델에서 실제로 한도·용량 오류가 났을 때만 쓴다. Frontend Builder·Advanced Builder에 해당하지 않는 구현은 Builder가 맡는다.
 
+2027년 1월 3일(KST)까지만 Builder와 Explorer는 `claude` / `claude-opus-5-6` / `medium`으로 배정하고 한도·용량 오류 때 `codex` / `gpt-6.3-astra`로 넘기며, Astra가 구현한 변경의 1차 리뷰는 Opus가 맡는다. 그 뒤에는 아래 표대로 한다.
+
 | 역할 | 하는 일 | `--agent` / `--model` | `--effort` | 한도·용량 오류 시 대체 |
 |---|---|---|---|---|
 | 코디네이터 | 작업 분해, 워커 배정, 병합 판단 | `claude` / `claude-opus-5-6` | `medium` | 기다림 |
