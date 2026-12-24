@@ -323,10 +323,13 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     // 저장소마다 별도의 App 토큰과 게시 주체를 유지한다.
     let post = gh;
     let poster = 'gh';
+    // 빈 브랜치 칸은 대상별 판정과 구별되는 SHA 공통 보류 기록이다.
+    const holdKey = sha => `${repo}@@${sha}`;
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
       // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료만 무효화하고 판정은 보존한다.
-      let changed = false;
+      let changed = !!state[holdKey(sha)];
+      delete state[holdKey(sha)];
       for (const pr of pulls) {
         if (pr.sha !== sha) continue;
         const prior = state[`${repo}@${pr.base}@${sha}`];
@@ -344,6 +347,10 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
         '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
       if (saveError) throw saveError;
+      if (s === 'pending') {
+        state[holdKey(sha)] = { by: poster };
+        save();
+      }
     };
     // 저장한 판정으로 최종 상태를 올린다.
     const finalStatus = (repo, sha, e) => {
@@ -477,7 +484,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     for (const [sha, group] of groups) {
       const bases = [...group.values()];
       const keys = bases.map(m => m.key);
-      let success;
+      let shouldHold;
       try {
         // 비교 근거가 없는 구버전 판정은 다시 확인한다. 도구 오류·시도 횟수는 유지한다.
         for (const key of keys) {
@@ -499,17 +506,22 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           `.statuses[] | select(.context == "${CONTEXT}") | .state`]).trim();
         if (remote && remote !== 'success') needsReconciliation.add(sha);
         if (remote === 'pending') pending.add(sha);
+        else if (state[holdKey(sha)]) {
+          delete state[holdKey(sha)];
+          save();
+        }
         // 이미 설정 부재로 보류를 해제한 동일 그룹만 재게시를 생략한다.
-        success = remote === 'success' && !(keys.every(key => !state[key]?.done && state[key]?.shared === shared)
+        shouldHold = remote === 'success' && !(keys.every(key => !state[key]?.done && state[key]?.shared === shared)
           && bases.every(({ baseSha }) => patternsFor(baseSha) === null));
       } catch (e) {
         // 상태를 확인하지 못해도 이전 성공을 그대로 두지 않는다.
         log(`${repo}@${sha}: 판정 근거 또는 기존 상태 조회 실패 ${e.message}`);
         failed = true;
         unavailable.add(sha);
-        success = true;
+        // 조회 실패는 계속 차단한다. 같은 주체가 게시를 확인한 보류만 반복하지 않는다.
+        shouldHold = state[holdKey(sha)]?.by !== poster;
       }
-      if (success) holdBeforeReview(sha);
+      if (shouldHold) holdBeforeReview(sha);
     }
     // 새 대상의 보류 처리를 모두 마친 뒤 git 작업을 시작한다. 게시 여부와 무관하게 같은 diff만 재사용한다.
     for (const [sha, group] of groups) {
@@ -548,6 +560,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     }
     // 닫힌 PR과 지난 커밋의 기록은 지운다.
     const open = new Set(pulls.map(pr => `${repo}@${pr.base}@${pr.sha}`));
+    for (const sha of groups.keys()) open.add(holdKey(sha));
     for (const key of Object.keys(state)) if (key.startsWith(`${repo}@`) && !open.has(key)) delete state[key];
     for (const pr of pulls) {
       const { sha } = pr;

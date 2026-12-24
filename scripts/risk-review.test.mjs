@@ -352,6 +352,69 @@ test('an unknown remote status is held and retried without running the model', a
   assert.equal(f.statuses().at(-1).state, 'success');
 });
 
+test('only acknowledged holds survive restarts during a status read outage', () => {
+  const sha = 'a'.repeat(40);
+  const item = pr(1, sha, { headRepo: 'o/r', base: 'main', baseSha: 'main' });
+  const { home, env } = fixture({ prs: [item] });
+  const remote = join(home, 'remote');
+  writeFileSync(remote, 'success');
+  writeFileSync(join(home, 'gh'), `#!/bin/sh
+set -eu
+cd "$HOME"
+case "$*" in
+  *graphql*) echo '${JSON.stringify(item)}' ;;
+  *commits/*/status*) test "$MODE" = readable && cat remote ;;
+  *contents/.github/risk-paths*) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+  *git/trees/*) echo '{"tree":[]}' ;;
+  *statuses/*state=pending*) echo pending >> posts; test "$MODE" != reject; echo pending > remote ;;
+  *statuses/*state=success*) echo success >> posts; echo success > remote; test ! -f lose ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const run = MODE => spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], {
+    env: { ...env, MODE, HOME: home, PATH: `${home}:/usr/bin:/bin` }, timeout: 10000,
+  }).status;
+  const posts = () => readFileSync(join(home, 'posts'), 'utf8').trim().split('\n');
+  assert.equal(run('reject'), 1);
+  assert.equal(run('offline'), 1);
+  assert.equal(run('offline'), 1);
+  assert.deepEqual(posts(), ['pending', 'pending']);
+  assert.equal(readFileSync(remote, 'utf8').trim(), 'pending');
+  writeFileSync(join(home, 'lose'), '');
+  assert.equal(run('readable'), 1);
+  assert.equal(readFileSync(remote, 'utf8').trim(), 'success');
+  assert.equal(run('offline'), 1);
+  assert.equal(run('offline'), 1);
+  assert.deepEqual(posts(), ['pending', 'pending', 'success', 'pending']);
+  renameSync(join(home, 'lose'), join(home, 'lost'));
+  assert.equal(run('readable'), 0);
+  assert.equal(run('offline'), 1);
+  assert.equal(run('offline'), 1);
+  assert.deepEqual(posts().slice(4), ['success', 'pending']);
+});
+
+test('a recovered lookup overrides a cached hold before another outage', async () => {
+  const sha = 'a'.repeat(40);
+  const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });
+  f.fail.lookup = true;
+  assert.equal(await f.go(), 1);
+  f.remote.set(sha, 'success');
+  f.fail.lookup = false;
+  f.fail.status = () => true;
+  assert.equal(await f.go(), 1);
+  f.fail.status = null;
+  f.fail.lookup = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  assert.equal(f.statuses().length, 3);
+  assert.equal(f.count('codex'), 0);
+  f.fail.lookup = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.remote.get(sha), 'success');
+});
+
 test('retargeting a successful SHA to only unconfigured branches holds first and clears each hold once', async () => {
   const sha = 'd'.repeat(40);
   const item = pr(1, sha);
