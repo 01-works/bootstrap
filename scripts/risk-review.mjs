@@ -9,7 +9,7 @@
 // "credits": {"keychain": ["GPT_API_KEY_<계정>", ...]}이면 같은 차례를 Infisical 대신 이 기기 로그인 키체인의 키로 한다.
 // OpenAI API 키는 Codex에서 막히는 조직(ChatGPT 구독의 월간 API 크레딧)이 있어 Pi로 부르고, 구독 로그인은 Codex로 한다.
 // launchd는 같은 작업을 겹쳐 띄우지 않는다. 손으로는 --dry-run만 돌린다.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -341,7 +341,16 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
   for (const { comment } of Object.values(state)) {
     if (comment?.body) comment.body = boundedBody(comment.body, comment.marker);
   }
-  const save = () => { if (!dryRun) { mkdirSync(p.state, { recursive: true }); writeFileSync(p.stateFile, `${JSON.stringify(state, null, 2)}\n`); } };
+  // 갱신 중 종료돼도 직전 판정 전체가 빈 캐시로 바뀌지 않게 같은 디렉터리에서 교체한다.
+  const save = () => {
+    if (dryRun) return;
+    mkdirSync(p.state, { recursive: true });
+    const tmp = `${p.stateFile}.${randomUUID()}`;
+    try {
+      writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+      renameSync(tmp, p.stateFile);
+    } finally { rmSync(tmp, { force: true }); }
+  };
   const at = () => new Date(now()).toISOString();
   // 저장소 전체에서 PR 세 개까지만 실행한다. 같은 PR 또는 같은 판정 키가 목록에 중복돼도 한 번만 본다.
   const active = new Set();
@@ -412,11 +421,13 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         repository(owner:$owner, name:$name) {
           pullRequests(states:OPEN, first:100, after:$endCursor) {
             pageInfo { hasNextPage endCursor }
-            nodes { number isDraft headRefOid headRepository { nameWithOwner } baseRefName baseRef { target { oid } } }
+            nodes { number isDraft headRefOid headRef { target { ... on Commit { oid committedDate } } }
+              headRepository { nameWithOwner } baseRefName baseRef { target { oid } } }
           }
         }
       }`, '--jq', `.data.repository.pullRequests.nodes[] | {number, draft:.isDraft, sha:.headRefOid,
-        headRepo:.headRepository.nameWithOwner, base:.baseRefName, baseSha:.baseRef.target.oid}`])
+        headRepo:.headRepository.nameWithOwner, base:.baseRefName, baseSha:.baseRef.target.oid,
+        committedAt:(if .headRef.target.oid == .headRefOid then .headRef.target.committedDate else null end)}`])
       .split('\n').filter(Boolean).map(l => JSON.parse(l));
     let pulls;
     try { pulls = listPulls(); } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
@@ -515,6 +526,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       return git(mirror, ['rev-parse', 'refs/risk-review/pr']).trim() === sha;
     };
     const unavailable = new Set();
+    // 다른 PR을 저장할 때 비교 근거가 부족한 기록까지 지우지 않는다. 검토에는 사용하지 않는다.
+    const stale = new Set();
+    const cached = key => stale.has(key) ? undefined : state[key];
     const holdBeforeReview = sha => {
       try { hold(sha); } catch (e) {
         failed = true;
@@ -525,17 +539,26 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     for (const [sha, group] of groups) {
       const bases = [...group.values()];
       const keys = bases.map(m => m.key);
+      let latest;
+      const remoteState = () => latest ??= gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
+        `.statuses[] | select(.context == "${CONTEXT}") | .state`]).trim();
       let shouldHold;
       try {
         // 비교 근거가 없는 구버전 판정은 다시 확인한다. 도구 오류·시도 횟수는 유지한다.
-        for (const key of keys) {
+        const shared = signature(bases, keys.filter(key => state[key]?.done));
+        for (const { key, baseSha } of bases) {
           const entry = state[key];
-          if (['pass', 'block', 'not-risky'].includes(entry?.result) &&
-              (!entry.mergeBase || !(entry.result === 'not-risky' ? entry.list : entry.policy))) delete state[key];
+          if (!entry?.result || entry.result === 'error') continue;
+          const policy = entry.result === 'not-risky' ? entry.list : ['pass', 'block'].includes(entry.result) && entry.policy;
+          if (!policy) { stale.add(key); continue; }
+          if (entry.mergeBase) continue;
+          // 같은 양 끝과 게시 대상을 확인하고 GitHub의 최신 판정도 일치할 때만 git으로 보완한다.
+          const pinned = baseSha && entry.baseSha === baseSha && entry.done && entry.shared === shared && entry.by === poster;
+          const expected = entry.result === 'block' ? 'failure' : 'success';
+          if (!pinned || remoteState() !== expected) stale.add(key);
         }
         // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
-        const shared = signature(bases, keys.filter(key => state[key]?.done));
-        const posted = key => state[key]?.done && state[key].shared === shared;
+        const posted = key => cached(key)?.done && state[key].shared === shared;
         if (keys.some(posted) && bases.every(({ key, baseSha }) => {
           if (!posted(key)) return patternsFor(baseSha) === null;
           // 비위험 판정은 목록이 바뀌면 git 준비 전에 기존 성공부터 보류한다.
@@ -544,9 +567,20 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           needsReconciliation.add(sha);
           continue;
         }
-        const remote = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
-          `.statuses[] | select(.context == "${CONTEXT}") | .state`]).trim();
+        const remote = remoteState();
         if (remote && remote !== 'success') needsReconciliation.add(sha);
+        // 다른 PR이 합류하는 사이에 생긴 차단 위로 이전 성공을 재게시하지 않는다.
+        // 같은 묶음에서 이미 확인한 차단은 해당 대상이 닫히면 나머지 판정을 재사용할 수 있다.
+        if (remote === 'failure' || remote === 'error') {
+          const result = remote === 'failure' ? 'block' : 'error';
+          for (const key of keys) {
+            const entry = cached(key);
+            if (!['pass', 'not-risky'].includes(entry?.result)) continue;
+            const known = entry.shared && Object.values(state).some(e =>
+              e.done && e.by === poster && e.shared === entry.shared && e.result === result);
+            if (!known) delete state[key];
+          }
+        }
         if (remote === 'pending') pending.add(sha);
         else if (state[holdKey(sha)]) {
           delete state[holdKey(sha)];
@@ -572,8 +606,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       let needsHold = false;
       try {
         for (const pr of group.values()) {
-          const entry = state[pr.key];
-          if (!entry?.mergeBase || entry.baseSha === pr.baseSha) continue;
+          const entry = cached(pr.key);
+          if (!entry?.result || entry.result === 'error' || (entry.mergeBase && entry.baseSha === pr.baseSha)) continue;
           const risk = patternsFor(pr.baseSha);
           if (risk === null) continue; // 설정이 없는 대상은 아래 finish(null)에서 함께 처리한다.
           const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
@@ -588,10 +622,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               break;
             }
           }
-          const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
-          const reusable = entry.mergeBase === base && (entry.result === 'not-risky'
+          // 누락된 비교 기준은 양 끝에서 하나로 결정될 때만 복구한다.
+          const base = git(mirror, ['merge-base', ...(entry.mergeBase ? [] : ['--all']), sha, pr.baseSha]).trim();
+          if (!base || base.includes('\n')) throw new Error('단일 merge-base 확인 실패');
+          const reusable = (!entry.mergeBase || entry.mergeBase === base) && (entry.result === 'not-risky'
             ? entry.list === risk.list : entry.policy === policyHash(risk.list, rulesFor(pr.baseSha)));
-          if (reusable) entry.baseSha = pr.baseSha;
+          if (reusable) Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
           else {
             delete state[pr.key];
             needsHold = true;
@@ -609,11 +645,14 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     const open = new Set(pulls.map(pr => `${repo}@${pr.base}@${pr.sha}`));
     for (const sha of groups.keys()) open.add(holdKey(sha));
     for (const key of Object.keys(state)) if (key.startsWith(`${repo}@`) && !open.has(key)) delete state[key];
-    for (const group of groups.values()) for (const pr of group.values()) {
+    // GitHub의 pushedDate는 비어 있다. 댓글·상태로 바뀌는 PR updatedAt 대신 현재 HEAD의 커밋 시각을 쓴다.
+    // 보류·검증 순서는 그대로 두고 모델 대기열만 SHA 단위로 정렬한다.
+    const recent = group => Date.parse(group.values().next().value.committedAt) || 0;
+    for (const group of [...groups.values()].sort((a, b) => recent(b) - recent(a))) for (const pr of group.values()) {
       const { sha, key, numbers } = pr;
       if (unavailable.has(sha)) continue;
       const tag = `${repo}#${pr.number} ${sha.slice(0, 12)}`;
-      let entry = state[key] || {};
+      let entry = cached(key) || {};
       // 예전 기록에서 실패가 확정된 것(result 없이 done)은 error 판정으로 본다.
       if (entry.done && !entry.result) entry = { ...entry, result: 'error' };
       const liveTargets = () => listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
