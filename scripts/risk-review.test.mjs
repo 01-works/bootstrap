@@ -993,6 +993,28 @@ test('an unknown or unstable target waits and retries without repeating a verifi
   }
 });
 
+test('fresh reviews cannot overwrite a block arriving before the comment or final status', async () => {
+  for (const remote of ['failure', 'error']) for (const timing of ['comment', 'status', 'not-risky']) {
+    const sha = 'a'.repeat(40);
+    const block = { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] };
+    const f = fixture({ prs: [pr(1, sha)], files: { 1: [timing === 'not-risky' ? 'README.md' : 'secure/a'] },
+      codexScript: [{ write: { summary: 'old', findings: [] } }, { write: block }] });
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== (timing === 'status' ? 3 : 2)) return;
+      f.remote.set(sha, remote);
+      f.statusIds.set(sha, 'newer');
+    };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), remote);
+    assert.equal(f.statusIds.get(sha), 'newer');
+    assert.equal(f.count('event=COMMENT'), timing === 'status' ? 1 : 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), timing === 'not-risky' ? 'success' : 'failure');
+    assert.equal(f.count('codex'), timing === 'not-risky' ? 0 : 2);
+  }
+});
+
 test('a later success cannot outlive failed target validation after a pending hold', async () => {
   for (const cached of [false, true]) for (const timing of ['comment', 'status', 'outage']) {
     const sha = 'a'.repeat(40);
@@ -1461,7 +1483,7 @@ test('legacy completed failures with a current signature reconcile as errors wit
   }
 });
 
-test('a legacy block without comparison evidence waits for a fresh diff before clearing', async () => {
+test('a legacy block without comparison evidence waits for a fresh diff and identifiable status before clearing', async () => {
   const sha = 'a'.repeat(40);
   const f = fixture({ prs: [pr(1, sha)], files: { 1: ['README.md'] } });
   mkdirSync(f.p.state, { recursive: true });
@@ -1472,9 +1494,12 @@ test('a legacy block without comparison evidence waits for a fresh diff before c
   assert.equal(f.remote.get(sha), 'failure');
   f.fail.mergeBase = false;
   assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.statusIds.set(sha, 'confirmed');
+  assert.equal(await f.go(), 0);
   assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['success']);
-  assert.equal(f.count('merge-base'), 2);
+  assert.equal(f.count('merge-base'), 3);
   assert.equal(f.count('codex'), 0);
 });
 

@@ -367,15 +367,15 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     const unknownStatus = new Set();
     const readStatus = sha => gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
       `.statuses[] | select(.context == "${CONTEXT}") | [.state, .node_id] | @tsv`]).trim().split('\t');
-    // 모델 대기와 git 대조 사이에 새 차단이 올라올 수 있다. 이전 통과를 쓸 때만 게시 직전에 다시 읽는다.
-    const reused = new Map();
+    // 모델 대기와 git 대조 사이에 새 차단이 올라올 수 있다. 게시할 때는 처음 본 차단 ID만 허용한다.
+    const expectedBlock = new Map();
     const sameStatus = (expected, remote, id) => {
       const blocked = remote === 'failure' || remote === 'error';
       return expected ? blocked && id === expected : !blocked && remote !== 'unknown';
     };
     const checkHold = sha => {
-      if (!reused.has(sha)) return;
-      const expected = reused.get(sha);
+      if (!expectedBlock.has(sha)) return;
+      const expected = expectedBlock.get(sha);
       let remote, id;
       try { [remote, id] = readStatus(sha); } catch (e) {
         // 확인된 차단은 보존한다. 상속된 성공은 이전 통과를 폐기하고 보류한 뒤 이번 검토를 중단한다.
@@ -426,7 +426,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
       if (saveError) throw saveError;
       if (s === 'pending') {
-        if (reused.has(sha)) reused.set(sha, null);
+        expectedBlock.set(sha, null);
         state[holdKey(sha)] = { by: poster };
         save();
         if (holdError) throw holdError;
@@ -461,13 +461,13 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     }
     // REST base.sha와 GraphQL baseRefOid는 오래된 값일 수 있다. 현재 대상 브랜치 끝을 같은 요청에서 읽는다.
     const [owner, name] = repo.split('/');
-    const listPulls = (withStatus = false) => gh(['api', 'graphql', '--paginate', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f',
+    const listPulls = () => gh(['api', 'graphql', '--paginate', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f',
       `query=query($owner:String!, $name:String!, $endCursor:String) {
         repository(owner:$owner, name:$name) {
           pullRequests(states:OPEN, first:100, after:$endCursor) {
             pageInfo { hasNextPage endCursor }
             nodes { number isDraft headRefOid headRef { target { ... on Commit { oid committedDate
-              ${withStatus ? `status { context(name:"${CONTEXT}") { state id } }` : ''} } } }
+              status { context(name:"${CONTEXT}") { state id } } } } }
               headRepository { nameWithOwner } baseRefName baseRef { target { oid } } }
           }
         }
@@ -478,7 +478,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         committedAt:(if .headRef.target.oid == .headRefOid then .headRef.target.committedDate else null end)}`])
       .split('\n').filter(Boolean).map(l => JSON.parse(l));
     let pulls;
-    try { pulls = listPulls(true); } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
+    try { pulls = listPulls(); } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
     const riskCache = new Map();
     const fromBase = (ref, file) => {
       const path = file.split('/').map(encodeURIComponent).join('/');
@@ -630,7 +630,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           const mixed = expected !== 'success' && positives.length > 0;
           if (mixed ? remoteState() === expected && positives.every(key => sameBlock(state[key]))
             : (latest === undefined && bases.every(m => m.riskStatus?.toLowerCase() === expected)) || remoteState() === expected) {
-            if (mixed || expected === 'success') reused.set(sha, mixed ? statusId : null);
+            expectedBlock.set(sha, expected === 'success' ? null : statusId || bases[0].riskStatusId);
             needsReconciliation.add(sha);
             continue;
           }
@@ -651,9 +651,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         }
         // 원격과 다른 완료 표시는 finish에서도 재게시를 막지 않도록 해제한다.
         if (settled) for (const key of keys) if (posted(key)) state[key].done = false;
-        if (positives.some(key => cached(key))) {
-          reused.set(sha, remote === 'failure' || remote === 'error' ? statusId : null);
-        }
+        if ((remote === 'failure' || remote === 'error') && statusId) expectedBlock.set(sha, statusId);
+        else if (positives.some(key => cached(key))) expectedBlock.set(sha, null);
         // 이미 설정 부재로 보류를 해제한 동일 그룹만 재게시를 생략한다.
         shouldHold = remote === 'success' && !(keys.every(key => !state[key]?.done && state[key]?.shared === shared)
           && bases.every(({ baseSha }) => patternsFor(baseSha) === null));
@@ -736,7 +735,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       if (unavailable.has(sha)) continue;
       const tag = `${repo}#${pr.number} ${sha.slice(0, 12)}`;
       let entry = cached(key) || {};
-      const liveTargets = () => listPulls(reused.has(sha)).filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
+      const liveTargets = () => listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
       const members = [...group.values()];
       const sameInputs = (m, baseSha) => {
         const v = m === pr && m.verdict === undefined ? entry : m.verdict ?? m.reviewInputs;
@@ -775,7 +774,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             if (!live.length) return false;
             // push 직후 PR의 headRefOid가 실제 브랜치 끝과 다르면 새 판정도 게시하지 않는다.
             if (live.some(p => p.riskStatus === 'UNKNOWN')) break;
-            if (reused.has(sha) && live.some(p => !sameStatus(reused.get(sha), p.riskStatus?.toLowerCase(), p.riskStatusId))) {
+            if (live.some(p => !sameStatus(expectedBlock.get(sha), p.riskStatus?.toLowerCase(), p.riskStatusId))) {
               if (live.some(p => p.riskStatus === 'SUCCESS')) break;
               return false;
             }
