@@ -338,7 +338,10 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
   // 강제 종료로 남은 임시 worktree 폴더를 지운다 (등록은 worktree prune이 정리한다).
   if (!dryRun && existsSync(p.mirrors)) for (const d of readdirSync(p.mirrors)) if (d.startsWith('.review-')) rmSync(join(p.mirrors, d), { recursive: true, force: true });
   const state = readJson(p.stateFile, {});
-  for (const { comment } of Object.values(state)) {
+  for (const entry of Object.values(state)) {
+    // 완료 표시가 해제되기 전에 구버전의 최종 실패를 복원한다.
+    if (entry.done && !entry.result) entry.result = 'error';
+    const { comment } = entry;
     if (comment?.body) comment.body = boundedBody(comment.body, comment.marker);
   }
   // 갱신 중 종료돼도 직전 판정 전체가 빈 캐시로 바뀌지 않게 같은 디렉터리에서 교체한다.
@@ -378,7 +381,6 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           continue;
         }
         if (!prior?.done) continue;
-        prior.result ||= 'error'; // result가 없는 예전 실패 기록도 보존한다.
         prior.done = false;
         changed = true;
       }
@@ -679,14 +681,15 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     for (const key of Object.keys(state)) if (key.startsWith(`${repo}@`) && !open.has(key)) delete state[key];
     // GitHub의 pushedDate는 비어 있다. 댓글·상태로 바뀌는 PR updatedAt 대신 현재 HEAD의 커밋 시각을 쓴다.
     // 보류·검증 순서는 그대로 두고 모델 대기열만 SHA 단위로 정렬한다.
-    const recent = group => Date.parse(group.values().next().value.committedAt) || 0;
+    const recent = group => {
+      const time = Date.parse(group.values().next().value.committedAt);
+      return Number.isNaN(time) ? Number.MIN_SAFE_INTEGER : time;
+    };
     for (const group of [...groups.values()].sort((a, b) => recent(b) - recent(a))) for (const pr of group.values()) {
       const { sha, key, numbers } = pr;
       if (unavailable.has(sha)) continue;
       const tag = `${repo}#${pr.number} ${sha.slice(0, 12)}`;
       let entry = cached(key) || {};
-      // 예전 기록에서 실패가 확정된 것(result 없이 done)은 error 판정으로 본다.
-      if (entry.done && !entry.result) entry = { ...entry, result: 'error' };
       const liveTargets = () => listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
       const members = [...group.values()];
       const sameInputs = (m, baseSha) => {

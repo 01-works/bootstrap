@@ -1310,17 +1310,35 @@ test('a disproved diff cannot revive a pass over a later block when the target r
 });
 
 test('newer HEADs run first after holds, with stable ties and one review per shared target', async () => {
-  const prs = [null, '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z']
+  const prs = [null, '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z',
+    '1969-12-31T23:59:59Z', '1970-01-01T00:00:00Z']
     .map((committedAt, i) => pr(i + 1, String(i + 1).repeat(40), { committedAt }));
-  prs.push({ ...prs[2], number: 5 });
+  prs.push({ ...prs[2], number: 7 });
   const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])) });
   f.remote.set(prs[0].sha, 'success');
   assert.equal(await f.go(), 0);
   assert.ok(f.calls[0].some(a => a.includes('oid committedDate')));
   assert.ok(f.calls[0].some(a => a.includes('.headRef.target.oid == .headRefOid')));
   assert.ok(f.calls.findIndex(c => c.includes('state=pending')) < f.calls.findIndex(c => c.includes('fetch')));
-  assert.deepEqual(f.logs.filter(l => l.endsWith('리뷰 시작')).map(l => Number(l.match(/#(\d+)/)[1])), [3, 4, 2, 1]);
-  assert.equal(f.count('event=COMMENT'), 5);
+  assert.deepEqual(f.logs.filter(l => l.endsWith('리뷰 시작')).map(l => Number(l.match(/#(\d+)/)[1])), [3, 4, 2, 6, 5, 1]);
+  assert.equal(f.count('event=COMMENT'), 7);
+});
+
+test('legacy completed failures with a current signature reconcile as errors without new attempts', async () => {
+  for (const remote of ['success', 'error', 'pending']) {
+    const sha = 'a'.repeat(40);
+    const key = `o/r@main@${sha}`;
+    const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });
+    mkdirSync(f.p.state, { recursive: true });
+    const shared = JSON.stringify([[`${key}#1`], [key]]);
+    writeFileSync(f.p.stateFile, JSON.stringify({ [key]: { shared, done: true, attempts: MAX_ATTEMPTS } }));
+    f.remote.set(sha, remote);
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'error');
+    assert.equal(f.count('codex'), 0);
+    assert.deepEqual(f.statuses().map(s => s.state), remote === 'success' ? ['pending', 'error'] : remote === 'error' ? [] : ['error']);
+  }
 });
 
 test('a legacy block without comparison evidence waits for a fresh diff before clearing', async () => {
