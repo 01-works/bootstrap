@@ -1475,6 +1475,33 @@ test('a closed blocking sibling cannot explain a newer or unidentified failure o
   }
 });
 
+test('recheck a shared block immediately before reusing a pass after the blocking target closes', async () => {
+  for (const change of ['failure', 'error', 'missing', 'outage']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const block = { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] };
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+      { write: block }, { write: { summary: 'ok', findings: [] } }, { write: block },
+    ] });
+    assert.equal(await f.go(), 0);
+    f.open.list = [prs[1]];
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== 2) return;
+      if (change === 'outage') f.fail.lookup = true;
+      else f.statusIds.set(sha, change === 'missing' ? null : 'newer');
+      if (change === 'error') f.remote.set(sha, 'error');
+    };
+    await f.go();
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+    assert.equal(f.count('codex'), 2);
+    f.fail.lookup = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), change === 'outage' ? 'success' : 'failure');
+    assert.equal(f.count('codex'), change === 'outage' ? 2 : 3);
+  }
+});
+
 test('a shared commit cannot pass while one target is retrying or ends in error', async () => {
   const sha = 'a'.repeat(40);
   const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];

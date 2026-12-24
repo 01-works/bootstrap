@@ -365,6 +365,17 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     // 빈 브랜치 칸은 대상별 판정과 구별되는 SHA 공통 보류 기록이다.
     const holdKey = sha => `${repo}@@${sha}`;
     const unknownStatus = new Set();
+    const readStatus = sha => gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
+      `.statuses[] | select(.context == "${CONTEXT}") | [.state, .node_id] | @tsv`]).trim().split('\t');
+    // 모델 대기와 git 대조 사이에 새 차단이 올라올 수 있다. 이전 통과를 쓸 때만 게시 직전에 다시 읽는다.
+    const reused = new Map();
+    const checkLatest = sha => {
+      if (!reused.has(sha)) return;
+      const [remote, id] = readStatus(sha);
+      const expected = reused.get(sha);
+      const blocked = remote === 'failure' || remote === 'error';
+      if (expected ? !blocked || id !== expected : blocked) throw new Error('검토 상태 변경, 다음 주기에 다시 확인');
+    };
     // 재시작 시 pending과 미게시 통과는 정상적인 재게시 대상으로 보인다. 후속 차단을 가리기 전에 삭제를 확정한다.
     const mustSaveBeforeHold = new Set();
     const discard = (sha, key) => {
@@ -373,6 +384,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     };
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
+      if (s === 'success' || s === 'pending') checkLatest(sha);
       // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료를 무효화한다.
       let changed = !!state[holdKey(sha)];
       delete state[holdKey(sha)];
@@ -400,6 +412,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
       if (saveError) throw saveError;
       if (s === 'pending') {
+        if (reused.has(sha)) reused.set(sha, null);
         state[holdKey(sha)] = { by: poster };
         save();
       }
@@ -560,8 +573,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       const keys = bases.map(m => m.key);
       let latest, statusId;
       const remoteState = () => {
-        if (latest === undefined) [latest, statusId] = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
-          `.statuses[] | select(.context == "${CONTEXT}") | [.state, .node_id] | @tsv`]).trim().split('\t');
+        if (latest === undefined) [latest, statusId] = readStatus(sha);
         return latest;
       };
       const sameBlock = entry => statusId && entry.by === poster && entry.blockedBy === statusId;
@@ -594,6 +606,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           const mixed = expected !== 'success' && results.some(r => r === 'pass' || r === 'not-risky');
           if (mixed ? remoteState() === expected && keys.filter(posted).every(key => sameBlock(state[key]))
             : (latest === undefined && bases.every(m => m.riskStatus?.toLowerCase() === expected)) || remoteState() === expected) {
+            if (mixed || expected === 'success') reused.set(sha, mixed ? statusId : null);
             needsReconciliation.add(sha);
             continue;
           }
@@ -620,6 +633,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         }
         // 원격과 다른 완료 표시는 finish에서도 재게시를 막지 않도록 해제한다.
         if (settled) for (const key of keys) if (posted(key)) state[key].done = false;
+        if (keys.some(key => ['pass', 'not-risky'].includes(cached(key)?.result))) {
+          reused.set(sha, remote === 'failure' || remote === 'error' ? statusId : null);
+        }
         // 이미 설정 부재로 보류를 해제한 동일 그룹만 재게시를 생략한다.
         shouldHold = remote === 'success' && !(keys.every(key => !state[key]?.done && state[key]?.shared === shared)
           && bases.every(({ baseSha }) => patternsFor(baseSha) === null));
@@ -784,6 +800,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             throw new Error('의견 게시 여부 재확인 대기');
           }
           if (!readyToPost()) { log(`${repo}#${number}: 의견 게시 보류`); return false; }
+          checkLatest(sha);
           delivery.marker ||= reviewMarker(randomUUID());
           delete delivery.missed;
           save();
