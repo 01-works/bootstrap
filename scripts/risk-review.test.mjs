@@ -72,6 +72,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const ok = stdout => ({ status: 0, stdout, stderr: '' });
   const notFound = { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
   const tokens = [];
+  const remote = new Map();
   const opts_ = [];
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
@@ -102,7 +103,8 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       if (a.includes('/app/installations/42/access_tokens')) return ok('{"token":"ghs_app"}\n201');
       if (a.includes('/installation')) return installed ? ok('{"id":42}\n200') : ok('{}\n404');
     }
-    if (cmd === 'gh' && /statuses|reviews/.test(a)) tokens.push(opts.env?.GH_TOKEN ?? null);
+    if (cmd === 'gh' && args.includes('POST') && /statuses|reviews/.test(a)) tokens.push(opts.env?.GH_TOKEN ?? null);
+    if (cmd === 'gh' && fail.paths && a.includes(`/contents/${RISK_FILE}?ref=release`)) return { status: 1, stderr: 'HTTP 502' };
     if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(riskText);
     for (const [file, text] of Object.entries(extra)) if (cmd === 'gh' && a.includes(`/contents/${file}?`)) return text === null ? notFound : ok(text);
     if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) {
@@ -110,7 +112,8 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       return agentsMd == null ? notFound : ok(agentsMd);
     }
     if (cmd === 'gh' && a.includes('/pulls?state=open')) {
-      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: pr.base || 'main' })).join('\n'));
+      open.beforeList?.();
+      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main' })).join('\n'));
     }
     if (cmd === 'gh' && /pulls\/\d+$/.test(a)) {
       const item = open.list.find(p => p.number === Number(a.split('/').at(-1)));
@@ -120,11 +123,17 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       open.afterReview?.();
       return ok(JSON.stringify({ html_url: 'https://x/review' }));
     }
-    if (cmd === 'gh' && a.includes('/statuses/')) return fail.status && fail.status(a) ? { status: 1, stdout: '', stderr: 'HTTP 502' } : ok('{}');
+    if (cmd === 'gh' && a.includes('/status?per_page=')) return fail.lookup ? { status: 1, stderr: 'HTTP 502' } : ok(remote.get(a.match(/commits\/(\w+)/)[1]) || '');
+    if (cmd === 'gh' && a.includes('/statuses/')) {
+      if (fail.status && fail.status(a)) return { status: 1, stdout: '', stderr: 'HTTP 502' };
+      remote.set(a.match(/statuses\/(\w+)/)[1], a.match(/state=(\w+)/)[1]);
+      return ok('{}');
+    }
     if (cmd === 'gh' && args[0] === 'repo') { mkdirSync(join(args[3], '.git'), { recursive: true }); return ok(''); }
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
     if (cmd === 'git' && args.includes('rev-parse')) return ok(`${head ?? prs.find(pr => pr.number === fetched).sha}\n`);
     if (cmd === 'git' && args.includes('merge-base')) return ok(`${'b'.repeat(40)}\n`);
+    if (cmd === 'git' && fail.diff && fetched === 2 && args.includes('--name-only')) return { status: 1, stderr: 'diff failed' };
     if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
     if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
     if (cmd === 'git') return ok('');
@@ -175,6 +184,7 @@ PULLS
     *contents/AGENTS.md*) echo rules ;;
     'repo clone '*) mkdir -p "$4/.git" ;;
     *reviews*) echo '{"html_url":"ok"}' ;;
+    *commits/*/status*) exit 0 ;;
     *statuses*) echo '{}' ;;
     *pulls/[1-4]) n=$(echo "$*" | tail -c 2)
       printf '{"state":"open","draft":false,"head":{"sha":"%s","repo":{"full_name":"o/r"}},"base":{"ref":"main"}}' "$(printf '%040d' 0 | tr 0 "$n")" ;;
@@ -232,10 +242,13 @@ test('a retarget after the comment prevents the final status and its cached retr
   const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
   f.open.afterReview = () => { item.liveBase = 'other'; };
   assert.equal(await f.go(), 0);
+  let reads = 0;
+  f.open.beforeList = () => { item.liveBase = ++reads === 1 ? 'main' : 'other'; };
   assert.equal(await f.go(), 0);
+  assert.equal(reads, 2);
   assert.equal(f.count('codex'), 1);
   assert.equal(f.count('/reviews'), 1);
-  assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending']);
 });
 
 test('concurrent quota errors retry independently without a success for the failed SHA', async () => {
@@ -251,6 +264,81 @@ test('concurrent quota errors retry independently without a success for the fail
   assert.deepEqual(failed.map(c => c.find(a => a.startsWith('state='))), ['state=pending', 'state=pending', 'state=pending', 'state=error']);
 });
 
+test('a new or newly ready target during review prevents shared SHA success until evaluated', async () => {
+  for (const draft of [true, false]) {
+    const sha = 'e'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release', draft })];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+      { write: { summary: 'ok', findings: [] } },
+      { write: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    if (!draft) f.open.list = [prs[0]];
+    f.open.afterReview = () => { prs[1].draft = false; f.open.list = prs; };
+    assert.equal(await f.go(), 0);
+    assert.ok(f.statuses().every(s => s.state === 'pending'));
+    assert.equal(await f.go(), 0);
+    assert.equal(f.statuses().at(-1).state, 'failure');
+    assert.equal(f.count('codex'), 2);
+    assert.equal(f.count('/reviews'), 2);
+  }
+});
+
+test('a new base loses inherited success before risk path or git failures, even after a failed pending POST', async () => {
+  for (const failure of ['paths', 'diff']) {
+    const sha = 'd'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+    f.open.list = [prs[0]];
+    assert.equal(await f.go(), 0);
+    assert.equal(f.statuses().at(-1).state, 'success');
+    f.open.list = prs;
+    f.fail[failure] = true;
+    f.fail.status = () => true;
+    assert.equal(await f.go(), 1);
+    f.fail.status = null;
+    f.calls.length = 0;
+    assert.equal(await f.go(), 1);
+    assert.equal(f.statuses().at(-1).state, 'pending');
+    assert.ok(f.calls.findIndex(c => c.includes('state=pending')) < f.calls.findIndex(c => c.some(a => a.endsWith('?ref=release'))));
+    assert.equal(await f.go(), 1);
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.statuses().at(-1).state, 'pending');
+    f.fail[failure] = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.statuses().at(-1).state, 'success');
+    assert.equal(f.count('codex'), 1);
+  }
+});
+
+test('a draft becoming ready after the old PR was pruned still clears GitHub success before lookup failure', async () => {
+  const sha = 'e'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release', draft: true })];
+  const f = fixture({ prs, files: { 1: ['README.md'], 2: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  f.open.list = [prs[1]];
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.state(), {});
+  prs[1].draft = false;
+  f.fail.paths = true;
+  assert.equal(await f.go(), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['success', 'pending']);
+  f.fail.paths = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().at(-1).state, 'success');
+  assert.equal(f.count('codex'), 1);
+});
+
+test('an unknown remote status is held and retried without running the model', async () => {
+  const f = fixture({ prs: [pr(1, 'a'.repeat(40))], files: { 1: ['secure/a'] } });
+  f.fail.lookup = true;
+  assert.equal(await f.go(), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
+  assert.equal(f.count('codex'), 0);
+  f.fail.lookup = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().at(-1).state, 'success');
+});
+
 test('a shared commit stays blocked across targets until the blocking PR closes', async () => {
   const sha = 'a'.repeat(40);
   const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
@@ -260,7 +348,7 @@ test('a shared commit stays blocked across targets until the blocking PR closes'
   ] });
   assert.equal(await f.go(), 0);
   assert.equal(await f.go(), 0);
-  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending', 'failure']);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
   f.open.list = [prs[1]];
   assert.equal(await f.go(), 0);
   assert.equal(f.statuses().at(-1).state, 'success');
@@ -305,7 +393,7 @@ test('restoring draft targets republishes their block after another base posted 
   f.open.list = prs.slice(0, 2);
   for (const item of f.open.list) item.draft = false;
   assert.equal(await f.go(), 0);
-  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success', 'failure']);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success', 'pending', 'failure']);
   assert.equal(f.count('codex'), 1);
   assert.equal(f.count('/reviews'), 1);
 });

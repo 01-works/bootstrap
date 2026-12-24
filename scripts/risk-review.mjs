@@ -325,6 +325,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     let poster = 'gh';
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
+      post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
+        '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
       // pending을 포함해 새 상태는 초안 등 현재 검토 대상이 아닌 브랜치의 이전 게시도 대체한다.
       let changed = false;
       for (const pr of pulls) {
@@ -336,8 +338,6 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         changed = true;
       }
       if (changed) save();
-      post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
-        '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
     };
     // 저장한 판정으로 최종 상태를 올린다.
     const finalStatus = (repo, sha, e) => {
@@ -365,15 +365,11 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         }
       } catch (e) { log(`${repo}: ${e.message}`); failed = true; continue; }
     }
+    const listPulls = () => gh(['api', '--paginate', `repos/${repo}/pulls?state=open&per_page=100`, '--jq',
+      '.[] | {number, draft, sha: .head.sha, headRepo: .head.repo.full_name, base: .base.ref}'])
+      .split('\n').filter(Boolean).map(l => JSON.parse(l));
     let pulls;
-    try {
-      pulls = gh(['api', '--paginate', `repos/${repo}/pulls?state=open&per_page=100`, '--jq',
-        '.[] | {number, draft, sha: .head.sha, headRepo: .head.repo.full_name, base: .base.ref}'])
-        .split('\n').filter(Boolean).map(l => JSON.parse(l));
-    } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
-    // 닫힌 PR과 지난 커밋의 기록은 지운다.
-    const open = new Set(pulls.map(pr => `${repo}@${pr.base}@${pr.sha}`));
-    for (const key of Object.keys(state)) if (key.startsWith(`${repo}@`) && !open.has(key)) delete state[key];
+    try { pulls = listPulls(); } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
     const riskCache = new Map();
     const fromBase = (ref, file) => {
       const path = file.split('/').map(encodeURIComponent).join('/');
@@ -402,8 +398,42 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       if (!groups.has(pr.sha)) groups.set(pr.sha, new Map());
       groups.get(pr.sha).set(pr.base, null);
     }
+    const pending = new Set();
+    const hold = (sha, description = '검토 대상 브랜치 확인 중') => {
+      if (pending.has(sha)) return;
+      status(repo, sha, 'pending', description);
+      pending.add(sha);
+    };
+    // 닫힌 PR의 기록을 지워도 GitHub에는 SHA의 성공이 남는다. 새 대상은 경로 조회·git 준비 전에 확인한다.
+    const unavailable = new Set();
+    for (const [sha, group] of groups) {
+      const keys = [...group.keys()].map(base => `${repo}@${base}@${sha}`).sort();
+      const shared = keys.length > 1 ? JSON.stringify(keys) : undefined;
+      if (keys.every(key => state[key]?.done && state[key].shared === shared)) continue;
+      let success;
+      try {
+        success = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
+          `.statuses[] | select(.context == "${CONTEXT}") | .state`]).split('\n').includes('success');
+      } catch (e) {
+        // 상태를 확인하지 못해도 이전 성공을 그대로 두지 않는다.
+        log(`${repo}@${sha}: 기존 상태 조회 실패 ${e.message}`);
+        failed = true;
+        unavailable.add(sha);
+        success = true;
+      }
+      if (!success) continue;
+      try { hold(sha); } catch (e) {
+        failed = true;
+        unavailable.add(sha);
+        log(`${repo}@${sha}: 보류 실패 ${e.message}`);
+      }
+    }
+    // 닫힌 PR과 지난 커밋의 기록은 지운다.
+    const open = new Set(pulls.map(pr => `${repo}@${pr.base}@${pr.sha}`));
+    for (const key of Object.keys(state)) if (key.startsWith(`${repo}@`) && !open.has(key)) delete state[key];
     for (const pr of pulls) {
       const { sha } = pr;
+      if (unavailable.has(sha)) continue;
       // 병합 대상이 바뀌면 그 대상의 위험 경로로 다시 본다.
       const key = `${repo}@${pr.base}@${sha}`;
       const tag = `${repo}#${pr.number} ${sha.slice(0, 12)}`;
@@ -424,14 +454,22 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       };
       const group = groups.get(sha);
       const finish = verdict => {
-        group.set(pr.base, { key, verdict, current });
+        group.set(pr.base, { key, verdict, number: pr.number });
         const members = [...group.values()];
         if (members.includes(null)) return;
         const targets = members.filter(m => m.verdict);
         if (!targets.length) return;
-        const shared = targets.length > 1 ? JSON.stringify(targets.map(m => m.key).sort()) : undefined;
+        const shared = members.length > 1 ? JSON.stringify(members.map(m => m.key).sort()) : undefined;
         if (targets.every(({ verdict: v }) => v.done && (v.by || 'gh') === poster && v.shared === shared)) return;
-        if (!dryRun && !targets.every(m => m.current())) return;
+        if (!dryRun) {
+          // 하나의 최신 목록으로 기존 PR의 HEAD·대상과 새로 열린/준비된 대상까지 확인한다.
+          const live = listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
+          if (live.some(p => !group.has(p.base)) || [...group].some(([base, m]) => !live.some(p => p.number === m.number && p.base === base))) {
+            if (live.length) hold(sha);
+            log(`${tag}: 검토 대상이 바뀜, 다음 주기에 다시 확인`);
+            return;
+          }
+        }
         const results = targets.map(m => m.verdict);
         const worst = results.find(v => v.result === 'block') || results.find(v => v.result === 'error')
           || results.find(v => v.result === 'pass') || results[0];
@@ -471,7 +509,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               entry = { result: 'not-risky', list };
             } else {
               if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); return; }
-              status(repo, sha, 'pending', `리뷰 중: 위험 경로 ${risky.length}개`);
+              hold(sha, `리뷰 중: 위험 경로 ${risky.length}개`);
               const rules = reviewRules(fromBase(pr.base, 'AGENTS.md'));
               let result;
               try {
