@@ -1024,16 +1024,17 @@ test('NULs become visible before sizing new and cached comments, with one delive
   writeFileSync(join(f.home, 'gh'), `#!/bin/sh
 case "$*" in
   *graphql*) echo '${JSON.stringify(item)}' ;;
-  *commits/*/status*) echo pending ;;
+  *commits/*/status*) if test -f "$HOME/success"; then echo success; else echo pending; fi ;;
   *contents/.github/risk-paths*) echo secure/ ;;
   *POST*reviews*) for body do :; done; printf '%s' "$body" >> "$HOME/posted"; echo '{"html_url":"https://x/review"}' ;;
-  *statuses/*state=success*) echo '{}' ;;
+  *statuses/*state=success*) echo success >> "$HOME/success"; echo '{}' ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
   const env = { ...f.env, HOME: f.home, PATH: `${f.home}:/usr/bin:/bin` };
   for (let i = 0; i < 2; i++) assert.equal(spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status, 0);
   assert.equal(existsSync(join(f.home, 'unexpected')), false);
+  assert.equal(readFileSync(join(f.home, 'success'), 'utf8'), 'success\n');
   const body = readFileSync(join(f.home, 'posted'), 'utf8').slice(5);
   assert.ok(Buffer.byteLength(body) <= 60000);
   assert.ok(body.includes('구분자\\0끝') && body.includes('생략'));
