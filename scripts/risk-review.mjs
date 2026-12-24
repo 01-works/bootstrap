@@ -369,19 +369,22 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       `.statuses[] | select(.context == "${CONTEXT}") | [.state, .node_id] | @tsv`]).trim().split('\t');
     // 모델 대기와 git 대조 사이에 새 차단이 올라올 수 있다. 이전 통과를 쓸 때만 게시 직전에 다시 읽는다.
     const reused = new Map();
-    const checkLatest = (sha, holding = false) => {
+    const sameStatus = (expected, remote, id) => {
+      const blocked = remote === 'failure' || remote === 'error';
+      return expected ? blocked && id === expected : !blocked && remote !== 'unknown';
+    };
+    const checkHold = sha => {
       if (!reused.has(sha)) return;
       const expected = reused.get(sha);
       let remote, id;
       try { [remote, id] = readStatus(sha); } catch (e) {
         // 확인된 차단은 보존한다. 상속된 성공은 이전 통과를 폐기하고 보류한 뒤 이번 검토를 중단한다.
-        if (!holding || expected) throw e;
+        if (expected) throw e;
         return e;
       }
-      const blocked = remote === 'failure' || remote === 'error';
-      if (expected ? !blocked || id !== expected : blocked) {
+      if (!sameStatus(expected, remote, id)) {
         const error = new Error('검토 상태 변경, 다음 주기에 다시 확인');
-        if (holding && !blocked) return error;
+        if (remote === 'success') return error;
         throw error;
       }
     };
@@ -393,8 +396,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     };
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
-      // 차단 게시도 공유 대상의 blockedBy를 바꾸므로 모든 상태에서 최신 차단을 확인한다.
-      const holdError = checkLatest(sha, s === 'pending');
+      // 의견과 최종 상태는 readyToPost에서 대상과 차단을 같은 요청으로 확인한다.
+      const holdError = s === 'pending' && checkHold(sha);
       if (holdError) unknownStatus.add(sha);
       // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료를 무효화한다.
       let changed = !!state[holdKey(sha)];
@@ -464,13 +467,14 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           pullRequests(states:OPEN, first:100, after:$endCursor) {
             pageInfo { hasNextPage endCursor }
             nodes { number isDraft headRefOid headRef { target { ... on Commit { oid committedDate
-              ${withStatus ? `status { context(name:"${CONTEXT}") { state } }` : ''} } } }
+              ${withStatus ? `status { context(name:"${CONTEXT}") { state id } }` : ''} } } }
               headRepository { nameWithOwner } baseRefName baseRef { target { oid } } }
           }
         }
       }`, '--jq', `.data.repository.pullRequests.nodes[] | {number, draft:.isDraft, sha:.headRefOid,
         headRepo:.headRepository.nameWithOwner, base:.baseRefName, baseSha:.baseRef.target.oid,
-        riskStatus:(if .headRef.target.oid == .headRefOid then .headRef.target.status.context.state else null end),
+        riskStatus:(if .headRef.target.oid == .headRefOid then .headRef.target.status.context.state else "UNKNOWN" end),
+        riskStatusId:(if .headRef.target.oid == .headRefOid then .headRef.target.status.context.id else null end),
         committedAt:(if .headRef.target.oid == .headRefOid then .headRef.target.committedDate else null end)}`])
       .split('\n').filter(Boolean).map(l => JSON.parse(l));
     let pulls;
@@ -728,7 +732,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       if (unavailable.has(sha)) continue;
       const tag = `${repo}#${pr.number} ${sha.slice(0, 12)}`;
       let entry = cached(key) || {};
-      const liveTargets = () => listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
+      const liveTargets = () => listPulls(reused.has(sha)).filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
       const members = [...group.values()];
       const sameInputs = (m, baseSha) => {
         const v = m === pr && m.verdict === undefined ? entry : m.verdict ?? m.reviewInputs;
@@ -750,6 +754,10 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           for (let attempt = 0; attempt <= 2; attempt++) {
             const live = liveTargets();
             if (!live.length) return false;
+            if (reused.has(sha) && live.some(p => !sameStatus(reused.get(sha), p.riskStatus?.toLowerCase(), p.riskStatusId))) {
+              if (live.some(p => p.riskStatus === 'SUCCESS')) break;
+              return false;
+            }
             if (live.some(p => !group.get(p.base)?.numbers.has(p.number)) ||
                 members.some(m => [...m.numbers].some(n => !live.some(p => p.number === n && p.base === m.base)))) break;
             const tips = new Map(live.map(p => [p.base, p.baseSha]));
@@ -812,7 +820,6 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             throw new Error('의견 게시 여부 재확인 대기');
           }
           if (!readyToPost()) { log(`${repo}#${number}: 의견 게시 보류`); return false; }
-          checkLatest(sha);
           delivery.marker ||= reviewMarker(randomUUID());
           delete delivery.missed;
           save();

@@ -123,6 +123,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       open.beforeList?.();
       return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, committedAt: pr.committedAt,
         riskStatus: a.includes('context(name:"risk-review")') ? remote.get(pr.sha)?.toUpperCase() : undefined,
+        riskStatusId: a.includes('.status.context.id') && !fail.lookup ? statusIds.get(pr.sha) : undefined,
         headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
     }
     if (cmd === 'gh' && a.includes('/reviews')) {
@@ -1527,6 +1528,24 @@ test('recheck a shared block immediately before reusing a pass after the blockin
     assert.equal(await f.go(), 0);
     assert.equal(f.remote.get(sha), change === 'outage' ? 'success' : 'failure');
     assert.equal(f.count('codex'), change === 'outage' ? 2 : 3);
+  }
+});
+
+test('cached comments and success use the same final snapshot for review targets and status', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha)];
+  const f = fixture({ prs, files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  prs.push(pr(2, sha));
+  f.calls.length = 0;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+  const requests = f.calls.filter(c => c[0] === 'gh' && c[1] === 'api');
+  const posts = requests.filter(c => c.includes('event=COMMENT') || c.includes('state=success'));
+  assert.equal(posts.length, 2);
+  for (const post of posts) {
+    const last = requests[requests.indexOf(post) - 1];
+    assert.ok(last.includes('graphql') && last.some(a => a.includes('.status.context.id')));
   }
 });
 
