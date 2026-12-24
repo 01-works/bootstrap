@@ -123,6 +123,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
     }
     if (cmd === 'gh' && a.includes('/reviews')) {
+      if (args.includes('repos/o/r/pulls/1/reviews/123')) return ok(JSON.stringify(open.prior));
       if (!args.includes('POST')) {
         if (fail.reviewLookup) return { status: 1, stderr: 'HTTP 502' };
         if (fail.delayed) return ok('');
@@ -237,6 +238,102 @@ PULLS
   assert.deepEqual(events.slice(3, 5), ['end 1', 'start 4']);
   assert.equal(events.length, 8);
   assert.deepEqual(Object.values(JSON.parse(readFileSync(p.stateFile))).map(e => e.result), Array(4).fill('pass'));
+});
+
+test('one verdict delivers separate comments, resumes a partial POST and covers later PRs after restart', async () => {
+  const sha = 'a'.repeat(40);
+  const items = [1, 2, 3].map(n => pr(n, sha, { base: 'main', baseSha: 'main', headRepo: 'o/r' }));
+  const f = fixture({ prs: items, files: { 1: ['secure/a'] } });
+  f.open.list = [items[0], items[0], items[1]];
+  f.open.afterReview = () => { f.fail.reviewResponse = f.count('event=COMMENT') === 2; };
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 2);
+  assert.equal(f.remote.get(sha), 'success');
+  assert.ok(!f.calls.some(c => c.some(a => a.startsWith('target_url='))));
+  for (const n of [1, 2]) assert.equal(f.calls.filter(c => c.includes(`repos/o/r/pulls/${n}/reviews`) && c.includes('POST')).length, 1);
+  const { home } = f;
+  writeFileSync(join(home, 'pulls'), items.map(item => JSON.stringify(item)).join('\n'));
+  writeFileSync(join(home, 'gh'), `#!/bin/sh
+set -eu
+cd "$HOME"
+case "$*" in
+  *graphql*) cat pulls ;;
+  *contents/.github/risk-paths*) echo secure/ ;;
+  *commits/*/status*) echo success ;;
+  *statuses/*) echo '{}' ;;
+  *POST*pulls/3/reviews*) echo "$*" >> posts; echo '{"html_url":"https://x/3"}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const env = { ...f.env, HOME: home, PATH: `${home}:/usr/bin:/bin` };
+  for (let i = 0; i < 2; i++) assert.equal(spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status, 0);
+  const posts = readFileSync(join(home, 'posts'), 'utf8');
+  assert.equal(posts.match(/event=COMMENT/g)?.length, 1);
+  assert.match(posts, /secure\/a/);
+});
+
+test('a URL-only verdict restores the original review when another PR joins or replaces it', async () => {
+  for (const replace of [false, true]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha)];
+    const f = fixture({ prs, files: { 1: ['secure/a'] } });
+    f.open.list = [prs[0]];
+    assert.equal(await f.go(), 0);
+    const saved = f.state();
+    const entry = saved[`o/r@main@${sha}`];
+    entry.url = 'https://github.com/o/r/pull/1#pullrequestreview-123';
+    f.open.prior = { commit_id: sha, html_url: entry.url, body: entry.comment.body + '\n\n<!-- risk-review:old -->' };
+    delete entry.comment;
+    writeFileSync(f.p.stateFile, JSON.stringify(saved));
+    f.open.list = replace ? [prs[1]] : prs;
+    f.calls.length = 0;
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.count('event=COMMENT'), 1);
+    const post = f.calls.find(c => c.includes('event=COMMENT'));
+    assert.ok(post.includes('repos/o/r/pulls/2/reviews'));
+    assert.ok(post.some(a => a.includes('secure/a') && !a.includes('risk-review:old')));
+    assert.ok(!f.calls.some(c => c.includes('target_url=' + entry.url)));
+  }
+});
+
+test('a failed first recipient does not starve a sibling or repeat a successful delivery', async () => {
+  const sha = 'a'.repeat(40);
+  const f = fixture({ prs: [pr(1, sha), pr(2, sha)], files: { 1: ['secure/a'] } });
+  f.open.afterReview = () => { f.fail.reviewResponse = f.count('event=COMMENT') === 1; };
+  assert.equal(await f.go(), 1);
+  assert.equal(f.count('event=COMMENT'), 2);
+  assert.equal(await f.go(), 1);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.calls.filter(c => c.includes('repos/o/r/pulls/2/reviews') && c.includes('POST')).length, 1);
+  assert.equal(f.remote.get(sha), 'success');
+});
+
+test('a new PR sharing a single posted SHA removes the old link and checks each recipient before posting', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha), pr(3, sha, { draft: true }), pr(4, sha, { headRepo: 'fork/r' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'] } });
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  f.open.list = prs;
+  f.calls.length = 0;
+  let reads = 0;
+  f.open.beforeList = () => { if (++reads === 2) prs[1].baseSha = 'changed'; };
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('event=COMMENT'), 0);
+  prs[1].baseSha = 'main';
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.count('event=COMMENT'), 1);
+  assert.ok(f.calls.some(c => c.includes('repos/o/r/pulls/2/reviews')));
+  assert.ok(f.calls.some(c => c.includes('state=success') && !c.some(a => a.startsWith('target_url='))));
 });
 
 test('a push during review suppresses the old comment and status, then reviews the new SHA', async () => {
@@ -821,7 +918,7 @@ esac
   for (const c of f.calls.filter(c => c.includes('event=COMMENT'))) {
     const body = c.find(a => a.startsWith('body=')).slice(5);
     check(body);
-    assert.ok(body.endsWith(comment.marker));
+    assert.ok(body.endsWith(comment.posts[1].marker));
   }
 });
 
@@ -846,7 +943,7 @@ test('a lost review response reuses the accepted comment after lookup recovery',
   assert.equal(f.count('codex'), 1);
   assert.equal(f.count('event=COMMENT'), 1);
   assert.equal(f.remote.get(item.sha), 'success');
-  assert.equal(f.state()[`o/r@main@${item.sha}`].url, 'https://x/review');
+  assert.equal(f.state()[`o/r@main@${item.sha}`].comment.posts[1].url, 'https://x/review');
 });
 
 test('a moving base invalidates a saved review only if the merge base changes', async () => {
@@ -1051,7 +1148,7 @@ esac
   assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'success');
   const saved = JSON.parse(readFileSync(p.stateFile))[key];
   assert.equal(saved.done, true);
-  assert.equal(saved.url, original.url);
+  assert.equal(saved.comment.posts[1].url, original.comment.posts[1].url);
   assert.equal(existsSync(join(home, 'unexpected')), false);
   assert.equal(f.count('codex'), 1);
 });
