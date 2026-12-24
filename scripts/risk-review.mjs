@@ -593,7 +593,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           const expected = results.includes('block') ? 'failure' : results.includes('error') ? 'error' : 'success';
           const mixed = expected !== 'success' && results.some(r => r === 'pass' || r === 'not-risky');
           if (mixed ? remoteState() === expected && keys.filter(posted).every(key => sameBlock(state[key]))
-            : bases.every(m => m.riskStatus?.toLowerCase() === expected) || remoteState() === expected) {
+            : (latest === undefined && bases.every(m => m.riskStatus?.toLowerCase() === expected)) || remoteState() === expected) {
             needsReconciliation.add(sha);
             continue;
           }
@@ -628,9 +628,11 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         log(`${repo}@${sha}: 판정 근거 또는 기존 상태 조회 실패 ${e.message}`);
         failed = true;
         unavailable.add(sha);
-        // 조회 실패는 계속 차단한다. 같은 주체가 게시를 확인한 보류만 반복하지 않는다.
-        shouldHold = state[holdKey(sha)]?.by !== poster;
-        if (latest === undefined) unknownStatus.add(sha);
+        // 비교 중 오류가 나도 이미 확인한 차단은 그대로 둔다. 다음 주기에 후속 차단인지 다시 대조해야 한다.
+        if (latest === undefined) {
+          unknownStatus.add(sha);
+          shouldHold = state[holdKey(sha)]?.by !== poster;
+        } else shouldHold = !latest || latest === 'success';
       }
       if (shouldHold) holdBeforeReview(sha);
     }

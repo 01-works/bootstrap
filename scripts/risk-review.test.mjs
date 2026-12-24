@@ -1247,6 +1247,31 @@ test('an upgrade keeps pinned decisions and rebuilds only a uniquely determined 
   assert.deepEqual(f.statuses(), []);
 });
 
+test('an interrupted shared upgrade leaves a known remote block visible until reconciliation', async () => {
+  for (const remote of ['failure', 'error']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    assert.equal(await f.go(), 0);
+    const saved = f.state();
+    delete saved[`o/r@release@${sha}`].mergeBase;
+    writeFileSync(f.p.stateFile, JSON.stringify(saved));
+    f.remote.set(sha, remote);
+    f.calls.length = 0;
+    f.fail.paths = true;
+    assert.equal(await f.go(), 1);
+    assert.equal(f.remote.get(sha), remote);
+    assert.deepEqual(f.statuses(), []);
+    f.fail.paths = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    assert.equal(f.count('codex'), 1);
+  }
+});
+
 for (const timing of ['before', 'after']) test(`a failure ${timing} recovery overrides the pinned pass when a PR joins`, async () => {
   const sha = 'a'.repeat(40);
   const prs = [pr(1, sha)];
