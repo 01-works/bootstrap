@@ -365,6 +365,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     // 빈 브랜치 칸은 대상별 판정과 구별되는 SHA 공통 보류 기록이다.
     const holdKey = sha => `${repo}@@${sha}`;
     const unknownStatus = new Set();
+    // 재시작 시 pending과 미게시 통과는 정상적인 재게시 대상으로 보인다. 후속 차단을 가리기 전에 삭제를 확정한다.
+    const mustSaveBeforeHold = new Set();
+    const discard = (sha, key) => {
+      if (state[key]?.result === 'pass' && !state[key].done) mustSaveBeforeHold.add(sha);
+      delete state[key];
+    };
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
       // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료를 무효화한다.
@@ -376,7 +382,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         const prior = state[key];
         // 조회하지 못한 후속 차단이 pending에 가려질 수 있다. 전송 전에 같은 SHA의 이전 모델 통과를 무효화한다.
         if (unknownStatus.has(sha) && prior?.result === 'pass') {
-          delete state[key];
+          discard(sha, key);
           changed = true;
           continue;
         }
@@ -385,9 +391,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         changed = true;
       }
       let saveError;
-      try { if (changed) save(); } catch (e) {
+      try { if (changed || mustSaveBeforeHold.has(sha)) save(); } catch (e) {
         // 로컬 기록 실패 시에도 기존 성공은 보류하되, 이번 주기의 판정 게시는 중단한다.
-        if (s !== 'pending') throw e;
+        if (s !== 'pending' || mustSaveBeforeHold.has(sha)) throw e;
         saveError = e;
       }
       const response = post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
@@ -596,10 +602,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         if (remote && remote !== 'success') needsReconciliation.add(sha);
         // 닫힌 대상의 과거 차단과 후속 차단은 상태 이름이 같다. 게시 응답과 최신 상태의 고유 ID가 같아야 재사용한다.
         if (remote === 'failure' || remote === 'error') {
-          for (const key of keys) {
-            const entry = cached(key);
+          for (const pr of pulls) {
+            if (pr.sha !== sha) continue;
+            const key = `${repo}@${pr.base}@${sha}`;
+            const entry = state[key];
             if (!['pass', 'not-risky'].includes(entry?.result)) continue;
-            if (!sameBlock(entry)) delete state[key];
+            if (!sameBlock(entry)) discard(sha, key);
           }
         }
         if (remote === 'pending') {

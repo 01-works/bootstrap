@@ -1514,6 +1514,41 @@ esac
   assert.equal(f.count('codex'), 1);
 });
 
+test('a pending write cannot mask a later block while an unfinished pass survives on disk', async () => {
+  for (const fault of ['before', 'after', 'lookup']) {
+    const sha = 'a'.repeat(40);
+    const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    f.fail.status = a => a.includes('state=success');
+    assert.equal(await f.go(), 1);
+    assert.equal(f.state()[`o/r@main@${sha}`].result, 'pass');
+    const file = f.p.stateFile;
+    const interrupt = () => {
+      renameSync(file, file + '.saved');
+      mkdirSync(file);
+    };
+    f.remote.set(sha, 'failure');
+    f.fail.lookup = fault === 'lookup';
+    f.fail.status = a => {
+      if (fault === 'after' && a.includes('state=pending')) interrupt();
+      return false;
+    };
+    if (fault !== 'after') f.open.beforeList = interrupt;
+    await assert.rejects(f.go());
+    rmdirSync(file);
+    renameSync(file + '.saved', file);
+    delete f.open.beforeList;
+    f.fail.status = null;
+    f.fail.lookup = false;
+    assert.equal(f.remote.get(sha), fault === 'after' ? 'pending' : 'failure');
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    assert.equal(f.count('codex'), 2);
+  }
+});
+
 test('a failed lookup and cache write still hold and recover an inherited success even if the sibling closes', async () => {
   for (const risky of [false, true]) for (const closed of [false, true]) {
     const sha = 'a'.repeat(40);
