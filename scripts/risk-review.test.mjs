@@ -120,7 +120,9 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     if (cmd === 'gh' && args[1] === 'graphql') {
       if (!a.includes('baseRef { target { oid } }') || !a.includes('.baseRef.target.oid')) return { status: 1, stderr: 'missing live base' };
       open.beforeList?.();
-      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, committedAt: pr.committedAt, headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
+      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, committedAt: pr.committedAt,
+        riskStatus: a.includes('context(name:"risk-review")') ? remote.get(pr.sha)?.toUpperCase() : undefined,
+        headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
     }
     if (cmd === 'gh' && a.includes('/reviews')) {
       if (args.includes('repos/o/r/pulls/1/reviews/123')) return ok(JSON.stringify(open.prior));
@@ -1444,8 +1446,8 @@ esac
   assert.equal(f.count('codex'), 1);
 });
 
-test('a failed lookup and cache write still hold an inherited success even if the process exits after posting', async () => {
-  for (const risky of [false, true]) {
+test('a failed lookup and cache write still hold and recover an inherited success even if the sibling closes', async () => {
+  for (const risky of [false, true]) for (const closed of [false, true]) {
     const sha = 'a'.repeat(40);
     const prs = [pr(1, sha)];
     const f = fixture({ prs, files: { 1: [risky ? 'secure/a' : 'README.md'] } });
@@ -1463,6 +1465,7 @@ test('a failed lookup and cache write still hold an inherited success even if th
     rmdirSync(file);
     renameSync(file + '.saved', file);
     f.fail.lookup = false;
+    if (closed) prs.pop();
     assert.equal(await f.go(), 0);
     assert.equal(f.count('codex'), risky ? 2 : 0);
     assert.equal(f.remote.get(sha), 'success');

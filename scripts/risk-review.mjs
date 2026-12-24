@@ -424,21 +424,23 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     }
     // REST base.sha와 GraphQL baseRefOid는 오래된 값일 수 있다. 현재 대상 브랜치 끝을 같은 요청에서 읽는다.
     const [owner, name] = repo.split('/');
-    const listPulls = () => gh(['api', 'graphql', '--paginate', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f',
+    const listPulls = (withStatus = false) => gh(['api', 'graphql', '--paginate', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f',
       `query=query($owner:String!, $name:String!, $endCursor:String) {
         repository(owner:$owner, name:$name) {
           pullRequests(states:OPEN, first:100, after:$endCursor) {
             pageInfo { hasNextPage endCursor }
-            nodes { number isDraft headRefOid headRef { target { ... on Commit { oid committedDate } } }
+            nodes { number isDraft headRefOid headRef { target { ... on Commit { oid committedDate
+              ${withStatus ? `status { context(name:"${CONTEXT}") { state } }` : ''} } } }
               headRepository { nameWithOwner } baseRefName baseRef { target { oid } } }
           }
         }
       }`, '--jq', `.data.repository.pullRequests.nodes[] | {number, draft:.isDraft, sha:.headRefOid,
         headRepo:.headRepository.nameWithOwner, base:.baseRefName, baseSha:.baseRef.target.oid,
+        riskStatus:(if .headRef.target.oid == .headRefOid then .headRef.target.status.context.state else null end),
         committedAt:(if .headRef.target.oid == .headRefOid then .headRef.target.committedDate else null end)}`])
       .split('\n').filter(Boolean).map(l => JSON.parse(l));
     let pulls;
-    try { pulls = listPulls(); } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
+    try { pulls = listPulls(true); } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
     const riskCache = new Map();
     const fromBase = (ref, file) => {
       const path = file.split('/').map(encodeURIComponent).join('/');
@@ -567,13 +569,19 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         }
         // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
         const posted = key => cached(key)?.done && state[key].shared === shared;
-        if (keys.some(posted) && bases.every(({ key, baseSha }) => {
+        const settled = keys.some(posted) && bases.every(({ key, baseSha }) => {
           if (!posted(key)) return patternsFor(baseSha) === null;
           // 비위험 판정은 목록이 바뀌면 git 준비 전에 기존 성공부터 보류한다.
           return state[key].result !== 'not-risky' || patternsFor(baseSha)?.list === state[key].list;
-        })) {
-          needsReconciliation.add(sha);
-          continue;
+        });
+        if (settled) {
+          // 보류 전송과 저장 사이의 장애로 로컬 done만 남아도 GitHub의 실제 상태를 확인한다.
+          const results = keys.filter(posted).map(key => state[key].result);
+          const expected = results.includes('block') ? 'failure' : results.includes('error') ? 'error' : 'success';
+          if (bases.every(m => m.riskStatus?.toLowerCase() === expected) || remoteState() === expected) {
+            needsReconciliation.add(sha);
+            continue;
+          }
         }
         const remote = remoteState();
         if (remote && remote !== 'success') needsReconciliation.add(sha);
@@ -593,11 +601,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           pending.add(sha);
           // 정상 보류는 전송 전에 done을 해제한다. 저장 실패 등으로 남은 게시 완료 기록은 신뢰하지 않는다.
           for (const key of keys) if (state[key]?.done && state[key].result === 'pass') delete state[key];
-        }
-        else if (state[holdKey(sha)]) {
+        } else if (state[holdKey(sha)]) {
           delete state[holdKey(sha)];
           save();
         }
+        // 원격과 다른 완료 표시는 finish에서도 재게시를 막지 않도록 해제한다.
+        if (settled) for (const key of keys) if (posted(key)) state[key].done = false;
         // 이미 설정 부재로 보류를 해제한 동일 그룹만 재게시를 생략한다.
         shouldHold = remote === 'success' && !(keys.every(key => !state[key]?.done && state[key]?.shared === shared)
           && bases.every(({ baseSha }) => patternsFor(baseSha) === null));
