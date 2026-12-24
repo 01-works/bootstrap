@@ -392,7 +392,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       return patterns;
     };
     const patternsFor = base => {
-      if (!riskCache.has(base)) riskCache.set(base, riskPatterns(base));
+      if (!riskCache.has(base)) {
+        const patterns = riskPatterns(base);
+        riskCache.set(base, patterns === null ? null : {
+          patterns, list: createHash('sha256').update(patterns.join('\n')).digest('hex').slice(0, 16),
+        });
+      }
       return riskCache.get(base);
     };
     // GitHub 상태는 대상 브랜치를 구분하지 않는다. 같은 SHA의 모든 대상이 통과해야 success를 올린다.
@@ -419,8 +424,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       try {
         // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
         const posted = key => state[key]?.done && state[key].shared === shared;
-        if (keys.some(posted) && [...group.keys()].every(base =>
-          posted(`${repo}@${base}@${sha}`) || patternsFor(base) === null)) continue;
+        if (keys.some(posted) && [...group.keys()].every(base => {
+          const key = `${repo}@${base}@${sha}`;
+          if (!posted(key)) return patternsFor(base) === null;
+          // 비위험 판정은 목록이 바뀌면 git 준비 전에 기존 성공부터 보류한다.
+          return state[key].result !== 'not-risky' || patternsFor(base)?.list === state[key].list;
+        })) continue;
         success = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
           `.statuses[] | select(.context == "${CONTEXT}") | .state`]).split('\n').includes('success');
       } catch (e) {
@@ -493,9 +502,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       async function processPull() {
         try {
           // 목록은 PR이 아니라 병합 대상 브랜치에서 읽는다.
-          const patterns = patternsFor(pr.base);
-          if (patterns === null) return finish(null);
-          const list = createHash('sha256').update(patterns.join('\n')).digest('hex').slice(0, 16);
+          const risk = patternsFor(pr.base);
+          if (risk === null) return finish(null);
+          const { patterns, list } = risk;
           // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
           const posted = entry.done && (entry.by || 'gh') === poster;
           // '위험 경로 없음'은 같은 목록으로 같은 주체가 게시한 것만 재사용한다(다시 판정해도 Codex 비용 없음). 리뷰 결과는 그대로 재사용한다.

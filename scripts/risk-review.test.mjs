@@ -106,7 +106,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     if (cmd === 'gh' && args.includes('POST') && /statuses|reviews/.test(a)) tokens.push(opts.env?.GH_TOKEN ?? null);
     if (cmd === 'gh' && open.noRisk && a.includes(`/contents/${RISK_FILE}?ref=release`)) return notFound;
     if (cmd === 'gh' && fail.paths && a.includes(`/contents/${RISK_FILE}?ref=release`)) return { status: 1, stderr: 'HTTP 502' };
-    if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(riskText);
+    if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(open.riskText ?? riskText);
     for (const [file, text] of Object.entries(extra)) if (cmd === 'gh' && a.includes(`/contents/${file}?`)) return text === null ? notFound : ok(text);
     if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) {
       if (fail.agents) return { status: 1, stdout: '', stderr: 'HTTP 502' };
@@ -664,6 +664,29 @@ test('include paths may contain spaces, and legacy failed records re-post error 
   assert.equal(await g.go(), 0);
   assert.equal(g.count('codex'), 0);
   assert.deepEqual(g.statuses().map(s => s.state), ['error']);
+});
+
+test('a cached non-risky success is held on lookup failure or before a changed list needs a new diff', async () => {
+  for (const failure of ['paths', 'diff']) {
+    const sha = '7'.repeat(40);
+    const f = fixture({ prs: [pr(2, sha, { base: 'release' })], files: { 2: ['docs/a.md'] } });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'success');
+    f.open.riskText = 'docs/\n';
+    f.fail[failure] = true;
+    f.calls.length = 0;
+    for (let i = 0; i < 2; i++) {
+      assert.equal(await f.go(), 1);
+      assert.equal(f.remote.get(sha), 'pending');
+    }
+    if (failure === 'diff') assert.ok(f.calls.findIndex(c => c.includes('state=pending')) < f.calls.findIndex(c => c.includes('fetch')));
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.state()[`o/r@release@${sha}`].attempts, undefined);
+    f.fail[failure] = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), 1);
+    assert.equal(f.remote.get(sha), 'success');
+  }
 });
 
 test('a not-risky verdict is re-judged when the risk list changes, including legacy records without a list', async () => {
