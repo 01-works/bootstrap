@@ -13,9 +13,9 @@ LaunchAgent `local.bootstrap.risk-review`가 5분마다 `scripts/risk-review.mjs
 5. P0/P1 지적이 있으면 `failure`, 없으면 `success`. 지적 전체는 PR 리뷰 코멘트(COMMENT)로 남긴다. 새 커밋을 push하면 새 SHA를 다시 리뷰한다.
 6. 설정에 `"claude"`가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(`opus`, effort `medium`)가 대신 리뷰한다. 작업 폴더를 checkout과 나란한 빈 폴더로 두고 checkout은 추가 폴더로만 열어 PR의 `CLAUDE.md`·`.claude/` 설정을 읽지 않고, 읽기 도구(Read·Grep·Glob)만 연다. 코멘트 끝에 리뷰한 도구가 적힌다. 01 SOFTWARE처럼 PR 작성자가 주로 Claude인 저장소에서는 같은 모델이 리뷰하는 셈이라 예비로만 쓴다.
 7. 리뷰 실패(둘 다 실패한 경우)는 다음 주기에 다시 시도하고, 3번 실패하면 `error`로 남긴다. GitHub 조회·게시 실패는 횟수를 세지 않고 다음 주기에 이어서 한다. 리뷰를 마치고 상태만 못 올렸으면 리뷰를 반복하지 않고 상태만 다시 올린다.
-8. 목록을 읽은 뒤 PR에 새 커밋이 push됐으면 그 SHA는 건너뛰고 다음 주기에 새 SHA를 본다.
+8. 리뷰 코멘트와 최종 상태를 올리기 직전에 각각 열린 PR의 head SHA·저장소·대상 브랜치·초안 여부를 다시 확인한다. 바뀌었으면 게시하지 않고 다음 주기에 다시 본다. 조회가 실패해도 통과 처리하지 않는다.
 
-리뷰는 한 번에 하나씩 돈다(launchd는 앞 실행이 끝나기 전에 다시 띄우지 않는다. 손으로는 `--dry-run`만 돌린다). 판정과 시도 횟수는 `~/.local/state/bootstrap/risk-review/state.json`, 로그는 같은 폴더의 `risk-review.log`, 받아 둔 저장소는 `repos/`에 있다.
+모든 저장소를 합쳐 서로 다른 PR을 최대 3개까지 동시에 리뷰한다. 같은 커밋을 여러 대상 브랜치로 보내면 GitHub 상태가 공유되므로 검토 대상이 모두 통과해야 성공으로 표시한다. 모델 호출만 병렬로 돌리고 Git 준비·정리와 상태 기록은 한 번에 하나씩 한다. 수동 실행은 `--dry-run`만 쓴다. 이미 실행 중이면 파일 잠금으로 중복 실행을 거절한다. 판정과 시도 횟수는 `~/.local/state/bootstrap/risk-review/state.json`, 로그는 같은 폴더의 `risk-review.log`, 받아 둔 저장소는 `repos/`에 있다.
 
 ## `.github/risk-paths`
 

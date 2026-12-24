@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { spawnSync } from 'node:child_process';
 import { createHash, createSign } from 'node:crypto';
 
@@ -115,7 +116,7 @@ const NEXT_ACCOUNT = /\b(?:401|402|403|429)\b|quota|credit balance|insufficient[
 
 // 크레딧 키를 차례로 쓰고, 모두 넘어가면(또는 credits가 꺼져 있으면) API 인증을 지운 구독 로그인으로 한 번 더 한다.
 // run(credit)은 실행·파싱·검증을 마친 결과를 돌려준다. 남은 시간이 1분보다 적으면 계정 조회도, 다음 시도도 하지 않는다.
-function withCredits({ credits, provider, who, env, log, secrets, deadline, now, accounts, run }) {
+async function withCredits({ credits, provider, who, env, log, secrets, deadline, now, accounts, run }) {
   const remaining = () => Math.min(LONG_TIMEOUT_MS, deadline - now());
   if (remaining() < 60_000) throw new Error(`${who} 리뷰 시간 상한 도달`);
   const attempts = [...(credits ? creditKeys(accounts(), provider) : []), null];
@@ -130,7 +131,7 @@ function withCredits({ credits, provider, who, env, log, secrets, deadline, now,
     for (const name of API_AUTH_ENV) delete authEnv[name];
     try {
       if (credit) log(`${who} API 크레딧 사용 (${credit.label})`);
-      return run({ credit, timeout, authEnv });
+      return await run({ credit, timeout, authEnv });
     } catch (e) {
       // 판정은 줄이기 전의 전체 정보(오류 문구, 상세, stdout)로 하고, 남길 때만 가린 뒤 줄인다.
       const full = redact([e.message, e.detail, e.stdout].filter(Boolean).join('\n'), secrets);
@@ -227,18 +228,33 @@ export function prompt({ diffPath, risky, rules, checkout, repo }) {
   ].join('\n');
 }
 
+// 모델 호출만 별도 스레드에서 기다린다. 메인 스레드의 동기 git/gh 작업 중에도 spawnSync의 시간 상한이 적용된다.
+function runModel(cmd, args, opts) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { execArgv: [], workerData: { riskReviewModel: true, cmd, args, opts } });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', code => reject(new Error(`리뷰 실행기 종료 ${code}`)));
+  });
+}
+
 function makeRunner(run) {
   // full: true면 stdout 대신 { stdout, stderr }를 돌려준다.
   const exec = (cmd, args, { full = false, ...opts } = {}) => {
-    const r = run(cmd, args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT_MS, ...opts });
-    if (r.error || r.status !== 0) {
-      const e = new Error(`${cmd} ${args.slice(0, 3).join(' ')}: ${r.error?.message || (r.stderr || '').trim() || `exit ${r.status}`}`);
-      e.stdout = r.stdout;
-      e.code = r.error?.code;
-      e.status = r.status;
-      throw e;
+    const options = { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], timeout: TIMEOUT_MS, ...opts };
+    const model = ['codex', 'pi', 'claude'].includes(cmd);
+    const r = model && run === spawnSync ? runModel(cmd, args, options) : run(cmd, args, options);
+    return model ? Promise.resolve(r).then(check) : check(r);
+    function check(r) {
+      if (r.error || r.status !== 0) {
+        const e = new Error(`${cmd} ${args.slice(0, 3).join(' ')}: ${r.error?.message || (r.stderr || '').trim() || `exit ${r.status}`}`);
+        e.stdout = r.stdout;
+        e.code = r.error?.code;
+        e.status = r.status;
+        throw e;
+      }
+      return full ? { stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') } : r.stdout;
     }
-    return full ? { stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') } : r.stdout;
   };
   return { exec, gh: (args, opts) => exec('gh', args, opts), git: (dir, args, opts) => exec('git', ['-C', dir, ...args], opts) };
 }
@@ -283,7 +299,7 @@ function mirrorOf({ repo, mirrors, gh, git }) {
   return dir;
 }
 
-export function tick({ home = homedir(), env = process.env, run = spawnSync, dryRun = false, now = Date.now, log = console.log } = {}) {
+export async function tick({ home = homedir(), env = process.env, run = spawnSync, dryRun = false, now = Date.now, log = console.log } = {}) {
   const secrets = new Set();
   const rawLog = log;
   log = m => rawLog(redact(m, secrets));
@@ -299,25 +315,37 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
   const state = readJson(p.stateFile, {});
   const save = () => { if (!dryRun) { mkdirSync(p.state, { recursive: true }); writeFileSync(p.stateFile, `${JSON.stringify(state, null, 2)}\n`); } };
   const at = () => new Date(now()).toISOString();
-  // 상태·코멘트 게시용 gh. App 토큰이 있으면 그 토큰으로 올린다. poster는 누가 올렸는지 기록해, 바뀌면 상태를 다시 올린다.
-  let post = gh;
-  let poster = 'gh';
-  const status = (repo, sha, s, description, url) => {
-    if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
-    post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
-      '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
-  };
-  // 저장한 판정으로 최종 상태를 올린다.
-  const finalStatus = (repo, sha, e) => {
-    if (e.result === 'not-risky') return status(repo, sha, 'success', '위험 경로 없음');
-    if (e.result === 'error') return status(repo, sha, 'error', `리뷰 실패 ${e.attempts}회. 새 커밋을 push하면 다시 시도`);
-    status(repo, sha, e.result === 'block' ? 'failure' : 'success',
-      e.result === 'block' ? `차단: P0/P1 ${e.block}건` : `통과 (지적 ${e.total}건, 차단 없음)`, e.url);
-  };
+  // 저장소 전체에서 PR 세 개까지만 실행한다. 같은 PR 또는 같은 판정 키가 목록에 중복돼도 한 번만 본다.
+  const active = new Set();
+  const seen = new Set();
   let failed = false;
-  for (const repo of config.repos) {
-    post = gh;
-    poster = 'gh';
+  for (const repo of new Set(config.repos)) {
+    // 저장소마다 별도의 App 토큰과 게시 주체를 유지한다.
+    let post = gh;
+    let poster = 'gh';
+    const status = (repo, sha, s, description, url) => {
+      if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
+      // pending을 포함해 새 상태는 초안 등 현재 검토 대상이 아닌 브랜치의 이전 게시도 대체한다.
+      let changed = false;
+      for (const pr of pulls) {
+        if (pr.sha !== sha) continue;
+        const prior = state[`${repo}@${pr.base}@${sha}`];
+        if (!prior?.done) continue;
+        prior.result ||= 'error'; // result가 없는 예전 실패 기록도 보존한다.
+        prior.done = false;
+        changed = true;
+      }
+      if (changed) save();
+      post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
+        '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
+    };
+    // 저장한 판정으로 최종 상태를 올린다.
+    const finalStatus = (repo, sha, e) => {
+      if (e.result === 'not-risky') return status(repo, sha, 'success', '위험 경로 없음');
+      if (e.result === 'error') return status(repo, sha, 'error', `리뷰 실패 ${e.attempts}회. 새 커밋을 push하면 다시 시도`);
+      status(repo, sha, e.result === 'block' ? 'failure' : 'success',
+        e.result === 'block' ? `차단: P0/P1 ${e.block}건` : `통과 (지적 ${e.total}건, 차단 없음)`, e.url);
+    };
     if (config.app && !dryRun) {
       // App 설정이 있는데 토큰을 못 받으면 gh 로그인으로 대신 올리지 않는다(필수 체크가 App 한정이면 의미 없는 상태가 된다).
       // 설치 토큰은 한 시간짜리라 50분이 지나면 새로 받는다(긴 리뷰가 이어질 때).
@@ -367,6 +395,13 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
       }
       return patterns;
     };
+    // GitHub 상태는 대상 브랜치를 구분하지 않는다. 같은 SHA의 모든 대상이 통과해야 success를 올린다.
+    const groups = new Map();
+    for (const pr of pulls) {
+      if (pr.draft || pr.headRepo !== repo) continue;
+      if (!groups.has(pr.sha)) groups.set(pr.sha, new Map());
+      groups.get(pr.sha).set(pr.base, null);
+    }
     for (const pr of pulls) {
       const { sha } = pr;
       // 병합 대상이 바뀌면 그 대상의 위험 경로로 다시 본다.
@@ -377,70 +412,103 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
       if (entry.done && !entry.result) entry = { ...entry, result: 'error' };
       // 초안과 포크 PR은 리뷰하지 않는다. 필수 체크로 두면 상태가 없어 병합되지 않는다.
       if (pr.draft || pr.headRepo !== repo) continue;
-      try {
-        // 목록은 PR이 아니라 병합 대상 브랜치에서 읽는다.
-        if (!riskCache.has(pr.base)) riskCache.set(pr.base, riskPatterns(pr.base));
-        const patterns = riskCache.get(pr.base);
-        if (patterns === null) continue;
-        const list = createHash('sha256').update(patterns.join('\n')).digest('hex').slice(0, 16);
-        // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
-        const posted = entry.done && (entry.by || 'gh') === poster;
-        // '위험 경로 없음'은 같은 목록으로 같은 주체가 게시한 것만 재사용한다(다시 판정해도 Codex 비용 없음). 리뷰 결과는 그대로 재사용한다.
-        if (entry.result === 'not-risky' && !(posted && entry.list === list)) entry = {};
-        else if (posted) continue;
-        // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
-        if (!entry.result) {
-          const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
-          git(mirror, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/pull/${pr.number}/head:refs/risk-review/pr`,
-            `+refs/heads/${pr.base}:refs/risk-review/base`], { timeout: LONG_TIMEOUT_MS });
-          // 목록 조회 뒤 push됐으면 이 SHA는 건너뛴다. 새 SHA는 다음 주기에 본다.
-          if (git(mirror, ['rev-parse', 'refs/risk-review/pr']).trim() !== sha) { log(`${tag}: head가 바뀜, 다음 주기에 새 커밋을 본다`); continue; }
-          const base = git(mirror, ['merge-base', sha, 'refs/risk-review/base']).trim();
-          // 이름 바꾸기를 삭제+추가로 보아 위험 경로에서 빼내는 경우도 잡는다.
-          // -z: 한글 등 비ASCII 파일명을 따옴표·이스케이프 없이 받는다.
-          const files = git(mirror, ['diff', '-z', '--name-only', '--no-renames', base, sha]).split('\0').filter(Boolean);
-          const risky = riskyFiles(files, patterns);
-          if (!risky.length) {
-            entry = { result: 'not-risky', list };
-          } else {
-            if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); continue; }
-            status(repo, sha, 'pending', `리뷰 중: 위험 경로 ${risky.length}개`);
-            const rules = reviewRules(fromBase(pr.base, 'AGENTS.md'));
-            let result;
-            try {
-              result = review({ mirror, base, sha, risky, rules, repo, exec, git, claude: config.claude, credits: creditsOn, keychain, secrets, now, home, env, log: m => log(`${tag}: ${m}`) });
-            } catch (e) {
-              // 리뷰 도구 실패(Codex와 예비 Claude, 한도 포함)만 시도 횟수로 센다. GitHub·git·네트워크 실패는 다음 주기에 그대로 다시 한다.
-              if (!e.codex) throw e;
-              const attempts = (entry.attempts || 0) + 1;
-              log(`${tag}: 리뷰 실패 ${attempts}/${MAX_ATTEMPTS} ${e.message}`);
-              failed = true;
-              state[key] = { attempts, at: at() };
-              save();
-              if (attempts < MAX_ATTEMPTS) continue;
-              result = null;
-              entry = { result: 'error', attempts };
+      const id = `${repo}#${pr.number}`;
+      if (seen.has(id) || seen.has(key)) continue;
+      seen.add(id);
+      seen.add(key);
+      const current = () => {
+        const live = JSON.parse(gh(['api', `repos/${repo}/pulls/${pr.number}`]));
+        if (live.state === 'open' && live.draft === false && live.head.repo?.full_name === repo && live.head.sha === sha && live.base.ref === pr.base) return true;
+        log(`${tag}: PR이 바뀜, 게시 생략`);
+        return false;
+      };
+      const group = groups.get(sha);
+      const finish = verdict => {
+        group.set(pr.base, { key, verdict, current });
+        const members = [...group.values()];
+        if (members.includes(null)) return;
+        const targets = members.filter(m => m.verdict);
+        if (!targets.length) return;
+        const shared = targets.length > 1 ? JSON.stringify(targets.map(m => m.key).sort()) : undefined;
+        if (targets.every(({ verdict: v }) => v.done && (v.by || 'gh') === poster && v.shared === shared)) return;
+        if (!dryRun && !targets.every(m => m.current())) return;
+        const results = targets.map(m => m.verdict);
+        const worst = results.find(v => v.result === 'block') || results.find(v => v.result === 'error')
+          || results.find(v => v.result === 'pass') || results[0];
+        finalStatus(repo, sha, worst);
+        for (const m of targets) state[m.key] = { ...m.verdict, done: true, by: poster, shared, at: at() };
+        save();
+        log(`${tag}: ${worst.result}${worst.url ? ` ${worst.url}` : ''}`);
+      };
+      if (active.size >= 3) await Promise.race(active);
+      const task = processPull().finally(() => active.delete(task));
+      active.add(task);
+      async function processPull() {
+        try {
+          // 목록은 PR이 아니라 병합 대상 브랜치에서 읽는다.
+          if (!riskCache.has(pr.base)) riskCache.set(pr.base, riskPatterns(pr.base));
+          const patterns = riskCache.get(pr.base);
+          if (patterns === null) return finish(null);
+          const list = createHash('sha256').update(patterns.join('\n')).digest('hex').slice(0, 16);
+          // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
+          const posted = entry.done && (entry.by || 'gh') === poster;
+          // '위험 경로 없음'은 같은 목록으로 같은 주체가 게시한 것만 재사용한다(다시 판정해도 Codex 비용 없음). 리뷰 결과는 그대로 재사용한다.
+          if (entry.result === 'not-risky' && !(posted && entry.list === list)) entry = {};
+          else if (posted) return finish(entry);
+          // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
+          if (!entry.result) {
+            const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
+            git(mirror, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/pull/${pr.number}/head:refs/risk-review/pr`,
+              `+refs/heads/${pr.base}:refs/risk-review/base`], { timeout: LONG_TIMEOUT_MS });
+            // 목록 조회 뒤 push됐으면 이 SHA는 건너뛴다. 새 SHA는 다음 주기에 본다.
+            if (git(mirror, ['rev-parse', 'refs/risk-review/pr']).trim() !== sha) { log(`${tag}: head가 바뀜, 다음 주기에 새 커밋을 본다`); return; }
+            const base = git(mirror, ['merge-base', sha, 'refs/risk-review/base']).trim();
+            // 이름 바꾸기를 삭제+추가로 보아 위험 경로에서 빼내는 경우도 잡는다.
+            // -z: 한글 등 비ASCII 파일명을 따옴표·이스케이프 없이 받는다.
+            const files = git(mirror, ['diff', '-z', '--name-only', '--no-renames', base, sha]).split('\0').filter(Boolean);
+            const risky = riskyFiles(files, patterns);
+            if (!risky.length) {
+              entry = { result: 'not-risky', list };
+            } else {
+              if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); return; }
+              status(repo, sha, 'pending', `리뷰 중: 위험 경로 ${risky.length}개`);
+              const rules = reviewRules(fromBase(pr.base, 'AGENTS.md'));
+              let result;
+              try {
+                log(`${tag}: 리뷰 시작`);
+                result = await review({ mirror, base, sha, risky, rules, repo, exec, git, claude: config.claude, credits: creditsOn, keychain, secrets, now, home, env, log: m => log(`${tag}: ${m}`) });
+              } catch (e) {
+                // 리뷰 도구 실패(Codex와 예비 Claude, 한도 포함)만 시도 횟수로 센다. GitHub·git·네트워크 실패는 다음 주기에 그대로 다시 한다.
+                if (!e.codex) throw e;
+                const attempts = (entry.attempts || 0) + 1;
+                log(`${tag}: 리뷰 실패 ${attempts}/${MAX_ATTEMPTS} ${e.message}`);
+                failed = true;
+                state[key] = { attempts, at: at() };
+                save();
+                if (attempts < MAX_ATTEMPTS) return;
+                result = null;
+                entry = { result: 'error', attempts };
+              }
+              if (result) {
+                if (!current()) return;
+                const block = blocking(result.findings).length;
+                const url = JSON.parse(post(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
+                  '-f', 'event=COMMENT', '-f', `body=${redact(reviewBody({ result, sha, risky }), secrets)}`])).html_url;
+                entry = { result: block ? 'block' : 'pass', block, total: result.findings.length, url };
+              }
             }
-            if (result) {
-              const block = blocking(result.findings).length;
-              const url = JSON.parse(post(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
-                '-f', 'event=COMMENT', '-f', `body=${redact(reviewBody({ result, sha, risky }), secrets)}`])).html_url;
-              entry = { result: block ? 'block' : 'pass', block, total: result.findings.length, url };
-            }
+            state[key] = { ...entry, at: at() };
+            save();
           }
-          state[key] = { ...entry, at: at() };
-          save();
+          finish(entry);
+        } catch (e) {
+          failed = true;
+          log(`${tag}: 실패, 다음 주기에 다시 ${e.message}`);
         }
-        finalStatus(repo, sha, entry);
-        state[key] = { ...entry, done: true, by: poster, at: at() };
-        log(`${tag}: ${entry.result}${entry.url ? ` ${entry.url}` : ''}`);
-      } catch (e) {
-        failed = true;
-        log(`${tag}: 실패, 다음 주기에 다시 ${e.message}`);
       }
-      save();
     }
   }
+  await Promise.all(active);
   save();
   return failed ? 1 : 0;
 }
@@ -448,7 +516,7 @@ export function tick({ home = homedir(), env = process.env, run = spawnSync, dry
 // PR head를 임시 worktree로 꺼내 Codex를 읽기 전용으로 돌린다. diff는 샌드박스 밖에서 만들어 파일로 넘긴다
 // (blob 없이 받은 저장소라 샌드박스 안에서는 base 쪽 내용을 받아 오지 못한다).
 // PR이 바꾼 AGENTS.md가 리뷰 지침이 되지 않게 프로젝트 문서 읽기를 끄고, 규칙은 병합 대상 브랜치에서 넣는다.
-function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, credits = false, keychain = null, secrets = new Set(), now = Date.now, home, env, log }) {
+async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, credits = false, keychain = null, secrets = new Set(), now = Date.now, home, env, log }) {
   const tmp = mkdtempSync(join(mirror, '..', '.review-'));
   const wt = join(tmp, 'wt');
   try {
@@ -457,7 +525,7 @@ function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, cred
     if (!readFileSync(diffPath, 'utf8').trim()) throw new Error('diff가 비어 있음');
     git(mirror, ['worktree', 'add', '--quiet', '--detach', wt, sha], { timeout: LONG_TIMEOUT_MS });
     writeFileSync(join(tmp, 'schema.json'), JSON.stringify(SCHEMA));
-    const codex = (fn) => { try { return fn(); } catch (e) { e.codex = true; throw e; } };
+    const codex = async (fn) => { try { return await fn(); } catch (e) { e.codex = true; throw e; } };
     // SCHEMA와 같게: 필수 필드와 타입, 그 밖의 필드 없음(additionalProperties: false).
     const only = (o, names) => o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every(k => names.includes(k));
     const finding = f => only(f, ['severity', 'file', 'line', 'title', 'detail']) && ['P0', 'P1', 'P2', 'P3'].includes(f.severity)
@@ -472,7 +540,7 @@ function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, cred
     const accounts = () => (creditSecrets ??= loadCreditSecrets({ exec, env, log, keychain, home }));
     const shared = { env, log, secrets, deadline, now, credits, accounts };
     try {
-      return codex(() => withCredits({ ...shared, provider: 'openai', who: 'OpenAI', run: ({ credit, timeout, authEnv }) => {
+      return await codex(() => withCredits({ ...shared, provider: 'openai', who: 'OpenAI', run: async ({ credit, timeout, authEnv }) => {
         if (credit) {
           // API 키: Pi. 설정 폴더와 작업 폴더를 시도마다 빈 임시 폴더로 두어 사용자·PR의 .pi 설정과 AGENTS.md를 읽거나 바꾸지 않고,
           // checkout은 경로로만 알려 준다. 도구는 read·ls만 연다(grep·find는 rg·fd가 필요한데 bootstrap은 설치하지 않고 --offline이라 받지도 못한다).
@@ -481,7 +549,7 @@ function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, cred
           try {
             let raw;
             try {
-              raw = exec('pi', ['-p', '--provider', 'openai', '--model', MODEL, '--thinking', EFFORT, '--tools', 'read,ls',
+              raw = await exec('pi', ['-p', '--provider', 'openai', '--model', MODEL, '--thinking', EFFORT, '--tools', 'read,ls',
                 '--no-session', '--no-extensions', '--no-skills', '--no-mcp', '--no-context-files', '--no-prompt-templates', '--no-themes', '--no-approve', '--offline',
                 '--', `${prompt({ diffPath, risky, rules, checkout: wt, repo })}\n\nReply with only one JSON object matching this JSON Schema:\n${JSON.stringify(SCHEMA)}`],
               { cwd, timeout, env: { ...authEnv, OPENAI_API_KEY: credit.key, PI_CODING_AGENT_DIR: agentDir } });
@@ -500,7 +568,7 @@ function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, cred
         }
         // 구독 로그인: Codex 읽기 전용 샌드박스. 시도마다 결과 파일을 따로 둔다.
         const out = join(tmp, `out-${++attempt}.json`);
-        exec('codex', ['exec', '-s', 'read-only', '--ephemeral', '-m', MODEL, '-c', 'project_doc_max_bytes=0', '-c', `model_reasoning_effort=${EFFORT}`, '-C', wt,
+        await exec('codex', ['exec', '-s', 'read-only', '--ephemeral', '-m', MODEL, '-c', 'project_doc_max_bytes=0', '-c', `model_reasoning_effort=${EFFORT}`, '-C', wt,
           '--output-schema', join(tmp, 'schema.json'), '-o', out, prompt({ diffPath, risky, rules, repo })],
         { timeout, env: authEnv });
         if (!existsSync(out)) throw new Error('Codex 결과 형식이 다름(결과 파일 없음)');
@@ -518,7 +586,7 @@ function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, cred
       const cwd = join(tmp, 'run');
       mkdirSync(cwd);
       writeFileSync(join(cwd, 'pr.diff'), readFileSync(diffPath));
-      return codex(() => withCredits({ ...shared, provider: 'anthropic', who: 'Claude', run: ({ credit, timeout, authEnv }) => {
+      return await codex(() => withCredits({ ...shared, provider: 'anthropic', who: 'Claude', run: async ({ credit, timeout, authEnv }) => {
         const claudeEnv = {
           ...authEnv,
           CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '0',
@@ -529,7 +597,7 @@ function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, cred
         let raw;
         let failed;
         try {
-          raw = exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
+          raw = await exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
             '--model', 'opus', '--effort', EFFORT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--setting-sources', 'user', '--strict-mcp-config',
             '--disable-slash-commands', '--no-session-persistence', '--add-dir', wt, '--', prompt({ diffPath: join(cwd, 'pr.diff'), risky, rules, checkout: wt, repo })],
           { cwd, timeout, env: claudeEnv });
@@ -558,12 +626,24 @@ function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, cred
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (parentPort && workerData?.riskReviewModel) {
+  const { cmd, args, opts } = workerData;
+  const { status, stdout, stderr, error } = spawnSync(cmd, args, opts);
+  parentPort.postMessage({ status, stdout, stderr, error: error && { message: error.message, code: error.code } });
+} else if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd !== 'tick' || rest.some(a => a !== '--dry-run')) {
     console.error('사용법: node scripts/risk-review.mjs tick [--dry-run]');
     process.exit(64);
   }
-  const started = new Date().toISOString();
-  process.exitCode = tick({ dryRun: rest.includes('--dry-run'), log: m => console.log(`${started} ${m}`) });
+  // 수동 실행도 같은 잠금을 잡는다. 임시 worktree 정리·공유 refs·state.json을 건드리기 전에 중복 tick을 거른다.
+  const { state } = paths();
+  mkdirSync(state, { recursive: true });
+  const lock = join(state, 'tick.lock');
+  const command = process.platform === 'darwin' ? ['/usr/bin/lockf', '-k', '-t', '0'] : ['flock', '-n'];
+  const code = `import { tick } from ${JSON.stringify(import.meta.url)};
+    process.exitCode = await tick({ dryRun: ${rest.includes('--dry-run')}, log: m => console.log(new Date().toISOString(), m) });`;
+  const child = spawnSync(command[0], [...command.slice(1), lock, process.execPath, '--input-type=module', '-e', code], { stdio: 'inherit' });
+  if (child.error) throw child.error;
+  process.exitCode = child.status ?? 1;
 }
