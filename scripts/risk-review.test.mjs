@@ -104,6 +104,10 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       if (a.includes('/installation')) return installed ? ok('{"id":42}\n200') : ok('{}\n404');
     }
     if (cmd === 'gh' && args.includes('POST') && /statuses|reviews/.test(a)) tokens.push(opts.env?.GH_TOKEN ?? null);
+    if (cmd === 'gh' && a.includes('/git/trees/')) {
+      if (fail.tree) return notFound;
+      return ok(JSON.stringify({ tree: a.endsWith('/dir') ? (fail.hidden ? [{ path: 'risk-paths' }] : []) : [{ path: '.github', type: 'tree', sha: 'dir' }] }));
+    }
     if (cmd === 'gh' && open.noRisk && a.includes(`/contents/${RISK_FILE}?ref=release`)) return notFound;
     if (cmd === 'gh' && fail.paths && a.includes(`/contents/${RISK_FILE}?ref=release`)) return { status: 1, stderr: 'HTTP 502' };
     if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(open.riskText ?? riskText);
@@ -338,6 +342,61 @@ test('an unknown remote status is held and retried without running the model', a
   f.fail.lookup = false;
   assert.equal(await f.go(), 0);
   assert.equal(f.statuses().at(-1).state, 'success');
+});
+
+test('retargeting a successful SHA to only unconfigured branches holds first and clears each hold once', async () => {
+  const sha = 'd'.repeat(40);
+  const item = pr(1, sha);
+  const f = fixture({ prs: [item], files: { 1: ['README.md'] } });
+  assert.equal(await f.go(), 0);
+  item.base = 'release';
+  f.open.noRisk = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['success', 'pending', 'success']);
+  assert.ok(f.calls.findIndex(c => c.includes('state=pending')) < f.calls.findIndex(c => c.some(a => a.endsWith('?ref=release'))));
+  f.remote.set(sha, 'pending');
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['success', 'pending', 'success', 'success']);
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.count('/reviews'), 0);
+  assert.equal(f.state()[`o/r@release@${sha}`].done, undefined);
+  f.open.noRisk = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('--name-only'), 2);
+});
+
+test('a new configured sibling during an unconfigured retarget prevents clearing the hold', async () => {
+  const sha = 'd'.repeat(40);
+  const prs = [pr(1, sha, { base: 'release' }), pr(2, sha)];
+  const f = fixture({ prs, files: { 2: ['secure/a'] } });
+  f.open.list = [prs[0]];
+  f.open.noRisk = true;
+  f.remote.set(sha, 'success');
+  let reads = 0;
+  f.open.beforeList = () => { if (++reads === 2) f.open.list = prs; };
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+  assert.equal(f.count('codex'), 1);
+});
+
+test('missing settings cannot clear a pending SHA on lookup failure, ambiguous 404 or a changed HEAD', async () => {
+  for (const fault of ['paths', 'tree', 'hidden', 'push']) {
+    const sha = 'e'.repeat(40);
+    const item = pr(1, sha, { base: 'release' });
+    const f = fixture({ prs: [item], files: {}, riskText: null });
+    f.remote.set(sha, 'pending');
+    f.fail[fault] = true;
+    let reads = 0;
+    if (fault === 'push') f.open.beforeList = () => { if (++reads === 2) item.sha = 'f'.repeat(40); };
+    assert.equal(await f.go(), fault === 'push' ? 0 : 1);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.deepEqual(f.statuses(), []);
+    assert.equal(f.count('codex'), 0);
+  }
 });
 
 test('a shared SHA with one unconfigured target stays settled until that target gains risk paths', async () => {

@@ -374,13 +374,23 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     const fromBase = (ref, file) => {
       const path = file.split('/').map(encodeURIComponent).join('/');
       try { return gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${path}?ref=${encodeURIComponent(ref)}`]); }
-      catch (e) { if (/404|Not Found/.test(e.message)) return null; throw e; }
+      catch (e) { if (/\bHTTP 404\b/.test(e.message)) return null; throw e; }
     };
     // `include <파일>` 줄은 그 파일(같은 브랜치)의 줄을 목록에 더한다. 저장소가 이미 관리하는 경로 목록을 다시 쓰기 위해서다.
     // 포함한 파일 자체도 위험 경로로 본다. 한 단계만 펼친다.
     const riskPatterns = ref => {
       const text = fromBase(ref, RISK_FILE);
-      if (text === null) return null;
+      if (text === null) {
+        // 권한·ref 문제도 404일 수 있다. 대상 트리에서 경로가 없음을 확인해야만 설정 없음으로 본다.
+        const tree = ref => {
+          const data = JSON.parse(gh(['api', `repos/${repo}/git/trees/${encodeURIComponent(ref)}`]));
+          if (data.truncated || !Array.isArray(data.tree)) throw new Error('대상 트리 확인 실패');
+          return data.tree;
+        };
+        const dir = tree(ref).find(e => e.path === '.github');
+        if (dir && (dir.type !== 'tree' || tree(dir.sha).some(e => e.path === 'risk-paths'))) throw new Error('위험 경로 설정 조회 실패');
+        return null;
+      }
       const patterns = [];
       for (const line of parseRiskPaths(text)) {
         const m = /^include\s+(.+)$/.exec(line);
@@ -417,6 +427,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     // 단일 대상도 전체 대상과 실제 판정 대상을 함께 기록한다. 이 정보가 없던 예전 판정은 한 번 다시 게시한다.
     const signature = (all, reviewed) => JSON.stringify([all.sort(), reviewed.sort()]);
     const unavailable = new Set();
+    const priorPending = new Set();
     for (const [sha, group] of groups) {
       const keys = [...group.keys()].map(base => `${repo}@${base}@${sha}`);
       const shared = signature(keys, keys.filter(key => state[key]?.done));
@@ -430,8 +441,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           // 비위험 판정은 목록이 바뀌면 git 준비 전에 기존 성공부터 보류한다.
           return state[key].result !== 'not-risky' || patternsFor(base)?.list === state[key].list;
         })) continue;
-        success = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
-          `.statuses[] | select(.context == "${CONTEXT}") | .state`]).split('\n').includes('success');
+        const remote = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
+          `.statuses[] | select(.context == "${CONTEXT}") | .state`]).trim();
+        if (remote === 'pending') priorPending.add(sha);
+        // 이미 설정 부재로 보류를 해제한 동일 그룹만 재게시를 생략한다.
+        success = remote === 'success' && !(keys.every(key => !state[key]?.done && state[key]?.shared === shared)
+          && [...group.keys()].every(base => patternsFor(base) === null));
       } catch (e) {
         // 상태를 확인하지 못해도 이전 성공을 그대로 두지 않는다.
         log(`${repo}@${sha}: 대상 설정 또는 기존 상태 조회 실패 ${e.message}`);
@@ -476,9 +491,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         const members = [...group.values()];
         if (members.includes(null)) return;
         const targets = members.filter(m => m.verdict);
-        if (!targets.length) return;
+        if (!targets.length && !pending.has(sha) && !priorPending.has(sha)) return;
         const shared = signature(members.map(m => m.key), targets.map(m => m.key));
-        if (targets.every(({ verdict: v }) => v.done && (v.by || 'gh') === poster && v.shared === shared)) return;
+        if (targets.length && targets.every(({ verdict: v }) => v.done && (v.by || 'gh') === poster && v.shared === shared)) return;
         if (!dryRun) {
           // 하나의 최신 목록으로 기존 PR의 HEAD·대상과 새로 열린/준비된 대상까지 확인한다.
           const live = listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
@@ -487,6 +502,13 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             log(`${tag}: 검토 대상이 바뀜, 다음 주기에 다시 확인`);
             return;
           }
+        }
+        // 설정이 없는 그룹은 보류만 해제한다. 이전 판정·시도 횟수를 유지하고 검토 완료로 기록하지 않는다.
+        if (!targets.length) {
+          status(repo, sha, 'success', '모든 대상 브랜치에 위험 경로 설정 없음');
+          for (const m of members) state[m.key] = { ...state[m.key], shared };
+          save();
+          return;
         }
         const results = targets.map(m => m.verdict);
         const worst = results.find(v => v.result === 'block') || results.find(v => v.result === 'error')
