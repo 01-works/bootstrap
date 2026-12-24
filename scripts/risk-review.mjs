@@ -773,6 +773,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           for (let attempt = 0; attempt <= 2; attempt++) {
             const live = liveTargets();
             if (!live.length) return false;
+            // push 직후 PR의 headRefOid가 실제 브랜치 끝과 다르면 새 판정도 게시하지 않는다.
+            if (live.some(p => p.riskStatus === 'UNKNOWN')) break;
             if (reused.has(sha) && live.some(p => !sameStatus(reused.get(sha), p.riskStatus?.toLowerCase(), p.riskStatusId))) {
               if (live.some(p => p.riskStatus === 'SUCCESS')) break;
               return false;

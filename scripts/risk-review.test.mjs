@@ -122,7 +122,8 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       if (!a.includes('baseRef { target { oid } }') || !a.includes('.baseRef.target.oid')) return { status: 1, stderr: 'missing live base' };
       open.beforeList?.();
       return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, committedAt: pr.committedAt,
-        riskStatus: a.includes('context(name:"risk-review")') ? remote.get(pr.sha)?.toUpperCase() : undefined,
+        riskStatus: pr.branchSha && pr.branchSha !== pr.sha ? 'UNKNOWN'
+          : a.includes('context(name:"risk-review")') ? remote.get(pr.sha)?.toUpperCase() : undefined,
         riskStatusId: a.includes('.status.context.id') && !fail.lookup ? statusIds.get(pr.sha) : undefined,
         headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
     }
@@ -1018,7 +1019,7 @@ test('a later success cannot outlive failed target validation after a pending ho
 });
 
 test('a change during revalidation prevents posting against a stale snapshot', async () => {
-  for (const timing of ['comment', 'status']) for (const change of ['push', 'new-target', 'retarget', 'draft']) {
+  for (const timing of ['comment', 'status']) for (const change of ['push', 'branch-ahead', 'new-target', 'retarget', 'draft']) {
     const item = pr(1, 'a'.repeat(40), { baseSha: 'old' });
     const prs = [item];
     const f = fixture({ prs, files: { 1: ['secure/a'] } });
@@ -1028,6 +1029,7 @@ test('a change during revalidation prevents posting against a stale snapshot', a
       if (++reads === start) item.baseSha = 'next';
       if (reads !== start + 1) return;
       if (change === 'push') item.sha = 'c'.repeat(40);
+      if (change === 'branch-ahead') item.branchSha = 'c'.repeat(40);
       if (change === 'new-target') prs.push(pr(2, item.sha, { base: 'release' }));
       if (change === 'retarget') item.base = 'release';
       if (change === 'draft') item.draft = true;
