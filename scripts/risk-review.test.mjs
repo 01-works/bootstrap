@@ -104,6 +104,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       if (a.includes('/installation')) return installed ? ok('{"id":42}\n200') : ok('{}\n404');
     }
     if (cmd === 'gh' && args.includes('POST') && /statuses|reviews/.test(a)) tokens.push(opts.env?.GH_TOKEN ?? null);
+    if (cmd === 'gh' && open.noRisk && a.includes(`/contents/${RISK_FILE}?ref=release`)) return notFound;
     if (cmd === 'gh' && fail.paths && a.includes(`/contents/${RISK_FILE}?ref=release`)) return { status: 1, stderr: 'HTTP 502' };
     if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(riskText);
     for (const [file, text] of Object.entries(extra)) if (cmd === 'gh' && a.includes(`/contents/${file}?`)) return text === null ? notFound : ok(text);
@@ -337,6 +338,24 @@ test('an unknown remote status is held and retried without running the model', a
   f.fail.lookup = false;
   assert.equal(await f.go(), 0);
   assert.equal(f.statuses().at(-1).state, 'success');
+});
+
+test('a shared SHA with one unconfigured target stays settled until that target gains risk paths', async () => {
+  const sha = 'c'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  f.open.noRisk = true;
+  for (let i = 0; i < 3; i++) assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success']);
+  assert.equal(f.count('codex'), 1);
+  f.open.noRisk = false;
+  f.fail.diff = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.statuses().at(-1).state, 'pending');
+  f.fail.diff = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().at(-1).state, 'success');
+  assert.equal(f.count('codex'), 2);
 });
 
 test('a shared commit stays blocked across targets until the blocking PR closes', async () => {

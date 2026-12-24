@@ -391,6 +391,10 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       }
       return patterns;
     };
+    const patternsFor = base => {
+      if (!riskCache.has(base)) riskCache.set(base, riskPatterns(base));
+      return riskCache.get(base);
+    };
     // GitHub 상태는 대상 브랜치를 구분하지 않는다. 같은 SHA의 모든 대상이 통과해야 success를 올린다.
     const groups = new Map();
     for (const pr of pulls) {
@@ -409,14 +413,17 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     for (const [sha, group] of groups) {
       const keys = [...group.keys()].map(base => `${repo}@${base}@${sha}`).sort();
       const shared = keys.length > 1 ? JSON.stringify(keys) : undefined;
-      if (keys.every(key => state[key]?.done && state[key].shared === shared)) continue;
       let success;
       try {
+        // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
+        const posted = key => state[key]?.done && state[key].shared === shared;
+        if (keys.some(posted) && [...group.keys()].every(base =>
+          posted(`${repo}@${base}@${sha}`) || patternsFor(base) === null)) continue;
         success = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
           `.statuses[] | select(.context == "${CONTEXT}") | .state`]).split('\n').includes('success');
       } catch (e) {
         // 상태를 확인하지 못해도 이전 성공을 그대로 두지 않는다.
-        log(`${repo}@${sha}: 기존 상태 조회 실패 ${e.message}`);
+        log(`${repo}@${sha}: 대상 설정 또는 기존 상태 조회 실패 ${e.message}`);
         failed = true;
         unavailable.add(sha);
         success = true;
@@ -484,8 +491,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       async function processPull() {
         try {
           // 목록은 PR이 아니라 병합 대상 브랜치에서 읽는다.
-          if (!riskCache.has(pr.base)) riskCache.set(pr.base, riskPatterns(pr.base));
-          const patterns = riskCache.get(pr.base);
+          const patterns = patternsFor(pr.base);
           if (patterns === null) return finish(null);
           const list = createHash('sha256').update(patterns.join('\n')).digest('hex').slice(0, 16);
           // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
