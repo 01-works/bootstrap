@@ -730,6 +730,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       const time = Date.parse(group.values().next().value.committedAt);
       return Number.isNaN(time) ? Number.MIN_SAFE_INTEGER : time;
     };
+    // 게시 전 대조에서 기준 변경이 확인된 대상만 이번 주기의 신규 검토에서 뺀다.
+    const superseded = new Set();
+    const target = m => `${m.base}@${m.baseSha}`;
     for (const group of [...groups.values()].sort((a, b) => recent(b) - recent(a))) for (const pr of group.values()) {
       const { sha, key, numbers } = pr;
       if (unavailable.has(sha)) continue;
@@ -741,12 +744,14 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         const v = m === pr && m.verdict === undefined ? entry : m.verdict ?? m.reviewInputs;
         if (!v?.mergeBase || !v.baseSha) return false;
         const risk = patternsFor(baseSha);
-        if (!risk) return false;
         const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
         fetchBase(mirror, { base: m.base, baseSha });
         try { git(mirror, ['merge-base', '--is-ancestor', m.checkedSha || v.baseSha, baseSha]); }
         catch (e) { if (e.status === 1) return false; throw e; }
-        if (v.result === 'not-risky' && rulesFor(v.baseSha) !== rulesFor(baseSha)) return false;
+        if (!risk || patternsFor(v.baseSha).list !== risk.list || rulesFor(v.baseSha) !== rulesFor(baseSha)) {
+          superseded.add(target(m));
+          return false;
+        }
         if (!matchingBase(mirror, sha, baseSha, v, risk)) return false;
         m.checkedSha = baseSha;
         return true;
@@ -864,6 +869,11 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           if (entry.result === 'not-risky' && !(posted && entry.list === list)) entry = {};
           // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
           if (!entry.result) {
+            // 슬롯 대기 중에도 앞선 검토가 기준 변경을 발견할 수 있다. 이미 시작한 검토는 끝까지 저장한다.
+            if (superseded.has(target(pr))) {
+              log(`${tag}: ${pr.base} 검토 기준 변경, 다음 주기에 다시 확인`);
+              return;
+            }
             const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
             fetchBase(mirror, pr);
             // 목록 조회 뒤 push됐으면 이 SHA는 건너뛴다. 새 SHA는 다음 주기에 본다.
