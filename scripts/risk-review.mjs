@@ -478,10 +478,10 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       const keys = bases.map(m => m.key);
       let success;
       try {
-        // 비교 근거가 없는 구버전 성공은 다시 판정한다. 실패·시도 횟수는 유지한다.
+        // 비교 근거가 없는 구버전 판정은 다시 확인한다. 도구 오류·시도 횟수는 유지한다.
         for (const key of keys) {
           const entry = state[key];
-          if (!entry?.mergeBase && ['pass', 'not-risky'].includes(entry?.result)) delete state[key];
+          if (!entry?.mergeBase && ['pass', 'block', 'not-risky'].includes(entry?.result)) delete state[key];
         }
         // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
         const shared = signature(keys, keys.filter(key => state[key]?.done));
@@ -497,6 +497,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         const remote = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
           `.statuses[] | select(.context == "${CONTEXT}") | .state`]).trim();
         if (remote && remote !== 'success') needsReconciliation.add(sha);
+        if (remote === 'pending') pending.add(sha);
         // 이미 설정 부재로 보류를 해제한 동일 그룹만 재게시를 생략한다.
         success = remote === 'success' && !(keys.every(key => !state[key]?.done && state[key]?.shared === shared)
           && bases.every(({ baseSha }) => patternsFor(baseSha) === null));

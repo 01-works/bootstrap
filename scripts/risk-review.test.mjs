@@ -259,7 +259,7 @@ test('a retarget after the comment prevents the final status and its cached retr
   assert.equal(reads, 2);
   assert.equal(f.count('codex'), 1);
   assert.equal(f.count('/reviews'), 1);
-  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending']);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
 });
 
 test('concurrent quota errors retry independently without a success for the failed SHA', async () => {
@@ -272,7 +272,7 @@ test('concurrent quota errors retry independently without a success for the fail
   assert.equal(f.count('codex'), 2 + MAX_ATTEMPTS);
   assert.equal(f.count('/reviews'), 2);
   const failed = f.calls.filter(c => c.includes(`repos/o/r/statuses/${prs[1].sha}`));
-  assert.deepEqual(failed.map(c => c.find(a => a.startsWith('state='))), ['state=pending', 'state=pending', 'state=pending', 'state=error']);
+  assert.deepEqual(failed.map(c => c.find(a => a.startsWith('state='))), ['state=pending', 'state=error']);
 });
 
 test('a new or newly ready target during review prevents shared SHA success until evaluated', async () => {
@@ -608,12 +608,29 @@ test('a shared SHA with one unconfigured target stays settled until that target 
   assert.equal(f.count('codex'), 2);
 });
 
+test('a legacy block without comparison evidence waits for a fresh diff before clearing', async () => {
+  const sha = 'a'.repeat(40);
+  const f = fixture({ prs: [pr(1, sha)], files: { 1: ['README.md'] } });
+  mkdirSync(f.p.state, { recursive: true });
+  writeFileSync(f.p.stateFile, JSON.stringify({ [`o/r@main@${sha}`]: { result: 'block', block: 1, done: true } }));
+  f.remote.set(sha, 'failure');
+  f.fail.mergeBase = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.fail.mergeBase = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['success']);
+  assert.equal(f.count('merge-base'), 2);
+  assert.equal(f.count('codex'), 0);
+});
+
 test('legacy done records cannot leave a closed sibling’s success over a blocking verdict', async () => {
   const sha = 'a'.repeat(40);
   const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });
   mkdirSync(f.p.state, { recursive: true });
   writeFileSync(f.p.stateFile, JSON.stringify({
-    [`o/r@main@${sha}`]: { result: 'block', block: 1, done: true },
+    [`o/r@main@${sha}`]: { result: 'block', block: 1, done: true, baseSha: 'main', mergeBase: 'b'.repeat(40) },
     [`o/r@release@${sha}`]: { result: 'pass', total: 0, done: true },
   }));
   f.remote.set(sha, 'success');
@@ -664,7 +681,7 @@ test('a shared commit cannot pass while one target is retrying or ends in error'
   const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] }, codexFails: true });
   for (let i = 0; i < MAX_ATTEMPTS; i++) assert.equal(await f.go(), 1);
   assert.equal(await f.go(), 0);
-  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending', 'pending', 'error']);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'error']);
   assert.equal(f.count('codex'), MAX_ATTEMPTS);
 });
 
@@ -686,7 +703,7 @@ case "$*" in
   *reviews*) echo unexpected >> unexpected; exit 1 ;;
   *contents/.github/risk-paths*) echo secure/ ;;
   *commits/*/status*) cat remote ;;
-  *statuses/*state=pending*) echo pending > remote; echo timeout >&2; exit 1 ;;
+  *statuses/*state=pending*) echo post >> holds; echo pending > remote; echo timeout >&2; exit 1 ;;
   *statuses/*state=success*) echo success > remote ;;
   *) exit 1 ;;
 esac
@@ -698,6 +715,19 @@ esac
   };
   assert.equal(run([item, { ...item, number: 2, base: 'release', baseSha: 'release' }]), 1);
   assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'pending');
+  item.baseSha = 'c'.repeat(40);
+  writeFileSync(join(home, 'git'), `#!/bin/sh
+case "$*" in
+  *fetch*) exit 0 ;;
+  *merge-base*) cat "$HOME/base" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  assert.equal(run([item]), 1);
+  assert.equal(run([item]), 1);
+  assert.equal(readFileSync(join(home, 'holds'), 'utf8'), 'post\n');
+  assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'pending');
+  writeFileSync(join(home, 'base'), original.mergeBase);
   assert.equal(run([item]), 0);
   assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'success');
   const saved = JSON.parse(readFileSync(p.stateFile))[key];
