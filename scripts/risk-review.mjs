@@ -369,12 +369,21 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       `.statuses[] | select(.context == "${CONTEXT}") | [.state, .node_id] | @tsv`]).trim().split('\t');
     // 모델 대기와 git 대조 사이에 새 차단이 올라올 수 있다. 이전 통과를 쓸 때만 게시 직전에 다시 읽는다.
     const reused = new Map();
-    const checkLatest = sha => {
+    const checkLatest = (sha, holding = false) => {
       if (!reused.has(sha)) return;
-      const [remote, id] = readStatus(sha);
       const expected = reused.get(sha);
+      let remote, id;
+      try { [remote, id] = readStatus(sha); } catch (e) {
+        // 확인된 차단은 보존한다. 상속된 성공은 이전 통과를 폐기하고 보류한 뒤 이번 검토를 중단한다.
+        if (!holding || expected) throw e;
+        return e;
+      }
       const blocked = remote === 'failure' || remote === 'error';
-      if (expected ? !blocked || id !== expected : blocked) throw new Error('검토 상태 변경, 다음 주기에 다시 확인');
+      if (expected ? !blocked || id !== expected : blocked) {
+        const error = new Error('검토 상태 변경, 다음 주기에 다시 확인');
+        if (holding && !blocked) return error;
+        throw error;
+      }
     };
     // 재시작 시 pending과 미게시 통과는 정상적인 재게시 대상으로 보인다. 후속 차단을 가리기 전에 삭제를 확정한다.
     const mustSaveBeforeHold = new Set();
@@ -384,7 +393,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     };
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
-      if (s === 'success' || s === 'pending') checkLatest(sha);
+      if (s === 'success') checkLatest(sha);
+      const holdError = s === 'pending' && checkLatest(sha, true);
+      if (holdError) unknownStatus.add(sha);
       // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료를 무효화한다.
       let changed = !!state[holdKey(sha)];
       delete state[holdKey(sha)];
@@ -415,6 +426,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         if (reused.has(sha)) reused.set(sha, null);
         state[holdKey(sha)] = { by: poster };
         save();
+        if (holdError) throw holdError;
       }
       if (s === 'failure' || s === 'error') return JSON.parse(response || '{}').node_id;
     };

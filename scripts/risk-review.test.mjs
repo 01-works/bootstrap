@@ -139,6 +139,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       return ok(JSON.stringify({ html_url: 'https://x/review' }));
     }
     if (cmd === 'gh' && a.includes('/status?per_page=')) {
+      open.beforeStatus?.();
       if (fail.lookup) return { status: 1, stderr: 'HTTP 502' };
       const sha = a.match(/commits\/(\w+)/)[1];
       return ok([remote.get(sha), a.includes('.node_id') && statusIds.get(sha)].filter(Boolean).join('\t'));
@@ -488,6 +489,33 @@ test('a lookup outage cannot hide a later block behind our own pending status af
     assert.equal(f.remote.get(sha), 'failure');
     assert.equal(f.count('codex'), 2);
     assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success', 'pending', 'failure']);
+  }
+});
+
+test('a failed second lookup still revokes inherited success and discards the unverified pass', async () => {
+  for (const newerBlock of [false, true]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha)];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    assert.equal(await f.go(), 0);
+    prs.push(pr(2, sha, { base: 'release' }));
+    let reads = 0;
+    f.open.beforeStatus = () => {
+      if (++reads !== 2) return;
+      if (newerBlock) f.remote.set(sha, 'failure');
+      f.fail.lookup = true;
+    };
+    assert.equal(await f.go(), 1);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.equal(f.state()[`o/r@main@${sha}`], undefined);
+    assert.equal(f.count('codex'), 1);
+    f.fail.lookup = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    assert.equal(f.count('codex'), 2);
   }
 });
 
