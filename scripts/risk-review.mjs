@@ -523,6 +523,11 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       }
       if (shouldHold) holdBeforeReview(sha);
     }
+    const policyHash = (list, rules) => createHash('sha256').update(list).update(rules).digest('hex');
+    const samePolicy = (comment, baseSha) => {
+      const risk = patternsFor(baseSha);
+      return risk && comment.policy === policyHash(risk.list, reviewRules(fromBase(baseSha, 'AGENTS.md')));
+    };
     // 새 대상의 보류 처리를 모두 마친 뒤 git 작업을 시작한다. 게시 여부와 무관하게 같은 diff만 재사용한다.
     for (const [sha, group] of groups) {
       if (unavailable.has(sha)) continue;
@@ -544,7 +549,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             }
           }
           const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
-          if (entry.mergeBase === base) entry.baseSha = pr.baseSha;
+          // 아직 게시하지 않은 의견은 위험 경로와 리뷰 규칙까지 같을 때만 이어서 게시한다.
+          if (entry.mergeBase === base && (!entry.comment || samePolicy(entry.comment, pr.baseSha))) entry.baseSha = pr.baseSha;
           else {
             delete state[pr.key];
             needsHold = true;
@@ -577,12 +583,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       if (seen.has(id) || seen.has(key)) continue;
       seen.add(id);
       seen.add(key);
-      const current = () => {
-        const live = JSON.parse(gh(['api', `repos/${repo}/pulls/${pr.number}`]));
-        if (live.state === 'open' && live.draft === false && live.head.repo?.full_name === repo && live.head.sha === sha && live.base.ref === pr.base) return true;
-        log(`${tag}: PR이 바뀜, 게시 생략`);
-        return false;
-      };
+      const liveTargets = () => listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
+      const current = (live, m) => live.some(p => p.number === m.number && p.base === m.base && p.baseSha === m.baseSha);
       const group = groups.get(sha);
       const finish = verdict => {
         group.get(pr.base).verdict = verdict;
@@ -594,9 +596,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         if (targets.length && targets.every(({ verdict: v }) => v.done && (v.by || 'gh') === poster && v.shared === shared)) return;
         if (!dryRun) {
           // 하나의 최신 목록으로 기존 PR의 HEAD·대상과 새로 열린/준비된 대상까지 확인한다.
-          const live = listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
-          if (live.some(p => !group.has(p.base)) || members.some(m =>
-            !live.some(p => p.number === m.number && p.base === m.base && p.baseSha === m.baseSha))) {
+          const live = liveTargets();
+          if (live.some(p => !group.has(p.base)) || members.some(m => !current(live, m))) {
             if (live.length) hold(sha);
             log(`${tag}: 검토 대상이 바뀜, 다음 주기에 다시 확인`);
             return;
@@ -665,14 +666,20 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
                 entry = { result: 'error', attempts };
               }
               if (result) {
-                if (!current()) return;
                 const block = blocking(result.findings).length;
-                const url = JSON.parse(post(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
-                  '-f', 'event=COMMENT', '-f', `body=${redact(reviewBody({ result, sha, risky }), secrets)}`])).html_url;
-                entry = { result: block ? 'block' : 'pass', block, total: result.findings.length, url };
+                entry = { result: block ? 'block' : 'pass', block, total: result.findings.length,
+                  comment: { policy: policyHash(list, rules), body: redact(reviewBody({ result, sha, risky }), secrets) } };
               }
             }
             if (entry.result !== 'error') Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
+            state[key] = { ...entry, at: at() };
+            save();
+          }
+          if (entry.comment) {
+            if (dryRun || !current(liveTargets(), pr)) { log(`${tag}: 의견 게시 보류`); return; }
+            entry.url = JSON.parse(post(['api', '-X', 'POST', `repos/${repo}/pulls/${pr.number}/reviews`, '-f', `commit_id=${sha}`,
+              '-f', 'event=COMMENT', '-f', `body=${entry.comment.body}`])).html_url;
+            delete entry.comment;
             state[key] = { ...entry, at: at() };
             save();
           }

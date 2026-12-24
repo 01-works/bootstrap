@@ -115,16 +115,12 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     for (const [file, text] of Object.entries(extra)) if (cmd === 'gh' && a.includes(`/contents/${file}?`)) return text === null ? notFound : ok(text);
     if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) {
       if (fail.agents) return { status: 1, stdout: '', stderr: 'HTTP 502' };
-      return agentsMd == null ? notFound : ok(agentsMd);
+      return open.agentsMd != null ? ok(open.agentsMd) : agentsMd == null ? notFound : ok(agentsMd);
     }
     if (cmd === 'gh' && args[1] === 'graphql') {
       if (!a.includes('baseRef { target { oid } }') || !a.includes('.baseRef.target.oid')) return { status: 1, stderr: 'missing live base' };
       open.beforeList?.();
       return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
-    }
-    if (cmd === 'gh' && /pulls\/\d+$/.test(a)) {
-      const item = open.list.find(p => p.number === Number(a.split('/').at(-1)));
-      return item ? ok(JSON.stringify({ state: 'open', draft: item.draft, head: { sha: item.sha, repo: { full_name: repo } }, base: { ref: item.liveBase || item.base || 'main' } })) : notFound;
     }
     if (cmd === 'gh' && a.includes('/reviews')) {
       open.afterReview?.();
@@ -475,7 +471,7 @@ test('one ordinary review pins policy and diff to the same base without extra re
   const f = fixture({ prs: [pr(1, 'a'.repeat(40), { baseSha })], files: { 1: ['secure/a'] } });
   assert.equal(await f.go(), 0);
   assert.equal(f.count('codex'), 1);
-  assert.equal(f.count('graphql'), 2);
+  assert.equal(f.count('graphql'), 3);
   assert.equal(f.count(`/contents/${RISK_FILE}?ref=${baseSha}`), 1);
   assert.equal(f.count(`/contents/AGENTS.md?ref=${baseSha}`), 1);
   assert.ok(f.calls.some(c => c.includes('merge-base') && c.at(-1) === baseSha));
@@ -666,6 +662,30 @@ test('a cached blocking verdict clears once after its branch removes the last co
   assert.equal(await f.go(), 0);
   assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success']);
+});
+
+test('a base move before commenting defers the review and only repeats changed inputs', async () => {
+  for (const change of ['none', 'diff', 'rules', 'paths']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'before' });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a', 'docs/b'] }, codexScript: [
+      { check: () => {
+        item.baseSha = 'after';
+        if (change === 'diff') f.open.mergeBase = 'c'.repeat(40);
+        if (change === 'rules') f.open.agentsMd = '## Code Review Rules\nnew rule';
+        if (change === 'paths') f.open.riskText = 'secure/\ndocs/';
+      }, write: { summary: 'original opinion', findings: [] } },
+      { write: { summary: 'updated opinion', findings: [] } },
+    ] });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('/reviews'), 0);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), change === 'none' ? 1 : 2);
+    assert.equal(f.count('/reviews'), 1);
+    assert.ok(f.calls.find(c => c.includes('event=COMMENT')).some(a => a.includes(change === 'none' ? 'original opinion' : 'updated opinion')));
+    assert.equal(f.remote.get(item.sha), 'success');
+  }
 });
 
 test('a moving base invalidates a saved review only if the merge base changes', async () => {
