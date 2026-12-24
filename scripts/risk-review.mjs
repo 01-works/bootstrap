@@ -393,8 +393,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     };
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
-      if (s === 'success') checkLatest(sha);
-      const holdError = s === 'pending' && checkLatest(sha, true);
+      // 차단 게시도 공유 대상의 blockedBy를 바꾸므로 모든 상태에서 최신 차단을 확인한다.
+      const holdError = checkLatest(sha, s === 'pending');
       if (holdError) unknownStatus.add(sha);
       // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료를 무효화한다.
       let changed = !!state[holdKey(sha)];

@@ -1530,6 +1530,26 @@ test('recheck a shared block immediately before reusing a pass after the blockin
   }
 });
 
+test('a terminal sibling error cannot claim a newer block as the reason for a cached pass', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha)];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+    { write: { summary: 'old', findings: [] } },
+    { status: 1, check: () => { f.remote.set(sha, 'failure'); f.statusIds.set(sha, 'later'); } },
+    { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+  ] });
+  assert.equal(await f.go(), 0);
+  prs.push(pr(2, sha, { base: 'release' }));
+  writeFileSync(f.p.stateFile, JSON.stringify({ ...f.state(), [`o/r@release@${sha}`]: { attempts: MAX_ATTEMPTS - 1 } }));
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'failure');
+  assert.equal(f.statusIds.get(sha), 'later');
+  prs.pop();
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  assert.equal(f.count('codex'), 3);
+});
+
 test('a shared commit cannot pass while one target is retrying or ends in error', async () => {
   const sha = 'a'.repeat(40);
   const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
