@@ -116,6 +116,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     for (const [file, text] of Object.entries(extra)) if (cmd === 'gh' && a.includes(`/contents/${file}?`)) return text === null ? notFound : ok(text);
     if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) {
       if (fail.agents) return { status: 1, stdout: '', stderr: 'HTTP 502' };
+      if (typeof agentsMd === 'function') return ok(agentsMd(a.split('?ref=')[1]));
       return open.agentsMd != null ? ok(open.agentsMd) : agentsMd == null ? notFound : ok(agentsMd);
     }
     if (cmd === 'gh' && args[1] === 'graphql') {
@@ -945,19 +946,20 @@ test('a confirmed policy change drains the three active reviews and skips queued
   }
 });
 
-test('a later page already using the updated rules can still start a review', async () => {
-  const prs = [1, 2, 3, 4].map(n => pr(n, String(n).repeat(40), { baseSha: n === 4 ? 'updated' : 'old' }));
-  const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])) });
+test('later pages skip another commit with the old rules but still review one with the updated rules', async () => {
+  const prs = ['old', 'old', 'old', 'other-old', 'updated'].map((baseSha, i) => pr(i + 1, String(i + 1).repeat(40), { baseSha }));
+  const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])),
+    agentsMd: ref => '## Code Review Rules\n' + (['old', 'other-old'].includes(ref) ? 'old rule' : 'new rule') });
   let reads = 0;
   f.open.beforeList = () => {
     if (++reads !== 2) return;
     for (const p of prs) p.baseSha = 'latest';
-    f.open.agentsMd = '## Code Review Rules\nnew rule';
   };
   assert.equal(await f.go(), 0);
   assert.equal(f.count('codex'), 4);
   assert.equal(f.count('event=COMMENT'), 1);
-  assert.equal(f.remote.get(prs[3].sha), 'success');
+  assert.equal(f.remote.has(prs[3].sha), false);
+  assert.equal(f.remote.get(prs[4].sha), 'success');
 });
 
 test('a skipped target cannot let a shared SHA pass and the other target is reused next tick', async () => {
