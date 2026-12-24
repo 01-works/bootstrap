@@ -73,6 +73,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const notFound = { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
   const tokens = [];
   const remote = new Map();
+  const statusIds = new Map();
   const opts_ = [];
   const run = (cmd, args, opts = {}) => {
     calls.push([cmd, ...args]);
@@ -120,7 +121,11 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     if (cmd === 'gh' && args[1] === 'graphql') {
       if (!a.includes('baseRef { target { oid } }') || !a.includes('.baseRef.target.oid')) return { status: 1, stderr: 'missing live base' };
       open.beforeList?.();
-      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
+      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, committedAt: pr.committedAt,
+        riskStatus: pr.branchSha && pr.branchSha !== pr.sha ? 'UNKNOWN'
+          : a.includes('context(name:"risk-review")') ? remote.get(pr.sha)?.toUpperCase() : undefined,
+        riskStatusId: a.includes('.status.context.id') && !fail.lookup ? statusIds.get(pr.sha) : undefined,
+        headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
     }
     if (cmd === 'gh' && a.includes('/reviews')) {
       if (args.includes('repos/o/r/pulls/1/reviews/123')) return ok(JSON.stringify(open.prior));
@@ -135,11 +140,18 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       if (fail.reviewResponse) return { status: 1, stderr: 'timeout' };
       return ok(JSON.stringify({ html_url: 'https://x/review' }));
     }
-    if (cmd === 'gh' && a.includes('/status?per_page=')) return fail.lookup ? { status: 1, stderr: 'HTTP 502' } : ok(remote.get(a.match(/commits\/(\w+)/)[1]) || '');
+    if (cmd === 'gh' && a.includes('/status?per_page=')) {
+      open.beforeStatus?.();
+      if (fail.lookup) return { status: 1, stderr: 'HTTP 502' };
+      const sha = a.match(/commits\/(\w+)/)[1];
+      return ok([remote.get(sha), a.includes('.node_id') && statusIds.get(sha)].filter(Boolean).join('\t'));
+    }
     if (cmd === 'gh' && a.includes('/statuses/')) {
       if (fail.status && fail.status(a)) return { status: 1, stdout: '', stderr: 'HTTP 502' };
-      remote.set(a.match(/statuses\/(\w+)/)[1], a.match(/state=(\w+)/)[1]);
-      return ok('{}');
+      const sha = a.match(/statuses\/(\w+)/)[1];
+      remote.set(sha, a.match(/state=(\w+)/)[1]);
+      statusIds.set(sha, `status-${calls.length}`);
+      return ok(JSON.stringify({ node_id: statusIds.get(sha) }));
     }
     if (cmd === 'gh' && args[0] === 'repo') { mkdirSync(join(args[3], '.git'), { recursive: true }); return ok(''); }
     if (cmd === 'git' && args.includes('fetch') && fail.baseFetch && a.includes('refs/heads/')) return { status: 1, stderr: 'fetch failed' };
@@ -149,8 +161,12 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
     if (cmd === 'git' && args.includes('cat-file') && fail.missingHead) return { status: 1, stderr: 'missing' };
     if (cmd === 'git' && args.includes('rev-parse')) return ok(`${open.head ?? head ?? prs.find(pr => pr.number === fetched).sha}\n`);
+    if (cmd === 'git' && args.includes('--is-ancestor')) return fail.rewind ? { status: 1 } : ok('');
     if (cmd === 'git' && args.includes('merge-base') && fail.mergeBase) return { status: 1, stderr: 'unknown revision' };
-    if (cmd === 'git' && args.includes('merge-base')) return ok(`${open.mergeBase || 'b'.repeat(40)}\n`);
+    if (cmd === 'git' && args.includes('merge-base')) {
+      const bases = open.mergeBase || 'b'.repeat(40);
+      return ok((args.includes('--all') ? bases : bases.split('\n')[0]) + '\n');
+    }
     if (cmd === 'git' && fail.diff && fetched === 2 && args.includes('--name-only')) return { status: 1, stderr: 'diff failed' };
     if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
     if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
@@ -179,7 +195,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
   const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
-  return { home, env, p, calls, runs, logs, remote, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+  return { home, env, p, calls, runs, logs, remote, statusIds, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
     setApp: a => writeFileSync(p.config, JSON.stringify({ repos: [repo], app: a })),
     go: (o = {}) => tick({ home, env, run, log: m => logs.push(m), ...o }) };
 }
@@ -453,6 +469,58 @@ test('an unknown remote status is held and retried without running the model', a
   assert.equal(f.statuses().at(-1).state, 'success');
 });
 
+test('a lookup outage cannot hide a later block behind our own pending status after restart', async () => {
+  for (const remote of ['failure', 'error']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha)];
+    const f = fixture({ prs, files: { 1: ['secure/a'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    assert.equal(await f.go(), 0);
+    prs.push(pr(2, sha));
+    f.remote.set(sha, remote);
+    f.fail.lookup = true;
+    assert.equal(await f.go(), 1);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.equal(await f.go(), 1);
+    assert.equal(f.count('codex'), 1);
+    f.fail.lookup = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    assert.equal(f.count('codex'), 2);
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success', 'pending', 'failure']);
+  }
+});
+
+test('a failed second lookup still revokes inherited success and discards the unverified pass', async () => {
+  for (const newerBlock of [false, true]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha)];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    assert.equal(await f.go(), 0);
+    prs.push(pr(2, sha, { base: 'release' }));
+    let reads = 0;
+    f.open.beforeStatus = () => {
+      if (++reads !== 2) return;
+      if (newerBlock) f.remote.set(sha, 'failure');
+      f.fail.lookup = true;
+    };
+    assert.equal(await f.go(), 1);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.equal(f.state()[`o/r@main@${sha}`], undefined);
+    assert.equal(f.count('codex'), 1);
+    f.fail.lookup = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    assert.equal(f.count('codex'), 2);
+  }
+});
+
 test('only acknowledged holds survive restarts during a status read outage', () => {
   const sha = 'a'.repeat(40);
   const item = pr(1, sha, { headRepo: 'o/r', base: 'main', baseSha: 'main' });
@@ -492,6 +560,22 @@ esac
   assert.equal(run('offline'), 1);
   assert.equal(run('offline'), 1);
   assert.deepEqual(posts().slice(4), ['success', 'pending']);
+});
+
+test('a current GraphQL success overrides an acknowledged hold during a REST outage', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha)];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  f.fail.lookup = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  prs.push(pr(2, sha, { base: 'release' }));
+  f.remote.set(sha, 'success');
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  assert.equal(await f.go(), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending']);
+  assert.equal(f.count('codex'), 0);
 });
 
 test('a recovered lookup overrides a cached hold before another outage', async () => {
@@ -799,7 +883,7 @@ test('a moved target skips a broken mirror only after confirmed removal and pres
   }
 });
 
-test('a base move before commenting defers the review and only repeats changed inputs', async () => {
+test('a base move before commenting defers only changed inputs', async () => {
   for (const change of ['none', 'diff', 'rules', 'paths']) {
     const item = pr(1, 'a'.repeat(40), { baseSha: 'before' });
     const f = fixture({ prs: [item], files: { 1: ['secure/a', 'docs/b'] }, codexScript: [
@@ -812,14 +896,186 @@ test('a base move before commenting defers the review and only repeats changed i
       { write: { summary: 'updated opinion', findings: [] } },
     ] });
     assert.equal(await f.go(), 0);
-    assert.equal(f.count('/reviews'), 0);
-    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(f.count('/reviews'), change === 'none' ? 1 : 0);
+    assert.equal(f.remote.get(item.sha), change === 'none' ? 'success' : 'pending');
     assert.equal(await f.go(), 0);
     assert.equal(await f.go(), 0);
     assert.equal(f.count('codex'), change === 'none' ? 1 : 2);
     assert.equal(f.count('/reviews'), 1);
     assert.ok(f.calls.find(c => c.includes('event=COMMENT')).some(a => a.includes(change === 'none' ? 'original opinion' : 'updated opinion')));
     assert.equal(f.remote.get(item.sha), 'success');
+  }
+});
+
+test('consecutive equivalent advances before the comment and status preserve a block across restarts', async () => {
+  const item = pr(1, 'a'.repeat(40), { baseSha: 'initial' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] }, codex: { summary: 'blocked', findings: [
+    { severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' },
+  ] } });
+  let reads = 0;
+  f.open.beforeList = () => {
+    const next = { 2: 'second', 3: 'third', 5: 'fourth', 6: 'fifth' }[++reads];
+    if (next) item.baseSha = next;
+  };
+  assert.equal(await f.go(), 0);
+  assert.equal(reads, 7);
+  assert.equal(f.remote.get(item.sha), 'failure');
+  assert.equal(f.state()[`o/r@main@${item.sha}`].baseSha, 'fifth');
+  assert.equal(f.count('merge-base --is-ancestor'), 4);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+});
+
+test('an advancing sibling can prove its inputs while its verdict is still pending', async () => {
+  for (const scenario of ['pass', 'block', 'diff', 'policy', 'retry']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const pass = { summary: 'ok', findings: [] };
+    const block = { summary: 'block', findings: [{ severity: 'P1', file: 'b', line: 1, title: 't', detail: 'd' }] };
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+      { write: pass }, scenario === 'retry' ? { status: 1 } : { write: scenario === 'block' ? block : pass },
+    ] });
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== 2) return;
+      prs[1].baseSha = 'advanced';
+      if (scenario === 'diff') f.open.mergeBase = 'c'.repeat(40);
+      if (scenario === 'policy') f.open.agentsMd = '## Code Review Rules\nnew rule';
+    };
+    assert.equal(await f.go(), scenario === 'retry' ? 1 : 0);
+    assert.equal(f.remote.get(sha), scenario === 'pass' ? 'success' : scenario === 'block' ? 'failure' : 'pending');
+    assert.equal(f.count('event=COMMENT'), scenario === 'retry' ? 1 : ['pass', 'block'].includes(scenario) ? 2 : 0);
+    assert.equal(f.count('codex'), 2);
+  }
+});
+
+test('multiple merge bases defer a live post but trigger a fresh review on the next stable tick', async () => {
+  const item = pr(1, 'a'.repeat(40), { baseSha: 'initial' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] }, codexScript: [
+    { check: () => {
+      item.baseSha = 'advanced';
+      f.open.mergeBase = 'b'.repeat(40) + '\n' + 'c'.repeat(40);
+    }, write: { summary: 'old', findings: [] } },
+    { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+  ] });
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  assert.equal(f.count('event=COMMENT'), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'failure');
+  assert.equal(f.count('codex'), 2);
+  assert.equal(f.count('event=COMMENT'), 1);
+});
+
+test('an unknown or unstable target waits and retries without repeating a verified comment or model', async () => {
+  for (const timing of ['comment', 'status']) for (const reason of ['mergeBase', 'agents', 'baseFetch', 'rewind', 'moving']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'old' });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads < (timing === 'comment' ? 2 : 3)) return;
+      item.baseSha = reason === 'moving' ? 'next' + reads : 'next';
+      f.fail[reason] = true;
+    };
+    assert.equal(await f.go(), ['rewind', 'moving'].includes(reason) ? 0 : 1);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(f.count('event=COMMENT'), timing === 'comment' ? 0 : 1);
+    assert.ok(reads <= 5);
+    delete f.open.beforeList;
+    f.fail[reason] = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'success');
+    assert.equal(f.count('event=COMMENT'), 1);
+    assert.equal(f.count('codex'), 1);
+  }
+});
+
+test('fresh reviews cannot overwrite a block arriving before the comment or final status', async () => {
+  for (const remote of ['failure', 'error']) for (const timing of ['comment', 'status', 'not-risky']) {
+    const sha = 'a'.repeat(40);
+    const block = { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] };
+    const f = fixture({ prs: [pr(1, sha)], files: { 1: [timing === 'not-risky' ? 'README.md' : 'secure/a'] },
+      codexScript: [{ write: { summary: 'old', findings: [] } }, { write: block }] });
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== (timing === 'status' ? 3 : 2)) return;
+      f.remote.set(sha, remote);
+      f.statusIds.set(sha, 'newer');
+    };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), remote);
+    assert.equal(f.statusIds.get(sha), 'newer');
+    assert.equal(f.count('event=COMMENT'), timing === 'status' ? 1 : 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), timing === 'not-risky' ? 'success' : 'failure');
+    assert.equal(f.count('codex'), timing === 'not-risky' ? 0 : 2);
+  }
+});
+
+test('a later success cannot outlive failed target validation after a pending hold', async () => {
+  for (const cached of [false, true]) for (const timing of ['comment', 'status', 'outage']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha)];
+    const f = fixture({ prs, files: { 1: ['secure/a'] } });
+    if (cached) {
+      assert.equal(await f.go(), 0);
+      prs.push(pr(2, sha));
+      f.calls.length = 0;
+    }
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== (timing === 'comment' ? 2 : 3)) return;
+      assert.equal(f.remote.get(sha), 'pending');
+      f.remote.set(sha, 'success');
+      f.fail.lookup = timing === 'outage';
+      prs.push(pr(3, sha, { base: 'release' }));
+    };
+    assert.equal(await f.go(), timing === 'outage' ? 1 : 0);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending']);
+    assert.equal(f.count('event=COMMENT'), timing === 'comment' ? 0 : 1);
+  }
+});
+
+test('a change during revalidation prevents posting against a stale snapshot', async () => {
+  for (const timing of ['comment', 'status']) for (const change of ['push', 'branch-ahead', 'new-target', 'retarget', 'draft']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'old' });
+    const prs = [item];
+    const f = fixture({ prs, files: { 1: ['secure/a'] } });
+    let reads = 0;
+    f.open.beforeList = () => {
+      const start = timing === 'comment' ? 2 : 3;
+      if (++reads === start) item.baseSha = 'next';
+      if (reads !== start + 1) return;
+      if (change === 'push') item.sha = 'c'.repeat(40);
+      if (change === 'branch-ahead') item.branchSha = 'c'.repeat(40);
+      if (change === 'new-target') prs.push(pr(2, item.sha, { base: 'release' }));
+      if (change === 'retarget') item.base = 'release';
+      if (change === 'draft') item.draft = true;
+    };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('event=COMMENT'), timing === 'comment' ? 0 : 1);
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending']);
+  }
+});
+
+test('a non-risky verdict cannot pass a changed diff or an unknown live base', async () => {
+  for (const change of ['same', 'diff', 'error']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'old' });
+    const f = fixture({ prs: [item], files: { 1: ['docs/a'] } });
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== 2) return;
+      item.baseSha = 'next';
+      if (change === 'diff') f.open.mergeBase = 'c'.repeat(40);
+      if (change === 'error') f.fail.baseFetch = true;
+    };
+    assert.equal(await f.go(), change === 'error' ? 1 : 0);
+    assert.equal(f.remote.get(item.sha), change === 'same' ? 'success' : 'pending');
+    assert.equal(f.count('codex'), 0);
   }
 });
 
@@ -830,8 +1086,15 @@ test('posted comments and completed statuses retain the policy used to judge the
       { write: { summary: 'old', findings: [] } },
       { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
     ] });
-    if (timing === 'afterComment') f.open.afterReview = () => { item.baseSha = 'after'; };
-    assert.equal(await f.go(), 0);
+    if (timing === 'afterComment') f.open.afterReview = () => {
+      item.baseSha = 'after';
+      if (change === 'rules') f.open.agentsMd = '## Code Review Rules\nnew rule';
+      if (change === 'paths') f.open.riskText = 'secure/\ndocs/';
+      if (change === 'missing') f.fail.status = a => a.includes('state=success');
+    };
+    assert.equal(await f.go(), timing === 'afterComment' && change === 'missing' ? 1 : 0);
+    delete f.open.afterReview;
+    f.fail.status = null;
     assert.equal(f.remote.get(item.sha), timing === 'afterComment' ? 'pending' : 'success');
     if (change === 'missing') {
       const saved = f.state();
@@ -885,16 +1148,17 @@ test('NULs become visible before sizing new and cached comments, with one delive
   writeFileSync(join(f.home, 'gh'), `#!/bin/sh
 case "$*" in
   *graphql*) echo '${JSON.stringify(item)}' ;;
-  *commits/*/status*) echo pending ;;
+  *commits/*/status*) if test -f "$HOME/success"; then echo success; else echo pending; fi ;;
   *contents/.github/risk-paths*) echo secure/ ;;
   *POST*reviews*) for body do :; done; printf '%s' "$body" >> "$HOME/posted"; echo '{"html_url":"https://x/review"}' ;;
-  *statuses/*state=success*) echo '{}' ;;
+  *statuses/*state=success*) echo success >> "$HOME/success"; echo '{}' ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
   const env = { ...f.env, HOME: f.home, PATH: `${f.home}:/usr/bin:/bin` };
   for (let i = 0; i < 2; i++) assert.equal(spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status, 0);
   assert.equal(existsSync(join(f.home, 'unexpected')), false);
+  assert.equal(readFileSync(join(f.home, 'success'), 'utf8'), 'success\n');
   const body = readFileSync(join(f.home, 'posted'), 'utf8').slice(5);
   assert.ok(Buffer.byteLength(body) <= 60000);
   assert.ok(body.includes('구분자\\0끝') && body.includes('생략'));
@@ -992,7 +1256,7 @@ test('a moving base invalidates a saved review only if the merge base changes', 
       if (rewind) f.open.mergeBase = item.baseSha;
     };
     assert.equal(await f.go(), 0);
-    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(f.remote.get(item.sha), rewind ? 'pending' : 'success');
     assert.equal(await f.go(), 0);
     assert.equal(await f.go(), 0);
     assert.equal(f.remote.get(item.sha), 'success');
@@ -1059,7 +1323,167 @@ test('a shared SHA with one unconfigured target stays settled until that target 
   assert.equal(f.count('codex'), 2);
 });
 
-test('a legacy block without comparison evidence waits for a fresh diff before clearing', async () => {
+test('an upgrade keeps pinned decisions and rebuilds only a uniquely determined merge base', async () => {
+  const prs = [1, 2, 3].map(n => pr(n, String(n).repeat(40), { baseSha: 'c'.repeat(40) }));
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'], 3: ['secure/b'] } });
+  assert.equal(await f.go(), 0);
+  const expected = f.state();
+  const saved = f.state();
+  for (const item of prs.slice(0, 2)) delete saved[`o/r@main@${item.sha}`].mergeBase;
+  writeFileSync(f.p.stateFile, JSON.stringify(saved));
+  f.calls.length = 0;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.state(), expected);
+  assert.equal(f.count('merge-base --all'), 2);
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.count('/reviews'), 0);
+  assert.deepEqual(f.statuses(), []);
+});
+
+test('an interrupted shared upgrade leaves a known remote block visible until reconciliation', async () => {
+  for (const remote of ['failure', 'error']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    assert.equal(await f.go(), 0);
+    const saved = f.state();
+    delete saved[`o/r@release@${sha}`].mergeBase;
+    writeFileSync(f.p.stateFile, JSON.stringify(saved));
+    f.remote.set(sha, remote);
+    f.calls.length = 0;
+    f.fail.paths = true;
+    assert.equal(await f.go(), 1);
+    assert.equal(f.remote.get(sha), remote);
+    assert.deepEqual(f.statuses(), []);
+    f.fail.paths = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    assert.equal(f.count('codex'), 1);
+  }
+});
+
+for (const timing of ['before', 'after']) test(`a failure ${timing} recovery overrides the pinned pass when a PR joins`, async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha)];
+  const f = fixture({ prs, files: { 1: ['secure/a'] }, codexScript: [
+    { write: { summary: 'old', findings: [] } },
+    { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+  ] });
+  assert.equal(await f.go(), 0);
+  const saved = f.state();
+  delete saved[`o/r@main@${sha}`].mergeBase;
+  writeFileSync(f.p.stateFile, JSON.stringify(saved));
+  if (timing === 'before') f.remote.set(sha, 'failure');
+  f.calls.length = 0;
+  assert.equal(await f.go(), 0);
+  if (timing === 'after') f.remote.set(sha, 'failure');
+  prs.push(pr(2, sha));
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  assert.equal(f.count('codex'), 1);
+  assert.ok(!f.statuses().some(s => s.state === 'success'));
+});
+
+test('an upgrade cannot infer the diff from a changed base, policy, recipient or ambiguous history', async () => {
+  for (const change of ['base', 'policy', 'shared', 'ambiguous']) {
+    const item = pr(1, 'a'.repeat(40));
+    const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+    assert.equal(await f.go(), 0);
+    const saved = f.state();
+    const entry = saved[`o/r@main@${item.sha}`];
+    delete entry.mergeBase;
+    if (change === 'base') item.baseSha = 'next';
+    if (change === 'policy') f.open.agentsMd = '## Code Review Rules\nnew rule';
+    if (change === 'shared') delete entry.shared;
+    if (change === 'ambiguous') f.open.mergeBase = 'b'.repeat(40) + '\n' + 'c'.repeat(40);
+    writeFileSync(f.p.stateFile, JSON.stringify(saved));
+    f.calls.length = 0;
+    assert.equal(await f.go(), change === 'ambiguous' ? 1 : 0);
+    assert.deepEqual(f.statuses().map(s => s.state), change === 'ambiguous' ? ['pending'] : ['pending', 'success']);
+    assert.equal(f.count('codex'), change === 'ambiguous' ? 0 : 1);
+  }
+});
+
+test('pre-393 URL-only passes survive a failed recheck but never authorize success', async () => {
+  const sha = 'a'.repeat(40);
+  const key = `o/r@main@${sha}`;
+  const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] }, codex: { summary: 'new', findings: [
+    { severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' },
+  ] } });
+  const prior = { result: 'pass', done: true, by: 'gh', total: 0, block: 0, url: 'https://github.com/o/r/pull/1#pullrequestreview-123' };
+  mkdirSync(f.p.state, { recursive: true });
+  writeFileSync(f.p.stateFile, JSON.stringify({ [key]: prior }));
+  f.remote.set(sha, 'success');
+  f.fail.mergeBase = true;
+  assert.equal(await f.go(), 1);
+  assert.deepEqual(f.state()[key], { ...prior, done: false });
+  assert.equal(f.remote.get(sha), 'pending');
+  f.fail.mergeBase = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 1);
+});
+
+test('a disproved diff cannot revive a pass over a later block when the target rewinds', async () => {
+  const item = pr(2, 'a'.repeat(40));
+  const f = fixture({ prs: [item], files: { 2: ['secure/a'] }, codexScript: [
+    { write: { summary: 'old', findings: [] } },
+    { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+  ] });
+  assert.equal(await f.go(), 0);
+  item.baseSha = f.open.mergeBase = 'd'.repeat(40);
+  f.fail.diff = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  f.remote.set(item.sha, 'failure');
+  item.baseSha = 'main';
+  f.open.mergeBase = 'b'.repeat(40);
+  f.fail.diff = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'failure');
+  assert.equal(f.count('codex'), 2);
+  assert.equal(f.count('event=COMMENT'), 2);
+});
+
+test('newer HEADs run first after holds, with stable ties and one review per shared target', async () => {
+  const prs = [null, '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z',
+    '1969-12-31T23:59:59Z', '1970-01-01T00:00:00Z']
+    .map((committedAt, i) => pr(i + 1, String(i + 1).repeat(40), { committedAt }));
+  prs.push({ ...prs[2], number: 7 });
+  const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])) });
+  f.remote.set(prs[0].sha, 'success');
+  assert.equal(await f.go(), 0);
+  assert.ok(f.calls[0].some(a => a.includes('oid committedDate')));
+  assert.ok(f.calls[0].some(a => a.includes('.headRef.target.oid == .headRefOid')));
+  assert.ok(f.calls.findIndex(c => c.includes('state=pending')) < f.calls.findIndex(c => c.includes('fetch')));
+  assert.deepEqual(f.logs.filter(l => l.endsWith('리뷰 시작')).map(l => Number(l.match(/#(\d+)/)[1])), [3, 4, 2, 6, 5, 1]);
+  assert.equal(f.count('event=COMMENT'), 7);
+});
+
+test('legacy completed failures with a current signature reconcile as errors without new attempts', async () => {
+  for (const remote of ['success', 'error', 'pending']) {
+    const sha = 'a'.repeat(40);
+    const key = `o/r@main@${sha}`;
+    const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });
+    mkdirSync(f.p.state, { recursive: true });
+    const shared = JSON.stringify([[`${key}#1`], [key]]);
+    writeFileSync(f.p.stateFile, JSON.stringify({ [key]: { shared, done: true, attempts: MAX_ATTEMPTS } }));
+    f.remote.set(sha, remote);
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'error');
+    assert.equal(f.count('codex'), 0);
+    assert.deepEqual(f.statuses().map(s => s.state), remote === 'success' ? ['pending', 'error'] : remote === 'error' ? [] : ['error']);
+  }
+});
+
+test('a legacy block without comparison evidence waits for a fresh diff and identifiable status before clearing', async () => {
   const sha = 'a'.repeat(40);
   const f = fixture({ prs: [pr(1, sha)], files: { 1: ['README.md'] } });
   mkdirSync(f.p.state, { recursive: true });
@@ -1070,9 +1494,12 @@ test('a legacy block without comparison evidence waits for a fresh diff before c
   assert.equal(f.remote.get(sha), 'failure');
   f.fail.mergeBase = false;
   assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.statusIds.set(sha, 'confirmed');
+  assert.equal(await f.go(), 0);
   assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['success']);
-  assert.equal(f.count('merge-base'), 2);
+  assert.equal(f.count('merge-base'), 3);
   assert.equal(f.count('codex'), 0);
 });
 
@@ -1124,6 +1551,90 @@ test('a shared commit stays blocked across targets until the blocking PR closes'
   assert.equal(f.statuses().at(-1).state, 'success');
   assert.equal(f.count('codex'), 2);
   assert.equal(f.count('/reviews'), 2);
+});
+
+test('a closed blocking sibling cannot explain a newer or unidentified failure on the remaining target', async () => {
+  for (const id of ['newer', null]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const block = { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] };
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+      { write: block }, { write: { summary: 'ok', findings: [] } }, { write: block },
+    ] });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    f.open.list = [prs[1]];
+    f.statusIds.set(sha, id);
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), 3);
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'pending', 'failure']);
+  }
+});
+
+test('recheck a shared block immediately before reusing a pass after the blocking target closes', async () => {
+  for (const change of ['failure', 'error', 'missing', 'outage']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const block = { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] };
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+      { write: block }, { write: { summary: 'ok', findings: [] } }, { write: block },
+    ] });
+    assert.equal(await f.go(), 0);
+    f.open.list = [prs[1]];
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== 2) return;
+      if (change === 'outage') f.fail.lookup = true;
+      else f.statusIds.set(sha, change === 'missing' ? null : 'newer');
+      if (change === 'error') f.remote.set(sha, 'error');
+    };
+    await f.go();
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+    assert.equal(f.count('codex'), 2);
+    f.fail.lookup = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), change === 'outage' ? 'success' : 'failure');
+    assert.equal(f.count('codex'), change === 'outage' ? 2 : 3);
+  }
+});
+
+test('cached comments and success use the same final snapshot for review targets and status', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha)];
+  const f = fixture({ prs, files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  prs.push(pr(2, sha));
+  f.calls.length = 0;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+  const requests = f.calls.filter(c => c[0] === 'gh' && c[1] === 'api');
+  const posts = requests.filter(c => c.includes('event=COMMENT') || c.includes('state=success'));
+  assert.equal(posts.length, 2);
+  for (const post of posts) {
+    const last = requests[requests.indexOf(post) - 1];
+    assert.ok(last.includes('graphql') && last.some(a => a.includes('.status.context.id')));
+  }
+});
+
+test('a terminal sibling error cannot claim a newer block as the reason for a cached pass', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha)];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+    { write: { summary: 'old', findings: [] } },
+    { status: 1, check: () => { f.remote.set(sha, 'failure'); f.statusIds.set(sha, 'later'); } },
+    { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+  ] });
+  assert.equal(await f.go(), 0);
+  prs.push(pr(2, sha, { base: 'release' }));
+  writeFileSync(f.p.stateFile, JSON.stringify({ ...f.state(), [`o/r@release@${sha}`]: { attempts: MAX_ATTEMPTS - 1 } }));
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'failure');
+  assert.equal(f.statusIds.get(sha), 'later');
+  prs.pop();
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  assert.equal(f.count('codex'), 3);
 });
 
 test('a shared commit cannot pass while one target is retrying or ends in error', async () => {
@@ -1190,6 +1701,67 @@ esac
   assert.equal(f.count('codex'), 1);
 });
 
+test('a pending write cannot mask a later block while an unfinished pass survives on disk', async () => {
+  for (const fault of ['before', 'after', 'lookup']) {
+    const sha = 'a'.repeat(40);
+    const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    f.fail.status = a => a.includes('state=success');
+    assert.equal(await f.go(), 1);
+    assert.equal(f.state()[`o/r@main@${sha}`].result, 'pass');
+    const file = f.p.stateFile;
+    const interrupt = () => {
+      renameSync(file, file + '.saved');
+      mkdirSync(file);
+    };
+    f.remote.set(sha, 'failure');
+    f.fail.lookup = fault === 'lookup';
+    f.fail.status = a => {
+      if (fault === 'after' && a.includes('state=pending')) interrupt();
+      return false;
+    };
+    if (fault !== 'after') f.open.beforeList = interrupt;
+    await assert.rejects(f.go());
+    rmdirSync(file);
+    renameSync(file + '.saved', file);
+    delete f.open.beforeList;
+    f.fail.status = null;
+    f.fail.lookup = false;
+    assert.equal(f.remote.get(sha), fault === 'after' ? 'pending' : 'failure');
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    assert.equal(f.count('codex'), 2);
+  }
+});
+
+test('a failed lookup and cache write still hold and recover an inherited success even if the sibling closes', async () => {
+  for (const risky of [false, true]) for (const closed of [false, true]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha)];
+    const f = fixture({ prs, files: { 1: [risky ? 'secure/a' : 'README.md'] } });
+    assert.equal(await f.go(), 0);
+    const file = f.p.stateFile;
+    prs.push(pr(2, sha));
+    f.fail.lookup = true;
+    f.open.beforeList = () => {
+      renameSync(file, file + '.saved');
+      mkdirSync(file);
+      delete f.open.beforeList;
+    };
+    await assert.rejects(f.go());
+    assert.equal(f.remote.get(sha), 'pending');
+    rmdirSync(file);
+    renameSync(file + '.saved', file);
+    f.fail.lookup = false;
+    if (closed) prs.pop();
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), risky ? 2 : 0);
+    assert.equal(f.remote.get(sha), 'success');
+  }
+});
+
 test('a failed cache write still holds inherited success and stops review until the next tick', async () => {
   const sha = 'a'.repeat(40);
   const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
@@ -1233,6 +1805,28 @@ test('a pending sibling that closes does not strand the cached successful check'
   assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success', 'pending', 'success']);
   assert.equal(f.count('codex'), 2);
+});
+
+test('a settled block must not conceal a newer failure from a draft sibling before re-review', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const block = { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] };
+  const pass = { summary: 'ok', findings: [] };
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] },
+    codexScript: [block, pass, pass, block].map(write => ({ write })) });
+  assert.equal(await f.go(), 0);
+  prs[1].draft = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.statusIds.set(sha, 'newer');
+  prs[0].baseSha = 'next';
+  f.open.mergeBase = 'c'.repeat(40);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+  prs[1].draft = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  assert.equal(f.count('codex'), 4);
 });
 
 test('restoring draft targets republishes their block after another base posted success', async () => {

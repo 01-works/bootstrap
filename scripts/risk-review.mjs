@@ -9,7 +9,7 @@
 // "credits": {"keychain": ["GPT_API_KEY_<계정>", ...]}이면 같은 차례를 Infisical 대신 이 기기 로그인 키체인의 키로 한다.
 // OpenAI API 키는 Codex에서 막히는 조직(ChatGPT 구독의 월간 API 크레딧)이 있어 Pi로 부르고, 구독 로그인은 Codex로 한다.
 // launchd는 같은 작업을 겹쳐 띄우지 않는다. 손으로는 --dry-run만 돌린다.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -338,10 +338,22 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
   // 강제 종료로 남은 임시 worktree 폴더를 지운다 (등록은 worktree prune이 정리한다).
   if (!dryRun && existsSync(p.mirrors)) for (const d of readdirSync(p.mirrors)) if (d.startsWith('.review-')) rmSync(join(p.mirrors, d), { recursive: true, force: true });
   const state = readJson(p.stateFile, {});
-  for (const { comment } of Object.values(state)) {
+  for (const entry of Object.values(state)) {
+    // 완료 표시가 해제되기 전에 구버전의 최종 실패를 복원한다.
+    if (entry.done && !entry.result) entry.result = 'error';
+    const { comment } = entry;
     if (comment?.body) comment.body = boundedBody(comment.body, comment.marker);
   }
-  const save = () => { if (!dryRun) { mkdirSync(p.state, { recursive: true }); writeFileSync(p.stateFile, `${JSON.stringify(state, null, 2)}\n`); } };
+  // 갱신 중 종료돼도 직전 판정 전체가 빈 캐시로 바뀌지 않게 같은 디렉터리에서 교체한다.
+  const save = () => {
+    if (dryRun) return;
+    mkdirSync(p.state, { recursive: true });
+    const tmp = `${p.stateFile}.${randomUUID()}`;
+    try {
+      writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+      renameSync(tmp, p.stateFile);
+    } finally { rmSync(tmp, { force: true }); }
+  };
   const at = () => new Date(now()).toISOString();
   // 저장소 전체에서 PR 세 개까지만 실행한다. 같은 PR 또는 같은 판정 키가 목록에 중복돼도 한 번만 본다.
   const active = new Set();
@@ -352,38 +364,80 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     let poster = 'gh';
     // 빈 브랜치 칸은 대상별 판정과 구별되는 SHA 공통 보류 기록이다.
     const holdKey = sha => `${repo}@@${sha}`;
+    const unknownStatus = new Set();
+    const readStatus = sha => gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
+      `.statuses[] | select(.context == "${CONTEXT}") | [.state, .node_id] | @tsv`]).trim().split('\t');
+    // 모델 대기와 git 대조 사이에 새 차단이 올라올 수 있다. 게시할 때는 처음 본 차단 ID만 허용한다.
+    const expectedBlock = new Map();
+    const sameStatus = (expected, remote, id) => {
+      const blocked = remote === 'failure' || remote === 'error';
+      return expected ? blocked && id === expected : !blocked && remote !== 'unknown';
+    };
+    const checkHold = sha => {
+      if (!expectedBlock.has(sha)) return;
+      const expected = expectedBlock.get(sha);
+      let remote, id;
+      try { [remote, id] = readStatus(sha); } catch (e) {
+        // 확인된 차단은 보존한다. 상속된 성공은 이전 통과를 폐기하고 보류한 뒤 이번 검토를 중단한다.
+        if (expected) throw e;
+        return e;
+      }
+      if (!sameStatus(expected, remote, id)) {
+        const error = new Error('검토 상태 변경, 다음 주기에 다시 확인');
+        if (remote === 'success') return error;
+        throw error;
+      }
+    };
+    // 재시작 시 pending과 미게시 통과는 정상적인 재게시 대상으로 보인다. 후속 차단을 가리기 전에 삭제를 확정한다.
+    const mustSaveBeforeHold = new Set();
+    const discard = (sha, key) => {
+      if (state[key]?.result === 'pass' && !state[key].done) mustSaveBeforeHold.add(sha);
+      delete state[key];
+    };
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
-      // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료만 무효화하고 판정은 보존한다.
+      // 의견과 최종 상태는 readyToPost에서 대상과 차단을 같은 요청으로 확인한다.
+      const holdError = s === 'pending' && checkHold(sha);
+      if (holdError) unknownStatus.add(sha);
+      // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료를 무효화한다.
       let changed = !!state[holdKey(sha)];
       delete state[holdKey(sha)];
       for (const pr of pulls) {
         if (pr.sha !== sha) continue;
-        const prior = state[`${repo}@${pr.base}@${sha}`];
+        const key = `${repo}@${pr.base}@${sha}`;
+        const prior = state[key];
+        // 조회하지 못한 후속 차단이 pending에 가려질 수 있다. 전송 전에 같은 SHA의 이전 모델 통과를 무효화한다.
+        if (unknownStatus.has(sha) && prior?.result === 'pass') {
+          discard(sha, key);
+          changed = true;
+          continue;
+        }
         if (!prior?.done) continue;
-        prior.result ||= 'error'; // result가 없는 예전 실패 기록도 보존한다.
         prior.done = false;
         changed = true;
       }
       let saveError;
-      try { if (changed) save(); } catch (e) {
+      try { if (changed || mustSaveBeforeHold.has(sha)) save(); } catch (e) {
         // 로컬 기록 실패 시에도 기존 성공은 보류하되, 이번 주기의 판정 게시는 중단한다.
-        if (s !== 'pending') throw e;
+        if (s !== 'pending' || mustSaveBeforeHold.has(sha)) throw e;
         saveError = e;
       }
-      post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
+      const response = post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
         '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
       if (saveError) throw saveError;
       if (s === 'pending') {
+        expectedBlock.set(sha, null);
         state[holdKey(sha)] = { by: poster };
         save();
+        if (holdError) throw holdError;
       }
+      if (s === 'failure' || s === 'error') return JSON.parse(response || '{}').node_id;
     };
     // 저장한 판정으로 최종 상태를 올린다.
     const finalStatus = (repo, sha, e) => {
       if (e.result === 'not-risky') return status(repo, sha, 'success', '위험 경로 없음');
       if (e.result === 'error') return status(repo, sha, 'error', `리뷰 실패 ${e.attempts}회. 새 커밋을 push하면 다시 시도`);
-      status(repo, sha, e.result === 'block' ? 'failure' : 'success',
+      return status(repo, sha, e.result === 'block' ? 'failure' : 'success',
         e.result === 'block' ? `차단: P0/P1 ${e.block}건` : `통과 (지적 ${e.total}건, 차단 없음)`, e.url);
     };
     if (config.app && !dryRun) {
@@ -412,11 +466,16 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         repository(owner:$owner, name:$name) {
           pullRequests(states:OPEN, first:100, after:$endCursor) {
             pageInfo { hasNextPage endCursor }
-            nodes { number isDraft headRefOid headRepository { nameWithOwner } baseRefName baseRef { target { oid } } }
+            nodes { number isDraft headRefOid headRef { target { ... on Commit { oid committedDate
+              status { context(name:"${CONTEXT}") { state id } } } } }
+              headRepository { nameWithOwner } baseRefName baseRef { target { oid } } }
           }
         }
       }`, '--jq', `.data.repository.pullRequests.nodes[] | {number, draft:.isDraft, sha:.headRefOid,
-        headRepo:.headRepository.nameWithOwner, base:.baseRefName, baseSha:.baseRef.target.oid}`])
+        headRepo:.headRepository.nameWithOwner, base:.baseRefName, baseSha:.baseRef.target.oid,
+        riskStatus:(if .headRef.target.oid == .headRefOid then .headRef.target.status.context.state else "UNKNOWN" end),
+        riskStatusId:(if .headRef.target.oid == .headRefOid then .headRef.target.status.context.id else null end),
+        committedAt:(if .headRef.target.oid == .headRefOid then .headRef.target.committedDate else null end)}`])
       .split('\n').filter(Boolean).map(l => JSON.parse(l));
     let pulls;
     try { pulls = listPulls(); } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
@@ -473,13 +532,20 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     };
     // GitHub 상태는 대상 브랜치를 구분하지 않는다. 같은 SHA의 모든 대상이 통과해야 success를 올린다.
     const groups = new Map();
+    const positiveBySha = new Map();
     const seen = new Set();
     for (const pr of pulls) {
+      // 초안도 저장된 통과를 나중에 다시 쓸 수 있다. 차단 대조에는 같은 SHA의 모든 통과를 포함한다.
+      const key = `${repo}@${pr.base}@${pr.sha}`;
+      if (['pass', 'not-risky'].includes(state[key]?.result)) {
+        if (!positiveBySha.has(pr.sha)) positiveBySha.set(pr.sha, new Set());
+        positiveBySha.get(pr.sha).add(key);
+      }
       if (pr.draft || pr.headRepo !== repo || seen.has(pr.number)) continue;
       seen.add(pr.number);
       if (!groups.has(pr.sha)) groups.set(pr.sha, new Map());
       const group = groups.get(pr.sha);
-      if (!group.has(pr.base)) group.set(pr.base, { ...pr, key: `${repo}@${pr.base}@${pr.sha}`, numbers: new Set() });
+      if (!group.has(pr.base)) group.set(pr.base, { ...pr, key, numbers: new Set() });
       group.get(pr.base).numbers.add(pr.number);
     }
     const pending = new Set();
@@ -515,6 +581,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       return git(mirror, ['rev-parse', 'refs/risk-review/pr']).trim() === sha;
     };
     const unavailable = new Set();
+    // 다른 PR을 저장할 때 비교 근거가 부족한 기록까지 지우지 않는다. 검토에는 사용하지 않는다.
+    const stale = new Set();
+    const cached = key => stale.has(key) ? undefined : state[key];
     const holdBeforeReview = sha => {
       try { hold(sha); } catch (e) {
         failed = true;
@@ -525,33 +594,65 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     for (const [sha, group] of groups) {
       const bases = [...group.values()];
       const keys = bases.map(m => m.key);
+      const positives = [...(positiveBySha.get(sha) || [])];
+      let latest, statusId;
+      const remoteState = () => {
+        if (latest === undefined) [latest, statusId] = readStatus(sha);
+        return latest;
+      };
+      const sameBlock = entry => statusId && entry.by === poster && entry.blockedBy === statusId;
       let shouldHold;
       try {
         // 비교 근거가 없는 구버전 판정은 다시 확인한다. 도구 오류·시도 횟수는 유지한다.
-        for (const key of keys) {
+        const shared = signature(bases, keys.filter(key => state[key]?.done));
+        for (const { key, baseSha } of bases) {
           const entry = state[key];
-          if (['pass', 'block', 'not-risky'].includes(entry?.result) &&
-              (!entry.mergeBase || !(entry.result === 'not-risky' ? entry.list : entry.policy))) delete state[key];
+          if (!entry?.result || entry.result === 'error') continue;
+          const policy = entry.result === 'not-risky' ? entry.list : ['pass', 'block'].includes(entry.result) && entry.policy;
+          if (!policy) { stale.add(key); continue; }
+          if (entry.mergeBase) continue;
+          // 같은 양 끝과 게시 대상을 확인하고 GitHub의 최신 판정도 일치할 때만 git으로 보완한다.
+          const pinned = baseSha && entry.baseSha === baseSha && entry.done && entry.shared === shared && entry.by === poster;
+          const expected = entry.result === 'block' ? 'failure' : 'success';
+          if (!pinned || remoteState() !== expected) stale.add(key);
         }
         // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
-        const shared = signature(bases, keys.filter(key => state[key]?.done));
-        const posted = key => state[key]?.done && state[key].shared === shared;
-        if (keys.some(posted) && bases.every(({ key, baseSha }) => {
+        const posted = key => cached(key)?.done && state[key].shared === shared;
+        const settled = keys.some(posted) && bases.every(({ key, baseSha }) => {
           if (!posted(key)) return patternsFor(baseSha) === null;
           // 비위험 판정은 목록이 바뀌면 git 준비 전에 기존 성공부터 보류한다.
           return state[key].result !== 'not-risky' || patternsFor(baseSha)?.list === state[key].list;
-        })) {
-          needsReconciliation.add(sha);
-          continue;
+        });
+        if (settled) {
+          // 보류 전송과 저장 사이의 장애로 로컬 done만 남아도 GitHub의 실제 상태를 확인한다.
+          const results = keys.filter(posted).map(key => state[key].result);
+          const expected = results.includes('block') ? 'failure' : results.includes('error') ? 'error' : 'success';
+          const mixed = expected !== 'success' && positives.length > 0;
+          if (mixed ? remoteState() === expected && positives.every(key => sameBlock(state[key]))
+            : (latest === undefined && bases.every(m => m.riskStatus?.toLowerCase() === expected)) || remoteState() === expected) {
+            expectedBlock.set(sha, expected === 'success' ? null : statusId || bases[0].riskStatusId);
+            needsReconciliation.add(sha);
+            continue;
+          }
         }
-        const remote = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
-          `.statuses[] | select(.context == "${CONTEXT}") | .state`]).trim();
+        const remote = remoteState();
         if (remote && remote !== 'success') needsReconciliation.add(sha);
-        if (remote === 'pending') pending.add(sha);
-        else if (state[holdKey(sha)]) {
+        // 닫힌 대상의 과거 차단과 후속 차단은 상태 이름이 같다. 게시 응답과 최신 상태의 고유 ID가 같아야 재사용한다.
+        if (remote === 'failure' || remote === 'error') {
+          for (const key of positives) if (!sameBlock(state[key])) discard(sha, key);
+        }
+        if (remote === 'pending') {
+          pending.add(sha);
+          // 정상 보류는 전송 전에 done을 해제한다. 저장 실패 등으로 남은 게시 완료 기록은 신뢰하지 않는다.
+          for (const key of positives) if (state[key]?.done && state[key].result === 'pass') delete state[key];
+        } else if (state[holdKey(sha)]) {
           delete state[holdKey(sha)];
           save();
         }
+        // 원격과 다른 완료 표시는 finish에서도 재게시를 막지 않도록 해제한다.
+        if (settled) for (const key of keys) if (posted(key)) state[key].done = false;
+        if ((remote === 'failure' || remote === 'error') && statusId) expectedBlock.set(sha, statusId);
+        else if (positives.some(key => cached(key))) expectedBlock.set(sha, null);
         // 이미 설정 부재로 보류를 해제한 동일 그룹만 재게시를 생략한다.
         shouldHold = remote === 'success' && !(keys.every(key => !state[key]?.done && state[key]?.shared === shared)
           && bases.every(({ baseSha }) => patternsFor(baseSha) === null));
@@ -560,20 +661,36 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         log(`${repo}@${sha}: 판정 근거 또는 기존 상태 조회 실패 ${e.message}`);
         failed = true;
         unavailable.add(sha);
-        // 조회 실패는 계속 차단한다. 같은 주체가 게시를 확인한 보류만 반복하지 않는다.
-        shouldHold = state[holdKey(sha)]?.by !== poster;
+        // 비교 중 오류가 나도 이미 확인한 차단은 그대로 둔다. 다음 주기에 후속 차단인지 다시 대조해야 한다.
+        if (latest === undefined) {
+          unknownStatus.add(sha);
+          // 실제 HEAD에 새 성공이 보이면 과거 보류 응답으로 현재 상태를 대신할 수 없다.
+          shouldHold = state[holdKey(sha)]?.by !== poster ||
+            pulls.some(p => p.sha === sha && p.headRepo === repo && p.riskStatus === 'SUCCESS');
+        } else shouldHold = !latest || latest === 'success';
       }
       if (shouldHold) holdBeforeReview(sha);
     }
     const policyHash = (list, rules) => createHash('sha256').update(list).update(rules).digest('hex');
+    // 같은 HEAD와 유일한 merge-base가 같으면 리뷰한 diff가 같다. 비교는 브랜치 이름 대신 조회한 커밋에 고정한다.
+    const matchingBase = (mirror, sha, baseSha, entry, risk) => {
+      const base = git(mirror, ['merge-base', '--all', sha, baseSha]).trim();
+      // 복수 기준은 기존 diff와의 동일성을 보장하지 못한다. 재검토로 넘기되 누락된 기준을 추측하지 않는다.
+      if (entry.mergeBase && base.includes('\n')) return null;
+      if (!base || base.includes('\n')) throw new Error('단일 merge-base 확인 실패');
+      if (entry.mergeBase && entry.mergeBase !== base) return null;
+      const same = entry.result === 'not-risky'
+        ? entry.list === risk.list : entry.policy === policyHash(risk.list, rulesFor(baseSha));
+      return same ? base : null;
+    };
     // 새 대상의 보류 처리를 모두 마친 뒤 git 작업을 시작한다. 게시 여부와 무관하게 같은 diff만 재사용한다.
     for (const [sha, group] of groups) {
       if (unavailable.has(sha)) continue;
       let needsHold = false;
       try {
         for (const pr of group.values()) {
-          const entry = state[pr.key];
-          if (!entry?.mergeBase || entry.baseSha === pr.baseSha) continue;
+          const entry = cached(pr.key);
+          if (!entry?.result || entry.result === 'error' || (entry.mergeBase && entry.baseSha === pr.baseSha)) continue;
           const risk = patternsFor(pr.baseSha);
           if (risk === null) continue; // 설정이 없는 대상은 아래 finish(null)에서 함께 처리한다.
           const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
@@ -588,10 +705,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               break;
             }
           }
-          const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
-          const reusable = entry.mergeBase === base && (entry.result === 'not-risky'
-            ? entry.list === risk.list : entry.policy === policyHash(risk.list, rulesFor(pr.baseSha)));
-          if (reusable) entry.baseSha = pr.baseSha;
+          const base = matchingBase(mirror, sha, pr.baseSha, entry, risk);
+          if (base) Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
           else {
             delete state[pr.key];
             needsHold = true;
@@ -609,32 +724,86 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     const open = new Set(pulls.map(pr => `${repo}@${pr.base}@${pr.sha}`));
     for (const sha of groups.keys()) open.add(holdKey(sha));
     for (const key of Object.keys(state)) if (key.startsWith(`${repo}@`) && !open.has(key)) delete state[key];
-    for (const group of groups.values()) for (const pr of group.values()) {
+    // GitHub의 pushedDate는 비어 있다. 댓글·상태로 바뀌는 PR updatedAt 대신 현재 HEAD의 커밋 시각을 쓴다.
+    // 보류·검증 순서는 그대로 두고 모델 대기열만 SHA 단위로 정렬한다.
+    const recent = group => {
+      const time = Date.parse(group.values().next().value.committedAt);
+      return Number.isNaN(time) ? Number.MIN_SAFE_INTEGER : time;
+    };
+    for (const group of [...groups.values()].sort((a, b) => recent(b) - recent(a))) for (const pr of group.values()) {
       const { sha, key, numbers } = pr;
       if (unavailable.has(sha)) continue;
       const tag = `${repo}#${pr.number} ${sha.slice(0, 12)}`;
-      let entry = state[key] || {};
-      // 예전 기록에서 실패가 확정된 것(result 없이 done)은 error 판정으로 본다.
-      if (entry.done && !entry.result) entry = { ...entry, result: 'error' };
+      let entry = cached(key) || {};
       const liveTargets = () => listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
-      const current = (live, m, number) => live.some(p => p.number === number && p.base === m.base && p.baseSha === m.baseSha);
+      const members = [...group.values()];
+      const sameInputs = (m, baseSha) => {
+        const v = m === pr && m.verdict === undefined ? entry : m.verdict ?? m.reviewInputs;
+        if (!v?.mergeBase || !v.baseSha) return false;
+        const risk = patternsFor(baseSha);
+        if (!risk) return false;
+        const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
+        fetchBase(mirror, { base: m.base, baseSha });
+        try { git(mirror, ['merge-base', '--is-ancestor', m.checkedSha || v.baseSha, baseSha]); }
+        catch (e) { if (e.status === 1) return false; throw e; }
+        if (v.result === 'not-risky' && rulesFor(v.baseSha) !== rulesFor(baseSha)) return false;
+        if (!matchingBase(mirror, sha, baseSha, v, risk)) return false;
+        m.checkedSha = baseSha;
+        return true;
+      };
+      const holdAfterChange = () => {
+        // 검증하는 동안 다른 게시자가 보류를 해제했을 수 있다. 실제 보류와 차단만 유지한다.
+        if (pending.has(sha)) {
+          let current;
+          try { [current] = readStatus(sha); } catch (e) {
+            pending.delete(sha);
+            unknownStatus.add(sha);
+            hold(sha);
+            throw e;
+          }
+          if (current === 'pending' || current === 'failure' || current === 'error') return;
+          pending.delete(sha);
+        }
+        hold(sha);
+      };
+      // 의견과 최종 상태 모두 같은 SHA의 전체 대상을 확인한다. 검증 도중 한 번 더 전진하면 한 번만 다시 대조한다.
+      const readyToPost = () => {
+        try {
+          for (let attempt = 0; attempt <= 2; attempt++) {
+            const live = liveTargets();
+            if (!live.length) return false;
+            // push 직후 PR의 headRefOid가 실제 브랜치 끝과 다르면 새 판정도 게시하지 않는다.
+            if (live.some(p => p.riskStatus === 'UNKNOWN')) break;
+            if (live.some(p => !sameStatus(expectedBlock.get(sha), p.riskStatus?.toLowerCase(), p.riskStatusId))) {
+              if (live.some(p => p.riskStatus === 'SUCCESS')) break;
+              return false;
+            }
+            if (live.some(p => !group.get(p.base)?.numbers.has(p.number)) ||
+                members.some(m => [...m.numbers].some(n => !live.some(p => p.number === n && p.base === m.base)))) break;
+            const tips = new Map(live.map(p => [p.base, p.baseSha]));
+            if (live.some(p => !p.baseSha || tips.get(p.base) !== p.baseSha)) break;
+            const moved = members.filter(m => tips.get(m.base) !== (m.checkedSha || m.baseSha));
+            if (!moved.length) return true;
+            if (attempt === 2 || !moved.every(m => sameInputs(m, tips.get(m.base)))) break;
+            // git·규칙을 조회하는 사이 HEAD나 대상이 바뀌었을 수 있어 게시 직전에 목록을 다시 읽는다.
+          }
+        } catch (e) {
+          holdAfterChange();
+          throw e;
+        }
+        holdAfterChange();
+        return false;
+      };
       const finish = verdict => {
         pr.verdict = verdict;
-        const members = [...group.values()];
         if (members.some(m => m.verdict === undefined)) return;
         const targets = members.filter(m => m.verdict);
         if (!targets.length && !needsReconciliation.has(sha)) return;
         const shared = signature(members, targets.map(m => m.key));
         if (targets.length && targets.every(({ verdict: v }) => v.done && (v.by || 'gh') === poster && v.shared === shared)) return;
-        if (!dryRun) {
-          // 하나의 최신 목록으로 기존 PR의 HEAD·대상과 새로 열린/준비된 대상까지 확인한다.
-          const live = liveTargets();
-          if (live.some(p => !group.get(p.base)?.numbers.has(p.number)) ||
-              members.some(m => [...m.numbers].some(n => !current(live, m, n)))) {
-            if (live.length) hold(sha);
-            log(`${tag}: 검토 대상이 바뀜, 다음 주기에 다시 확인`);
-            return;
-          }
+        if (!dryRun && !readyToPost()) {
+          log(`${tag}: 검토 대상이 바뀜, 다음 주기에 다시 확인`);
+          return;
         }
         // 설정이 없는 그룹은 이전 상태만 해제한다. 이전 판정·시도 횟수를 유지하고 검토 완료로 기록하지 않는다.
         if (!targets.length) {
@@ -648,8 +817,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           || results.find(v => v.result === 'pass') || results[0];
         // 커밋 상태는 공유되므로 단일 PR에만 그 PR의 의견 링크를 제공한다.
         const url = members.length === 1 && numbers.size === 1 ? worst.comment?.posts[pr.number]?.url ?? worst.url : undefined;
-        finalStatus(repo, sha, { ...worst, url });
-        for (const m of targets) state[m.key] = { ...m.verdict, done: true, by: poster, shared, at: at() };
+        const blockedBy = finalStatus(repo, sha, { ...worst, url });
+        for (const m of targets) state[m.key] = { ...m.verdict, baseSha: m.checkedSha || m.verdict.baseSha, done: true, by: poster, shared, blockedBy, at: at() };
         save();
         log(`${tag}: ${worst.result}${url ? ` ${url}` : ''}`);
       };
@@ -670,7 +839,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             save();
             throw new Error('의견 게시 여부 재확인 대기');
           }
-          if (!current(liveTargets(), pr, number)) { log(`${repo}#${number}: 의견 게시 보류`); return false; }
+          if (!readyToPost()) { log(`${repo}#${number}: 의견 게시 보류`); return false; }
           delivery.marker ||= reviewMarker(randomUUID());
           delete delivery.missed;
           save();
@@ -710,6 +879,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); return; }
               hold(sha, `리뷰 중: 위험 경로 ${risky.length}개`);
               const rules = rulesFor(pr.baseSha);
+              // 병렬 검토 중인 다른 대상도 입력을 대조할 수 있게 한다. 최종 상태는 여전히 모든 판정을 기다린다.
+              pr.reviewInputs = { baseSha: pr.baseSha, mergeBase: base, policy: policyHash(list, rules) };
               let result;
               try {
                 log(`${tag}: 리뷰 시작`);
@@ -729,7 +900,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               if (result) {
                 const block = blocking(result.findings).length;
                 entry = { result: block ? 'block' : 'pass', block, total: result.findings.length,
-                  policy: policyHash(list, rules), comment: { body: boundedBody(redact(reviewBody({ result, sha, risky }), secrets)), posts: {} } };
+                  policy: pr.reviewInputs.policy, comment: { body: boundedBody(redact(reviewBody({ result, sha, risky }), secrets)), posts: {} } };
               }
             }
             if (entry.result !== 'error') Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
