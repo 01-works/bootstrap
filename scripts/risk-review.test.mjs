@@ -910,6 +910,8 @@ test('a base move before commenting defers only changed inputs', async () => {
 test('a confirmed policy change drains the three active reviews and skips queued work only for that target', async () => {
   for (const change of ['include', 'rules', 'removed']) {
     const prs = [1, 2, 3, 4, 5, 6, 7].map(n => pr(n, String(n).repeat(40), { baseSha: 'old', base: n === 6 ? 'other' : 'main' }));
+    // 페이지 사이에 같은 브랜치가 전진해도 기준이 같은 구커밋은 함께 보류한다.
+    if (change === 'removed') prs[3].baseSha = 'other-old';
     prs[6].headRepo = 'o/next';
     const extra = { 'paths.txt': 'secure/' };
     const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])), riskText: 'include paths.txt', extra });
@@ -941,6 +943,21 @@ test('a confirmed policy change drains the three active reviews and skips queued
     assert.equal(f.count('codex'), change === 'removed' ? 5 : 10);
     assert.equal(f.count('event=COMMENT'), change === 'removed' ? 2 : 7);
   }
+});
+
+test('a later page already using the updated rules can still start a review', async () => {
+  const prs = [1, 2, 3, 4].map(n => pr(n, String(n).repeat(40), { baseSha: n === 4 ? 'updated' : 'old' }));
+  const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])) });
+  let reads = 0;
+  f.open.beforeList = () => {
+    if (++reads !== 2) return;
+    for (const p of prs) p.baseSha = 'latest';
+    f.open.agentsMd = '## Code Review Rules\nnew rule';
+  };
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 4);
+  assert.equal(f.count('event=COMMENT'), 1);
+  assert.equal(f.remote.get(prs[3].sha), 'success');
 });
 
 test('a skipped target cannot let a shared SHA pass and the other target is reused next tick', async () => {
