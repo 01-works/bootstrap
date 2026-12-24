@@ -193,6 +193,43 @@ test('edit-task: --status 요청, 끝이 잘린 내용 거절과 본문 중간 �
   assert.equal(requests.length, count, '끝이 잘린 내용은 서버로 보내지 않는다');
 });
 
+test('edit-task: 편집 원문을 그대로 보내고 충돌하면 재조회·재시도 없이 메시지를 표시한다', async (t) => {
+  const { url, requests } = await withServer(t, ({ body }, res) => {
+    if (body.expect_body === undefined) return json(res, { ok: true, data: { id: 8, warning: '원문 미확인', replaced_body: '이전 내용' } });
+    if (body.expect_body === '') return json(res, { ok: true, data: { id: 8 } });
+    res.writeHead(422);
+    res.end(JSON.stringify({ ok: false, message: '다른 사람이 본문을 수정했습니다.' }));
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const path = join(home, '원문.txt');
+  const args = ['edit-task', '8', '--expect-body-file', path];
+  const missing = await runWs([...args, '--body', '수정'], { home });
+  assert.equal(missing.code, 1);
+  assert.match(missing.stderr, /원문 파일/);
+  const original = '  첫 줄\r\n마지막 줄  \n';
+  writeFileSync(path, original);
+  const noBody = await runWs([...args, '--status', 'done'], { home });
+  assert.equal(noBody.code, 1);
+  assert.equal(requests.length, 0);
+
+  const conflict = await runWs([...args, '--body', '-'], { home, input: '수정\n' });
+  assert.equal(conflict.code, 1);
+  assert.match(conflict.stderr, /다른 사람이 본문을 수정했습니다/);
+  assert.deepEqual(requests.map((r) => r.body), [{ op: 'task_edit', task_id: '8', replace_body: '수정\n', expect_body: original }]);
+
+  writeFileSync(path, '');
+  const first = await runWs([...args, '--body', '첫 본문'], { home });
+  assert.equal(first.code, 0, first.stderr);
+  assert.equal(requests[1].body.expect_body, '');
+
+  const plain = await runWs(['edit-task', '8', '--body', '수정'], { home });
+  assert.equal(plain.code, 0, plain.stderr);
+  const data = JSON.parse(plain.stdout);
+  assert.equal(data.warning, '원문 미확인');
+  assert.equal(data.replaced_body, '이전 내용');
+});
+
 test('schedule --work: Google 캘린더 항목을 빼고 업무 항목에만 web_url을 붙인다', async (t) => {
   const items = [
     { date: '2026-12-18', time: null, kind: '할 일 마감', title: '할 일', parent: '프로젝트', detail: null, amount_krw: null, done: false, url: null, record_kind: 'task', record_id: '21' },
