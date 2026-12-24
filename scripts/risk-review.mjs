@@ -361,14 +361,22 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     let poster = 'gh';
     // 빈 브랜치 칸은 대상별 판정과 구별되는 SHA 공통 보류 기록이다.
     const holdKey = sha => `${repo}@@${sha}`;
+    const unknownStatus = new Set();
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
-      // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료만 무효화하고 판정은 보존한다.
+      // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료를 무효화한다.
       let changed = !!state[holdKey(sha)];
       delete state[holdKey(sha)];
       for (const pr of pulls) {
         if (pr.sha !== sha) continue;
-        const prior = state[`${repo}@${pr.base}@${sha}`];
+        const key = `${repo}@${pr.base}@${sha}`;
+        const prior = state[key];
+        // 조회하지 못한 후속 차단이 pending에 가려질 수 있다. 전송 전에 같은 SHA의 이전 모델 통과를 무효화한다.
+        if (unknownStatus.has(sha) && prior?.result === 'pass') {
+          delete state[key];
+          changed = true;
+          continue;
+        }
         if (!prior?.done) continue;
         prior.result ||= 'error'; // result가 없는 예전 실패 기록도 보존한다.
         prior.done = false;
@@ -581,7 +589,11 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             if (!known) delete state[key];
           }
         }
-        if (remote === 'pending') pending.add(sha);
+        if (remote === 'pending') {
+          pending.add(sha);
+          // 정상 보류는 전송 전에 done을 해제한다. 저장 실패 등으로 남은 게시 완료 기록은 신뢰하지 않는다.
+          for (const key of keys) if (state[key]?.done && state[key].result === 'pass') delete state[key];
+        }
         else if (state[holdKey(sha)]) {
           delete state[holdKey(sha)];
           save();
@@ -596,6 +608,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         unavailable.add(sha);
         // 조회 실패는 계속 차단한다. 같은 주체가 게시를 확인한 보류만 반복하지 않는다.
         shouldHold = state[holdKey(sha)]?.by !== poster;
+        if (latest === undefined) unknownStatus.add(sha);
       }
       if (shouldHold) holdBeforeReview(sha);
     }

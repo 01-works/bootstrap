@@ -457,6 +457,31 @@ test('an unknown remote status is held and retried without running the model', a
   assert.equal(f.statuses().at(-1).state, 'success');
 });
 
+test('a lookup outage cannot hide a later block behind our own pending status after restart', async () => {
+  for (const remote of ['failure', 'error']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha)];
+    const f = fixture({ prs, files: { 1: ['secure/a'] }, codexScript: [
+      { write: { summary: 'old', findings: [] } },
+      { write: { summary: 'new', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } },
+    ] });
+    assert.equal(await f.go(), 0);
+    prs.push(pr(2, sha));
+    f.remote.set(sha, remote);
+    f.fail.lookup = true;
+    assert.equal(await f.go(), 1);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.equal(await f.go(), 1);
+    assert.equal(f.count('codex'), 1);
+    f.fail.lookup = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'failure');
+    assert.equal(f.count('codex'), 2);
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'success', 'pending', 'failure']);
+  }
+});
+
 test('only acknowledged holds survive restarts during a status read outage', () => {
   const sha = 'a'.repeat(40);
   const item = pr(1, sha, { headRepo: 'o/r', base: 'main', baseSha: 'main' });
@@ -1417,6 +1442,31 @@ esac
   assert.equal(saved.comment.posts[1].url, original.comment.posts[1].url);
   assert.equal(existsSync(join(home, 'unexpected')), false);
   assert.equal(f.count('codex'), 1);
+});
+
+test('a failed lookup and cache write still hold an inherited success even if the process exits after posting', async () => {
+  for (const risky of [false, true]) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha)];
+    const f = fixture({ prs, files: { 1: [risky ? 'secure/a' : 'README.md'] } });
+    assert.equal(await f.go(), 0);
+    const file = f.p.stateFile;
+    prs.push(pr(2, sha));
+    f.fail.lookup = true;
+    f.open.beforeList = () => {
+      renameSync(file, file + '.saved');
+      mkdirSync(file);
+      delete f.open.beforeList;
+    };
+    await assert.rejects(f.go());
+    assert.equal(f.remote.get(sha), 'pending');
+    rmdirSync(file);
+    renameSync(file + '.saved', file);
+    f.fail.lookup = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), risky ? 2 : 0);
+    assert.equal(f.remote.get(sha), 'success');
+  }
 });
 
 test('a failed cache write still holds inherited success and stops review until the next tick', async () => {
