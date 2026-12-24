@@ -409,10 +409,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       pending.add(sha);
     };
     // 닫힌 PR의 기록을 지워도 GitHub에는 SHA의 성공이 남는다. 새 대상은 경로 조회·git 준비 전에 확인한다.
+    // 단일 대상도 전체 대상과 실제 판정 대상을 함께 기록한다. 이 정보가 없던 예전 판정은 한 번 다시 게시한다.
+    const signature = (all, reviewed) => JSON.stringify([all.sort(), reviewed.sort()]);
     const unavailable = new Set();
     for (const [sha, group] of groups) {
-      const keys = [...group.keys()].map(base => `${repo}@${base}@${sha}`).sort();
-      const shared = keys.length > 1 ? JSON.stringify(keys) : undefined;
+      const keys = [...group.keys()].map(base => `${repo}@${base}@${sha}`);
+      const shared = signature(keys, keys.filter(key => state[key]?.done));
       let success;
       try {
         // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
@@ -466,7 +468,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         if (members.includes(null)) return;
         const targets = members.filter(m => m.verdict);
         if (!targets.length) return;
-        const shared = members.length > 1 ? JSON.stringify(members.map(m => m.key).sort()) : undefined;
+        const shared = signature(members.map(m => m.key), targets.map(m => m.key));
         if (targets.every(({ verdict: v }) => v.done && (v.by || 'gh') === poster && v.shared === shared)) return;
         if (!dryRun) {
           // 하나의 최신 목록으로 기존 PR의 HEAD·대상과 새로 열린/준비된 대상까지 확인한다.

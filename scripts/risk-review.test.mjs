@@ -162,7 +162,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
   const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
-  return { p, calls, runs, logs, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+  return { p, calls, runs, logs, remote, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
     setApp: a => writeFileSync(p.config, JSON.stringify({ repos: [repo], app: a })),
     go: (o = {}) => tick({ home, env, run, log: m => logs.push(m), ...o }) };
 }
@@ -356,6 +356,39 @@ test('a shared SHA with one unconfigured target stays settled until that target 
   assert.equal(await f.go(), 0);
   assert.equal(f.statuses().at(-1).state, 'success');
   assert.equal(f.count('codex'), 2);
+});
+
+test('legacy done records cannot leave a closed sibling’s success over a blocking verdict', async () => {
+  const sha = 'a'.repeat(40);
+  const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });
+  mkdirSync(f.p.state, { recursive: true });
+  writeFileSync(f.p.stateFile, JSON.stringify({
+    [`o/r@main@${sha}`]: { result: 'block', block: 1, done: true },
+    [`o/r@release@${sha}`]: { result: 'pass', total: 0, done: true },
+  }));
+  f.remote.set(sha, 'success');
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.count('/reviews'), 0);
+});
+
+test('removing and restoring a blocking target configuration refreshes the shared verdict once', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['README.md'], 2: ['secure/b'] },
+    codex: { summary: 'block', findings: [{ severity: 'P1', file: 'b', line: 1, title: 't', detail: 'd' }] } });
+  assert.equal(await f.go(), 0);
+  f.open.noRisk = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success']);
+  f.open.noRisk = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.statuses().at(-1).state, 'failure');
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('/reviews'), 1);
 });
 
 test('a shared commit stays blocked across targets until the blocking PR closes', async () => {
