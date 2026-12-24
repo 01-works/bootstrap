@@ -325,9 +325,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     let poster = 'gh';
     const status = (repo, sha, s, description, url) => {
       if (dryRun) return log(`[dry-run] ${repo}@${sha.slice(0, 12)} ${s}: ${description}`);
-      post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
-        '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
-      // pending을 포함해 새 상태는 초안 등 현재 검토 대상이 아닌 브랜치의 이전 게시도 대체한다.
+      // GitHub가 수락한 뒤 응답이 유실될 수 있다. 전송 전에 같은 SHA의 게시 완료만 무효화하고 판정은 보존한다.
       let changed = false;
       for (const pr of pulls) {
         if (pr.sha !== sha) continue;
@@ -337,7 +335,15 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         prior.done = false;
         changed = true;
       }
-      if (changed) save();
+      let saveError;
+      try { if (changed) save(); } catch (e) {
+        // 로컬 기록 실패 시에도 기존 성공은 보류하되, 이번 주기의 판정 게시는 중단한다.
+        if (s !== 'pending') throw e;
+        saveError = e;
+      }
+      post(['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${s}`, '-f', `context=${CONTEXT}`,
+        '-f', `description=${description.slice(0, 140)}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
+      if (saveError) throw saveError;
     };
     // 저장한 판정으로 최종 상태를 올린다.
     const finalStatus = (repo, sha, e) => {

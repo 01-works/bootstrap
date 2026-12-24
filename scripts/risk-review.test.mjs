@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
@@ -166,7 +166,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
   const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
-  return { p, calls, runs, logs, remote, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+  return { home, env, p, calls, runs, logs, remote, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
     setApp: a => writeFileSync(p.config, JSON.stringify({ repos: [repo], app: a })),
     go: (o = {}) => tick({ home, env, run, log: m => logs.push(m), ...o }) };
 }
@@ -475,6 +475,74 @@ test('a shared commit cannot pass while one target is retrying or ends in error'
   assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending', 'pending', 'error']);
   assert.equal(f.count('codex'), MAX_ATTEMPTS);
+});
+
+test('a pending POST accepted before timeout is reconciled after process restart without another review', async () => {
+  const sha = 'a'.repeat(40);
+  const item = pr(1, sha, { headRepo: 'o/r', base: 'main' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  const key = `o/r@main@${sha}`;
+  const { home, p } = f;
+  const env = { ...f.env, HOME: home, PATH: `${home}:/usr/bin:/bin` };
+  const original = f.state()[key];
+  writeFileSync(join(home, 'remote'), 'success');
+  writeFileSync(join(home, 'gh'), `#!/bin/sh
+set -eu
+cd "$HOME"
+case "$*" in
+  *pulls?state=*) cat pulls ;;
+  *reviews*) echo unexpected >> unexpected; exit 1 ;;
+  *contents/.github/risk-paths*) echo secure/ ;;
+  *commits/*/status*) cat remote ;;
+  *statuses/*state=pending*) echo pending > remote; echo timeout >&2; exit 1 ;;
+  *statuses/*state=success*) echo success > remote ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  writeFileSync(join(home, 'codex'), '#!/bin/sh\necho unexpected >> "$HOME/unexpected"\nexit 1\n', { mode: 0o700 });
+  const run = prs => {
+    writeFileSync(join(home, 'pulls'), prs.map(p => JSON.stringify(p)).join('\n'));
+    return spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status;
+  };
+  assert.equal(run([item, { ...item, number: 2, base: 'release' }]), 1);
+  assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'pending');
+  assert.equal(run([item]), 0);
+  assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'success');
+  const saved = JSON.parse(readFileSync(p.stateFile))[key];
+  assert.equal(saved.done, true);
+  assert.equal(saved.url, original.url);
+  assert.equal(existsSync(join(home, 'unexpected')), false);
+  assert.equal(f.count('codex'), 1);
+});
+
+test('a failed cache write still holds inherited success and stops review until the next tick', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  f.open.list = prs;
+  const file = f.p.stateFile;
+  f.open.beforeList = () => {
+    renameSync(file, file + '.saved');
+    mkdirSync(file);
+    delete f.open.beforeList;
+  };
+  f.fail.status = () => {
+    rmdirSync(file);
+    renameSync(file + '.saved', file);
+    f.fail.status = null;
+    return false;
+  };
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  assert.equal(f.count('codex'), 1);
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('/reviews'), 1);
 });
 
 test('a pending sibling that closes does not strand the cached successful check', async () => {
