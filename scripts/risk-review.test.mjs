@@ -136,8 +136,13 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       return ok('{}');
     }
     if (cmd === 'gh' && args[0] === 'repo') { mkdirSync(join(args[3], '.git'), { recursive: true }); return ok(''); }
+    if (cmd === 'git' && args.includes('fetch') && fail.baseFetch && a.includes('refs/heads/')) return { status: 1, stderr: 'fetch failed' };
+    if (cmd === 'git' && args.includes('fetch') && !a.includes('refs/pull/')) {
+      return ok('');
+    }
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
     if (cmd === 'git' && args.includes('rev-parse')) return ok(`${head ?? prs.find(pr => pr.number === fetched).sha}\n`);
+    if (cmd === 'git' && args.includes('merge-base') && fail.mergeBase) return { status: 1, stderr: 'unknown revision' };
     if (cmd === 'git' && args.includes('merge-base')) return ok(`${open.mergeBase || 'b'.repeat(40)}\n`);
     if (cmd === 'git' && fail.diff && fetched === 2 && args.includes('--name-only')) return { status: 1, stderr: 'diff failed' };
     if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
@@ -411,7 +416,7 @@ test('one ordinary review pins policy and diff to the same base without extra re
   assert.ok(f.calls.some(c => c.includes('merge-base') && c.at(-1) === baseSha));
 });
 
-test('different historical PR base IDs share one current branch policy and do not refetch completed reviews', async () => {
+test('reviews sharing a moved base fetch it once and unchanged ticks do no git or model work', async () => {
   const prs = [1, 2].map(n => pr(n, String(n).repeat(40), { baseRefOid: 'old' + n, baseSha: 'current' }));
   const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
   assert.equal(await f.go(), 0);
@@ -421,8 +426,99 @@ test('different historical PR base IDs share one current branch policy and do no
   for (const item of prs) item.baseSha = 'next';
   assert.equal(await f.go(), 0);
   assert.equal(f.count('/contents/.github/risk-paths?ref=next'), 1);
+  assert.equal(f.count('fetch'), 1);
+  assert.equal(f.count('merge-base'), 2);
+  assert.equal(f.count('codex'), 0);
+  f.calls.length = 0;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('merge-base'), 0);
   assert.equal(f.count('fetch'), 0);
   assert.equal(f.count('codex'), 0);
+});
+
+test('posted non-risky verdicts are invalidated on rewind, including shared SHA republication', async () => {
+  for (const shared of [false, true]) {
+    const sha = 'a'.repeat(40);
+    const item = pr(1, sha, { baseSha: 'b'.repeat(40) });
+    const files = { 1: ['README.md'], 2: ['README.md'] };
+    const prs = shared ? [item, pr(2, sha, { base: 'release' })] : [item];
+    const f = fixture({ prs, files, codex: { summary: 'block', findings: [
+      { severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' },
+    ] } });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'success');
+    f.open.list = [item];
+    item.baseSha = f.open.mergeBase = 'c'.repeat(40);
+    files[1] = ['secure/a'];
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.deepEqual(f.statuses().map(s => s.state), ['success', 'pending', 'failure']);
+    assert.equal(f.count('codex'), 1);
+    assert.equal(f.count('/reviews'), 1);
+  }
+});
+
+test('a posted model verdict waits on an unknown merge base and only re-reviews a changed diff', async () => {
+  const item = pr(1, 'a'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  item.baseSha = 'c'.repeat(40);
+  f.fail.mergeBase = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  assert.equal(f.count('codex'), 1);
+  f.fail.mergeBase = false;
+  f.open.mergeBase = item.baseSha;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'success');
+  assert.equal(f.count('codex'), 2);
+  assert.equal(f.count('/reviews'), 2);
+  assert.equal(f.count('+refs/heads/main:refs/risk-review/base'), 3);
+});
+
+test('a new sibling holds the shared success before revalidating a moving base', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['README.md'] } });
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  f.calls.length = 0;
+  prs[0].baseSha = 'next';
+  f.open.list = prs;
+  assert.equal(await f.go(), 0);
+  const hold = f.calls.findIndex(c => c.includes('state=pending'));
+  assert.ok(hold >= 0 && hold < f.calls.findIndex(c => c.includes('fetch')));
+  assert.equal(f.count('codex'), 0);
+});
+
+test('a failed combined head and base fetch is not repeated for sibling PRs until the next tick', async () => {
+  const prs = [1, 2].map(n => pr(n, String(n).repeat(40)));
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  f.fail.baseFetch = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.count('fetch'), 1);
+  assert.equal(f.count('codex'), 0);
+  f.fail.baseFetch = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 2);
+});
+
+test('a target fetch failure holds all affected successes and the next tick reuses the same diff', async () => {
+  const prs = [1, 2].map(n => pr(n, String(n).repeat(40)));
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  assert.equal(await f.go(), 0);
+  for (const item of prs) item.baseSha = 'next';
+  f.calls.length = 0;
+  f.fail.baseFetch = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.count('fetch'), 1);
+  for (const item of prs) assert.equal(f.remote.get(item.sha), 'pending');
+  f.fail.baseFetch = false;
+  assert.equal(await f.go(), 0);
+  for (const item of prs) assert.equal(f.remote.get(item.sha), 'success');
+  assert.equal(f.count('codex'), 0);
+  assert.equal(f.count('/reviews'), 0);
 });
 
 test('a cached blocking verdict clears once after its branch removes the last configuration', async () => {

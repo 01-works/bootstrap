@@ -447,12 +447,42 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     // 닫힌 PR의 기록을 지워도 GitHub에는 SHA의 성공이 남는다. 새 대상은 경로 조회·git 준비 전에 확인한다.
     // 단일 대상도 전체 대상과 실제 판정 대상을 함께 기록한다. 이 정보가 없던 예전 판정은 한 번 다시 게시한다.
     const signature = (all, reviewed) => JSON.stringify([all.sort(), reviewed.sort()]);
+    // 한 주기에 같은 저장소·대상 커밋은 한 번만 받는다. 실패해도 다른 PR에서 반복하지 않는다.
+    const fetched = new Map();
+    const fetchRefs = (mirror, pr, head = false) => {
+      const { base, baseSha, number } = pr;
+      if (!baseSha) throw new Error('대상 커밋 누락');
+      const first = !fetched.has(baseSha);
+      if (fetched.get(baseSha)) throw fetched.get(baseSha);
+      if (!first && !head) return;
+      try {
+        git(mirror, ['fetch', '--quiet', '--no-tags', 'origin',
+          ...(head ? [`+refs/pull/${number}/head:refs/risk-review/pr`] : []),
+          ...(first ? [`+refs/heads/${base}:refs/risk-review/base`] : [])], { timeout: LONG_TIMEOUT_MS });
+        fetched.set(baseSha, null);
+      } catch (e) {
+        if (first) fetched.set(baseSha, e);
+        throw e;
+      }
+    };
     const unavailable = new Set();
+    const holdBeforeReview = sha => {
+      try { hold(sha); } catch (e) {
+        failed = true;
+        unavailable.add(sha);
+        log(`${repo}@${sha}: 보류 실패 ${e.message}`);
+      }
+    };
     for (const [sha, group] of groups) {
       const bases = [...group.values()];
       const keys = bases.map(m => m.key);
       let success;
       try {
+        // 비교 근거가 없는 구버전 성공은 다시 판정한다. 실패·시도 횟수는 유지한다.
+        for (const key of keys) {
+          const entry = state[key];
+          if (!entry?.mergeBase && ['pass', 'not-risky'].includes(entry?.result)) delete state[key];
+        }
         // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
         const shared = signature(keys, keys.filter(key => state[key]?.done));
         const posted = key => state[key]?.done && state[key].shared === shared;
@@ -472,17 +502,36 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           && bases.every(({ baseSha }) => patternsFor(baseSha) === null));
       } catch (e) {
         // 상태를 확인하지 못해도 이전 성공을 그대로 두지 않는다.
-        log(`${repo}@${sha}: 대상 설정 또는 기존 상태 조회 실패 ${e.message}`);
+        log(`${repo}@${sha}: 판정 근거 또는 기존 상태 조회 실패 ${e.message}`);
         failed = true;
         unavailable.add(sha);
         success = true;
       }
-      if (!success) continue;
-      try { hold(sha); } catch (e) {
+      if (success) holdBeforeReview(sha);
+    }
+    // 새 대상의 보류 처리를 모두 마친 뒤 git 작업을 시작한다. 게시 여부와 무관하게 같은 diff만 재사용한다.
+    for (const [sha, group] of groups) {
+      if (unavailable.has(sha)) continue;
+      let changed = false;
+      try {
+        for (const pr of group.values()) {
+          const entry = state[pr.key];
+          if (!entry?.mergeBase || entry.baseSha === pr.baseSha) continue;
+          const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
+          fetchRefs(mirror, pr);
+          const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
+          if (entry.mergeBase === base) entry.baseSha = pr.baseSha;
+          else {
+            delete state[pr.key];
+            changed = true;
+          }
+        }
+      } catch (e) {
         failed = true;
         unavailable.add(sha);
-        log(`${repo}@${sha}: 보류 실패 ${e.message}`);
+        log(`${repo}@${sha}: 비교 기준 확인 실패 ${e.message}`);
       }
+      if (changed || unavailable.has(sha)) holdBeforeReview(sha);
     }
     // 닫힌 PR과 지난 커밋의 기록은 지운다.
     const open = new Set(pulls.map(pr => `${repo}@${pr.base}@${pr.sha}`));
@@ -557,16 +606,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           if (entry.result === 'not-risky' && !(posted && entry.list === list)) entry = {};
           else if (posted) return finish(entry);
           // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
-          // 검토 중 대상이 이동해 게시를 보류했다면, 기준점이 같은 diff만 재사용한다.
-          const recheck = entry.mergeBase && entry.baseSha !== pr.baseSha;
-          if (!entry.result || recheck) {
+          if (!entry.result) {
             const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
-            git(mirror, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/pull/${pr.number}/head:refs/risk-review/pr`,
-              `+refs/heads/${pr.base}:refs/risk-review/base`], { timeout: LONG_TIMEOUT_MS });
+            fetchRefs(mirror, pr, true);
             // 목록 조회 뒤 push됐으면 이 SHA는 건너뛴다. 새 SHA는 다음 주기에 본다.
             if (git(mirror, ['rev-parse', 'refs/risk-review/pr']).trim() !== sha) { log(`${tag}: head가 바뀜, 다음 주기에 새 커밋을 본다`); return; }
             const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
-            if (recheck && entry.mergeBase === base) return finish({ ...entry, baseSha: pr.baseSha });
             // 이름 바꾸기를 삭제+추가로 보아 위험 경로에서 빼내는 경우도 잡는다.
             // -z: 한글 등 비ASCII 파일명을 따옴표·이스케이프 없이 받는다.
             const files = git(mirror, ['diff', '-z', '--name-only', '--no-renames', base, sha]).split('\0').filter(Boolean);
