@@ -200,6 +200,30 @@ export function reviewBody({ result, sha, risky }) {
   return lines.join('\n');
 }
 
+// 최종 본문은 식별 표시와 줄바꿈을 포함해 UTF-8 60,000바이트 안에 둔다.
+const reviewMarker = id => `<!-- risk-review:${id} -->`;
+function boundedBody(body, marker = reviewMarker('0'.repeat(36))) {
+  const limit = 60000 - Buffer.byteLength(`\n\n${marker}`);
+  if (Buffer.byteLength(body) <= limit) return body;
+  const notice = '\n\n_길이 제한으로 일부 내용을 생략했습니다._';
+  const clip = (text, bytes) => {
+    if (Buffer.byteLength(text) <= bytes) return text;
+    const buf = Buffer.from(text);
+    let end = bytes - 3;
+    while ((buf[end] & 0xc0) === 0x80) end--;
+    return buf.toString('utf8', 0, end) + '…';
+  };
+  // 구버전 캐시에는 렌더링된 본문만 남아 있다. 판정과 차단 지적을 긴 요약·경로보다 먼저 배치한다.
+  const [title, ...lines] = body.split('\n');
+  const table = lines.lastIndexOf('|---|---|---|');
+  const rows = table < 0 ? [] : lines.slice(table + 1).filter(line => /^\| P[0-3] \|/.test(line))
+    .sort((a, b) => a.charCodeAt(3) - b.charCodeAt(3));
+  const parts = [title];
+  if (rows.length) parts.push('', '| 심각도 | 위치 | 내용 |', '|---|---|---|', rows.map(row => clip(row, 4096)).join('\n'));
+  parts.push('', lines.filter(line => !line.startsWith('|')).join('\n'));
+  return clip(parts.join('\n'), limit - Buffer.byteLength(notice)) + notice;
+}
+
 // Pi는 출력 스키마를 강제하지 못한다. 답 전체가 JSON 객체 하나이거나 그것을 감싼 코드 울타리 하나일 때만 받고,
 // 중복 키(뒤 값이 앞 값을 덮음)도 거절한다. 형식은 review()의 valid가 스키마대로 검사한다.
 export function parseJsonReply(text) {
@@ -313,6 +337,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
   // 강제 종료로 남은 임시 worktree 폴더를 지운다 (등록은 worktree prune이 정리한다).
   if (!dryRun && existsSync(p.mirrors)) for (const d of readdirSync(p.mirrors)) if (d.startsWith('.review-')) rmSync(join(p.mirrors, d), { recursive: true, force: true });
   const state = readJson(p.stateFile, {});
+  for (const { comment } of Object.values(state)) {
+    if (comment?.body) comment.body = boundedBody(comment.body, comment.marker);
+  }
   const save = () => { if (!dryRun) { mkdirSync(p.state, { recursive: true }); writeFileSync(p.stateFile, `${JSON.stringify(state, null, 2)}\n`); } };
   const at = () => new Date(now()).toISOString();
   // 저장소 전체에서 PR 세 개까지만 실행한다. 같은 PR 또는 같은 판정 키가 목록에 중복돼도 한 번만 본다.
@@ -678,7 +705,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               if (result) {
                 const block = blocking(result.findings).length;
                 entry = { result: block ? 'block' : 'pass', block, total: result.findings.length,
-                  policy: policyHash(list, rules), comment: { body: redact(reviewBody({ result, sha, risky }), secrets) } };
+                  policy: policyHash(list, rules), comment: { body: boundedBody(redact(reviewBody({ result, sha, risky }), secrets)) } };
               }
             }
             if (entry.result !== 'error') Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
@@ -693,8 +720,15 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             const existing = comment.marker && gh(['api', '--paginate', `${path}?per_page=100`, '--jq',
               `.[] | select(.commit_id == "${sha}" and (.body // "" | contains(${JSON.stringify(comment.marker)}))) | .html_url`]).trim();
             if (!existing) {
+              // GitHub 목록 반영이 늦으면 다음 주기에 한 번 더 확인한 뒤에만 같은 표시로 재전송한다.
+              if (comment.marker && !comment.missed) {
+                comment.missed = true;
+                save();
+                throw new Error('의견 게시 여부 재확인 대기');
+              }
               if (!current(liveTargets(), pr)) { log(`${tag}: 의견 게시 보류`); return; }
-              comment.marker ||= `<!-- risk-review:${randomUUID()} -->`;
+              comment.marker ||= reviewMarker(randomUUID());
+              delete comment.missed;
               save();
             }
             entry.url = existing || JSON.parse(post(['api', '-X', 'POST', path, '-f', `commit_id=${sha}`,

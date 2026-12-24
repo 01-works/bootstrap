@@ -125,8 +125,10 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     if (cmd === 'gh' && a.includes('/reviews')) {
       if (!args.includes('POST')) {
         if (fail.reviewLookup) return { status: 1, stderr: 'HTTP 502' };
+        if (fail.delayed) return ok('');
         return ok(open.marker && a.includes(open.marker) ? 'https://x/review' : '');
       }
+      if (Buffer.byteLength(args.find(x => x.startsWith('body=')).slice(5)) > 65536) return { status: 1, stderr: 'HTTP 422' };
       open.marker = a.match(/<!-- risk-review:[\w-]+ -->/)?.[0];
       open.afterReview?.();
       if (fail.reviewResponse) return { status: 1, stderr: 'timeout' };
@@ -736,6 +738,63 @@ test('unverified rules hold a posted pass until the target tree confirms absence
   assert.equal(f.count('event=COMMENT'), 1);
 });
 
+test('oversized multilingual comments prioritize blocking evidence and recover old caches across restarts', async () => {
+  const long = '검토対象📝'.repeat(15000);
+  const item = pr(1, 'a'.repeat(40));
+  const f = fixture({ prs: [item], files: { 1: ['secure/' + long] }, codex: {
+    summary: '| P0 | unrelated example |\n' + long, findings: [
+      { severity: 'P2', file: 'other', line: 1, title: 'minor', detail: long },
+      { severity: 'P1', file: 'secure/a', line: 42, title: '핵심 원인', detail: long },
+      { severity: 'P0', file: 'secure/b', line: 7, title: '차단 근거', detail: long },
+    ],
+  } });
+  f.fail.reviewResponse = true;
+  assert.equal(await f.go(), 1);
+  const saved = f.state();
+  const { comment } = saved[`o/r@main@${item.sha}`];
+  const check = body => {
+    assert.ok(Buffer.byteLength(body) <= 60000);
+    assert.match(body, /차단/);
+    assert.match(body, /P1 .*secure\/a:42.*핵심 원인/);
+    assert.match(body, /P0 .*secure\/b:7.*차단 근거/);
+    assert.match(body, /생략/);
+    assert.doesNotMatch(body, /unrelated example/);
+    assert.ok(body.isWellFormed() && !body.includes('�'));
+  };
+  check(comment.body);
+  // 구버전 캐시에서 게시 거절된 본문을 복원한다.
+  comment.body = reviewBody({ result: { summary: long, findings: [
+    { severity: 'P1', file: 'secure/a', line: 42, title: '핵심 원인', detail: long },
+    { severity: 'P0', file: 'secure/b', line: 7, title: '차단 근거', detail: long },
+  ] }, sha: item.sha, risky: ['secure/a'] });
+  writeFileSync(f.p.stateFile, JSON.stringify(saved));
+  f.open.marker = null;
+  f.fail.reviewResponse = false;
+  // 별도 CLI 프로세스에서 캐시를 읽고 첫 조회가 비어도 재전송하지 않는다.
+  writeFileSync(join(f.home, 'gh'), `#!/bin/sh
+case "$*" in
+  *graphql*) echo '${JSON.stringify({ ...item, headRepo: 'o/r', base: 'main', baseSha: 'main' })}' ;;
+  *commits/*/status*) echo pending ;;
+  *contents/.github/risk-paths*) echo secure/ ;;
+  *--paginate*reviews*) exit 0 ;;
+  *) touch "$HOME/unexpected"; exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const env = { ...f.env, HOME: f.home, PATH: `${f.home}:/usr/bin:/bin` };
+  assert.equal(spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status, 1);
+  assert.equal(existsSync(join(f.home, 'unexpected')), false);
+  check(f.state()[`o/r@main@${item.sha}`].comment.body);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(item.sha), 'failure');
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 2);
+  for (const c of f.calls.filter(c => c.includes('event=COMMENT'))) {
+    const body = c.find(a => a.startsWith('body=')).slice(5);
+    check(body);
+    assert.ok(body.endsWith(comment.marker));
+  }
+});
+
 test('a lost review response reuses the accepted comment after lookup recovery', async () => {
   const item = pr(1, 'a'.repeat(40));
   const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
@@ -746,6 +805,11 @@ test('a lost review response reuses the accepted comment after lookup recovery',
   assert.equal(await f.go(), 1);
   assert.equal(f.remote.get(item.sha), 'pending');
   f.fail.reviewLookup = false;
+  f.fail.delayed = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(item.sha), 'pending');
+  assert.equal(f.count('event=COMMENT'), 1);
+  f.fail.delayed = false;
   item.baseSha = 'next';
   assert.equal(await f.go(), 0);
   assert.equal(await f.go(), 0);
