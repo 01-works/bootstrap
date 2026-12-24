@@ -603,9 +603,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     // 다른 PR을 저장할 때 비교 근거가 부족한 기록까지 지우지 않는다. 검토에는 사용하지 않는다.
     const stale = new Set();
     const settings = `${reviewSettings(repo, config.claude)}:`;
-    const classified = entry => String(entry.list).startsWith(CLASSIFIER);
+    const classified = entry => typeof entry.list === 'string' && entry.list.startsWith(CLASSIFIER) && /^[0-9a-f]{32}$/.test(entry.list);
     // 재사용할 수 있는 온전한 판정 기록인지 본다. 옛 형식·다른 리뷰 규칙·손상·판정과 차단 수가 어긋난 기록은 모두 다시 확인한다.
-    const usable = entry => entry.result === 'not-risky' ? classified(entry)
+    // 비위험 판정과 최종 오류에는 모델 판정의 흔적이 없어야 하고, 최종 오류에는 비교 기준도 없어야 한다.
+    const unreviewed = entry => !['block', 'total', 'policy', 'comment', 'url'].some(field => field in entry);
+    const usable = entry => entry.result === 'not-risky' ? classified(entry) && unreviewed(entry)
+      : entry.result === 'error' ? unreviewed(entry) && !entry.mergeBase
       : typeof entry.policy === 'string' && entry.policy.startsWith(settings) && /^[0-9a-f]{64}$/.test(entry.policy.slice(settings.length))
         && [entry.block, entry.total].every(n => Number.isInteger(n) && n >= 0) && entry.total >= entry.block
         && entry.result === (entry.block ? 'block' : 'pass');
@@ -633,9 +636,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         const shared = signature(bases, keys.filter(key => state[key]?.done));
         for (const { key, baseSha } of bases) {
           const entry = state[key];
-          if (!entry?.result || entry.result === 'error') continue;
+          if (!entry?.result) continue;
           if (!usable(entry)) { stale.add(key); continue; }
-          if (entry.mergeBase) continue;
+          if (entry.mergeBase || entry.result === 'error') continue;
           // 같은 양 끝과 게시 대상을 확인하고 GitHub의 최신 판정도 일치할 때만 git으로 보완한다.
           const pinned = baseSha && entry.baseSha === baseSha && entry.done && entry.shared === shared && entry.by === poster;
           const expected = entry.result === 'block' ? 'failure' : 'success';
@@ -897,7 +900,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         try {
           // 목록은 PR이 아니라 병합 대상 브랜치에서 읽는다.
           // 주기 시작 때 이 대상 커밋과 대조를 마친 판정은 다시 조회하지 않는다.
-          const risk = entry.mergeBase && entry.baseSha === pr.baseSha ? entry : patternsFor(pr.baseSha);
+          const risk = usable(entry) && entry.mergeBase && entry.baseSha === pr.baseSha ? entry : patternsFor(pr.baseSha);
           if (risk === null) return finish(null);
           // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
           if (!entry.result) {

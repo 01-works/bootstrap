@@ -1299,6 +1299,42 @@ test('a changed or unprovable review input always gets a fresh review before any
   }
 });
 
+test('a damaged record on the same target commit is reviewed again instead of passing, failing for good or stopping the tick', async () => {
+  const ok = { summary: 'ok', findings: [] };
+  const damages = {
+    '차단 기록의 result만 비위험': [p1, e => { e.result = 'not-risky'; }],
+    '차단 수만 남은 비위험': [p1, e => { e.result = 'not-risky'; delete e.policy; delete e.comment; delete e.total; }],
+    '코멘트만 남은 비위험': [p1, e => { e.result = 'not-risky'; delete e.policy; delete e.block; delete e.total; }],
+    '접두사만 남은 list': [null, e => { e.list = e.list.slice(0, 16); }],
+    '뒤가 다른 형식인 list': [null, e => { e.list = `${e.list.slice(0, 16)}${'z'.repeat(16)}`; }],
+    '배열인 list': [null, e => { e.list = [e.list]; }],
+    'result 없는 미게시 통과': [ok, e => { delete e.result; e.done = false; }],
+    'result 없는 게시된 통과': [ok, e => { delete e.result; }],
+    'result 없는 게시된 차단': [p1, e => { delete e.result; }],
+    'result 없는 미게시 비위험': [null, e => { delete e.result; e.done = false; }],
+    'result 없는 게시된 비위험': [null, e => { delete e.result; }],
+  };
+  for (const [name, [first, damage]] of Object.entries(damages)) {
+    const sha = 'a'.repeat(40);
+    const files = { 1: [first ? 'secure/a' : 'docs/a'] };
+    const f = fixture({ prs: [pr(1, sha)], files, codexScript: [...first ? [{ write: first }] : [], { write: p1 }] });
+    assert.equal(await f.go(), 0);
+    const saved = f.state();
+    damage(saved[`o/r@main@${sha}`]);
+    writeFileSync(f.p.stateFile, JSON.stringify(saved));
+    // 비위험 기록은 git으로 다시 계산하므로, 다시 계산했는지 드러나게 파일을 위험하게 바꾼다.
+    files[1] = ['secure/a'];
+    f.calls.length = 0;
+    assert.equal(await f.go(), 0, name);
+    assert.equal(f.count('codex'), 1, name);
+    assert.equal(f.remote.get(sha), 'failure', name);
+    assert.ok(!f.statuses().some(s => s.state === 'success' || s.state === 'error'), name);
+    f.calls.length = 0;
+    assert.equal(await f.go(), 0, name);
+    assert.equal(f.count('codex'), 0, `${name}: 다시 검토한 판정은 재사용`);
+  }
+});
+
 test('a verdict whose risky files cannot be recomputed is held, then reused once git recovers', async () => {
   for (const codex of [{ summary: 'ok', findings: [] }, p1]) {
     const item = pr(2, 'a'.repeat(40), { baseSha: 'before' });
