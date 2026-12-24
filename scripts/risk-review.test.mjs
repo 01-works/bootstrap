@@ -865,6 +865,43 @@ test('unverified rules hold a posted pass until the target tree confirms absence
   assert.equal(f.count('event=COMMENT'), 1);
 });
 
+test('NULs become visible before sizing new and cached comments, with one delivery across restarts', async () => {
+  const item = pr(1, 'a'.repeat(40), { headRepo: 'o/r', base: 'main', baseSha: 'main' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] }, codex: { summary: '구분자\0끝', findings: [] } });
+  let reads = 0;
+  f.open.beforeList = () => { if (++reads === 2) item.draft = true; };
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('event=COMMENT'), 0);
+  const saved = f.state();
+  const key = `o/r@main@${item.sha}`;
+  const { comment } = saved[key];
+  assert.ok(comment.body.includes('구분자\\0끝'));
+  // 치환 전에는 한도 이내였던 이전 버전의 캐시를 실제 CLI에서 다시 읽는다.
+  comment.body = comment.body.replace('\\0', '\0') + '\0'.repeat(31000);
+  writeFileSync(f.p.stateFile, JSON.stringify(saved));
+  item.draft = false;
+  writeFileSync(join(f.home, 'codex'), '#!/bin/sh\ntouch "$HOME/unexpected"\nexit 1\n', { mode: 0o700 });
+  writeFileSync(join(f.home, 'gh'), `#!/bin/sh
+case "$*" in
+  *graphql*) echo '${JSON.stringify(item)}' ;;
+  *commits/*/status*) echo pending ;;
+  *contents/.github/risk-paths*) echo secure/ ;;
+  *POST*reviews*) for body do :; done; printf '%s' "$body" >> "$HOME/posted"; echo '{"html_url":"https://x/review"}' ;;
+  *statuses/*state=success*) echo '{}' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  const env = { ...f.env, HOME: f.home, PATH: `${f.home}:/usr/bin:/bin` };
+  for (let i = 0; i < 2; i++) assert.equal(spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status, 0);
+  assert.equal(existsSync(join(f.home, 'unexpected')), false);
+  const body = readFileSync(join(f.home, 'posted'), 'utf8').slice(5);
+  assert.ok(Buffer.byteLength(body) <= 60000);
+  assert.ok(body.includes('구분자\\0끝') && body.includes('생략'));
+  const restored = f.state()[key].comment;
+  assert.equal(body, restored.body + '\n\n' + restored.posts[1].marker);
+});
+
 test('oversized multilingual comments prioritize blocking evidence and recover old caches across restarts', async () => {
   const long = '검토対象📝'.repeat(15000);
   const item = pr(1, 'a'.repeat(40));

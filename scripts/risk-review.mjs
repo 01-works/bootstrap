@@ -203,6 +203,7 @@ export function reviewBody({ result, sha, risky }) {
 // 최종 본문은 식별 표시와 줄바꿈을 포함해 UTF-8 60,000바이트 안에 둔다.
 const reviewMarker = id => `<!-- risk-review:${id} -->`;
 function boundedBody(body, marker = reviewMarker('0'.repeat(36))) {
+  body = body.replaceAll('\0', '\\0'); // gh 인자에는 실제 NUL을 전달할 수 없다.
   const limit = 60000 - Buffer.byteLength(`\n\n${marker}`);
   if (Buffer.byteLength(body) <= limit) return body;
   const notice = '\n\n_길이 제한으로 일부 내용을 생략했습니다._';
