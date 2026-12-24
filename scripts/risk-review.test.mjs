@@ -662,14 +662,44 @@ test('a target fetch failure holds all affected successes and the next tick reus
 });
 
 test('a cached blocking verdict clears once after its branch removes the last configuration', async () => {
-  const item = pr(1, 'a'.repeat(40), { base: 'release' });
+  const item = pr(1, 'a'.repeat(40), { base: 'release', baseSha: 'before' });
   const f = fixture({ prs: [item], files: { 1: ['secure/a'] },
     codex: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } });
   assert.equal(await f.go(), 0);
+  item.baseSha = 'release';
   f.open.noRisk = true;
+  f.fail.mergeBase = true;
   assert.equal(await f.go(), 0);
   assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success']);
+});
+
+test('a moved target skips a broken mirror only after confirmed removal and preserves sibling blocks', async () => {
+  for (const shared of [false, true]) {
+    const item = pr(1, 'a'.repeat(40), { base: 'release', baseSha: 'before' });
+    const prs = shared ? [item, pr(2, item.sha)] : [item];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] },
+      codex: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'failure');
+    f.calls.length = 0;
+    f.fail.baseFetch = true;
+    item.baseSha = 'configured';
+    assert.equal(await f.go(), 1);
+    assert.equal(f.count('fetch'), 1);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    item.baseSha = 'release';
+    f.open.noRisk = true;
+    f.fail.tree = true;
+    assert.equal(await f.go(), 1);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    f.fail.tree = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('fetch'), 1);
+    assert.equal(f.count('codex'), 0);
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', shared ? 'failure' : 'success']);
+  }
 });
 
 test('a base move before commenting defers the review and only repeats changed inputs', async () => {
