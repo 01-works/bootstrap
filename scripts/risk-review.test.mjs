@@ -116,6 +116,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     for (const [file, text] of Object.entries(extra)) if (cmd === 'gh' && a.includes(`/contents/${file}?`)) return text === null ? notFound : ok(text);
     if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) {
       if (fail.agents) return { status: 1, stdout: '', stderr: 'HTTP 502' };
+      if (typeof agentsMd === 'function') return ok(agentsMd(a.split('?ref=')[1]));
       return open.agentsMd != null ? ok(open.agentsMd) : agentsMd == null ? notFound : ok(agentsMd);
     }
     if (cmd === 'gh' && args[1] === 'graphql') {
@@ -904,6 +905,105 @@ test('a base move before commenting defers only changed inputs', async () => {
     assert.equal(f.count('/reviews'), 1);
     assert.ok(f.calls.find(c => c.includes('event=COMMENT')).some(a => a.includes(change === 'none' ? 'original opinion' : 'updated opinion')));
     assert.equal(f.remote.get(item.sha), 'success');
+  }
+});
+
+test('a confirmed policy change drains the three active reviews and skips queued work only for that target', async () => {
+  for (const change of ['include', 'rules', 'removed']) {
+    const prs = [1, 2, 3, 4, 5, 6, 7].map(n => pr(n, String(n).repeat(40), { baseSha: 'old', base: n === 6 ? 'other' : 'main' }));
+    // 페이지 사이에 같은 브랜치가 전진해도 기준이 같은 구커밋은 함께 보류한다.
+    if (change === 'removed') prs[3].baseSha = 'other-old';
+    prs[6].headRepo = 'o/next';
+    const extra = { 'paths.txt': 'secure/' };
+    const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])), riskText: 'include paths.txt', extra });
+    writeFileSync(f.p.config, JSON.stringify({ repos: ['o/r', 'o/next'] }));
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== 2) return;
+      for (const p of prs.slice(0, 5)) p.baseSha = 'release';
+      if (change === 'include') extra['paths.txt'] += '\ndocs/';
+      if (change === 'rules') f.open.agentsMd = '## Code Review Rules\nchanged';
+      if (change === 'removed') f.open.noRisk = true;
+    };
+    f.remote.set(prs[3].sha, 'success');
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), 5, change);
+    assert.equal(f.count('event=COMMENT'), 2);
+    assert.equal(f.remote.get(prs[5].sha), 'success');
+    assert.equal(f.remote.get(prs[6].sha), 'success');
+    assert.equal(f.remote.get(prs[3].sha), 'pending');
+    assert.equal(f.remote.has(prs[4].sha), false);
+    for (const p of prs.slice(0, 3)) {
+      const saved = f.state()[`o/r@main@${p.sha}`];
+      assert.equal(saved.result, 'pass');
+      assert.equal(saved.baseSha, 'old');
+      assert.equal(f.remote.get(p.sha), 'pending');
+    }
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), change === 'removed' ? 5 : 10);
+    assert.equal(f.count('event=COMMENT'), change === 'removed' ? 2 : 7);
+  }
+});
+
+test('later pages skip another commit with the old rules but still review one with the updated rules', async () => {
+  const prs = ['old', 'old', 'old', 'other-old', 'updated'].map((baseSha, i) => pr(i + 1, String(i + 1).repeat(40), { baseSha }));
+  const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])),
+    agentsMd: ref => '## Code Review Rules\n' + (['old', 'other-old'].includes(ref) ? 'old rule' : 'new rule') });
+  let reads = 0;
+  f.open.beforeList = () => {
+    if (++reads !== 2) return;
+    for (const p of prs) p.baseSha = 'latest';
+  };
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 4);
+  assert.equal(f.count('event=COMMENT'), 1);
+  assert.equal(f.remote.has(prs[3].sha), false);
+  assert.equal(f.remote.get(prs[4].sha), 'success');
+});
+
+test('a skipped target cannot let a shared SHA pass and the other target is reused next tick', async () => {
+  const prs = [1, 2, 3, 4].map(n => pr(n, String(n).repeat(40)));
+  const sha = prs[3].sha;
+  prs.push(pr(5, sha, { base: 'other' }));
+  const pass = { write: { summary: 'ok', findings: [] } };
+  const block = { write: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } };
+  const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])),
+    codexScript: [pass, pass, pass, pass, pass, pass, pass, block] });
+  f.open.afterReview = () => {
+    for (const p of prs.slice(0, 4)) p.baseSha = 'next';
+    f.open.agentsMd = '## Code Review Rules\nnew rule';
+  };
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 4);
+  assert.equal(f.remote.get(sha), 'pending');
+  assert.equal(f.state()[`o/r@other@${sha}`].result, 'pass');
+  assert.equal(f.state()[`o/r@main@${sha}`], undefined);
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 8);
+  assert.equal(f.remote.get(sha), 'failure');
+});
+
+test('a harmless advance, individual change or unavailable evidence does not drain the queue', async () => {
+  for (const change of ['equivalent', 'push', 'diff', 'lookup', 'rewind']) {
+    const prs = [1, 2, 3, 4].map(n => pr(n, String(n).repeat(40)));
+    const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])) });
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== 2) return;
+      prs[0].baseSha = 'release';
+      f.open.riskText = '# comment\nsecure/\n';
+      f.open.agentsMd = '## Other\nignored';
+      if (change === 'push') prs[0].sha = 'e'.repeat(40);
+      if (change === 'diff') f.open.mergeBase = 'c'.repeat(40);
+      if (change === 'lookup') f.fail.paths = true;
+      if (change === 'rewind') { f.fail.rewind = true; f.open.riskText = 'secure/\ndocs/'; }
+    };
+    assert.equal(await f.go(), change === 'lookup' ? 1 : 0);
+    assert.equal(f.count('codex'), 4, change);
+    assert.equal(f.remote.get(prs[3].sha), 'success');
+    assert.equal(f.remote.get('1'.repeat(40)), change === 'equivalent' ? 'success' : 'pending');
   }
 });
 

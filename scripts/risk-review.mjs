@@ -730,6 +730,16 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       const time = Date.parse(group.values().next().value.committedAt);
       return Number.isNaN(time) ? Number.MIN_SAFE_INTEGER : time;
     };
+    // 게시 전 대조에서 기준 변경이 확인된 대상만 이번 주기의 신규 검토에서 뺀다.
+    const superseded = new Map();
+    const isAncestor = (mirror, from, to) => {
+      try { git(mirror, ['merge-base', '--is-ancestor', from, to]); return true; }
+      catch (e) { if (e.status === 1) return false; throw e; }
+    };
+    const policyChanged = (from, to) => {
+      const risk = patternsFor(to);
+      return !risk || patternsFor(from).list !== risk.list || rulesFor(from) !== rulesFor(to);
+    };
     for (const group of [...groups.values()].sort((a, b) => recent(b) - recent(a))) for (const pr of group.values()) {
       const { sha, key, numbers } = pr;
       if (unavailable.has(sha)) continue;
@@ -740,14 +750,15 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       const sameInputs = (m, baseSha) => {
         const v = m === pr && m.verdict === undefined ? entry : m.verdict ?? m.reviewInputs;
         if (!v?.mergeBase || !v.baseSha) return false;
-        const risk = patternsFor(baseSha);
-        if (!risk) return false;
         const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
         fetchBase(mirror, { base: m.base, baseSha });
-        try { git(mirror, ['merge-base', '--is-ancestor', m.checkedSha || v.baseSha, baseSha]); }
-        catch (e) { if (e.status === 1) return false; throw e; }
-        if (v.result === 'not-risky' && rulesFor(v.baseSha) !== rulesFor(baseSha)) return false;
-        if (!matchingBase(mirror, sha, baseSha, v, risk)) return false;
+        if (!isAncestor(mirror, m.checkedSha || v.baseSha, baseSha)) return false;
+        if (policyChanged(v.baseSha, baseSha)) {
+          if (!superseded.has(m.base)) superseded.set(m.base, new Map());
+          superseded.get(m.base).set(m.baseSha, baseSha);
+          return false;
+        }
+        if (!matchingBase(mirror, sha, baseSha, v, patternsFor(baseSha))) return false;
         m.checkedSha = baseSha;
         return true;
       };
@@ -865,6 +876,13 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
           if (!entry.result) {
             const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
+            // 슬롯 대기 뒤에 확인한다. 목록 페이지마다 대상 커밋이 다르면 전진과 기준 변경을 따로 대조한다.
+            const changes = superseded.get(pr.base);
+            if (changes && (changes.has(pr.baseSha) || [...changes.values()].some(tip =>
+              tip !== pr.baseSha && isAncestor(mirror, pr.baseSha, tip) && policyChanged(pr.baseSha, tip)))) {
+              log(`${tag}: ${pr.base} 검토 기준 변경, 다음 주기에 다시 확인`);
+              return;
+            }
             fetchBase(mirror, pr);
             // 목록 조회 뒤 push됐으면 이 SHA는 건너뛴다. 새 SHA는 다음 주기에 본다.
             if (!fetchHead(mirror, pr)) { log(`${tag}: head가 바뀜, 다음 주기에 새 커밋을 본다`); return; }
