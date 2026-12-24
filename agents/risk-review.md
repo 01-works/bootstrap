@@ -6,7 +6,7 @@
 
 LaunchAgent `local.bootstrap.risk-review`가 5분마다 `scripts/risk-review.mjs tick`을 실행한다. 코드는 이 기기의 bootstrap checkout이 아니라 origin/main만 따라가는 전용 checkout(`~/.local/share/bootstrap/risk-review-src`)에서 읽는다. 작업용 checkout이 다른 브랜치에 있어도 리뷰 코드는 main 그대로다. 실행할 때마다 그 경로가 심볼릭 링크·linked worktree가 아닌 독립 clone이고 origin이 bootstrap 저장소인지 확인한 뒤 origin/main으로 맞춘다(로컬 변경은 덮음). 받거나 맞추거나 확인하지 못하면 그 주기는 실행하지 않는다. 병합한 리뷰 코드는 다음 주기부터 쓰인다. 이미 등록한 기기는 자동 갱신이 실행 중인 등록을 바꾸지 않으므로, 전환할 때 한 번 `node scripts/launch-agents.mjs --only risk-review --desktop`(노트북은 `--laptop`)으로 다시 등록한다.
 
-1. 설정한 저장소의 열린 PR을 본다. 초안과 포크 PR은 건너뛴다(상태 없음).
+1. 설정한 저장소의 열린 PR을 본다. 초안과 포크 PR은 건너뛰고 별도로 상태를 게시하지 않는다. 포크 PR에 같은 커밋을 쓰는 내부 PR의 상태가 보여도 포크 PR이 검토를 통과했다는 뜻은 아니다.
 2. 병합 대상 브랜치의 `.github/risk-paths`를 읽는다. 없으면 그 저장소는 건너뛴다. PR이 목록을 고쳐 빠져나가지 못하게, 목록 파일 자체를 바꾼 PR도 위험 경로로 본다.
 3. 위험 경로를 건드리지 않았으면 바로 `success`(위험 경로 없음)를 올린다. 필수 체크로 두어도 다른 PR이 막히지 않는다.
 4. 건드렸으면 `pending`을 올리고, diff를 파일로 만든 뒤 PR head를 임시 worktree로 꺼내 `codex exec -s read-only`(모델 `gpt-6.3-astra`, 추론 effort `medium`, 출력 형식 고정)로 리뷰한다. 리뷰 규칙은 병합 대상 브랜치 `AGENTS.md`의 `## Code Review Rules` 절을 넣는다. PR이 바꾼 `AGENTS.md`가 지침이 되지 않게 Codex의 프로젝트 문서 읽기는 끈다.
