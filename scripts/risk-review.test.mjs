@@ -561,6 +561,22 @@ esac
   assert.deepEqual(posts().slice(4), ['success', 'pending']);
 });
 
+test('a current GraphQL success overrides an acknowledged hold during a REST outage', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha)];
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  f.fail.lookup = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  prs.push(pr(2, sha, { base: 'release' }));
+  f.remote.set(sha, 'success');
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'pending');
+  assert.equal(await f.go(), 1);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending']);
+  assert.equal(f.count('codex'), 0);
+});
+
 test('a recovered lookup overrides a cached hold before another outage', async () => {
   const sha = 'a'.repeat(40);
   const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });

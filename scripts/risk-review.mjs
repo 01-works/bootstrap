@@ -665,7 +665,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         // 비교 중 오류가 나도 이미 확인한 차단은 그대로 둔다. 다음 주기에 후속 차단인지 다시 대조해야 한다.
         if (latest === undefined) {
           unknownStatus.add(sha);
-          shouldHold = state[holdKey(sha)]?.by !== poster;
+          // 실제 HEAD에 새 성공이 보이면 과거 보류 응답으로 현재 상태를 대신할 수 없다.
+          shouldHold = state[holdKey(sha)]?.by !== poster ||
+            pulls.some(p => p.sha === sha && p.headRepo === repo && p.riskStatus === 'SUCCESS');
         } else shouldHold = !latest || latest === 'success';
       }
       if (shouldHold) holdBeforeReview(sha);
