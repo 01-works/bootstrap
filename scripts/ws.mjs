@@ -20,8 +20,9 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
   ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>] [--remind-at <시각>]
-  ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용>] [--remind-at <시각>]
+  ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
                                                제목·마감일(""는 지움)·라벨 전체·상태·내용 전체·알림을 새 값으로
+                                               --expect-body-file: 편집에 쓴 원문 그대로(끝 개행 포함). 지원 서버는 원문이 달라지면 저장 거절
                                                --remind-at: 이 계정에만 보이는 1회 알림(workspace 화면의 알림, 누르면 할 일로).
                                                "YYYY-MM-DD HH:MM"(한국 시간), YYYY-MM-DD(그날 09:00), due(마감일 09:00),
                                                due-1d(마감 하루 전 09:00), ""·none(해제). 마감일과 별개, 마감 없어도 됨
@@ -316,16 +317,22 @@ function request(cmd, args) {
       return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(labels ? { labels } : {}), ...(body ? { body } : {}), ...(remind ? { remind_at: remind } : {}) };
     }
     case 'edit-task': {
-      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용 또는 ->] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
-      const { opts, left } = options(args.slice(1), ['--title', '--due', '--label', '--status', '--body', '--remind-at'], usage, ['--label']);
+      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용 또는 -> [--expect-body-file <원문 파일>]] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
+      const { opts, left } = options(args.slice(1), ['--title', '--due', '--label', '--status', '--body', '--expect-body-file', '--remind-at'], usage, ['--label']);
       const { title, due, label: labels, status } = opts;
       const remind = opts['remind-at'];
       if (status !== undefined && !TASK_STATUSES.includes(status)) fail(usage);
       if (args.length < 1 || left.length || [title, due, labels, status, opts.body, remind].every((v) => v === undefined)) fail(usage); // before stdin is read
+      const path = opts['expect-body-file'];
+      let expected;
+      if (path !== undefined) {
+        if (opts.body === undefined) fail(usage);
+        try { expected = readFileSync(path, 'utf8'); } catch (e) { fail(`원문 파일을 읽지 못했습니다: ${path} (${e.code ?? e.message})`); }
+      }
       const body = bodyOf(opts.body, usage);
       // A truncated read (`ws get task` from an older server) must not be saved back over the whole body.
       if (body?.trimEnd().endsWith('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
-      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
+      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
     }
     case 'reminders': {
       const usage = 'ws reminders [--all] [--task <할 일 번호>]';
