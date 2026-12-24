@@ -976,6 +976,31 @@ test('an unknown or unstable target waits and retries without repeating a verifi
   }
 });
 
+test('a later success cannot outlive failed target validation after a pending hold', async () => {
+  for (const cached of [false, true]) for (const timing of ['comment', 'status', 'outage']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha)];
+    const f = fixture({ prs, files: { 1: ['secure/a'] } });
+    if (cached) {
+      assert.equal(await f.go(), 0);
+      prs.push(pr(2, sha));
+      f.calls.length = 0;
+    }
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== (timing === 'comment' ? 2 : 3)) return;
+      assert.equal(f.remote.get(sha), 'pending');
+      f.remote.set(sha, 'success');
+      f.fail.lookup = timing === 'outage';
+      prs.push(pr(3, sha, { base: 'release' }));
+    };
+    assert.equal(await f.go(), timing === 'outage' ? 1 : 0);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'pending']);
+    assert.equal(f.count('event=COMMENT'), timing === 'comment' ? 0 : 1);
+  }
+});
+
 test('a change during revalidation prevents posting against a stale snapshot', async () => {
   for (const timing of ['comment', 'status']) for (const change of ['push', 'new-target', 'retarget', 'draft']) {
     const item = pr(1, 'a'.repeat(40), { baseSha: 'old' });

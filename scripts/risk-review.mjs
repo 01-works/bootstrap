@@ -750,6 +750,21 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         m.checkedSha = baseSha;
         return true;
       };
+      const holdAfterChange = () => {
+        // 검증하는 동안 다른 게시자가 보류를 해제했을 수 있다. 실제 보류와 차단만 유지한다.
+        if (pending.has(sha)) {
+          let current;
+          try { [current] = readStatus(sha); } catch (e) {
+            pending.delete(sha);
+            unknownStatus.add(sha);
+            hold(sha);
+            throw e;
+          }
+          if (current === 'pending' || current === 'failure' || current === 'error') return;
+          pending.delete(sha);
+        }
+        hold(sha);
+      };
       // 의견과 최종 상태 모두 같은 SHA의 전체 대상을 확인한다. 검증 도중 한 번 더 전진하면 한 번만 다시 대조한다.
       const readyToPost = () => {
         try {
@@ -770,10 +785,10 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             // git·규칙을 조회하는 사이 HEAD나 대상이 바뀌었을 수 있어 게시 직전에 목록을 다시 읽는다.
           }
         } catch (e) {
-          hold(sha);
+          holdAfterChange();
           throw e;
         }
-        hold(sha);
+        holdAfterChange();
         return false;
       };
       const finish = verdict => {
