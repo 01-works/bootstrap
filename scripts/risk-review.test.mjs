@@ -116,9 +116,10 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       if (fail.agents) return { status: 1, stdout: '', stderr: 'HTTP 502' };
       return agentsMd == null ? notFound : ok(agentsMd);
     }
-    if (cmd === 'gh' && a.includes('/pulls?state=open')) {
+    if (cmd === 'gh' && args[1] === 'graphql') {
+      if (!a.includes('baseRef { target { oid } }') || !a.includes('.baseRef.target.oid')) return { status: 1, stderr: 'missing live base' };
       open.beforeList?.();
-      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main' })).join('\n'));
+      return ok(open.list.map(pr => JSON.stringify({ number: pr.number, draft: pr.draft, sha: pr.sha, headRepo: pr.headRepo || repo, base: pr.liveBase || pr.base || 'main', baseSha: pr.baseSha || pr.liveBase || pr.base || 'main' })).join('\n'));
     }
     if (cmd === 'gh' && /pulls\/\d+$/.test(a)) {
       const item = open.list.find(p => p.number === Number(a.split('/').at(-1)));
@@ -137,7 +138,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     if (cmd === 'gh' && args[0] === 'repo') { mkdirSync(join(args[3], '.git'), { recursive: true }); return ok(''); }
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
     if (cmd === 'git' && args.includes('rev-parse')) return ok(`${head ?? prs.find(pr => pr.number === fetched).sha}\n`);
-    if (cmd === 'git' && args.includes('merge-base')) return ok(`${'b'.repeat(40)}\n`);
+    if (cmd === 'git' && args.includes('merge-base')) return ok(`${open.mergeBase || 'b'.repeat(40)}\n`);
     if (cmd === 'git' && fail.diff && fetched === 2 && args.includes('--name-only')) return { status: 1, stderr: 'diff failed' };
     if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
     if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
@@ -178,10 +179,10 @@ test('CLI runs three distinct model processes, refills one slot and excludes a s
   const p = paths({ home, env });
   mkdirSync(dirname(p.config), { recursive: true });
   writeFileSync(p.config, JSON.stringify({ repos: ['o/r', 'o/r'] }));
-  const prs = [1, 1, 2, 3, 4].map(n => pr(n, String(n).repeat(40), { headRepo: 'o/r', base: 'main' }));
+  const prs = [1, 1, 2, 3, 4].map(n => pr(n, String(n).repeat(40), { headRepo: 'o/r', base: 'main', baseSha: 'main' }));
   const fake = (cmd, body) => writeFileSync(join(home, cmd), `#!/bin/sh\nset -eu\ncd "$HOME"\n${body}\n`, { mode: 0o700 });
   fake('gh', `case "$*" in
-    *pulls?state=*) cat <<'PULLS'
+    *graphql*) cat <<'PULLS'
 ${prs.map(p => JSON.stringify(p)).join('\n')}
 PULLS
     ;;
@@ -399,6 +400,100 @@ test('missing settings cannot clear a pending SHA on lookup failure, ambiguous 4
   }
 });
 
+test('one ordinary review pins policy and diff to the same base without extra requests', async () => {
+  const baseSha = 'b'.repeat(40);
+  const f = fixture({ prs: [pr(1, 'a'.repeat(40), { baseSha })], files: { 1: ['secure/a'] } });
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('codex'), 1);
+  assert.equal(f.count('graphql'), 2);
+  assert.equal(f.count(`/contents/${RISK_FILE}?ref=${baseSha}`), 1);
+  assert.equal(f.count(`/contents/AGENTS.md?ref=${baseSha}`), 1);
+  assert.ok(f.calls.some(c => c.includes('merge-base') && c.at(-1) === baseSha));
+});
+
+test('different historical PR base IDs share one current branch policy and do not refetch completed reviews', async () => {
+  const prs = [1, 2].map(n => pr(n, String(n).repeat(40), { baseRefOid: 'old' + n, baseSha: 'current' }));
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] } });
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('/contents/.github/risk-paths?ref=current'), 1);
+  assert.equal(f.count('codex'), 2);
+  f.calls.length = 0;
+  for (const item of prs) item.baseSha = 'next';
+  assert.equal(await f.go(), 0);
+  assert.equal(f.count('/contents/.github/risk-paths?ref=next'), 1);
+  assert.equal(f.count('fetch'), 0);
+  assert.equal(f.count('codex'), 0);
+});
+
+test('a cached blocking verdict clears once after its branch removes the last configuration', async () => {
+  const item = pr(1, 'a'.repeat(40), { base: 'release' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] },
+    codex: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } });
+  assert.equal(await f.go(), 0);
+  f.open.noRisk = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success']);
+});
+
+test('a moving base invalidates a saved review only if the merge base changes', async () => {
+  for (const rewind of [true, false]) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'b'.repeat(40) });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+    f.open.afterReview = () => {
+      item.baseSha = 'c'.repeat(40);
+      if (rewind) f.open.mergeBase = item.baseSha;
+    };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    assert.equal(await f.go(), 0);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'success');
+    assert.equal(f.count('codex'), rewind ? 2 : 1);
+    assert.equal(f.count('/reviews'), rewind ? 2 : 1);
+  }
+});
+
+test('shared SHA success waits for a changed base policy and reuses the completed model review', async () => {
+  for (const absent of [true, false]) {
+    const sha = 'a'.repeat(40);
+    const sibling = pr(1, sha, { base: 'release' });
+    const f = fixture({ prs: [sibling, pr(2, sha)], files: { 1: ['docs/a'], 2: ['secure/b'] } });
+    f.open.noRisk = absent;
+    f.open.afterReview = () => {
+      sibling.baseSha = 'updated';
+      f.open.noRisk = false;
+      f.open.riskText = 'secure/\ndocs/\n';
+    };
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'pending');
+    assert.equal(f.count('codex'), 1);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(sha), 'success');
+    assert.equal(f.count('codex'), 2);
+    assert.equal(f.count('/reviews'), 2);
+  }
+});
+
+test('when the last configured target closes, a stale failure clears only after confirming absence', async () => {
+  const sha = 'b'.repeat(40);
+  const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+  const f = fixture({ prs, files: { 1: ['secure/a'] },
+    codex: { summary: 'block', findings: [{ severity: 'P1', file: 'a', line: 1, title: 't', detail: 'd' }] } });
+  f.open.noRisk = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.open.list = [prs[1]];
+  f.fail.tree = true;
+  assert.equal(await f.go(), 1);
+  assert.equal(f.remote.get(sha), 'failure');
+  f.fail.tree = false;
+  assert.equal(await f.go(), 0);
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success']);
+  assert.equal(f.count('codex'), 1);
+});
+
 test('a shared SHA with one unconfigured target stays settled until that target gains risk paths', async () => {
   const sha = 'c'.repeat(40);
   const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
@@ -479,7 +574,7 @@ test('a shared commit cannot pass while one target is retrying or ends in error'
 
 test('a pending POST accepted before timeout is reconciled after process restart without another review', async () => {
   const sha = 'a'.repeat(40);
-  const item = pr(1, sha, { headRepo: 'o/r', base: 'main' });
+  const item = pr(1, sha, { headRepo: 'o/r', base: 'main', baseSha: 'main' });
   const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
   assert.equal(await f.go(), 0);
   const key = `o/r@main@${sha}`;
@@ -491,7 +586,7 @@ test('a pending POST accepted before timeout is reconciled after process restart
 set -eu
 cd "$HOME"
 case "$*" in
-  *pulls?state=*) cat pulls ;;
+  *graphql*) cat pulls ;;
   *reviews*) echo unexpected >> unexpected; exit 1 ;;
   *contents/.github/risk-paths*) echo secure/ ;;
   *commits/*/status*) cat remote ;;
@@ -505,7 +600,7 @@ esac
     writeFileSync(join(home, 'pulls'), prs.map(p => JSON.stringify(p)).join('\n'));
     return spawnSync(process.execPath, [resolve('scripts/risk-review.mjs'), 'tick'], { env, timeout: 10000 }).status;
   };
-  assert.equal(run([item, { ...item, number: 2, base: 'release' }]), 1);
+  assert.equal(run([item, { ...item, number: 2, base: 'release', baseSha: 'release' }]), 1);
   assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'pending');
   assert.equal(run([item]), 0);
   assert.equal(readFileSync(join(home, 'remote'), 'utf8').trim(), 'success');

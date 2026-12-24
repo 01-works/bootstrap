@@ -371,8 +371,18 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         }
       } catch (e) { log(`${repo}: ${e.message}`); failed = true; continue; }
     }
-    const listPulls = () => gh(['api', '--paginate', `repos/${repo}/pulls?state=open&per_page=100`, '--jq',
-      '.[] | {number, draft, sha: .head.sha, headRepo: .head.repo.full_name, base: .base.ref}'])
+    // REST base.sha와 GraphQL baseRefOid는 오래된 값일 수 있다. 현재 대상 브랜치 끝을 같은 요청에서 읽는다.
+    const [owner, name] = repo.split('/');
+    const listPulls = () => gh(['api', 'graphql', '--paginate', '-f', `owner=${owner}`, '-f', `name=${name}`, '-f',
+      `query=query($owner:String!, $name:String!, $endCursor:String) {
+        repository(owner:$owner, name:$name) {
+          pullRequests(states:OPEN, first:100, after:$endCursor) {
+            pageInfo { hasNextPage endCursor }
+            nodes { number isDraft headRefOid headRepository { nameWithOwner } baseRefName baseRef { target { oid } } }
+          }
+        }
+      }`, '--jq', `.data.repository.pullRequests.nodes[] | {number, draft:.isDraft, sha:.headRefOid,
+        headRepo:.headRepository.nameWithOwner, base:.baseRefName, baseSha:.baseRef.target.oid}`])
       .split('\n').filter(Boolean).map(l => JSON.parse(l));
     let pulls;
     try { pulls = listPulls(); } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
@@ -407,52 +417,59 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       }
       return patterns;
     };
-    const patternsFor = base => {
-      if (!riskCache.has(base)) {
-        const patterns = riskPatterns(base);
-        riskCache.set(base, patterns === null ? null : {
+    // 목록과 include는 처음 확인한 대상 커밋에 고정하고, 게시 직전에 같은 커밋인지 대조한다.
+    const patternsFor = baseSha => {
+      if (!baseSha) throw new Error('대상 커밋 누락');
+      if (!riskCache.has(baseSha)) {
+        const patterns = riskPatterns(baseSha);
+        riskCache.set(baseSha, patterns === null ? null : {
           patterns, list: createHash('sha256').update(patterns.join('\n')).digest('hex').slice(0, 16),
         });
       }
-      return riskCache.get(base);
+      return riskCache.get(baseSha);
     };
     // GitHub 상태는 대상 브랜치를 구분하지 않는다. 같은 SHA의 모든 대상이 통과해야 success를 올린다.
     const groups = new Map();
     for (const pr of pulls) {
       if (pr.draft || pr.headRepo !== repo) continue;
       if (!groups.has(pr.sha)) groups.set(pr.sha, new Map());
-      groups.get(pr.sha).set(pr.base, null);
+      const group = groups.get(pr.sha);
+      if (!group.has(pr.base)) group.set(pr.base, { ...pr, key: `${repo}@${pr.base}@${pr.sha}` });
     }
     const pending = new Set();
+    const needsReconciliation = new Set();
     const hold = (sha, description = '검토 대상 브랜치 확인 중') => {
       if (pending.has(sha)) return;
       status(repo, sha, 'pending', description);
       pending.add(sha);
+      needsReconciliation.add(sha);
     };
     // 닫힌 PR의 기록을 지워도 GitHub에는 SHA의 성공이 남는다. 새 대상은 경로 조회·git 준비 전에 확인한다.
     // 단일 대상도 전체 대상과 실제 판정 대상을 함께 기록한다. 이 정보가 없던 예전 판정은 한 번 다시 게시한다.
     const signature = (all, reviewed) => JSON.stringify([all.sort(), reviewed.sort()]);
     const unavailable = new Set();
-    const priorPending = new Set();
     for (const [sha, group] of groups) {
-      const keys = [...group.keys()].map(base => `${repo}@${base}@${sha}`);
-      const shared = signature(keys, keys.filter(key => state[key]?.done));
+      const bases = [...group.values()];
+      const keys = bases.map(m => m.key);
       let success;
       try {
         // shared는 설정 없는 대상까지 포함한다. 판정이 없는 대상은 설정이 여전히 없을 때만 재사용한다.
+        const shared = signature(keys, keys.filter(key => state[key]?.done));
         const posted = key => state[key]?.done && state[key].shared === shared;
-        if (keys.some(posted) && [...group.keys()].every(base => {
-          const key = `${repo}@${base}@${sha}`;
-          if (!posted(key)) return patternsFor(base) === null;
+        if (keys.some(posted) && bases.every(({ key, baseSha }) => {
+          if (!posted(key)) return patternsFor(baseSha) === null;
           // 비위험 판정은 목록이 바뀌면 git 준비 전에 기존 성공부터 보류한다.
-          return state[key].result !== 'not-risky' || patternsFor(base)?.list === state[key].list;
-        })) continue;
+          return state[key].result !== 'not-risky' || patternsFor(baseSha)?.list === state[key].list;
+        })) {
+          needsReconciliation.add(sha);
+          continue;
+        }
         const remote = gh(['api', '--paginate', `repos/${repo}/commits/${sha}/status?per_page=100`, '--jq',
           `.statuses[] | select(.context == "${CONTEXT}") | .state`]).trim();
-        if (remote === 'pending') priorPending.add(sha);
+        if (remote && remote !== 'success') needsReconciliation.add(sha);
         // 이미 설정 부재로 보류를 해제한 동일 그룹만 재게시를 생략한다.
         success = remote === 'success' && !(keys.every(key => !state[key]?.done && state[key]?.shared === shared)
-          && [...group.keys()].every(base => patternsFor(base) === null));
+          && bases.every(({ baseSha }) => patternsFor(baseSha) === null));
       } catch (e) {
         // 상태를 확인하지 못해도 이전 성공을 그대로 두지 않는다.
         log(`${repo}@${sha}: 대상 설정 또는 기존 상태 조회 실패 ${e.message}`);
@@ -493,23 +510,24 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       };
       const group = groups.get(sha);
       const finish = verdict => {
-        group.set(pr.base, { key, verdict, number: pr.number });
+        group.get(pr.base).verdict = verdict;
         const members = [...group.values()];
-        if (members.includes(null)) return;
+        if (members.some(m => m.verdict === undefined)) return;
         const targets = members.filter(m => m.verdict);
-        if (!targets.length && !pending.has(sha) && !priorPending.has(sha)) return;
+        if (!targets.length && !needsReconciliation.has(sha)) return;
         const shared = signature(members.map(m => m.key), targets.map(m => m.key));
         if (targets.length && targets.every(({ verdict: v }) => v.done && (v.by || 'gh') === poster && v.shared === shared)) return;
         if (!dryRun) {
           // 하나의 최신 목록으로 기존 PR의 HEAD·대상과 새로 열린/준비된 대상까지 확인한다.
           const live = listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
-          if (live.some(p => !group.has(p.base)) || [...group].some(([base, m]) => !live.some(p => p.number === m.number && p.base === base))) {
+          if (live.some(p => !group.has(p.base)) || members.some(m =>
+            !live.some(p => p.number === m.number && p.base === m.base && p.baseSha === m.baseSha))) {
             if (live.length) hold(sha);
             log(`${tag}: 검토 대상이 바뀜, 다음 주기에 다시 확인`);
             return;
           }
         }
-        // 설정이 없는 그룹은 보류만 해제한다. 이전 판정·시도 횟수를 유지하고 검토 완료로 기록하지 않는다.
+        // 설정이 없는 그룹은 이전 상태만 해제한다. 이전 판정·시도 횟수를 유지하고 검토 완료로 기록하지 않는다.
         if (!targets.length) {
           status(repo, sha, 'success', '모든 대상 브랜치에 위험 경로 설정 없음');
           for (const m of members) state[m.key] = { ...state[m.key], shared };
@@ -530,7 +548,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       async function processPull() {
         try {
           // 목록은 PR이 아니라 병합 대상 브랜치에서 읽는다.
-          const risk = patternsFor(pr.base);
+          const risk = patternsFor(pr.baseSha);
           if (risk === null) return finish(null);
           const { patterns, list } = risk;
           // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
@@ -539,13 +557,16 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           if (entry.result === 'not-risky' && !(posted && entry.list === list)) entry = {};
           else if (posted) return finish(entry);
           // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
-          if (!entry.result) {
+          // 검토 중 대상이 이동해 게시를 보류했다면, 기준점이 같은 diff만 재사용한다.
+          const recheck = entry.mergeBase && entry.baseSha !== pr.baseSha;
+          if (!entry.result || recheck) {
             const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
             git(mirror, ['fetch', '--quiet', '--no-tags', 'origin', `+refs/pull/${pr.number}/head:refs/risk-review/pr`,
               `+refs/heads/${pr.base}:refs/risk-review/base`], { timeout: LONG_TIMEOUT_MS });
             // 목록 조회 뒤 push됐으면 이 SHA는 건너뛴다. 새 SHA는 다음 주기에 본다.
             if (git(mirror, ['rev-parse', 'refs/risk-review/pr']).trim() !== sha) { log(`${tag}: head가 바뀜, 다음 주기에 새 커밋을 본다`); return; }
-            const base = git(mirror, ['merge-base', sha, 'refs/risk-review/base']).trim();
+            const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
+            if (recheck && entry.mergeBase === base) return finish({ ...entry, baseSha: pr.baseSha });
             // 이름 바꾸기를 삭제+추가로 보아 위험 경로에서 빼내는 경우도 잡는다.
             // -z: 한글 등 비ASCII 파일명을 따옴표·이스케이프 없이 받는다.
             const files = git(mirror, ['diff', '-z', '--name-only', '--no-renames', base, sha]).split('\0').filter(Boolean);
@@ -555,7 +576,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             } else {
               if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); return; }
               hold(sha, `리뷰 중: 위험 경로 ${risky.length}개`);
-              const rules = reviewRules(fromBase(pr.base, 'AGENTS.md'));
+              const rules = reviewRules(fromBase(pr.baseSha, 'AGENTS.md'));
               let result;
               try {
                 log(`${tag}: 리뷰 시작`);
@@ -580,6 +601,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
                 entry = { result: block ? 'block' : 'pass', block, total: result.findings.length, url };
               }
             }
+            if (entry.result !== 'error') Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
             state[key] = { ...entry, at: at() };
             save();
           }
