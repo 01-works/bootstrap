@@ -22,6 +22,7 @@ export const RISK_FILE = '.github/risk-paths';
 export const MODEL = 'gpt-6.3-astra';
 // 기기 설정과 무관하게 고정한다. 위험 경로만 리뷰하므로 하루 몇 건이고, 지금까지 medium으로 실제 결함을 잡았다.
 const EFFORT = 'medium';
+const CLAUDE_MODEL = 'opus';
 export const MAX_ATTEMPTS = 3;
 const TIMEOUT_MS = 5 * 60 * 1000;
 const LONG_TIMEOUT_MS = 30 * 60 * 1000;
@@ -171,7 +172,7 @@ export function globToRegExp(pattern) {
     else if (c === '?') re += '[^/]';
     else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${re}$`);
+  return new RegExp(`^${re}$`, 's'); // 파일 이름에 개행이 있어도 **가 맞춘다.
 }
 
 // 위험 경로 목록 자체를 바꾸는 PR도 위험 경로로 본다. 목록을 고쳐 리뷰를 빠져나가지 못하게 한다.
@@ -179,6 +180,9 @@ export function riskyFiles(files, patterns) {
   const res = [RISK_FILE, ...patterns].map(globToRegExp);
   return [...new Set(files)].filter(f => res.some(re => re.test(f))).sort();
 }
+
+// 위험 파일을 고르는 방법의 식별값. 방법이 바뀌면 목록과 대상 커밋이 같아도 이전 분류를 그대로 믿지 않는다.
+const CLASSIFIER = createHash('sha256').update(`${globToRegExp}${riskyFiles}`).digest('hex').slice(0, 16);
 
 export const blocking = findings => findings.filter(f => BLOCKING.has(f.severity));
 
@@ -196,7 +200,9 @@ export function reviewBody({ result, sha, risky }) {
     const cell = s => String(s).replace(/\|/g, '\\|').replace(/\n+/g, ' ');
     for (const f of result.findings) lines.push(`| ${f.severity} | \`${cell(f.file)}:${f.line}\` | **${cell(f.title)}** ${cell(f.detail)} |`);
   }
-  lines.push('', `<sub>이 기기의 ${result.reviewer || 'Codex'} 읽기 전용 리뷰. P0/P1이 있으면 risk-review 상태가 failure다. 새 커밋을 push하면 다시 리뷰한다.</sub>`);
+  // 통과 뒤 사소한 지적만 고친 push가 재검토를 부르지 않게 한다.
+  const advice = blocking(result.findings).length ? '' : ' P2·P3는 이번 PR에서 고치지 않아도 되며, 고객에게 바로 피해가 가는 회귀만 고치고 나머지는 PR의 Risk나 이슈에 남긴다.';
+  lines.push('', `<sub>이 기기의 ${result.reviewer || 'Codex'} 읽기 전용 리뷰. P0/P1이 있으면 risk-review 상태가 failure다. 새 커밋을 push하면 다시 리뷰한다.${advice}</sub>`);
   return lines.join('\n');
 }
 
@@ -251,6 +257,16 @@ export function prompt({ diffPath, risky, rules, checkout, repo }) {
     'Return an empty findings list when there is nothing to report. Do not modify files.',
     ...rules ? ['', 'Repository review rules (from the target branch):', rules] : [],
   ].join('\n');
+}
+
+// Pi는 출력 스키마를 강제하지 못해 문구로 요구한다.
+const piPrompt = args => `${prompt(args)}\n\nReply with only one JSON object matching this JSON Schema:\n${JSON.stringify(SCHEMA)}`;
+
+// PR과 무관한 리뷰 규칙(실제로 쓰는 프롬프트 문구·판정 기준·모델 구성)의 식별값. 하나라도 바뀌면 이전 판정을 재사용하지 않는다.
+export function reviewSettings(repo, claude) {
+  const args = { diffPath: '-', risky: ['-'], rules: '-', repo };
+  return createHash('sha256').update(JSON.stringify([MODEL, EFFORT, claude ? CLAUDE_MODEL : null, [...BLOCKING],
+    prompt(args), piPrompt({ ...args, checkout: '-' })])).digest('hex').slice(0, 16);
 }
 
 // 모델 호출만 별도 스레드에서 기다린다. 메인 스레드의 동기 git/gh 작업 중에도 spawnSync의 시간 상한이 적용된다.
@@ -479,6 +495,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       .split('\n').filter(Boolean).map(l => JSON.parse(l));
     let pulls;
     try { pulls = listPulls(); } catch (e) { log(`${repo}: PR 목록 실패 ${e.message}`); failed = true; continue; }
+    // 목록 페이지를 읽는 사이 대상 브랜치가 전진할 수 있다. 마지막에 읽은 끝 하나로 맞춘다.
+    const tips = new Map(pulls.map(pr => [pr.base, pr.baseSha]));
+    for (const pr of pulls) pr.baseSha = tips.get(pr.base);
     const riskCache = new Map();
     const fromBase = (ref, file) => {
       const path = file.split('/').map(encodeURIComponent).join('/');
@@ -525,7 +544,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       if (!riskCache.has(baseSha)) {
         const patterns = riskPatterns(baseSha);
         riskCache.set(baseSha, patterns === null ? null : {
-          patterns, list: createHash('sha256').update(patterns.join('\n')).digest('hex').slice(0, 16),
+          patterns, list: CLASSIFIER + createHash('sha256').update(patterns.join('\n')).digest('hex').slice(0, 16),
         });
       }
       return riskCache.get(baseSha);
@@ -583,6 +602,16 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     const unavailable = new Set();
     // 다른 PR을 저장할 때 비교 근거가 부족한 기록까지 지우지 않는다. 검토에는 사용하지 않는다.
     const stale = new Set();
+    const settings = `${reviewSettings(repo, config.claude)}:`;
+    const classified = entry => typeof entry.list === 'string' && entry.list.startsWith(CLASSIFIER) && /^[0-9a-f]{32}$/.test(entry.list);
+    // 재사용할 수 있는 온전한 판정 기록인지 본다. 옛 형식·다른 리뷰 규칙·손상·판정과 차단 수가 어긋난 기록은 모두 다시 확인한다.
+    // 비위험 판정과 최종 오류에는 모델 판정의 흔적이 없어야 하고, 최종 오류에는 비교 기준도 없어야 한다.
+    const unreviewed = entry => !['block', 'total', 'policy', 'comment', 'url'].some(field => field in entry);
+    const usable = entry => entry.result === 'not-risky' ? classified(entry) && unreviewed(entry)
+      : entry.result === 'error' ? unreviewed(entry) && !entry.mergeBase
+      : typeof entry.policy === 'string' && entry.policy.startsWith(settings) && /^[0-9a-f]{64}$/.test(entry.policy.slice(settings.length))
+        && [entry.block, entry.total].every(n => Number.isInteger(n) && n >= 0) && entry.total >= entry.block
+        && entry.result === (entry.block ? 'block' : 'pass');
     const cached = key => stale.has(key) ? undefined : state[key];
     const holdBeforeReview = sha => {
       try { hold(sha); } catch (e) {
@@ -607,10 +636,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         const shared = signature(bases, keys.filter(key => state[key]?.done));
         for (const { key, baseSha } of bases) {
           const entry = state[key];
-          if (!entry?.result || entry.result === 'error') continue;
-          const policy = entry.result === 'not-risky' ? entry.list : ['pass', 'block'].includes(entry.result) && entry.policy;
-          if (!policy) { stale.add(key); continue; }
-          if (entry.mergeBase) continue;
+          if (!entry?.result) continue;
+          if (!usable(entry)) { stale.add(key); continue; }
+          if (entry.mergeBase || entry.result === 'error') continue;
           // 같은 양 끝과 게시 대상을 확인하고 GitHub의 최신 판정도 일치할 때만 git으로 보완한다.
           const pinned = baseSha && entry.baseSha === baseSha && entry.done && entry.shared === shared && entry.by === poster;
           const expected = entry.result === 'block' ? 'failure' : 'success';
@@ -620,8 +648,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         const posted = key => cached(key)?.done && state[key].shared === shared;
         const settled = keys.some(posted) && bases.every(({ key, baseSha }) => {
           if (!posted(key)) return patternsFor(baseSha) === null;
-          // 비위험 판정은 목록이 바뀌면 git 준비 전에 기존 성공부터 보류한다.
-          return state[key].result !== 'not-risky' || patternsFor(baseSha)?.list === state[key].list;
+          // 비위험 판정은 목록이 바뀌면 git 준비 전에 기존 성공부터 보류한다. 같은 대상 커밋이면 목록도 같아 조회하지 않는다.
+          return state[key].result !== 'not-risky' || state[key].baseSha === baseSha || patternsFor(baseSha)?.list === state[key].list;
         });
         if (settled) {
           // 보류 전송과 저장 사이의 장애로 로컬 done만 남아도 GitHub의 실제 상태를 확인한다.
@@ -671,7 +699,12 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       }
       if (shouldHold) holdBeforeReview(sha);
     }
-    const policyHash = (list, rules) => createHash('sha256').update(list).update(rules).digest('hex');
+    // 리뷰에 들어가는 입력은 위험 경로 목록 전체가 아니라 이 PR의 위험 파일과 규칙이다.
+    const policyHash = (risky, rules) => settings + createHash('sha256').update(JSON.stringify([risky, rules])).digest('hex');
+    // 이름 바꾸기를 삭제+추가로 보아 위험 경로에서 빼내는 경우도 잡는다.
+    // -z: 한글 등 비ASCII 파일명을 따옴표·이스케이프 없이 받는다.
+    const riskyIn = (mirror, base, sha, { patterns }) => riskyFiles(
+      git(mirror, ['diff', '-z', '--name-only', '--no-renames', base, sha]).split('\0').filter(Boolean), patterns);
     // 같은 HEAD와 유일한 merge-base가 같으면 리뷰한 diff가 같다. 비교는 브랜치 이름 대신 조회한 커밋에 고정한다.
     const matchingBase = (mirror, sha, baseSha, entry, risk) => {
       const base = git(mirror, ['merge-base', '--all', sha, baseSha]).trim();
@@ -680,7 +713,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       if (!base || base.includes('\n')) throw new Error('단일 merge-base 확인 실패');
       if (entry.mergeBase && entry.mergeBase !== base) return null;
       const same = entry.result === 'not-risky'
-        ? entry.list === risk.list : entry.policy === policyHash(risk.list, rulesFor(baseSha));
+        ? entry.list === risk.list : entry.policy === policyHash(riskyIn(mirror, base, sha, risk), rulesFor(baseSha));
       return same ? base : null;
     };
     // 새 대상의 보류 처리를 모두 마친 뒤 git 작업을 시작한다. 게시 여부와 무관하게 같은 diff만 재사용한다.
@@ -690,7 +723,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       try {
         for (const pr of group.values()) {
           const entry = cached(pr.key);
-          if (!entry?.result || entry.result === 'error' || (entry.mergeBase && entry.baseSha === pr.baseSha)) continue;
+          if (!entry?.result || entry.result === 'error' || (entry.mergeBase && entry.baseSha === pr.baseSha && classified(entry))) continue;
           const risk = patternsFor(pr.baseSha);
           if (risk === null) continue; // 설정이 없는 대상은 아래 finish(null)에서 함께 처리한다.
           const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
@@ -706,7 +739,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             }
           }
           const base = matchingBase(mirror, sha, pr.baseSha, entry, risk);
-          if (base) Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
+          if (base) Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base, list: risk.list });
           else {
             delete state[pr.key];
             needsHold = true;
@@ -730,8 +763,9 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       const time = Date.parse(group.values().next().value.committedAt);
       return Number.isNaN(time) ? Number.MIN_SAFE_INTEGER : time;
     };
-    // 게시 전 대조에서 기준 변경이 확인된 대상만 이번 주기의 신규 검토에서 뺀다.
-    const superseded = new Map();
+    // 한 주기는 시작할 때 읽은 대상 커밋 하나만 기준으로 한다. 게시 전 대조에서 목록이나 규칙이 바뀐 것을 확인한 브랜치는
+    // 게시와 신규 검토를 멈추고, 저장한 판정은 다음 주기 시작 때 새 기준으로 한 번에 대조한다.
+    const superseded = new Set();
     const isAncestor = (mirror, from, to) => {
       try { git(mirror, ['merge-base', '--is-ancestor', from, to]); return true; }
       catch (e) { if (e.status === 1) return false; throw e; }
@@ -754,8 +788,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         fetchBase(mirror, { base: m.base, baseSha });
         if (!isAncestor(mirror, m.checkedSha || v.baseSha, baseSha)) return false;
         if (policyChanged(v.baseSha, baseSha)) {
-          if (!superseded.has(m.base)) superseded.set(m.base, new Map());
-          superseded.get(m.base).set(m.baseSha, baseSha);
+          superseded.add(m.base);
           return false;
         }
         if (!matchingBase(mirror, sha, baseSha, v, patternsFor(baseSha))) return false;
@@ -866,20 +899,14 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       async function processPull() {
         try {
           // 목록은 PR이 아니라 병합 대상 브랜치에서 읽는다.
-          const risk = patternsFor(pr.baseSha);
+          // 주기 시작 때 이 대상 커밋과 대조를 마친 판정은 다시 조회하지 않는다.
+          const risk = usable(entry) && entry.mergeBase && entry.baseSha === pr.baseSha ? entry : patternsFor(pr.baseSha);
           if (risk === null) return finish(null);
-          const { patterns, list } = risk;
-          // 예전 기록(by 없음)은 gh 로그인으로 올린 것이다.
-          const posted = entry.done && (entry.by || 'gh') === poster;
-          // '위험 경로 없음'은 같은 목록으로 같은 주체가 게시한 것만 재사용한다(다시 판정해도 Codex 비용 없음). 리뷰 결과는 그대로 재사용한다.
-          if (entry.result === 'not-risky' && !(posted && entry.list === list)) entry = {};
           // 판정이 이미 있으면(상태 게시만 실패했거나 게시 주체가 바뀜) 상태만 다시 올린다. Codex와 코멘트를 반복하지 않는다.
           if (!entry.result) {
             const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
-            // 슬롯 대기 뒤에 확인한다. 목록 페이지마다 대상 커밋이 다르면 전진과 기준 변경을 따로 대조한다.
-            const changes = superseded.get(pr.base);
-            if (changes && (changes.has(pr.baseSha) || [...changes.values()].some(tip =>
-              tip !== pr.baseSha && isAncestor(mirror, pr.baseSha, tip) && policyChanged(pr.baseSha, tip)))) {
+            // 슬롯 대기 뒤에 확인한다.
+            if (superseded.has(pr.base)) {
               log(`${tag}: ${pr.base} 검토 기준 변경, 다음 주기에 다시 확인`);
               return;
             }
@@ -887,18 +914,15 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
             // 목록 조회 뒤 push됐으면 이 SHA는 건너뛴다. 새 SHA는 다음 주기에 본다.
             if (!fetchHead(mirror, pr)) { log(`${tag}: head가 바뀜, 다음 주기에 새 커밋을 본다`); return; }
             const base = git(mirror, ['merge-base', sha, pr.baseSha]).trim();
-            // 이름 바꾸기를 삭제+추가로 보아 위험 경로에서 빼내는 경우도 잡는다.
-            // -z: 한글 등 비ASCII 파일명을 따옴표·이스케이프 없이 받는다.
-            const files = git(mirror, ['diff', '-z', '--name-only', '--no-renames', base, sha]).split('\0').filter(Boolean);
-            const risky = riskyFiles(files, patterns);
+            const risky = riskyIn(mirror, base, sha, risk);
             if (!risky.length) {
-              entry = { result: 'not-risky', list };
+              entry = { result: 'not-risky' };
             } else {
               if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); return; }
               hold(sha, `리뷰 중: 위험 경로 ${risky.length}개`);
               const rules = rulesFor(pr.baseSha);
               // 병렬 검토 중인 다른 대상도 입력을 대조할 수 있게 한다. 최종 상태는 여전히 모든 판정을 기다린다.
-              pr.reviewInputs = { baseSha: pr.baseSha, mergeBase: base, policy: policyHash(list, rules) };
+              pr.reviewInputs = { baseSha: pr.baseSha, mergeBase: base, policy: policyHash(risky, rules) };
               let result;
               try {
                 log(`${tag}: 리뷰 시작`);
@@ -921,7 +945,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
                   policy: pr.reviewInputs.policy, comment: { body: boundedBody(redact(reviewBody({ result, sha, risky }), secrets)), posts: {} } };
               }
             }
-            if (entry.result !== 'error') Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
+            if (entry.result !== 'error') Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base, list: risk.list });
             state[key] = { ...entry, at: at() };
             save();
           }
@@ -1002,7 +1026,7 @@ async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude
             try {
               raw = await exec('pi', ['-p', '--provider', 'openai', '--model', MODEL, '--thinking', EFFORT, '--tools', 'read,ls',
                 '--no-session', '--no-extensions', '--no-skills', '--no-mcp', '--no-context-files', '--no-prompt-templates', '--no-themes', '--no-approve', '--offline',
-                '--', `${prompt({ diffPath, risky, rules, checkout: wt, repo })}\n\nReply with only one JSON object matching this JSON Schema:\n${JSON.stringify(SCHEMA)}`],
+                '--', piPrompt({ diffPath, risky, rules, checkout: wt, repo })],
               { cwd, timeout, env: { ...authEnv, OPENAI_API_KEY: credit.key, PI_CODING_AGENT_DIR: agentDir } });
             } catch (e) {
               // Pi가 없거나 옵션이 맞지 않으면 키를 바꿔도 소용없으니 구독 Codex로 넘어간다.
@@ -1049,7 +1073,7 @@ async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude
         let failed;
         try {
           raw = await exec('claude', ['-p', '--output-format', 'json', '--json-schema', JSON.stringify(SCHEMA),
-            '--model', 'opus', '--effort', EFFORT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--setting-sources', 'user', '--strict-mcp-config',
+            '--model', CLAUDE_MODEL, '--effort', EFFORT, '--tools', 'Read,Grep,Glob', '--permission-mode', 'dontAsk', '--setting-sources', 'user', '--strict-mcp-config',
             '--disable-slash-commands', '--no-session-persistence', '--add-dir', wt, '--', prompt({ diffPath: join(cwd, 'pr.diff'), risky, rules, checkout: wt, repo })],
           { cwd, timeout, env: claudeEnv });
         } catch (e) {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, KEYCHAIN_SERVICE, SECURITY, loginKeychain, loadCreditSecrets, parseJsonReply, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, riskyFiles, tick } from './risk-review.mjs';
+import { CONTEXT, MAX_ATTEMPTS, appJwt, RISK_FILE, blocking, globToRegExp, parseRiskPaths, paths, prompt, creditKeys, KEYCHAIN_SERVICE, SECURITY, loginKeychain, loadCreditSecrets, parseJsonReply, redact, REVIEW_BUDGET_MS, reviewBody, reviewRules, reviewSettings, riskyFiles, tick } from './risk-review.mjs';
 
 test('glob: * stays inside a directory, ** crosses, trailing / means everything below', () => {
   assert.ok(globToRegExp('scripts/*.sh').test('scripts/a.sh'));
@@ -17,6 +17,7 @@ test('glob: * stays inside a directory, ** crosses, trailing / means everything 
   assert.ok(!globToRegExp('install.sh').test('scripts/install.sh'));
   assert.ok(globToRegExp('**/billing/**').test('apps/x/billing/a.ts'));
   assert.ok(!globToRegExp('a.b').test('axb'), '. is literal');
+  assert.deepEqual(riskyFiles(['secure/a\nb/c', 'x\ny/billing/a'], ['secure/', '**/billing/**']), ['secure/a\nb/c', 'x\ny/billing/a'], '개행이 든 파일 이름');
 });
 
 test('risk paths: comments and blanks are skipped, the list itself is always risky', () => {
@@ -33,6 +34,9 @@ test('only P0/P1 block, and the review body escapes table cells', () => {
   const body = reviewBody({ result: { summary: 's', findings }, sha: 'a'.repeat(40), risky: ['b|c'] });
   assert.match(body, /차단/);
   assert.match(body, /`b\\\|c:2`/);
+  const advice = 'P2·P3는 이번 PR에서 고치지 않아도 되며, 고객에게 바로 피해가 가는 회귀만 고치고 나머지는 PR의 Risk나 이슈에 남긴다.';
+  assert.ok(!body.includes(advice), '차단이면 P2/P3 안내를 넣지 않는다');
+  assert.ok(reviewBody({ result: { summary: 's', findings: findings.slice(0, 1) }, sha: 'a'.repeat(40), risky: ['x'] }).includes(advice));
   assert.match(reviewBody({ result: { summary: 's', findings: [] }, sha: 'a'.repeat(40), risky: ['x'] }), /통과/);
 });
 
@@ -69,6 +73,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const fail = { status: null };
   const open = { list: prs };
   let fetched;
+  let compared;
   const ok = stdout => ({ status: 0, stdout, stderr: '' });
   const notFound = { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
   const tokens = [];
@@ -112,7 +117,8 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     }
     if (cmd === 'gh' && open.noRisk && a.includes(`/contents/${RISK_FILE}?ref=release`)) return notFound;
     if (cmd === 'gh' && fail.paths && a.includes(`/contents/${RISK_FILE}?ref=release`)) return { status: 1, stderr: 'HTTP 502' };
-    if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound : ok(open.riskText ?? riskText);
+    if (cmd === 'gh' && a.includes(`/contents/${RISK_FILE}`)) return riskText === null ? notFound
+      : ok(typeof riskText === 'function' ? riskText(a.split('?ref=')[1]) : open.riskText ?? riskText);
     for (const [file, text] of Object.entries(extra)) if (cmd === 'gh' && a.includes(`/contents/${file}?`)) return text === null ? notFound : ok(text);
     if (cmd === 'gh' && a.includes('/contents/AGENTS.md')) {
       if (fail.agents) return { status: 1, stdout: '', stderr: 'HTTP 502' };
@@ -150,6 +156,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     if (cmd === 'gh' && a.includes('/statuses/')) {
       if (fail.status && fail.status(a)) return { status: 1, stdout: '', stderr: 'HTTP 502' };
       const sha = a.match(/statuses\/(\w+)/)[1];
+      open.beforePost?.(sha, a.match(/state=(\w+)/)[1]);
       remote.set(sha, a.match(/state=(\w+)/)[1]);
       statusIds.set(sha, `status-${calls.length}`);
       return ok(JSON.stringify({ node_id: statusIds.get(sha) }));
@@ -165,11 +172,14 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     if (cmd === 'git' && args.includes('--is-ancestor')) return fail.rewind ? { status: 1 } : ok('');
     if (cmd === 'git' && args.includes('merge-base') && fail.mergeBase) return { status: 1, stderr: 'unknown revision' };
     if (cmd === 'git' && args.includes('merge-base')) {
+      const [sha, baseSha] = args.slice(-2);
+      const same = prs.filter(p => p.sha === sha);
+      compared = (same.find(p => (p.baseSha || p.liveBase || p.base || 'main') === baseSha) || (same.length === 1 ? same[0] : null))?.number;
       const bases = open.mergeBase || 'b'.repeat(40);
       return ok((args.includes('--all') ? bases : bases.split('\n')[0]) + '\n');
     }
     if (cmd === 'git' && fail.diff && fetched === 2 && args.includes('--name-only')) return { status: 1, stderr: 'diff failed' };
-    if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[fetched].join('\0')}\0`);
+    if (cmd === 'git' && args.includes('--name-only')) return ok(`${files[compared ?? fetched].join('\0')}\0`);
     if (cmd === 'git' && args.includes('diff')) return ok('diff --git a/x b/x\n');
     if (cmd === 'git') return ok('');
     // API 키 시도는 Pi로 간다. 같은 codexScript 단계를 쓰되 결과는 stdout으로 돌려준다.
@@ -196,9 +206,9 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
   const statuses = () => calls.filter(c => c.join(' ').includes('/statuses/'))
     .map(c => ({ state: c.find(x => x.startsWith('state=')).slice(6), context: c.find(x => x.startsWith('context=')).slice(8) }));
   const count = cmd => calls.filter(c => c[0] === cmd || c.join(' ').includes(cmd)).length;
-  return { home, env, p, calls, runs, logs, remote, statusIds, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
+  return { home, env, p, extra, calls, runs, logs, remote, statusIds, opts: opts_, fail, open, tokens, statuses, count, state: () => JSON.parse(readFileSync(p.stateFile, 'utf8')),
     setApp: a => writeFileSync(p.config, JSON.stringify({ repos: [repo], app: a })),
-    go: (o = {}) => tick({ home, env, run, log: m => logs.push(m), ...o }) };
+    go: ({ tick: go = tick, ...o } = {}) => go({ home, env, run, log: m => logs.push(m), ...o }) };
 }
 const pr = (number, sha, extra = {}) => ({ number, draft: false, sha, ...extra });
 
@@ -910,9 +920,7 @@ test('a base move before commenting defers only changed inputs', async () => {
 
 test('a confirmed policy change drains the three active reviews and skips queued work only for that target', async () => {
   for (const change of ['include', 'rules', 'removed']) {
-    const prs = [1, 2, 3, 4, 5, 6, 7].map(n => pr(n, String(n).repeat(40), { baseSha: 'old', base: n === 6 ? 'other' : 'main' }));
-    // 페이지 사이에 같은 브랜치가 전진해도 기준이 같은 구커밋은 함께 보류한다.
-    if (change === 'removed') prs[3].baseSha = 'other-old';
+    const prs = [1, 2, 3, 4, 5, 6, 7].map(n => pr(n, String(n).repeat(40), { baseSha: 'old', base: { 6: 'other', 7: 'next' }[n] || 'main' }));
     prs[6].headRepo = 'o/next';
     const extra = { 'paths.txt': 'secure/' };
     const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])), riskText: 'include paths.txt', extra });
@@ -941,25 +949,22 @@ test('a confirmed policy change drains the three active reviews and skips queued
     }
     assert.equal(await f.go(), 0);
     assert.equal(await f.go(), 0);
-    assert.equal(f.count('codex'), change === 'removed' ? 5 : 10);
+    assert.equal(f.count('codex'), { include: 7, rules: 10, removed: 5 }[change], '위험 파일이 그대로면 저장한 판정을 모델 없이 게시');
     assert.equal(f.count('event=COMMENT'), change === 'removed' ? 2 : 7);
   }
 });
 
-test('later pages skip another commit with the old rules but still review one with the updated rules', async () => {
-  const prs = ['old', 'old', 'old', 'other-old', 'updated'].map((baseSha, i) => pr(i + 1, String(i + 1).repeat(40), { baseSha }));
+test('pages listing different tips are all judged by the last tip read', async () => {
+  const prs = ['old', 'other-old', 'updated'].map((baseSha, i) => pr(i + 1, String(i + 1).repeat(40), { baseSha }));
   const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])),
-    agentsMd: ref => '## Code Review Rules\n' + (['old', 'other-old'].includes(ref) ? 'old rule' : 'new rule') });
+    agentsMd: ref => '## Code Review Rules\n' + (ref === 'updated' ? 'new rule' : 'old rule') });
   let reads = 0;
-  f.open.beforeList = () => {
-    if (++reads !== 2) return;
-    for (const p of prs) p.baseSha = 'latest';
-  };
+  f.open.beforeList = () => { if (++reads === 2) for (const p of prs) p.baseSha = 'updated'; };
   assert.equal(await f.go(), 0);
-  assert.equal(f.count('codex'), 4);
-  assert.equal(f.count('event=COMMENT'), 1);
-  assert.equal(f.remote.has(prs[3].sha), false);
-  assert.equal(f.remote.get(prs[4].sha), 'success');
+  assert.equal(f.count('codex'), 3);
+  assert.ok(f.calls.filter(c => c[0] === 'codex').every(c => c.at(-1).includes('new rule')));
+  assert.ok(prs.every(p => f.remote.get(p.sha) === 'success'));
+  assert.equal(f.count('?ref=old') + f.count('?ref=other-old'), 0);
 });
 
 test('a skipped target cannot let a shared SHA pass and the other target is reused next tick', async () => {
@@ -1005,6 +1010,23 @@ test('a harmless advance, individual change or unavailable evidence does not dra
     assert.equal(f.remote.get(prs[3].sha), 'success');
     assert.equal(f.remote.get('1'.repeat(40)), change === 'equivalent' ? 'success' : 'pending');
   }
+});
+
+test('a list change ends the tick, and saved verdicts with unchanged risky files post next tick without the model', async () => {
+  const prs = [1, 2, 3, 4, 5, 6].map(n => pr(n, String(n).repeat(40), { baseSha: 'old' }));
+  const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/a', 'docs/b'], 3: ['secure/a'], 4: ['secure/a'], 5: ['secure/a', 'docs/b'], 6: ['docs/b'] } });
+  let reads = 0;
+  f.open.beforeList = () => {
+    if (++reads !== 2) return;
+    for (const p of prs) p.baseSha = 'next';
+    f.open.riskText = 'secure/\ndocs/';
+  };
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(prs.map(p => f.remote.get(p.sha)), ['pending', 'pending', 'pending', undefined, undefined, undefined]);
+  assert.equal(f.count('codex'), 3);
+  assert.equal(await f.go(), 0);
+  assert.ok(prs.every(p => f.remote.get(p.sha) === 'success'));
+  assert.equal(f.count('codex'), 7, '1·3번은 저장한 판정을 게시하고, 입력이 바뀐 2번과 시작하지 않은 4·5·6번만 검토');
 });
 
 test('consecutive equivalent advances before the comment and status preserve a block across restarts', async () => {
@@ -1211,6 +1233,255 @@ test('posted comments and completed statuses retain the policy used to judge the
     assert.equal(f.count('codex'), 2);
     assert.equal(f.count('event=COMMENT'), 2);
   }
+});
+
+const p1 = { summary: 'blocked', findings: [{ severity: 'P1', file: 'secure/a', line: 1, title: 't', detail: 'd' }] };
+
+test('an unrelated risk list change reuses a pass or a block without the model, a comment or a status', async () => {
+  for (const codex of [{ summary: 'ok', findings: [] }, p1]) for (const riskText of ['secure/\ndocs/', 'other/\nsecure/', 'secure/a\ninclude more.txt']) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'before' });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a', 'README.md'] }, codex, extra: { 'more.txt': 'x/y' } });
+    assert.equal(await f.go(), 0);
+    const before = f.remote.get(item.sha);
+    assert.equal(before, codex === p1 ? 'failure' : 'success');
+    f.calls.length = 0;
+    item.baseSha = 'after';
+    f.open.riskText = riskText;
+    for (let i = 0; i < 2; i++) assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.count('event=COMMENT'), 0);
+    assert.deepEqual(f.statuses(), []);
+    assert.equal(f.remote.get(item.sha), before);
+    assert.equal(f.state()[`o/r@main@${item.sha}`].baseSha, 'after');
+  }
+});
+
+test('a changed or unprovable review input always gets a fresh review before any success', async () => {
+  const key = `o/r@main@${'a'.repeat(40)}`;
+  const edit = (f, change) => { const saved = f.state(); change(saved[key]); writeFileSync(f.p.stateFile, JSON.stringify(saved)); };
+  const changes = {
+    '새로 위험해진 파일': f => { f.open.riskText = 'secure/\ndocs/'; },
+    'include 내용': f => { f.extra['paths.txt'] += '\ndocs/'; },
+    '위험에서 빠진 파일': f => { f.open.riskText = 'secure/a'; },
+    'merge-base': f => { f.open.mergeBase = 'c'.repeat(40); },
+    '저장소 리뷰 규칙': f => { f.open.agentsMd = '## Code Review Rules\nnew rule'; },
+    // 대상 커밋이 그대로여도 다시 검토한다.
+    '프롬프트·모델 설정': (f, item) => { item.baseSha = 'before'; edit(f, e => { e.policy = e.policy.replace(/^[^:]+/, '0'.repeat(16)); }); },
+    '예비 모델 허용 여부': (f, item) => {
+      item.baseSha = 'before';
+      writeFileSync(f.p.config, JSON.stringify({ repos: ['o/r'], claude: {} }));
+    },
+    ...Object.fromEntries([5, {}, [], null, true].map(policy => [`policy ${JSON.stringify(policy)}`, (f, item) => { item.baseSha = 'before'; edit(f, e => { e.policy = policy; }); }])),
+    '해시 없는 접두사': (f, item) => { item.baseSha = 'before'; edit(f, e => { e.policy = e.policy.slice(0, 17); }); },
+    '잘린 해시': (f, item) => { item.baseSha = 'before'; edit(f, e => { e.policy = e.policy.slice(0, -1); }); },
+    '차단 수와 어긋난 판정': (f, item) => { item.baseSha = 'before'; edit(f, e => { e.result = e.result === 'pass' ? 'block' : 'pass'; }); },
+    ...Object.fromEntries([['block', -1], ['block', 0.5], ['block', '0'], ['total', -1], ['total', 1.5], ['total', '9'], ['total', null]].map(([field, value]) =>
+      [`${field} ${JSON.stringify(value)}`, (f, item) => { item.baseSha = 'before'; edit(f, e => { e[field] = value; }); }])),
+    '차단 수 없음': (f, item) => { item.baseSha = 'before'; edit(f, e => { delete e.block; }); },
+    '옛 형식': (f, item) => { item.baseSha = 'before'; edit(f, e => { e.policy = 'f'.repeat(64); }); },
+    '기록 없음': (f, item) => { item.baseSha = 'before'; edit(f, e => { delete e.policy; }); },
+  };
+  for (const [name, change] of Object.entries(changes)) for (const first of [{ summary: 'ok', findings: [] }, p1]) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'before' });
+    const f = fixture({ prs: [item], files: { 1: ['secure/a', 'secure/c', 'docs/b'] },
+      riskText: 'secure/\ninclude paths.txt', extra: { 'paths.txt': 'x/' }, claudeOut: null, codexScript: [{ write: first }, { status: 1 },
+      { check: () => assert.equal(f.remote.get(item.sha), 'pending', name), write: p1 }] });
+    assert.equal(await f.go(), 0);
+    f.calls.length = 0;
+    item.baseSha = 'after';
+    change(f, item);
+    assert.equal(await f.go(), 1, `${name}: 다시 검토가 실패함`);
+    assert.equal(f.remote.get(item.sha), 'pending', name);
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'failure', name);
+    assert.equal(f.count('codex'), 2, name);
+    assert.ok(!f.statuses().some(s => s.state === 'success'), name);
+  }
+});
+
+test('a damaged record on the same target commit is reviewed again instead of passing, failing for good or stopping the tick', async () => {
+  const ok = { summary: 'ok', findings: [] };
+  const damages = {
+    '차단 기록의 result만 비위험': [p1, e => { e.result = 'not-risky'; }],
+    '차단 수만 남은 비위험': [p1, e => { e.result = 'not-risky'; delete e.policy; delete e.comment; delete e.total; }],
+    '코멘트만 남은 비위험': [p1, e => { e.result = 'not-risky'; delete e.policy; delete e.block; delete e.total; }],
+    '접두사만 남은 list': [null, e => { e.list = e.list.slice(0, 16); }],
+    '뒤가 다른 형식인 list': [null, e => { e.list = `${e.list.slice(0, 16)}${'z'.repeat(16)}`; }],
+    '배열인 list': [null, e => { e.list = [e.list]; }],
+    'result 없는 미게시 통과': [ok, e => { delete e.result; e.done = false; }],
+    'result 없는 게시된 통과': [ok, e => { delete e.result; }],
+    'result 없는 게시된 차단': [p1, e => { delete e.result; }],
+    'result 없는 미게시 비위험': [null, e => { delete e.result; e.done = false; }],
+    'result 없는 게시된 비위험': [null, e => { delete e.result; }],
+  };
+  for (const [name, [first, damage]] of Object.entries(damages)) {
+    const sha = 'a'.repeat(40);
+    const files = { 1: [first ? 'secure/a' : 'docs/a'] };
+    const f = fixture({ prs: [pr(1, sha)], files, codexScript: [...first ? [{ write: first }] : [], { write: p1 }] });
+    assert.equal(await f.go(), 0);
+    const saved = f.state();
+    damage(saved[`o/r@main@${sha}`]);
+    writeFileSync(f.p.stateFile, JSON.stringify(saved));
+    // 비위험 기록은 git으로 다시 계산하므로, 다시 계산했는지 드러나게 파일을 위험하게 바꾼다.
+    files[1] = ['secure/a'];
+    f.calls.length = 0;
+    assert.equal(await f.go(), 0, name);
+    assert.equal(f.count('codex'), 1, name);
+    assert.equal(f.remote.get(sha), 'failure', name);
+    assert.ok(!f.statuses().some(s => s.state === 'success' || s.state === 'error'), name);
+    f.calls.length = 0;
+    assert.equal(await f.go(), 0, name);
+    assert.equal(f.count('codex'), 0, `${name}: 다시 검토한 판정은 재사용`);
+  }
+});
+
+test('a verdict whose risky files cannot be recomputed is held, then reused once git recovers', async () => {
+  for (const codex of [{ summary: 'ok', findings: [] }, p1]) {
+    const item = pr(2, 'a'.repeat(40), { baseSha: 'before' });
+    const f = fixture({ prs: [item], files: { 2: ['secure/a'] }, codex });
+    assert.equal(await f.go(), 0);
+    f.calls.length = 0;
+    item.baseSha = 'after';
+    f.open.riskText = 'secure/\ndocs/';
+    f.fail.diff = true;
+    assert.equal(await f.go(), 1);
+    assert.equal(f.remote.get(item.sha), 'pending');
+    f.fail.diff = false;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), codex === p1 ? 'failure' : 'success');
+    assert.equal(f.count('codex'), 0);
+  }
+});
+
+test('a non-risky verdict is recomputed from every new list, with a model review only when a file becomes risky', async () => {
+  for (const [riskText, reviews] of [['secure/\nother/', 0], ['secure/\ndocs/', 1]]) {
+    const item = pr(1, 'a'.repeat(40), { baseSha: 'before' });
+    const f = fixture({ prs: [item], files: { 1: ['docs/a'] }, codex: p1 });
+    assert.equal(await f.go(), 0);
+    assert.equal(f.remote.get(item.sha), 'success');
+    f.calls.length = 0;
+    item.baseSha = 'after';
+    f.open.riskText = riskText;
+    assert.equal(await f.go(), 0);
+    assert.ok(f.count('--name-only') > 0, '새 목록으로 다시 계산');
+    assert.equal(f.count('codex'), reviews);
+    assert.equal(f.remote.get(item.sha), reviews ? 'failure' : 'success');
+  }
+});
+
+test('an unchanged target commit reuses a non-risky verdict without any lookup that could fail', async () => {
+  const sha = 'a'.repeat(40);
+  const f = fixture({ prs: [pr(1, sha, { base: 'release' })], files: { 1: ['docs/a'] } });
+  assert.equal(await f.go(), 0);
+  f.calls.length = 0;
+  f.fail.paths = f.fail.agents = true;
+  for (let i = 0; i < 2; i++) assert.equal(await f.go(), 0);
+  assert.equal(f.count('/contents/'), 0);
+  assert.deepEqual(f.statuses(), []);
+  // 보류된 뒤에도 같은 입력이면 조회 없이 다시 게시한다.
+  f.remote.set(sha, 'pending');
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+});
+
+test('verdicts from an older way of picking risky files are recomputed even on the same target commit', async () => {
+  const source = readFileSync(new URL('./risk-review.mjs', import.meta.url), 'utf8');
+  assert.equal(source.split("`, 's')").length, 2);
+  const file = join(mkdtempSync(join(tmpdir(), 'risk-review-old-')), 'old.mjs');
+  writeFileSync(file, source.replace("`, 's')", '`)')); // 개행이 든 이름을 못 맞추던 분류
+  const old = (await import(file)).tick;
+  for (const files of [['x\ny/billing/a'], ['secure/a', 'x\ny/billing/a'], ['secure/a']]) {
+    const sha = 'a'.repeat(40);
+    const f = fixture({ prs: [pr(1, sha)], files: { 1: files }, riskText: 'secure/\n**/billing/**', codexScript: [
+      ...files.includes('secure/a') ? [{ write: { summary: 'old', findings: [] } }] : [], { write: p1 }] });
+    assert.equal(await f.go({ tick: old }), 0);
+    assert.equal(f.remote.get(sha), 'success');
+    const reviews = f.count('codex');
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('codex') - reviews, files.length === 1 && files[0] === 'secure/a' ? 0 : 1, '위험 파일이 달라질 때만 모델 재검토');
+    assert.equal(f.remote.get(sha), files.length === 1 && files[0] === 'secure/a' ? 'success' : 'failure');
+  }
+});
+
+test('review settings cover every prompt wording and model setting actually used', async () => {
+  assert.equal(reviewSettings('o/r'), reviewSettings('o/other'));
+  assert.notEqual(reviewSettings('o/r'), reviewSettings('01-office/01-software'));
+  assert.notEqual(reviewSettings('o/r'), reviewSettings('o/r', {}), '예비 모델 허용 여부');
+  const source = readFileSync(new URL('./risk-review.mjs', import.meta.url), 'utf8');
+  const dir = mkdtempSync(join(tmpdir(), 'risk-review-settings-'));
+  for (const [i, from] of ["MODEL = 'gpt-6.3-astra", "EFFORT = 'medium", "CLAUDE_MODEL = 'opus", "BLOCKING = new Set(['P0', 'P1",
+    'Reply with only one JSON object', 'Return an empty findings list', "summary: { type: 'string"].entries()) {
+    assert.equal(source.split(from).length, 2, from);
+    const file = join(dir, `${i}.mjs`);
+    writeFileSync(file, source.replace(from, `${from}x`));
+    assert.notEqual((await import(file)).reviewSettings('o/r', {}), reviewSettings('o/r', {}), from);
+  }
+});
+
+test('a pass posted before a list change lasts only until the next tick, which holds it before any review', async () => {
+  // 부모와 같은 틈: C가 1번의 파일을 위험으로 만들어도 이번 주기에는 새로 게시하지 않을 뿐이고, 다음 주기 시작 때 보류한다.
+  const lists = { A: 'secure/', B: 'secure/\nother/', C: 'secure/\nother/\ndocs/' };
+  for (const between of ['A', 'B']) {
+    const prs = [pr(1, '1'.repeat(40), { baseSha: 'A' }), pr(2, '2'.repeat(40), { baseSha: 'A' })];
+    const f = fixture({ prs, riskText: ref => lists[ref], files: { 1: ['secure/a', 'docs/b'], 2: ['secure/a'] } });
+    f.open.list = [prs[0]];
+    assert.equal(await f.go(), 0);
+    f.open.list = prs;
+    for (const p of prs) p.baseSha = between;
+    let reads = 0;
+    f.open.beforeList = () => { if (++reads === 2) for (const p of prs) p.baseSha = 'C'; };
+    assert.equal(await f.go(), 0);
+    assert.deepEqual(prs.map(p => f.remote.get(p.sha)), ['success', 'pending']);
+    f.calls.length = 0;
+    assert.equal(await f.go(), 0);
+    assert.ok(f.calls.findIndex(c => c.join(' ').includes(`/statuses/${prs[0].sha}`) && c.includes('state=pending')) < f.calls.findIndex(c => c[0] === 'codex'));
+    assert.equal(f.count('codex'), 1, '2번은 저장한 판정을 게시');
+    assert.deepEqual(prs.map(p => f.remote.get(p.sha)), ['success', 'success']);
+  }
+});
+
+test('a target moving while another PR is being held cannot let a stale success through', async () => {
+  // 1번 쪽 페이지는 A, 2번 쪽은 B를 봤고, 1번을 보류하는 사이 C가 2번의 파일을 위험으로 만든다. 2번은 의견 없이 상태만 한 번 게시한다.
+  const lists = { A: 'secure/', B: 'secure/\ndocs/', C: 'secure/\ndocs/\nweb/' };
+  const prs = [1, 2].map(n => pr(n, String(n).repeat(40), { baseSha: 'A' }));
+  const f = fixture({ prs, riskText: ref => lists[ref], files: { 1: ['secure/a', 'docs/b'], 2: ['web/c'] } });
+  f.open.list = [prs[0]];
+  assert.equal(await f.go(), 0);
+  f.open.list = prs;
+  let live = 'B';
+  prs[1].baseSha = 'B';
+  let listed = 0;
+  f.open.beforeList = () => { if (++listed > 1) for (const p of prs) p.baseSha = live; };
+  f.open.beforePost = (sha, state) => { if (sha === prs[0].sha && state === 'pending') live = 'C'; };
+  assert.equal(await f.go(), 0);
+  assert.equal(live, 'C');
+  assert.equal(f.remote.get(prs[1].sha), 'pending');
+  assert.ok(!f.calls.some(c => c.join(' ').includes(`/statuses/${prs[1].sha}`) && c.includes('state=success')));
+});
+
+test('a leftover unposted block on a shared SHA does not exempt its success from the next check', async () => {
+  const sha = 'a'.repeat(40);
+  const prs = [pr(1, sha, { baseSha: 'A' }), pr(2, sha, { base: 'release' }), pr(3, '3'.repeat(40), { baseSha: 'A' })];
+  const f = fixture({ prs, riskText: ref => ref === 'C' ? 'secure/\ndocs/' : 'secure/', files: { 1: ['secure/a', 'docs/b'], 2: ['secure/b'], 3: ['secure/a'] },
+    codexScript: [{ write: { summary: 'ok', findings: [] } }, { write: p1 }, { write: { summary: 'ok', findings: [] } }, { write: p1 }] });
+  f.open.list = prs.slice(0, 2);
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'failure');
+  // release의 설정이 없어져 main의 통과만으로 success가 된다. release의 차단 기록은 done=false로 남는다.
+  prs[1].baseSha = 'release-removed';
+  f.open.noRisk = true;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(sha), 'success');
+  assert.deepEqual([f.state()[`o/r@release@${sha}`].result, f.state()[`o/r@release@${sha}`].done], ['block', false]);
+  f.open.list = prs;
+  let reads = 0;
+  f.open.beforeList = () => { if (++reads === 2) prs[0].baseSha = prs[2].baseSha = 'C'; };
+  assert.equal(await f.go(), 0);
+  assert.equal(f.remote.get(prs[2].sha), 'pending');
+  f.calls.length = 0;
+  assert.equal(await f.go(), 0);
+  assert.deepEqual(f.statuses().filter((_, i) => f.calls.filter(c => c.join(' ').includes('/statuses/'))[i].join(' ').includes(sha)).map(x => x.state), ['pending', 'failure']);
+  assert.equal(f.count('codex'), 1);
 });
 
 test('unverified rules hold a posted pass until the target tree confirms absence', async () => {
@@ -1605,10 +1876,12 @@ test('a legacy block without comparison evidence waits for a fresh diff and iden
 
 test('legacy done records cannot leave a closed sibling’s success over a blocking verdict', async () => {
   const sha = 'a'.repeat(40);
-  const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] } });
-  mkdirSync(f.p.state, { recursive: true });
+  const f = fixture({ prs: [pr(1, sha)], files: { 1: ['secure/a'] }, codex: p1 });
+  assert.equal(await f.go(), 0);
+  const { result, block, total, baseSha, mergeBase, policy, list } = f.state()[`o/r@main@${sha}`];
+  f.calls.length = 0;
   writeFileSync(f.p.stateFile, JSON.stringify({
-    [`o/r@main@${sha}`]: { result: 'block', block: 1, done: true, baseSha: 'main', mergeBase: 'b'.repeat(40), policy: 'saved' },
+    [`o/r@main@${sha}`]: { result, block, total, done: true, baseSha, mergeBase, policy, list },
     [`o/r@release@${sha}`]: { result: 'pass', total: 0, done: true },
   }));
   f.remote.set(sha, 'success');
@@ -1625,10 +1898,12 @@ test('removing and restoring a blocking target configuration refreshes the share
   const f = fixture({ prs, files: { 1: ['README.md'], 2: ['secure/b'] },
     codex: { summary: 'block', findings: [{ severity: 'P1', file: 'b', line: 1, title: 't', detail: 'd' }] } });
   assert.equal(await f.go(), 0);
+  prs[1].baseSha = 'release-removed';
   f.open.noRisk = true;
   assert.equal(await f.go(), 0);
   assert.equal(await f.go(), 0);
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure', 'success']);
+  prs[1].baseSha = 'release-restored';
   f.open.noRisk = false;
   assert.equal(await f.go(), 0);
   assert.equal(f.statuses().at(-1).state, 'failure');
@@ -1784,6 +2059,7 @@ esac
 case "$*" in
   *fetch*|*cat-file*) exit 0 ;;
   *merge-base*) cat "$HOME/base" ;;
+  *--name-only*) printf 'secure/a\\0' ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
@@ -2125,7 +2401,6 @@ test('switching to the App re-posts stored verdicts under the App without re-rev
   assert.equal(f.count('codex'), 1, '다시 리뷰하지 않음');
   assert.equal(f.count('/reviews'), 1, '코멘트도 다시 달지 않음');
   assert.deepEqual(f.tokens, ['ghs_app', 'ghs_app'], '두 PR의 최종 상태를 App으로 다시 올림');
-  assert.ok(f.calls.filter(c => c.includes('--name-only')).length >= 3, '위험 경로 없음 판정은 지금 목록으로 다시 계산');
   assert.ok(Object.values(f.state()).every(e => e.by === 'app:7'));
   f.tokens.length = 0;
   await f.go();
@@ -2164,9 +2439,11 @@ test('include paths may contain spaces, and legacy failed records re-post error 
 test('a cached non-risky success is held on lookup failure or before a changed list needs a new diff', async () => {
   for (const failure of ['paths', 'diff']) {
     const sha = '7'.repeat(40);
-    const f = fixture({ prs: [pr(2, sha, { base: 'release' })], files: { 2: ['docs/a.md'] } });
+    const item = pr(2, sha, { base: 'release' });
+    const f = fixture({ prs: [item], files: { 2: ['docs/a.md'] } });
     assert.equal(await f.go(), 0);
     assert.equal(f.remote.get(sha), 'success');
+    item.baseSha = 'release-next';
     f.open.riskText = 'docs/\n';
     f.fail[failure] = true;
     f.calls.length = 0;
@@ -2176,7 +2453,7 @@ test('a cached non-risky success is held on lookup failure or before a changed l
     }
     if (failure === 'diff') assert.ok(f.calls.findIndex(c => c.includes('state=pending')) < f.calls.findIndex(c => c.includes('fetch')));
     assert.equal(f.count('codex'), 0);
-    assert.equal(f.state()[`o/r@release@${sha}`].attempts, undefined);
+    assert.equal(f.state()[`o/r@release@${sha}`]?.attempts, undefined);
     f.fail[failure] = false;
     assert.equal(await f.go(), 0);
     assert.equal(f.count('codex'), 1);
