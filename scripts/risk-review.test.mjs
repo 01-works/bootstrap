@@ -882,6 +882,29 @@ test('consecutive equivalent advances before the comment and status preserve a b
   assert.deepEqual(f.statuses().map(s => s.state), ['pending', 'failure']);
 });
 
+test('an advancing sibling can prove its inputs while its verdict is still pending', async () => {
+  for (const scenario of ['pass', 'block', 'diff', 'policy', 'retry']) {
+    const sha = 'a'.repeat(40);
+    const prs = [pr(1, sha), pr(2, sha, { base: 'release' })];
+    const pass = { summary: 'ok', findings: [] };
+    const block = { summary: 'block', findings: [{ severity: 'P1', file: 'b', line: 1, title: 't', detail: 'd' }] };
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'] }, codexScript: [
+      { write: pass }, scenario === 'retry' ? { status: 1 } : { write: scenario === 'block' ? block : pass },
+    ] });
+    let reads = 0;
+    f.open.beforeList = () => {
+      if (++reads !== 2) return;
+      prs[1].baseSha = 'advanced';
+      if (scenario === 'diff') f.open.mergeBase = 'c'.repeat(40);
+      if (scenario === 'policy') f.open.agentsMd = '## Code Review Rules\nnew rule';
+    };
+    assert.equal(await f.go(), scenario === 'retry' ? 1 : 0);
+    assert.equal(f.remote.get(sha), scenario === 'pass' ? 'success' : scenario === 'block' ? 'failure' : 'pending');
+    assert.equal(f.count('event=COMMENT'), scenario === 'retry' ? 1 : ['pass', 'block'].includes(scenario) ? 2 : 0);
+    assert.equal(f.count('codex'), 2);
+  }
+});
+
 test('multiple merge bases defer a live post but trigger a fresh review on the next stable tick', async () => {
   const item = pr(1, 'a'.repeat(40), { baseSha: 'initial' });
   const f = fixture({ prs: [item], files: { 1: ['secure/a'] }, codexScript: [

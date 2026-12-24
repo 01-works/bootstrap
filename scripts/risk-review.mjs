@@ -693,7 +693,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
       const liveTargets = () => listPulls().filter(p => !p.draft && p.headRepo === repo && p.sha === sha);
       const members = [...group.values()];
       const sameInputs = (m, baseSha) => {
-        const v = m === pr && m.verdict === undefined ? entry : m.verdict;
+        const v = m === pr && m.verdict === undefined ? entry : m.verdict ?? m.reviewInputs;
         if (!v?.mergeBase || !v.baseSha) return false;
         const risk = patternsFor(baseSha);
         if (!risk) return false;
@@ -813,6 +813,8 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               if (dryRun) { log(`[dry-run] ${tag}: 리뷰 대상 ${risky.join(', ')}`); return; }
               hold(sha, `리뷰 중: 위험 경로 ${risky.length}개`);
               const rules = rulesFor(pr.baseSha);
+              // 병렬 검토 중인 다른 대상도 입력을 대조할 수 있게 한다. 최종 상태는 여전히 모든 판정을 기다린다.
+              pr.reviewInputs = { baseSha: pr.baseSha, mergeBase: base, policy: policyHash(list, rules) };
               let result;
               try {
                 log(`${tag}: 리뷰 시작`);
@@ -832,7 +834,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               if (result) {
                 const block = blocking(result.findings).length;
                 entry = { result: block ? 'block' : 'pass', block, total: result.findings.length,
-                  policy: policyHash(list, rules), comment: { body: boundedBody(redact(reviewBody({ result, sha, risky }), secrets)), posts: {} } };
+                  policy: pr.reviewInputs.policy, comment: { body: boundedBody(redact(reviewBody({ result, sha, risky }), secrets)), posts: {} } };
               }
             }
             if (entry.result !== 'error') Object.assign(entry, { baseSha: pr.baseSha, mergeBase: base });
