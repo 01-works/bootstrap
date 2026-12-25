@@ -79,7 +79,9 @@ Brewfile의 [restic](https://restic.readthedocs.io/)으로 여러 원본을 전�
 
 4. 복원까지 확인한 다음 로그인 뒤 하루 한 번 실행할 작업을 별도로 등록한다. 절대 경로의 스크립트, Homebrew를 포함한 PATH, 내장 디스크의 로그 경로를 지정한다. 재부팅 후 무인 실행과 분리 시 실패 알림을 확인한다. 자동 갱신 작업도 동작해야 48시간이 넘은 서비스를 감지한다.
 
-`lockf`로 중복 실행을 막고 기본 `restic unlock`으로 오래된 잠금만 정리한다. 서비스별 백업이 성공해야 해당 태그의 `forget --keep-daily 7 --keep-weekly 4 --prune`을 실행한다. 일간·주간이 겹치므로 합계가 11개보다 적을 수 있다. 첫 실행과 마지막 검사 성공 7일 뒤 전체 `check --read-data`를 한다. 실패한 단계와 코드는 stderr에 남고 마지막에 실패를 알린다. 성공 시각은 `~/.local/state/bootstrap/service-backup/`의 태그별 파일 수정 시각이다. `--status`는 디스크와 키체인에 접근하지 않는다.
+`lockf`로 중복 실행을 막고 기본 `restic unlock`으로 오래된 잠금만 정리한다. 서비스별 백업이 성공해야 해당 태그의 `forget --keep-daily 7 --keep-weekly 4`를 실행한다. 전체 작업 뒤 `prune`은 한 번만 실행하고, 실패해도 각 백업의 성공 시각은 유지한다. 일간·주간이 겹치므로 합계가 11개보다 적을 수 있다. 첫 실행과 마지막 검사 성공 7일 뒤 전체 `check --read-data`를 한다. 실패한 단계와 코드는 stderr에 남고 마지막에 실패를 알린다. 성공 시각은 `~/.local/state/bootstrap/service-backup/`의 태그별 파일 수정 시각이다. `--status`는 디스크와 키체인에 접근하지 않는다.
+
+백업 성공 기록이 48시간 넘게 없으면 자동 갱신 작업이 복구될 때까지 하루마다 알린다. 백업 종료 코드 3은 일부 파일을 읽지 못했다는 뜻이다. 불완전한 스냅샷도 보존 개수에 포함될 수 있으므로 원인을 해결하고 백업을 다시 실행한 뒤 복원할 날짜를 확인한다. `check` 실패 시 [restic 공식 복구 절차](https://restic.readthedocs.io/en/stable/077_troubleshooting.html)를 따른다.
 
 ### 새 기기에서 복구
 
@@ -93,6 +95,8 @@ restic -r "$repo" check --read-data
 target=$(mktemp -d)
 restic -r "$repo" restore SNAPSHOT_ID --target "$target" --verify
 ```
+
+복구를 마치면 이번에 만든 평문 임시 폴더를 확인하고 삭제한다.
 
 ## 자사 서비스 공통 기준
 
@@ -251,7 +255,7 @@ verifier를 다른 기기로 옮기는 순서와 작업 기기 쪽 후속 조치
 
 ## 새 기기 없이 시험하기
 
-설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs`로 검사하고, Python 스크립트는 `python3 -I scripts/<이름>.test.py`(`api-credits`, `pi-api-key`)로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 Ubuntu에서 전체 테스트를 실행하고, macOS 전용 테스트에 관련된 파일이 바뀌면 macOS에서도 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
+설정 병합·파일 보존·실패 판정은 `node --test scripts/*.test.mjs`로 검사하고, Python 스크립트는 `python3 -I scripts/<이름>.test.py`(`api-credits`, `pi-api-key`, `service-backup`)로 검사한다. GitHub Actions(`.github/workflows/test.yml`)는 PR마다 Ubuntu에서 전체 테스트를 실행하고, macOS 전용 테스트에 관련된 파일이 바뀌면 macOS에서도 실행한다. 테스트는 임시 경로와 외부 명령 대역을 사용하며 실제 홈·브라우저·인증을 바꾸지 않는다. 새 Mac의 전체 설치나 실제 브라우저 연결은 별도 검증이다.
 
 전체 설치 검증에는 별도 Mac이나 macOS 가상 머신을 사용한다. `HOME`만 임시 경로로 바꾸는 방식은 외부 설치 프로그램의 시스템 변경까지 격리하지 못한다.
 

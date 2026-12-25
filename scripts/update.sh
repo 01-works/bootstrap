@@ -260,7 +260,7 @@ main() {
   if [[ "$AUTO" == 1 && "$DRY_RUN" != 1 && -f "$HOME/.config/bootstrap/service-backup.json" ]]; then
     if /usr/bin/python3 -I "$BOOTSTRAP_ROOT/scripts/service-backup.py" --status; then
       rm -f "$STATE/backup-alert"
-    elif [[ ! -f "$STATE/backup-alert" ]]; then
+    elif [[ ! -f "$STATE/backup-alert" || -n "$(find "$STATE/backup-alert" -mmin +1440 2>/dev/null)" ]]; then
       send_notification '백업 확인 필요' '48시간 안에 성공한 기록이 없는 서비스가 있습니다.'
       touch "$STATE/backup-alert"
     fi

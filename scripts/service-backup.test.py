@@ -16,6 +16,8 @@ class BackupTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(backup, "mount"), \
                 patch.object(backup, "restic") as restic, patch.object(backup, "STATE", Path(tmp)):
             root = Path(tmp)
+            with self.assertRaises(ValueError):
+                backup.source(dict(path=tmp))
             daily = root / "day"
             daily.mkdir()
             (daily / "files").mkdir()
@@ -33,7 +35,17 @@ class BackupTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 backup.source(item)
             (daily / "extra").write_bytes(b"ok")
-            self.assertEqual(backup.run(cfg), 0)
+            restic.reset_mock()
+            def fail_prune(command, *args):
+                if command == "prune":
+                    raise OSError()
+                self.assertNotIn("--prune", args)
+            restic.side_effect = fail_prune
+            with patch.object(backup, "log") as log:
+                self.assertEqual(backup.run(cfg), 1)
+                self.assertEqual(log.call_args.args[:2], ("repository", "prune"))
+            self.assertEqual([c.args[0] for c in restic.call_args_list],
+                             ["unlock", "backup", "forget", "backup", "forget", "prune"])
             with patch("sys.argv", ["backup", "--status"]):
                 self.assertEqual(backup.run(cfg), 0)
                 old = time.time() - 49 * 3600

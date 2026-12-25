@@ -57,6 +57,8 @@ def source(spec):
                 raise ValueError()
         if "usage" in revision.splitlines():
             regular(root / spec["usage"])
+    if not any(root.iterdir()):
+        raise ValueError()
     return root
 
 
@@ -90,11 +92,16 @@ def run(cfg):
             restic("backup", "--tag", tag, "--group-by", "tags", str(path))
             step = "forget"
             restic("forget", "--tag", tag, "--group-by", "tags", "--keep-daily", "7",
-                   "--keep-weekly", "4", "--prune")
+                   "--keep-weekly", "4")
             (STATE / tag).touch()
         except Exception as exc:
             log(tag, step, exc)
             failed = True
+    try:
+        restic("prune")
+    except Exception as exc:
+        log("repository", "prune", exc)
+        failed = True
     checked = STATE / ".checked"
     if not checked.exists() or time.time() - checked.stat().st_mtime >= 7 * 86400:
         try:
@@ -118,7 +125,8 @@ if __name__ == "__main__":
             raise ValueError()
         sys.exit(run(json.loads(CONFIG.read_text())))
     except Exception as exc:
-        log("repository", "setup", exc)
+        if sys.argv[1:] or not isinstance(exc, sp.CalledProcessError):
+            log("repository", "setup", exc)
         if not sys.argv[1:]:
             sp.run(["/usr/bin/osascript", "-e",
                     'display notification "백업 로그를 확인하세요." with title "서비스 백업 실패"'],
