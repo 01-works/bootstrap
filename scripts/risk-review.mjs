@@ -114,17 +114,21 @@ export function creditKeys(secrets, provider) {
 
 // 계정을 바꾸면 나아질 수 있는 오류만 다음 시도로 넘어간다: HTTP 401·402·403·429, 인증·잔액·한도를 뜻하는 구체적 문구, 결과 형식 오류.
 const NEXT_ACCOUNT = /\b(?:401|402|403|429)\b|quota|credit balance|insufficient[_ ](?:quota|credit|balance|funds)|no credits remaining|invalid[_ ](?:api[_ ]?key|x-api-key)|unauthori[sz]ed|authentication_error|authentication failed|rate[- _]?limit|usage limit|결과 형식/i;
+// 그중 잔액 없음은 이번 주기 안에 풀리지 않는다. 일시 제한과 섞이지 않게 두 제공자의 실제 문구만 본다.
+const NO_CREDIT = /You have no credits remaining|Credit balance is too low/i;
 
 // 크레딧 키를 차례로 쓰고, 모두 넘어가면(또는 credits가 꺼져 있으면) API 인증을 지운 구독 로그인으로 한 번 더 한다.
 // run(credit)은 실행·파싱·검증을 마친 결과를 돌려준다. 남은 시간이 1분보다 적으면 계정 조회도, 다음 시도도 하지 않는다.
-async function withCredits({ credits, provider, who, env, log, secrets, deadline, now, accounts, run }) {
+// noCredit은 한 주기의 모든 리뷰가 같이 쓰는 잔액 없는 계정 기록('제공자 라벨')이다. 동시에 도는 리뷰의 기록도 보도록 시도 직전에 확인한다.
+async function withCredits({ credits, provider, who, env, log, secrets, noCredit, deadline, now, accounts, run }) {
   const remaining = () => Math.min(LONG_TIMEOUT_MS, deadline - now());
   if (remaining() < 60_000) throw new Error(`${who} 리뷰 시간 상한 도달`);
   const attempts = [...(credits ? creditKeys(accounts(), provider) : []), null];
   let last;
   let toSubscription = false;
   for (const credit of attempts) {
-    if (credit && toSubscription) continue;
+    const account = credit && `${provider} ${credit.label}`;
+    if (credit && (toSubscription || noCredit.has(account))) continue;
     const timeout = remaining();
     if (timeout < 60_000) throw last || new Error(`${who} 리뷰 시간 상한 도달`);
     if (credit) secrets.add(credit.key);
@@ -140,6 +144,11 @@ async function withCredits({ credits, provider, who, env, log, secrets, deadline
       if (credit && e.toSubscription) { toSubscription = true; log(`${who} API 키 실행기를 쓸 수 없음, 구독 로그인으로 ${last.message}`); continue; }
       if (!credit || !NEXT_ACCOUNT.test(full)) throw last;
       log(`${who} ${credit.label} 실패, 다음 계정 ${last.message}`);
+      // stdout에는 모델이 인용한 문구가 섞일 수 있어 오류 문구와 상세만 본다.
+      if (NO_CREDIT.test(`${e.message}\n${e.detail ?? ''}`) && !noCredit.has(account)) {
+        noCredit.add(account);
+        log(`${who} ${credit.label} 잔액 없음, 이번 주기의 남은 리뷰에서 건너뜀`);
+      }
     }
   }
   throw last;
@@ -342,6 +351,7 @@ function mirrorOf({ repo, mirrors, gh, git }) {
 
 export async function tick({ home = homedir(), env = process.env, run = spawnSync, dryRun = false, now = Date.now, log = console.log } = {}) {
   const secrets = new Set();
+  const noCredit = new Set();
   const rawLog = log;
   log = m => rawLog(redact(m, secrets));
   const p = paths({ home, env });
@@ -926,7 +936,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
               let result;
               try {
                 log(`${tag}: 리뷰 시작`);
-                result = await review({ mirror, base, sha, risky, rules, repo, exec, git, claude: config.claude, credits: creditsOn, keychain, secrets, now, home, env, log: m => log(`${tag}: ${m}`) });
+                result = await review({ mirror, base, sha, risky, rules, repo, exec, git, claude: config.claude, credits: creditsOn, keychain, secrets, noCredit, now, home, env, log: m => log(`${tag}: ${m}`) });
               } catch (e) {
                 // 리뷰 도구 실패(Codex와 예비 Claude, 한도 포함)만 시도 횟수로 센다. GitHub·git·네트워크 실패는 다음 주기에 그대로 다시 한다.
                 if (!e.codex) throw e;
@@ -991,7 +1001,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
 // PR head를 임시 worktree로 꺼내 Codex를 읽기 전용으로 돌린다. diff는 샌드박스 밖에서 만들어 파일로 넘긴다
 // (blob 없이 받은 저장소라 샌드박스 안에서는 base 쪽 내용을 받아 오지 못한다).
 // PR이 바꾼 AGENTS.md가 리뷰 지침이 되지 않게 프로젝트 문서 읽기를 끄고, 규칙은 병합 대상 브랜치에서 넣는다.
-async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, credits = false, keychain = null, secrets = new Set(), now = Date.now, home, env, log }) {
+async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude, credits = false, keychain = null, secrets = new Set(), noCredit = new Set(), now = Date.now, home, env, log }) {
   const tmp = mkdtempSync(join(mirror, '..', '.review-'));
   const wt = join(tmp, 'wt');
   try {
@@ -1013,7 +1023,7 @@ async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude
     let attempt = 0;
     let creditSecrets;
     const accounts = () => (creditSecrets ??= loadCreditSecrets({ exec, env, log, keychain, home }));
-    const shared = { env, log, secrets, deadline, now, credits, accounts };
+    const shared = { env, log, secrets, noCredit, deadline, now, credits, accounts };
     try {
       return await codex(() => withCredits({ ...shared, provider: 'openai', who: 'OpenAI', run: async ({ credit, timeout, authEnv }) => {
         if (credit) {

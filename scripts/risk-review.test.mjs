@@ -61,7 +61,7 @@ test('review rules come from the AGENTS.md section only', () => {
 });
 
 // gh·git·codex를 흉내 낸다. 호출 기록을 남기고 PR별 파일 목록과 Codex 결과를 돌려준다.
-function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head, claude, claudeOut, credits = false, codexScript = null, claudeScript = null, accountKeys = null, keychainKeys = null }) {
+function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head, claude, claudeOut, credits = false, codexScript = null, claudeScript = null, accountKeys = null, keychainKeys = null, modelScript = null }) {
   const home = mkdtempSync(join(tmpdir(), 'risk-review-'));
   const env = { XDG_CONFIG_HOME: join(home, 'c'), XDG_STATE_HOME: join(home, 's') };
   const p = paths({ home, env });
@@ -84,6 +84,13 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
     calls.push([cmd, ...args]);
     if (cmd === 'git' && open.gitEnv) return spawnSync(cmd, args, { ...opts, env: open.gitEnv });
     if (cmd === 'codex' || cmd === 'pi' || cmd === 'claude') runs.push({ cmd, env: opts.env });
+    // 여러 리뷰가 동시에 돌 때 호출 순서와 무관하게 도구와 키로 답을 정한다.
+    if (modelScript && ['codex', 'pi', 'claude'].includes(cmd)) {
+      const { write, ...step } = modelScript(cmd, keyOf(opts));
+      if (cmd === 'codex' && write) writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify(write));
+      const reply = cmd === 'claude' && write ? { is_error: false, structured_output: write } : write;
+      return { status: write ? 0 : 1, stdout: reply ? JSON.stringify(reply) : '', stderr: '', ...step };
+    }
     if (cmd === SECURITY) {
       const name = args[args.indexOf('-a') + 1];
       // 지정한 키체인을 못 열고 기본 검색 목록의 다른 키체인 값을 경고와 함께 종료 0으로 돌려주는 경우.
@@ -2594,6 +2601,64 @@ test('with credits on, Claude falls back key by key with its real error, and thr
   assert.equal(f.state()[`o/r@main@${sha}`].result, 'error');
   assert.ok(f.statuses().some(s => s.state === 'error'));
   assert.ok(f.logs.every(m => !m.includes('sk-test')));
+});
+
+test('an account without credits is skipped for the rest of the tick, while other failures are retried in every review', async () => {
+  const numbers = [160, 161, 162, 163, 164, 165];
+  const later = pr(166, '3'.repeat(38) + '66');
+  const claudeError = result => ({ stdout: JSON.stringify({ is_error: true, subtype: 'success', result }) });
+  const answers = {
+    'sk-test-openai-empty-00': { stderr: 'You have no credits remaining. Add credits to continue using the API' },
+    // 모델 출력이 잔액 문구를 인용해도 429는 일시 제한이다.
+    'sk-test-openai-limited-0': { stderr: '429 Too Many Requests', stdout: 'Credit balance is too low' },
+    'sk-test-openai-auth-000': { stderr: '401 invalid api key sk-test-openai-auth-000' },
+    'sk-test-openai-format-0': { status: 0, stdout: 'You have no credits remaining' },
+    'sk-test-anthropic-empty': claudeError(`${'x'.repeat(250)} Credit balance is too low`),
+    'sk-test-anthropic-limited': claudeError('429 rate limit'),
+  };
+  const f = fixture({ prs: numbers.map(n => pr(n, '3'.repeat(37) + n)), credits: true, claude: {},
+    files: Object.fromEntries([...numbers, 166].map(n => [n, ['secure/a']])),
+    accountKeys: [['GPT_API_KEY_A', 'sk-test-openai-empty-00'], ['GPT_API_KEY_B', 'sk-test-openai-limited-0'],
+      ['GPT_API_KEY_C', 'sk-test-openai-auth-000'], ['GPT_API_KEY_D', 'sk-test-openai-format-0'],
+      // 라벨이 같아도 제공자가 다르면 다른 계정이다.
+      ['ANTHROPIC_API_KEY_A', 'sk-test-anthropic-limited'], ['ANTHROPIC_API_KEY_B', 'sk-test-anthropic-empty'],
+    ].map(([key, value]) => ({ key, value })),
+    modelScript: (cmd, key) => answers[key] ?? (cmd === 'codex' ? { stderr: 'usage limit' } : { write: { summary: 'ok', findings: [] } }) });
+  const used = key => f.runs.filter(o => keyOf(o) === key).length;
+  assert.equal(await f.go(), 0, f.logs.join('\n'));
+  assert.equal(f.statuses().filter(s => s.state === 'success').length, 6);
+  for (const key of ['sk-test-openai-empty-00', 'sk-test-anthropic-empty']) {
+    assert.ok(used(key) >= 1 && used(key) <= 3, `${key} ${used(key)}: 처음 동시에 돈 세 리뷰까지만`);
+  }
+  for (const key of Object.keys(answers).filter(k => !k.includes('empty'))) assert.equal(used(key), 6, key);
+  for (const cmd of ['codex', 'claude']) assert.equal(f.runs.filter(o => o.cmd === cmd && keyOf(o) === 'login').length, 6, `${cmd} 구독`);
+  assert.deepEqual(f.logs.filter(m => m.includes('잔액 없음')).map(m => m.match(/(OpenAI|Claude) \w+/)[0]).sort(), ['Claude B', 'OpenAI A']);
+  assert.ok(f.logs.every(m => !m.includes('sk-test')));
+
+  // 기록은 주기가 끝나면 사라진다.
+  const before = used('sk-test-openai-empty-00');
+  f.open.list = [later];
+  f.open.head = later.sha;
+  assert.equal(await f.go(), 0, f.logs.join('\n'));
+  assert.equal(used('sk-test-openai-empty-00'), before + 1);
+});
+
+test('with every account out of credits, reviews go to the subscription and keep the same reusable policy', async () => {
+  const prs = [170, 171, 172, 173].map(n => pr(n, '2'.repeat(37) + n));
+  const files = Object.fromEntries(prs.map(p => [p.number, ['secure/a']]));
+  const f = fixture({ prs, files, credits: true, claude: {},
+    modelScript: cmd => cmd === 'codex' ? { write: { summary: 'ok', findings: [] } } : { stderr: 'You have no credits remaining' } });
+  assert.equal(await f.go(), 0, f.logs.join('\n'));
+  assert.equal(f.runs.filter(o => o.cmd === 'codex' && keyOf(o) === 'login').length, 4);
+  assert.ok(f.runs.filter(o => o.cmd === 'pi').length <= 6, '계정 둘을 처음 동시에 돈 세 리뷰까지만');
+  const plain = fixture({ prs, files, claude: {} });
+  assert.equal(await plain.go(), 0);
+  const policies = x => prs.map(p => x.state()[`o/r@main@${p.sha}`].policy);
+  assert.ok(policies(f).every(Boolean));
+  assert.deepEqual(policies(f), policies(plain));
+  const { length } = f.runs;
+  assert.equal(await f.go(), 0);
+  assert.equal(f.runs.length, length, '저장한 판정을 모델 없이 재사용');
 });
 
 test('a quota error on a later line of the output still moves on to the next account', async () => {
