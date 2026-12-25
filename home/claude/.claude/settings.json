@@ -10,6 +10,7 @@
   },
   "model": "opus[1m]",
   "autoMemoryEnabled": false,
+  "cleanupPeriodDays": 184,
   "enabledPlugins": {},
   "extraKnownMarketplaces": {},
   "tui": "fullscreen",
