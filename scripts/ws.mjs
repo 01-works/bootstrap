@@ -11,17 +11,18 @@ import { basename, dirname, join, resolve } from 'node:path';
 
 const CONFIG = join(homedir(), '.config', 'ws', 'url');
 const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 기록과 일정을 찾고 남긴다.
-  ws search <검색어…>                          제목·거래처 등으로 찾기. 결과의 id가 번호
-  ws get <kind> <id>                           kind: project task contract notice org payment milestone
+  ws search <검색어…> [--limit <1~30>] [--kinds notice,project,contract,task,org]
+                                               종류별 기본 8건. truncated에 표시된 목록은 일부만 반환됨. 결과의 id가 번호
+  ws get <kind> <id> [--contacts]              연락처는 org만. kind: project task contract notice org payment milestone
   ws tasks [--due today|week|YYYY-MM-DD] [--project <번호>] [--assignee <이름>] [--status open|all|todo|doing|done|canceled] [--limit <건수>]
                                                할 일 목록(기본 열린 할 일, 50건까지). --due week는 오늘+7일
   ws schedule [시작일 [끝일]] [검색어…] [--work] 날짜순 업무 일정(마일스톤·할 일 마감·계약·결제·캘린더 일정). 기본 오늘부터 30일
                                                --work는 Google 캘린더 일정을 빼고 업무 항목만
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
-  ws task <프로젝트 번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>] [--remind-at <시각>]
-  ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
-                                               제목·마감일(""는 지움)·라벨 전체·상태·내용 전체·알림을 새 값으로
+  ws task <프로젝트 번호> "<제목>" [마감일] [--start <날짜>] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>] [--remind-at <시각>]
+  ws edit-task <할 일 번호> [--title <제목>] [--start <날짜>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
+                                               제목·시작일과 마감일(""는 지움)·라벨 전체·상태·내용 전체·알림을 새 값으로
                                                --expect-body-file: 편집에 쓴 원문 그대로(끝 개행 포함). 지원 서버는 원문이 달라지면 저장 거절
                                                --remind-at: 이 계정에만 보이는 1회 알림(workspace 화면의 알림, 누르면 할 일로).
                                                "YYYY-MM-DD HH:MM"(한국 시간), YYYY-MM-DD(그날 09:00), due(마감일 09:00),
@@ -109,14 +110,14 @@ const localDay = (offset = 0) => {
 };
 // Options after the positional arguments, one `--name value` pair at a time from the left (so a value may look like
 // an option), and the arguments left over. A named option with no value, or an empty one, is a usage error
-// (`--due ""` and `--remind-at ""` are allowed: they clear). A name in `many` may repeat and collects a list.
+// (`--start ""`, `--due ""` and `--remind-at ""` are allowed: they clear). A name in `many` may repeat and collects a list.
 function options(rest, names, usage, many = []) {
   const opts = {}; const left = [];
   for (let i = 0; i < rest.length; i += 1) {
     const name = rest[i];
     if (!names.includes(name)) { left.push(name); continue; }
     const value = rest[i += 1];
-    if (value === undefined || (value === '' && name !== '--due' && name !== '--remind-at')) fail(usage);
+    if (value === undefined || (value === '' && name !== '--start' && name !== '--due' && name !== '--remind-at')) fail(usage);
     if (many.includes(name)) (opts[name.slice(2)] ??= []).push(value);
     else opts[name.slice(2)] = value;
   }
@@ -267,12 +268,21 @@ function request(cmd, args) {
       return quoteRequest(args[0], args.slice(1));
     case 'login':
       return login(args[0]);
-    case 'search':
-      if (!args.length) fail('검색어를 적어 주세요.');
-      return { op: 'search', query: args.join(' ') };
-    case 'get':
-      if (args.length !== 2) fail('ws get <kind> <id>');
-      return { op: 'get', kind: args[0], id: /^\d+$/.test(args[1]) ? Number(args[1]) : args[1] };
+    case 'search': {
+      const usage = 'ws search <검색어…> [--limit <1~30>] [--kinds notice,project,contract,task,org]';
+      const { opts, left } = options(args, ['--limit', '--kinds'], usage);
+      if (!left.length) fail('검색어를 적어 주세요.');
+      const limit = Number(opts.limit);
+      if (opts.limit !== undefined && (!/^\d+$/.test(opts.limit) || limit < 1 || limit > 30)) fail(usage);
+      const kinds = opts.kinds?.split(',').map(k => k.trim());
+      if (kinds?.some(k => !['notice', 'project', 'contract', 'task', 'org'].includes(k))) fail(usage);
+      return { op: 'search', query: left.join(' '), ...(limit ? { limit } : {}), ...(kinds ? { kinds } : {}) };
+    }
+    case 'get': {
+      const contacts = args[0] === 'org' && args.length === 3 && args[2] === '--contacts';
+      if (args[1] === '--contacts' || (!contacts && args.length !== 2)) fail('ws get <kind> <id> [--contacts] (org만)');
+      return { op: 'get', kind: args[0], id: /^\d+$/.test(args[1]) ? Number(args[1]) : args[1], ...(contacts ? { include_contacts: true } : {}) };
+    }
     case 'tasks': {
       const usage = 'ws tasks [--due today|week|YYYY-MM-DD] [--project <번호>] [--assignee <이름>] [--status open|all|todo|doing|done|canceled] [--limit <건수>]';
       const { opts, left } = options(args, ['--due', '--project', '--assignee', '--status', '--limit'], usage);
@@ -305,8 +315,9 @@ function request(cmd, args) {
       return { op: 'schedule', ...(from ? { from } : {}), ...(to ? { to } : {}), ...(query ? { query } : {}) };
     }
     case 'task': {
-      const usage = 'ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--milestone <번호>] [--label <이름>]… [--body <내용 또는 ->] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d>] (제목에 공백이 있으면 따옴표로)';
-      const { opts, left } = options(args.slice(2), ['--milestone', '--label', '--body', '--remind-at'], usage, ['--label']); // after the title, so a title may be anything
+      const usage = 'ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--start <YYYY-MM-DD>] [--milestone <번호>] [--label <이름>]… [--body <내용 또는 ->] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d>] (제목에 공백이 있으면 따옴표로)';
+      const { opts, left } = options(args.slice(2), ['--start', '--milestone', '--label', '--body', '--remind-at'], usage, ['--label']); // after the title, so a title may be anything
+      if (opts.start !== undefined && !DAY.test(opts.start)) fail(usage);
       const milestone = opts.milestone;
       const labels = opts.label;
       const body = bodyOf(opts.body, usage);
@@ -314,15 +325,16 @@ function request(cmd, args) {
       if (args.length < 2 || args.length > 3) fail(usage);
       // The server reads the time (Korean time unless a zone is written) and refuses a past one; '' sets none.
       const remind = opts['remind-at'];
-      return { op: 'task', project_id: args[0], title: args[1], ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(labels ? { labels } : {}), ...(body ? { body } : {}), ...(remind ? { remind_at: remind } : {}) };
+      return { op: 'task', project_id: args[0], title: args[1], ...(opts.start ? { start_date: opts.start } : {}), ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(labels ? { labels } : {}), ...(body ? { body } : {}), ...(remind ? { remind_at: remind } : {}) };
     }
     case 'edit-task': {
-      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용 또는 -> [--expect-body-file <원문 파일>]] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
-      const { opts, left } = options(args.slice(1), ['--title', '--due', '--label', '--status', '--body', '--expect-body-file', '--remind-at'], usage, ['--label']);
-      const { title, due, label: labels, status } = opts;
+      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--start <YYYY-MM-DD 또는 "">] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용 또는 -> [--expect-body-file <원문 파일>]] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
+      const { opts, left } = options(args.slice(1), ['--title', '--start', '--due', '--label', '--status', '--body', '--expect-body-file', '--remind-at'], usage, ['--label']);
+      const { title, start, due, label: labels, status } = opts;
+      if (start && !DAY.test(start)) fail(usage);
       const remind = opts['remind-at'];
       if (status !== undefined && !TASK_STATUSES.includes(status)) fail(usage);
-      if (args.length < 1 || left.length || [title, due, labels, status, opts.body, remind].every((v) => v === undefined)) fail(usage); // before stdin is read
+      if (args.length < 1 || left.length || [title, start, due, labels, status, opts.body, remind].every((v) => v === undefined)) fail(usage); // before stdin is read
       const path = opts['expect-body-file'];
       let expected;
       if (path !== undefined) {
@@ -332,7 +344,7 @@ function request(cmd, args) {
       const body = bodyOf(opts.body, usage);
       // A truncated read (`ws get task` from an older server) must not be saved back over the whole body.
       if (body?.trimEnd().endsWith('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
-      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
+      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(start !== undefined ? { start_date: start } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
     }
     case 'reminders': {
       const usage = 'ws reminders [--all] [--task <할 일 번호>]';
@@ -566,13 +578,13 @@ async function driveRequest(url, tok, body, chunk) {
       body: chunk ? body : JSON.stringify(body), signal: AbortSignal.timeout(chunk ? CHUNK_TIMEOUT : DRIVE_TIMEOUT),
     });
     if (res.status === 401 || (res.status >= 300 && res.status < 400)) fail(LOGIN, 2);
-    if (res.status === 403) fail('이 계정은 workspace 관리자가 아닙니다(403).');
     text = await res.text();
   } catch (e) {
     return { retry: true, message: isTimeout(e) ? '응답 시간 초과' : `연결 실패(${e.cause?.code ?? e.message})` };
   }
   let out;
   try { out = JSON.parse(text); } catch { /* proxy error page */ }
+  if (res.status === 403) fail(out?.message ?? '이 계정은 workspace 관리자가 아닙니다(403).');
   if (res.ok && out?.ok === true && out.data) {
     const { name, late, warning } = out.data;
     if (late || warning) note(`경고: ${name ? name + ': ' : ''}${warning || 'Drive 변경 사항을 workspace에 기록하지 못했습니다.'}`);
