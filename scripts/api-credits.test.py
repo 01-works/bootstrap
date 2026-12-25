@@ -96,6 +96,7 @@ class Server:
                 pass
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = False  # server_close가 처리 스레드를 기다려, 끊긴 연결의 예외 출력이 다음 시험에 섞이지 않는다
         threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
         test.addCleanup(server.server_close)
         test.addCleanup(server.shutdown)
@@ -488,7 +489,6 @@ class SyncTests(unittest.TestCase):
     def slow_api(self):
         """OpenAI는 부를 때마다 10달러씩 늘고 Anthropic은 release 전까지 답하지 않는 API."""
         release, spent = threading.Event(), []
-        self.addCleanup(release.set)
 
         def respond(path):
             if "cost_report" in path:
@@ -497,7 +497,9 @@ class SyncTests(unittest.TestCase):
             spent.append(10)
             return 200, {}, json.dumps(openai_page(sum(spent)))
 
-        return Server(self, respond), release
+        server = Server(self, respond)
+        self.addCleanup(release.set)  # 서버를 닫기 전에 기다리는 응답을 풀어 준다
+        return server, release
 
     def used(self):
         return [next(a["usedUsd"] for a in body["snapshot"]["accounts"] if a["provider"] == "OpenAI") for body in self.pushed()]
@@ -543,13 +545,13 @@ class SyncTests(unittest.TestCase):
         api, release = self.slow_api()
         release.set()
         answer = threading.Event()
-        self.addCleanup(answer.set)
 
         def respond(path):
             answer.wait(20)
             return 200, {"content-type": "application/json"}, json.dumps(self.ws_reply)
 
         slow_ws = Server(self, respond)
+        self.addCleanup(answer.set)
         (self.home / ".config/ws/url").write_text(slow_ws.url)
         first = self.spawn(api)
         self.until(lambda: slow_ws.requests)
