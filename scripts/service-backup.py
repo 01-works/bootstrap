@@ -1,12 +1,20 @@
 """Manual or scheduled macOS backup. Never initializes a repository."""
+from contextlib import closing
+import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
 import plistlib
 import re
 import shutil
+import sqlite3
+import stat
 import subprocess as sp
 import sys
+import tarfile
+import tempfile
+from threading import Timer
 import time
 
 CONFIG = Path.home() / ".config/bootstrap/service-backup.json"
@@ -61,6 +69,89 @@ def source(spec):
     return root
 
 
+def unpack(stream, root):
+    with tarfile.open(fileobj=stream, mode="r|", bufsize=65536) as archive:
+        first = archive.next()
+        if not first or first.name != "index.json" or not first.isfile() or first.size > 32 * 1024**2:
+            raise ValueError()
+        index = json.load(archive.extractfile(first))
+        at, files = index["at"], index["files"]
+        if not -60 <= time.time() - at <= 36 * 3600 or not isinstance(files, dict) or not files:
+            raise ValueError()
+        while (entry := archive.next()) is not None:
+            name = entry.name
+            if (not entry.isfile() or name not in files or name.startswith("/") or
+                    any(p in ("", ".", "..") for p in name.split("/"))):
+                raise ValueError()
+            if min(shutil.disk_usage(root).free, shutil.disk_usage(".").free) < entry.size + 1024**3:
+                raise OSError(28, "space")
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256()
+            with path.open("xb") as dst, archive.extractfile(entry) as src:
+                for block in iter(lambda: src.read(1024**2), b""):
+                    digest.update(block)
+                    dst.write(block)
+            if digest.hexdigest() != files.pop(name):
+                raise ValueError()
+        if files:
+            raise ValueError()
+        return min(at, time.time())
+
+
+def pull(spec, root):
+    host, name, key = spec["ssh"], spec["export"], Path(spec["identity"])
+    if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*@[a-zA-Z0-9.-]+", host) or
+            not re.fullmatch("[a-z0-9-]+", name) or not key.is_absolute()):
+        raise ValueError()
+    args = ["/usr/bin/ssh", "-F", "/dev/null", "-4", "-T", "-i", regular(key), "-oBatchMode=yes",
+            "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oForwardAgent=no", "-oForwardX11=no",
+            "-oClearAllForwardings=yes", "-oControlMaster=no", "-oControlPath=none",
+            "-oStrictHostKeyChecking=yes", "-oConnectTimeout=10", "-oServerAliveInterval=15",
+            "-oServerAliveCountMax=2", host, name]
+    with sp.Popen(args, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL) as proc:
+        timer = Timer(1800, proc.kill)
+        timer.start()
+        try:
+            at = unpack(proc.stdout, root)
+            # Consume tar padding before checking the SSH exit status.
+            while proc.stdout.read(65536):
+                pass
+            if proc.wait():
+                raise ValueError()
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+    db, = root.glob(spec["sqlite"])
+    if db.suffix == ".gz":
+        with gzip.open(db, "rb") as src, (root.parent / "check.db").open("xb") as dst:
+            for block in iter(lambda: src.read(1024**2), b""):
+                if shutil.disk_usage(root).free < len(block) + 1024**3:
+                    raise OSError(28, "space")
+                dst.write(block)
+        db = root.parent / "check.db"
+    with closing(sqlite3.connect(db.as_uri() + "?immutable=1", uri=True)) as conn:
+        if not conn.execute("PRAGMA page_count").fetchone()[0] or conn.execute(
+                "PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise ValueError()
+    if db == root.parent / "check.db":
+        db.unlink()
+    return at
+
+
+def clean_pulls():
+    if STATE.is_symlink() or STATE.stat().st_uid != os.getuid():
+        raise ValueError()
+    STATE.chmod(0o700)
+    for path in STATE.glob("pull-*"):
+        st = path.lstat()
+        if (re.fullmatch("pull-[a-z0-9_]{8}", path.name) and st.st_uid == os.getuid()
+                and stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o700
+                and (path / ".service-backup").is_file() and not (path / ".service-backup").is_symlink()):
+            shutil.rmtree(path)
+
+
 def restic(*args):
     sp.run(["restic", "-r", ".", "--insecure-no-password", *args],
            check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
@@ -78,21 +169,47 @@ def run(cfg):
     if sys.argv[1:] == ["--status"]:
         return int(any(not (STATE / tag).exists() or
                        time.time() - (STATE / tag).stat().st_mtime > 48 * 3600 for tag in tags))
+    cleanup_failed = False
+    try:
+        clean_pulls()
+    except Exception as exc:
+        log("repository", "cleanup", exc)
+        cleanup_failed = True
     mount(cfg)
     if shutil.disk_usage(".").free < 1024**3:
         raise OSError(28, "space")
     restic("unlock")
-    failed = False
-    for tag, spec in tags.items():
+    failed = cleanup_failed
+    for tag, spec in sorted(tags.items(), key=lambda pair: "ssh" in pair[1]):
+        if cleanup_failed and "ssh" in spec:
+            continue
         step = "source"
         try:
-            path = source(spec)
-            step = "backup"
-            restic("backup", "--tag", tag, "--group-by", "tags", str(path))
+            at = None
+            args = ("backup", "--tag", tag, "--group-by", "tags")
+            if "ssh" in spec:
+                with tempfile.TemporaryDirectory(prefix="pull-", dir=STATE) as tmp:
+                    (Path(tmp) / ".service-backup").touch()
+                    root = Path(tmp) / "data"
+                    root.mkdir()
+                    step = "pull"
+                    at = pull(spec, root)
+                    step = "backup"
+                    restic(*args, str(root))
+            else:
+                path = source(spec)
+                step = "backup"
+                restic(*args, str(path))
             step = "forget"
             restic("forget", "--tag", tag, "--group-by", "tags", "--keep-daily", "7",
                    "--keep-weekly", "4")
-            (STATE / tag).touch()
+            stamp = STATE / tag
+            if at is None:
+                stamp.touch()
+            else:
+                with tempfile.NamedTemporaryFile(dir=STATE, delete=False) as fresh:
+                    os.utime(fresh.name, (at, at))
+                    os.replace(fresh.name, stamp)
         except Exception as exc:
             log(tag, step, exc)
             failed = True
