@@ -83,7 +83,7 @@ def unpack(stream, root):
             if (not entry.isfile() or name not in files or name.startswith("/") or
                     any(p in ("", ".", "..") for p in name.split("/"))):
                 raise ValueError()
-            if shutil.disk_usage(root).free < entry.size + 1024**3:
+            if min(shutil.disk_usage(root).free, shutil.disk_usage(".").free) < entry.size + 1024**3:
                 raise OSError(28, "space")
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -169,13 +169,20 @@ def run(cfg):
     if sys.argv[1:] == ["--status"]:
         return int(any(not (STATE / tag).exists() or
                        time.time() - (STATE / tag).stat().st_mtime > 48 * 3600 for tag in tags))
-    clean_pulls()
+    cleanup_failed = False
+    try:
+        clean_pulls()
+    except Exception as exc:
+        log("repository", "cleanup", exc)
+        cleanup_failed = True
     mount(cfg)
     if shutil.disk_usage(".").free < 1024**3:
         raise OSError(28, "space")
     restic("unlock")
-    failed = False
+    failed = cleanup_failed
     for tag, spec in sorted(tags.items(), key=lambda pair: "ssh" in pair[1]):
+        if cleanup_failed and "ssh" in spec:
+            continue
         step = "source"
         try:
             at = None

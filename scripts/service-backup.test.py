@@ -54,6 +54,15 @@ class BackupTest(unittest.TestCase):
                 self.assertEqual(backup.run(cfg), 1)
 
 
+    def test_cleanup_failure_still_backs_up_local_sources(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(backup, "mount"), \
+                patch.object(backup, "restic"), patch.object(backup, "STATE", Path(tmp)), \
+                patch.object(backup, "clean_pulls", side_effect=PermissionError), patch.object(backup, "log"):
+            (Path(tmp) / "sample").touch()
+            tags = {str(i): {"path": tmp} for i in range(4)}
+            self.assertEqual(backup.run(dict(sources=tags)), 1)
+            self.assertTrue(all((Path(tmp) / tag).exists() for tag in tags))
+
     def test_remote_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
