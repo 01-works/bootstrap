@@ -10,7 +10,7 @@
 // "credits": {"keychain": ["GPT_API_KEY_<계정>", ...]}이면 같은 차례를 Infisical 대신 이 기기 로그인 키체인의 키로 한다.
 // OpenAI API 키는 Codex에서 막히는 조직(ChatGPT 구독의 월간 API 크레딧)이 있어 Pi로 부르고, 구독 로그인은 Codex로 한다.
 // launchd는 같은 작업을 겹쳐 띄우지 않는다. 손으로는 --dry-run만 돌린다.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,6 +52,9 @@ export const SECURITY = '/usr/bin/security';
 export const loginKeychain = home => join(home, 'Library/Keychains/login.keychain-db');
 // 모든 시도에서 지우는 상속 API 인증·주소 환경 변수(키가 다른 주소로 가지 않게). Claude 사용자 설정의 apiKeyHelper는 지울 수 없다.
 const API_AUTH_ENV = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
+
+// Orca 활성 계정을 따를 때 함께 지우는 변수. 남으면 고른 설정 폴더의 구독 로그인 대신 상속된 계정·키체인 경로로 돈다.
+const CLAUDE_LOGIN_ENV = ['CLAUDE_CONFIG_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
 
 // 비밀값처럼 보이는 문자열과 이번 실행에서 읽은 키 값을 지운다. 로그·오류·리뷰 본문에 쓰기 직전에 거친다.
 const SECRET_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g;
@@ -1006,12 +1009,13 @@ function orcaClaudeHome({ exec, env }) {
   let raw;
   try { raw = exec('orca', ['account', 'list', '--agent', 'claude', '--json'], { timeout: 10_000, env }); }
   catch (e) { throw unknown(e.code || `orca 실패${e.status != null ? ` 종료 ${e.status}` : ''}`); }
+  let ok;
   let result;
-  try { ({ result } = JSON.parse(raw)); } catch { /* 아래에서 형식 오류로 처리 */ }
-  if (!Array.isArray(result?.accounts) || result.activeAccountId === undefined) throw unknown('출력 형식이 다름');
+  try { ({ ok, result } = JSON.parse(raw)); } catch { /* 아래에서 형식 오류로 처리 */ }
+  if (ok !== true || !Array.isArray(result?.accounts) || result.activeAccountId === undefined) throw unknown('출력 형식이 다름');
   if (result.activeAccountId === null) return null;
   const dir = result.accounts.find(a => a?.id === result.activeAccountId)?.home;
-  if (typeof dir !== 'string' || !isAbsolute(dir) || !existsSync(dir)) throw unknown('설정 폴더 없음');
+  if (typeof dir !== 'string' || !isAbsolute(dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw unknown('설정 폴더 없음');
   return dir;
 }
 
@@ -1090,7 +1094,7 @@ async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude
       mkdirSync(cwd);
       writeFileSync(join(cwd, 'pr.diff'), readFileSync(diffPath));
       return await codex(() => withCredits({ ...shared, provider: 'anthropic', who: 'Claude', run: async ({ credit, timeout, authEnv }) => {
-        if (followOrca) delete authEnv.CLAUDE_CONFIG_DIR;
+        if (followOrca) for (const name of CLAUDE_LOGIN_ENV) delete authEnv[name];
         // API 키 시도는 로그인 계정을 쓰지 않으므로 Orca에 묻지 않는다.
         const configDir = followOrca && !credit ? orcaClaudeHome({ exec, env: authEnv }) : fixedDir;
         const claudeEnv = {

@@ -2883,16 +2883,23 @@ test('configDir "orca-active" follows the account selected in Orca at each subsc
   const f = fixture({ prs, files: { 200: ['secure/a'], 201: ['secure/a'], 202: ['secure/a'] }, codexFails: true,
     claude: { configDir: 'orca-active' }, claudeOut: { is_error: false, structured_output: { summary: 'ok', findings: [] } },
     orca: () => orcaAccounts(active, homes) });
-  process.env.CLAUDE_CONFIG_DIR = '/inherited';
+  // 다른 계정의 인증이 상속돼도 활성 계정의 구독 로그인만 쓴다.
+  const inherited = ['CLAUDE_CONFIG_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
+  const before = Object.fromEntries(inherited.map(name => [name, process.env[name]]));
+  for (const name of inherited) process.env[name] = '/inherited';
   try {
     for (const [i, id] of ['one', 'two', null].entries()) {
       active = id;
       f.open.list = [prs[i]];
       f.open.head = prs[i].sha;
       assert.equal(await f.go(), 0, f.logs.join('\n'));
-      assert.equal(f.opts.at(-1).env.CLAUDE_CONFIG_DIR, id ? homes[id] : undefined);
+      const { env } = f.opts.at(-1);
+      assert.equal(env.CLAUDE_CONFIG_DIR, id ? homes[id] : undefined);
+      for (const name of inherited.slice(1)) assert.equal(name in env, false, `${name} ${id}`);
     }
-  } finally { delete process.env.CLAUDE_CONFIG_DIR; }
+  } finally {
+    for (const name of inherited) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name];
+  }
   assert.deepEqual(f.calls.filter(c => c[0] === 'orca'), Array(3).fill(['orca', 'account', 'list', '--agent', 'claude', '--json']), '읽기 명령만');
 });
 
@@ -2903,6 +2910,8 @@ test('when the active Orca account is unknown, no Claude runs and the review fai
     [{ status: null, error: Object.assign(new Error('spawnSync orca ENOENT'), { code: 'ENOENT' }) }, 'ENOENT'],
     ['not json', '형식'],
     [{ ok: true, result: { accounts: [] } }, '형식'],
+    [{ ...orcaAccounts(null, {}), ok: false }, '형식'],
+    [orcaAccounts('one', { one: resolve('scripts/risk-review.mjs') }), '설정 폴더'],
     [orcaAccounts('gone', { one: home }), '설정 폴더'],
     [orcaAccounts('one', { one: join(home, 'missing') }), '설정 폴더'],
     [orcaAccounts('one', { one: 'relative' }), '설정 폴더'],
