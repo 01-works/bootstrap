@@ -63,6 +63,7 @@ init() {
   OWNERLESS_AGE="${YW_HEAVY_OWNERLESS_AGE:-60}"
   KEEP_EVERY="${YW_HEAVY_KEEP_EVERY:-3600}"
   KEEP_SECS="${KEEP_EVERY%.*}"
+  POLL_SECS="${POLL%.*}"
   KEEP_CHECK="${YW_HEAVY_KEEP_CHECK:-20}"
   RSS_POLL=5 RSS_FILE='' RSS_SAMPLER='' RSS_SAMPLER_START=''
   # 구버전 편집 lock이 풀리기를 기다리는 주기. 1초보다 짧은 대기 주기(테스트)면 그것을 쓴다.
@@ -217,15 +218,12 @@ q_line() { q_lines | awk -v id="$1" '$1 == id { print; exit }'; }
 # 같은 감독자의 다른 ID 줄 수.
 sup_count() { q_lines | awk -v id="$ID" -v s="supervisor=$SUP" '$1 != id { for (i = 2; i <= NF; i++) if ($i == s) { n++; break } } END { print n + 0 }'; }
 # 비어 있지 않은 모든 줄이 v2일 때만 실행 lock 회수를 켠다 (관문).
+# 잠금 안에서 자리마다 부르므로 줄 수만큼 프로세스를 띄우지 않게 awk 한 번으로 본다. 판정은 is_v2와 같다.
 gate_open() {
-  local l
-  while IFS= read -r l; do
-    [ -n "$l" ] || continue
-    is_v2 "$l" || return 1
-  done <<EOF
-$(q_lines)
-EOF
-  return 0
+  q_lines | awk '{ ok = 0
+    for (i = 2; i <= NF; i++) if ($i ~ /^v=/) { v = substr($i, 3); ok = v ~ /^[0-9]+$/ && v + 0 >= 2; break }
+    if (!ok) { bad = 1; exit } }
+    END { exit bad }'
 }
 
 # 원자적으로 다시 쓴다: q_write <줄들 (끝 줄바꿈 없이)>
@@ -499,9 +497,12 @@ unlock_queue() {
 
 # reclaim_dead [보호할 ID]: 사망이 확정된 실행 lock holder와 v2 대기 줄을 지운다.
 # 보호할 ID는 같은 ID 재시도가 이어받을 줄이다. 그 줄은 지우지 않고 위치를 유지한다.
+# 잠금을 오래 잡지 않게 pid와 시작 시각이 기록과 같은 줄은 ps 한 번으로 살아 있다고 본다. 나머지만 proc_state로 하나씩 판정한다.
 reclaim_dead() {
-  local XL="$XL" protect="${1:-}" owner task holder hs st age held='' drop='' l id pid start kept='' changed=0
+  local XL="$XL" protect="${1:-}" owner task holder hs st age held='' drop='' l id pid start kept='' changed=0 alive
   [ -e "$NR" ] && return 0
+  alive=" $(LC_ALL=C TZ=UTC ps -o pid=,lstart= -p "$(q_lines | sed -nE 's/.* pid=([0-9]+)( .*)?$/\1/p' | paste -sd, -)" 2>/dev/null |
+    awk '{ p = $1; $1 = ""; sub(/^ /, ""); gsub(/ /, "_"); printf "%s=%s ", p, $0 }')"
   for XL in "${EXEC_LOCKS[@]}"; do
     [ -d "$XL" ] || continue
     owner="$(owner_read)"
@@ -513,8 +514,8 @@ reclaim_dead() {
       rmdir "$XL" 2>/dev/null && note "reclaim kind=exec task=- pid=- start=- reason=ownerless-stale age=${age}s"
     fi
     # 구형식 owner·zsh 형식·holder 없는 lock은 회수하지 않는다.
-    if [ -n "$holder" ] && owner_v2 "$owner" && gate_open; then
-      hs="$(json_str "$owner" holderStart)"
+    hs="$(json_str "$owner" holderStart)"
+    if [ -n "$holder" ] && [[ "$alive" != *" $holder=$hs "* ]] && owner_v2 "$owner" && gate_open; then
       st="$(proc_state "$holder" "${hs:--}")"
       case "$st" in
         dead:*)
@@ -533,6 +534,11 @@ reclaim_dead() {
   done
   while IFS= read -r l; do
     [ -n "$l" ] || continue
+    if [[ "$l" =~ ^([^[:space:]]+)\ (.*\ )?pid=([0-9]+)\ start=([^ ]+) && "$alive" == *" ${BASH_REMATCH[3]}=${BASH_REMATCH[4]} "* && "$drop" != *" ${BASH_REMATCH[1]} "* ]]; then
+      kept="$kept$l
+"
+      continue
+    fi
     id="$(line_id "$l")"
     # 실행 lock을 가진 ID의 줄은 실행 lock을 회수할 때만 함께 지운다.
     if [[ "$drop" == *" $id "* ]]; then
@@ -562,9 +568,9 @@ EOF
 
 # ---- 명령 ---------------------------------------------------------------------
 
-# 대기 주기. run에서 신호를 받았으면 자기 줄을 지우고 신호 종료 코드를 돌려준다.
+# 대기 주기 (pause_poll [초], 기본 YW_HEAVY_POLL). run에서 신호를 받았으면 자기 줄을 지우고 신호 종료 코드를 돌려준다.
 pause_poll() {
-  sleep "$POLL" 9>&-
+  sleep "${1:-$POLL}" 9>&-
   [ -z "$SIG" ] && return 0
   if lock_queue; then
     [ "$(lf "$(q_line "$ID")" pid)" = "$$" ] && q_drop "$ID"
@@ -598,11 +604,12 @@ holder_dead() {
 }
 
 # 기본 대기열은 heavy-mode와 같은 고정 경로를 사용한다. 획득할 때 편집 lock 안에서 매번 확인한다.
+# compat 줄이 있으면 모드를 바꿀 수 없으므로, 이미 줄에 든 대기자의 잠금 없는 확인은 인자 compat으로 모드 조회를 건너뛴다.
 compat_slot_limit() {
   local n=1 path="$HOME/.config/bootstrap/heavy-slots"
   if [ -n "$SAVED" ] && [ -f "$path" ]; then n="$(cat "$path" 2>/dev/null)"; fi
   case "$n" in
-    [2-8]) if [ "$(mode_read)" = compat ] && gate_open; then printf '%s\n' "$n"; return; fi ;;
+    [2-8]) if [ "${1:-$(mode_read)}" = compat ] && gate_open; then printf '%s\n' "$n"; return; fi ;;
   esac
   printf '1\n'
 }
@@ -615,8 +622,67 @@ compat_ready() {
     END { exit !ready }'
 }
 
+# 잠금 없이 내 차례까지 남은 자리 수를 dist에 넣는다. 0이면 차례일 수 있거나 내 줄·holder가 바뀐 것이라 잠금을 잡고 다시 확인한다.
+# 대기열은 mv로만 바뀌어 한 번 열면 한 시점의 내용이다. 끝난 앞 대기자와 끝난 holder의 자리는 세지 않아, 회수할 것이 있으면 바로 0에 가까워진다.
+# 대기자마다 자주 부르므로 줄·자리마다 프로세스를 띄우지 않는다.
+compat_distance() {
+  local slot o l free held='' rank=1 found=0
+  dist=0
+  [ -z "$HOLDER" ] || kill -0 "$HOLDER" 2>/dev/null || return 0
+  free="$(compat_slot_limit compat)"
+  for slot in "${EXEC_LOCKS[@]}"; do
+    [ -d "$slot" ] || continue
+    { o="$(<"$slot/owner.txt")"; } 2>/dev/null
+    [[ "$o" =~ \"task\":[[:space:]]*\"([^\"]*)\" ]] && held="$held ${BASH_REMATCH[1]} "
+    [[ "$o" =~ \"holder\":[[:space:]]*([0-9]+) ]] && ! kill -0 "${BASH_REMATCH[1]}" 2>/dev/null || free=$((free - 1))
+  done
+  while read -r l; do
+    if [ "${l%% *}" = "$ID" ]; then
+      [[ "$l " != *" pid=$$ "* ]] || found=1
+      break
+    fi
+    [ -n "$l" ] && [[ "$held" != *" ${l%% *} "* ]] || continue
+    [[ "$l" =~ \ pid=([0-9]+) ]] && ! kill -0 "${BASH_REMATCH[1]}" 2>/dev/null || rank=$((rank + 1))
+  done 2>/dev/null <"$Q"
+  [ "$found" = 0 ] || [ "$rank" -le "$free" ] || dist=$((rank - free))
+}
+# 줄에 든 대기자가 잠금을 다시 잡을 때까지 쉰다. 남은 자리 넷마다 1초씩 늘린 간격(1초~YW_HEAVY_POLL)으로 잠금 없이 확인해, 차례가 가까울수록 자주 본다.
+# PID 재사용·owner 없는 lock처럼 잠금 없이 못 가리는 상태는 남은 자리 수 × YW_HEAVY_POLL마다 잠금을 잡아 회수한다 (맨 앞은 기존 주기와 같다).
+# 잠금을 잡고도 얻지 못했으면 retry를 두 배로 늘려, 회수할 수 없는 상태에서 잠금을 되풀이해 잡지 않는다.
+wait_turn() {
+  local since="$SECONDS" wait="$retry" dist
+  [ "$retry" -ge "${POLL_SECS:-0}" ] || retry=$((retry * 2))
+  while :; do
+    [ "$wait" -lt "${POLL_SECS:-0}" ] || wait="$POLL"
+    pause_poll "$wait" || return $?
+    if [ $((SECONDS - last_note)) -ge 600 ]; then
+      last_note="$SECONDS"
+      say "waiting $ID: $(q_lines | awk -v id="$ID" '$1 == id { k = NR } NR == 1 { h = $1 } END { print k "/" NR ", head=" (h ? h : "-") }'), lock=$(json_str "$(owner_read)" task)"
+    fi
+    compat_distance
+    [ "$dist" -gt 0 ] || return 0
+    retry=1 wait=$((1 + dist / 4))
+    [ $((SECONDS - since)) -lt $((${POLL_SECS:-0} * dist)) ] || return 0
+  done
+}
+# 감독자 한도(2줄)에 걸려 아직 줄에 들지 못한 대기자. 그 감독자의 살아 있는 줄이 2개인 동안은 잠금을 잡지 않는다. 열 번째 주기마다는 잡고 회수한다.
+wait_quota() {
+  local i l alive
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    pause_poll || return $?
+    [ ! -e "$PAUSED" ] && [ "$(mode_read)" = compat ] || return 0
+    [ -z "$HOLDER" ] || kill -0 "$HOLDER" 2>/dev/null || return 0
+    alive=0
+    while read -r l; do
+      [[ "$l " == *" supervisor=$SUP "* && "${l%% *}" != "$ID" ]] || continue
+      [[ "$l" =~ \ pid=([0-9]+) ]] && ! kill -0 "${BASH_REMATCH[1]}" 2>/dev/null || alive=$((alive + 1))
+    done 2>/dev/null <"$Q"
+    [ "$alive" -ge 2 ] || return 0
+  done
+}
+
 do_acquire() {
-  local registered=0 l pid start head capped=0 last_note="$SECONDS" n active slot task held target
+  local registered=0 l pid start capped=0 last_note="$SECONDS" retry=1 n active slot task held target
   while :; do
     lock_queue || return $?
     if holder_dead; then
@@ -665,7 +731,7 @@ do_acquire() {
         unlock_queue
         [ "$capped" = 1 ] || say "$ID: 감독자 ${SUP}의 대기 줄이 이미 2개라 자리가 날 때까지 기다립니다"
         capped=1
-        pause_poll || return $?
+        wait_quota || return $?
         continue
       else
         if ! q_append "$ID worker=$WORKER supervisor=$SUP v=2 pid=$$ start=$MYSTART"; then
@@ -716,12 +782,7 @@ do_acquire() {
       return 0
     fi
     unlock_queue
-    if [ $((SECONDS - last_note)) -ge 600 ]; then
-      last_note="$SECONDS"
-      head="$(line_id "$(q_lines | head -1)")"
-      say "waiting $ID: $(q_lines | awk -v id="$ID" '$1 == id { k = NR } END { print k "/" NR }'), head=${head:--}, lock=$(json_str "$(owner_read)" task)"
-    fi
-    pause_poll || return $?
+    wait_turn || return $?
   done
 }
 

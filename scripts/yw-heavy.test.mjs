@@ -2212,3 +2212,107 @@ test('저장값은 XDG_CONFIG_HOME과 관계없이 같은 경로를 쓴다', t =
     assert.equal(JSON.parse(r.stdout).mode, 'round-robin', `XDG_CONFIG_HOME=${xdg}`);
   }
 });
+
+// ---- compat 대기: 차례가 아니면 잠금을 잡지 않는다 ----
+// 대역이 줄이지 않는 31초 주기. 기존처럼 주기마다만 확인하면 아래 상한 안에 끝나지 않는다.
+const longPoll = f => { f.env.YW_HEAVY_POLL = '31'; };
+// 지정한 시간 동안 다른 프로세스가 대기열 잠금을 잡고 있던 횟수.
+async function lockBusy(f, ms) {
+  const end = Date.now() + ms;
+  let busy = 0;
+  while (Date.now() < end) {
+    if (spawnSync('/usr/bin/lockf', ['-s', '-k', '-t', '0', f.env.YW_HEAVY_FLOCK, '/usr/bin/true']).status !== 0) busy++;
+    await pause(10);
+  }
+  return busy;
+}
+const holdSlot = f => {
+  const holder = f.live();
+  const r = f.sync('acquire', 'HOLD', 'w', 'H', '--holder', String(holder.pid));
+  assert.equal(r.status, 0, r.stderr);
+  return holder;
+};
+const waiting = (f, id, sup = id) => f.cli('acquire', id, 'w', sup, '--holder', String(process.pid));
+const queued = (f, id) => f.wait(() => read(f.q).includes(`${id} `), `${id} 등록`);
+
+test('compat 대기: 차례가 아니면 잠금을 잡지 않고, 빈자리는 긴 주기를 기다리지 않고 순서대로 찬다', async t => {
+  const f = fixture(t); longPoll(f);
+  holdSlot(f);
+  const a = waiting(f, 'A'); await queued(f, 'A');
+  const b = waiting(f, 'B'); await queued(f, 'B');
+  await pause(500); // 등록하며 잡은 잠금이 풀릴 때까지
+  assert.equal(await lockBusy(f, 4000), 0, '차례가 아닌 대기자는 잠금을 잡지 않는다');
+  assert.equal(f.sync('release', 'HOLD').status, 0);
+  assert.equal(await f.finish(a, 10000), 0, a.err);
+  assert.equal(b.result, undefined, '뒤 대기자가 앞지르지 않는다');
+  assert.equal(f.sync('release', 'A').status, 0);
+  assert.equal(await f.finish(b, 10000), 0, b.err);
+});
+
+test('compat 대기: 죽은 holder와 죽은 앞 대기자를 바로 회수하고 차례를 받는다', async t => {
+  const f = fixture(t); longPoll(f);
+  const holder = holdSlot(f);
+  const front = waiting(f, 'FRONT'); await queued(f, 'FRONT');
+  const w = waiting(f, 'W'); await queued(f, 'W');
+  process.kill(-front.pid, 'SIGKILL'); await front.done;
+  process.kill(-holder.pid, 'SIGKILL'); await holder.done;
+  assert.equal(await f.finish(w, 10000), 0, w.err);
+  assert.match(f.log(), /reclaim kind=exec task=HOLD /);
+  assert.match(f.log(), /reclaim kind=line task=FRONT /);
+});
+
+test('compat 대기: PID가 재사용된 앞줄은 잠금 없이 못 가려도 주기마다 회수한다', async t => {
+  const f = fixture(t); f.env.YW_HEAVY_POLL = '3';
+  const other = f.live();
+  writeFileSync(f.q, f.line('GHOST', other.pid, 'Mon_Jan_1_00:00:00_2001'));
+  // 등록할 때의 회수를 막아 이미 줄에 든 대기자가 회수하는 경로만 본다.
+  writeFileSync(f.env.YW_HEAVY_NO_RECLAIM, '');
+  const w = waiting(f, 'W'); await queued(f, 'W');
+  await pause(500);
+  assert.equal(w.result, undefined);
+  rmSync(f.env.YW_HEAVY_NO_RECLAIM);
+  assert.equal(await f.finish(w, 15000), 0, w.err);
+  assert.match(f.log(), /reclaim kind=line task=GHOST .*reason=start-mismatch/);
+});
+
+test('compat 대기: 줄이 지워지거나 이어받히거나 holder가 끝나면 긴 주기를 기다리지 않고 코드 3', async t => {
+  const f = fixture(t); longPoll(f);
+  holdSlot(f);
+  const gone = waiting(f, 'GONE'); await queued(f, 'GONE');
+  const old = waiting(f, 'SAME'); await queued(f, 'SAME');
+  const own = f.live();
+  const orphan = f.cli('acquire', 'ORPHAN', 'w', 'O', '--holder', String(own.pid)); await queued(f, 'ORPHAN');
+  assert.equal(f.sync('release', 'GONE').status, 0);
+  waiting(f, 'SAME');
+  process.kill(-own.pid, 'SIGKILL'); await own.done;
+  assert.equal(await f.finish(gone, 15000), 3); assert.match(gone.err, /entry removed/);
+  assert.equal(await f.finish(old, 15000), 3); assert.match(old.err, /superseded by pid/);
+  assert.equal(await f.finish(orphan, 15000), 3); assert.match(orphan.err, /대기를 그만둡니다/);
+  assert.doesNotMatch(read(f.q), /^ORPHAN /m);
+});
+
+test('compat 대기: 감독자 한도에 걸린 대기자는 두 줄이 살아 있는 동안 잠금을 잡지 않고, 줄이 줄면 등록한다', async t => {
+  const f = fixture(t); longPoll(f);
+  holdSlot(f);
+  waiting(f, 'S1', 'S'); await queued(f, 'S1');
+  const s2 = waiting(f, 'S2', 'S'); await queued(f, 'S2');
+  const s3 = f.cliEnv({ YW_HEAVY_POLL: '.5' }, 'acquire', 'S3', 'w', 'S', '--holder', String(process.pid));
+  await f.wait(() => /자리가 날 때까지 기다립니다/.test(s3.err));
+  await pause(500);
+  assert.equal(await lockBusy(f, 3000), 0, '한도에 걸린 대기자도 잠금을 잡지 않는다');
+  process.kill(-s2.pid, 'SIGKILL'); await s2.done;
+  await queued(f, 'S3');
+  assert.match(f.log(), /reclaim kind=line task=S2 /);
+});
+
+test('compat 대기: 잠금을 잡고도 회수할 수 없으면 되풀이 간격을 늘린다', async t => {
+  const f = fixture(t); longPoll(f);
+  writeFileSync(f.env.YW_HEAVY_NO_RECLAIM, '');
+  writeFileSync(f.q, f.line('DEAD'));
+  const sleeps = join(f.dir, 'sleeps');
+  f.env.BASH_ENV = f.hookWith(`sleep() { builtin printf '%s\\n' "$1" >> ${quote(sleeps)}; /bin/sleep .05; }`);
+  const w = waiting(f, 'W');
+  await f.wait(() => read(sleeps).trim().split('\n').length >= 9);
+  assert.deepEqual(read(sleeps).trim().split('\n').slice(0, 9), ['1', '2', '4', '8', '16', '31', '31', '31', '31']);
+  assert.equal(w.result, undefined);
+});
