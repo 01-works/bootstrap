@@ -322,6 +322,53 @@ test('schedule --work: 서버가 잘라 보낸 응답이면 count를 필터 후 
   assert.equal(data.truncated, true);
 });
 
+test('search 옵션은 검색어에서 분리하고 서버의 truncated를 보존한다', async (t) => {
+  const home = makeHome(t);
+  const { url, requests } = await withServer(t, (_, res) => json(res, { ok: true, data: { results: {}, truncated: ['tasks'] } }));
+  setUrl(home, url);
+  const r = await runWs(['search', '두', '단어', '--limit', '30', '--kinds', 'task,project'], { home });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(requests[0].body, { op: 'search', query: '두 단어', limit: 30, kinds: ['task', 'project'] });
+  assert.deepEqual(JSON.parse(r.stdout).truncated, ['tasks']);
+  for (const args of [['--limit', '3'], ['x', '--limit', '0'], ['x', '--limit', '31'], ['x', '--kinds', 'task,other']]) {
+    assert.equal((await runWs(['search', ...args], { home })).code, 1);
+  }
+  assert.equal(requests.length, 1);
+});
+
+test('get org는 --contacts를 지정한 경우에만 연락처를 요청한다', async (t) => {
+  const home = makeHome(t);
+  const { url, requests } = await withServer(t, (_, res) => json(res, { ok: true, data: {} }));
+  setUrl(home, url);
+  const args = ['get', 'org', '7'];
+  assert.equal((await runWs(args, { home })).code, 0);
+  assert.equal((await runWs([...args, '--contacts'], { home })).code, 0);
+  assert.equal((await runWs(['get', 'task', '7', '--contacts'], { home })).code, 1);
+  assert.equal((await runWs(['get', 'org', '--contacts'], { home })).code, 1);
+  const base = { op: 'get', kind: 'org', id: 7 };
+  assert.deepEqual(requests.map(r => r.body), [base, { ...base, include_contacts: true }]);
+});
+
+test('task 시작일을 지정하고 edit-task에서 마감일과 함께 옮기거나 시작일만 지운다', async (t) => {
+  const home = makeHome(t);
+  const { url, requests } = await withServer(t, (_, res) => json(res, { ok: true, data: {} }));
+  setUrl(home, url);
+  for (const args of [
+    ['task', '1', '예시', '2030-01-10', '--start', '2030-01-08'],
+    ['edit-task', '2', '--start', '2030-01-01', '--due', '2030-01-03'],
+    ['edit-task', '2', '--start', ''],
+  ]) {
+    const r = await runWs(args, { home });
+    assert.equal(r.code, 0, r.stderr);
+  }
+  assert.equal((await runWs(['task', '1', '예시', '--start', ''], { home })).code, 1);
+  assert.deepEqual(requests.map(r => r.body), [
+    { op: 'task', project_id: '1', title: '예시', start_date: '2030-01-08', due_date: '2030-01-10' },
+    { op: 'task_edit', task_id: '2', start_date: '2030-01-01', due_date: '2030-01-03' },
+    { op: 'task_edit', task_id: '2', start_date: '' },
+  ]);
+});
+
 test('search·get·tasks: untrusted_text 안에 온 결과도 링크를 붙이고 구조를 보존한다', async (t) => {
   const { url } = await withServer(t, (req, res) => {
     if (req.body.op === 'search') {
@@ -1123,6 +1170,20 @@ test('drive-upload: 308 무진행·후퇴와 409·429·503·524·소켓 종료 �
     assert.equal((r.stderr.match(/잠시 뒤/g) ?? []).length, 8);
     const count = log.filter((l) => l.kind === 'chunk').length;
     assert.ok(count === 9 || count === 18, String(count));
+  }
+});
+
+test('drive-upload 403은 JSON 사유를 표시하고 평문 응답이면 기존 안내를 쓴다', async (t) => {
+  const home = makeHome(t);
+  const dir = mediaDir(home, { x: 'test' });
+  const message = '접근 권한이 없습니다.';
+  for (const [body, expected] of [[JSON.stringify({ ok: false, message }), message], ['Forbidden', '관리자가 아닙니다(403)']]) {
+    const { url, requests } = await withServer(t, (_, res) => { res.writeHead(403); res.end(body); });
+    setUrl(home, url);
+    const r = await runWs([...driveArgs, dir], { home, env: driveEnv });
+    assert.equal(r.code, 1);
+    assert.ok(r.stderr.includes(expected), r.stderr);
+    assert.equal(requests.length, 1);
   }
 });
 
