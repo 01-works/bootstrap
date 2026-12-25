@@ -33,7 +33,7 @@ function claude() {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('settings.json이 객체가 아닙니다');
   const wanted = {
     ...(settings.autoMemoryEnabled === false ? {} : { autoMemoryEnabled: false }),
-    ...(settings.cleanupPeriodDays >= CLEANUP_DAYS ? {} : { cleanupPeriodDays: CLEANUP_DAYS }),
+    ...(Number.isInteger(settings.cleanupPeriodDays) && settings.cleanupPeriodDays >= CLEANUP_DAYS ? {} : { cleanupPeriodDays: CLEANUP_DAYS }),
   };
   const drop = MANAGED_COMPACT_WINDOWS.includes(settings.autoCompactWindow);
   const changes = [...Object.entries(wanted).map(([key, value]) => `${key}=${value}`), ...(drop ? ['autoCompactWindow 지움(auto)'] : [])].join(', ');

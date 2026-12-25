@@ -93,6 +93,16 @@ test('기록 보존 기간이 없거나 184일보다 짧으면 184로 올리고,
   }
 });
 
+test('기록 보존 기간이 정수가 아니면 184로 고친다', t => {
+  for (const value of ['365', [365], 365.5, true, null]) {
+    const f = fixture(t, { settings: JSON.stringify({ autoMemoryEnabled: false, cleanupPeriodDays: value }) });
+    assert.equal(f.run('--check').status, 1, JSON.stringify(value));
+    assert.equal(f.run().status, 0);
+    assert.equal(JSON.parse(readFileSync(f.file, 'utf8')).cleanupPeriodDays, 184);
+    assert.equal(f.run('--check').status, 0);
+  }
+});
+
 test('Codex 자동 요약 한도가 없으면 첫 표 앞에 넣고, 있으면 그대로 둔다', t => {
   const config = '# 메모\nmodel = "x"\nlist = [\n  [1, 2],\n]\n\n[profiles.a]\nmodel_auto_compact_token_limit = 1\n';
   const f = fixture(t, { settings: '{"cleanupPeriodDays":184,"autoMemoryEnabled":false}', codexConfig: config });
