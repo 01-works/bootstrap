@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
@@ -2603,7 +2603,7 @@ test('with credits on, Claude falls back key by key with its real error, and thr
   assert.ok(f.logs.every(m => !m.includes('sk-test')));
 });
 
-test('an account without credits is skipped for the rest of the tick, while other failures are retried in every review', async () => {
+test('an account without credits is skipped from then on, while other failures are retried in every review', async () => {
   const numbers = [160, 161, 162, 163, 164, 165];
   const later = pr(166, '3'.repeat(38) + '66');
   const claudeError = result => ({ stdout: JSON.stringify({ is_error: true, subtype: 'success', result }) });
@@ -2635,12 +2635,57 @@ test('an account without credits is skipped for the rest of the tick, while othe
   assert.deepEqual(f.logs.filter(m => m.includes('잔액 없음')).map(m => m.match(/(OpenAI|Claude) \w+/)[0]).sort(), ['Claude B', 'OpenAI A']);
   assert.ok(f.logs.every(m => !m.includes('sk-test')));
 
-  // 기록은 주기가 끝나면 사라진다.
-  const before = used('sk-test-openai-empty-00');
+  // 잔액 없음만 다음 주기에도 기억하고, 한도·인증·형식 오류는 다시 시도한다.
+  const before = Object.fromEntries(Object.keys(answers).map(k => [k, used(k)]));
   f.open.list = [later];
   f.open.head = later.sha;
   assert.equal(await f.go(), 0, f.logs.join('\n'));
-  assert.equal(used('sk-test-openai-empty-00'), before + 1);
+  for (const key of Object.keys(answers)) assert.equal(used(key), before[key] + (key.includes('empty') ? 0 : 1), key);
+});
+
+test('accounts without credits stay skipped in later ticks and parallel reviews until the key changes or the record is deleted', async () => {
+  const all = Array.from({ length: 7 }, (_, i) => pr(180 + i, '1'.repeat(37) + (180 + i)));
+  const accountKeys = [['GPT_API_KEY_A', 'sk-test-openai-old-0000'], ['ANTHROPIC_API_KEY_A', 'sk-test-anthropic-old-0']].map(([key, value]) => ({ key, value }));
+  const empty = { openai: true };
+  const f = fixture({ prs: all, files: Object.fromEntries(all.map(p => [p.number, ['secure/a']])), credits: true, claude: {}, accountKeys,
+    modelScript: (cmd, key) => cmd === 'pi' && empty.openai ? { stderr: 'You have no credits remaining' }
+      : cmd === 'claude' && key !== 'login' ? { stdout: JSON.stringify({ is_error: true, result: 'Credit balance is too low' }) }
+        : cmd === 'codex' ? { stderr: 'usage limit' } : { write: { summary: 'ok', findings: [] } } });
+  const cycle = async (...prs) => {
+    const from = f.runs.length;
+    f.open.list = prs;
+    f.open.head = prs.length === 1 ? prs[0].sha : undefined;
+    assert.equal(await f.go(), 0, f.logs.join('\n'));
+    return f.runs.slice(from).map(keyOf).filter(k => k !== 'login');
+  };
+  assert.deepEqual(await cycle(all[0]), ['sk-test-openai-old-0000', 'sk-test-anthropic-old-0']);
+  assert.deepEqual(await cycle(...all.slice(1, 4)), [], '다음 주기의 병렬 리뷰는 첫 PR부터 구독 로그인');
+  assert.equal(f.runs.filter(o => o.cmd === 'claude' && keyOf(o) === 'login').length, 4);
+
+  const text = readFileSync(f.p.noCreditFile, 'utf8');
+  assert.deepEqual(Object.keys(JSON.parse(text)).sort(), ['anthropic A', 'openai A']);
+  for (const hash of Object.values(JSON.parse(text))) assert.match(hash, /^[0-9a-f]{12}$/);
+  assert.ok(!text.includes('sk-'));
+
+  accountKeys[0].value = 'sk-test-openai-new-0000';
+  assert.deepEqual(await cycle(all[4]), ['sk-test-openai-new-0000'], '키를 바꾼 계정만 다시 부른다');
+  assert.deepEqual(await cycle(all[5]), []);
+
+  rmSync(f.p.noCreditFile);
+  empty.openai = false;
+  assert.deepEqual(await cycle(all[6]), ['sk-test-openai-new-0000'], '기록을 지우면 다시 부른다');
+});
+
+test('timeouts and server errors are not remembered as missing credits', async () => {
+  for (const [i, stderr] of ['spawnSync pi ETIMEDOUT', '500 server error', '429 rate limit'].entries()) {
+    const f = fixture({ prs: [pr(190 + i, '1'.repeat(37) + (190 + i))], files: { [190 + i]: ['secure/a'] }, credits: true,
+      accountKeys: [{ key: 'GPT_API_KEY_A', value: 'sk-test-openai-only-000' }], modelScript: () => ({ stderr }) });
+    for (let n = 1; n <= 2; n++) {
+      assert.equal(await f.go(), 1);
+      assert.equal(f.runs.filter(o => o.cmd === 'pi').length, n, stderr);
+    }
+    assert.equal(existsSync(f.p.noCreditFile), false, stderr);
+  }
 });
 
 test('with every account out of credits, reviews go to the subscription and keep the same reusable policy', async () => {
