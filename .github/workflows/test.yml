@@ -78,6 +78,7 @@ jobs:
           node --test "${tests[@]}"
           python3 -I scripts/api-credits.test.py
           python3 -I scripts/pi-api-key.test.py
+          python3 -I scripts/service-backup.test.py
   macos:
     needs: test
     if: ${{ !cancelled() && needs.test.outputs.macos != 'false' }}

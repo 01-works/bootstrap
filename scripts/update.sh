@@ -256,6 +256,16 @@ main() {
   STATE="$BOOTSTRAP_UPDATE_STATE"
   mkdir -p "$STATE"
 
+  # 백업이 한 번도 시작하지 못한 경우에도 독립적으로 확인한다.
+  if [[ "$AUTO" == 1 && "$DRY_RUN" != 1 && -f "$HOME/.config/bootstrap/service-backup.json" ]]; then
+    if /usr/bin/python3 -I "$BOOTSTRAP_ROOT/scripts/service-backup.py" --status; then
+      rm -f "$STATE/backup-alert"
+    elif [[ ! -f "$STATE/backup-alert" || -n "$(find "$STATE/backup-alert" -mmin +1440 2>/dev/null)" ]]; then
+      send_notification '백업 확인 필요' '48시간 안에 성공한 기록이 없는 서비스가 있습니다.'
+      touch "$STATE/backup-alert"
+    fi
+  fi
+
   # 기록이 1MB를 넘으면 뒷부분만 남긴다. launchd가 열어 둔 채 이어 쓰므로 파일을 바꾸지 않고 내용만 줄인다.
   if [[ "$AUTO" == 1 && -f "$STATE/update.log" ]] && (($(stat -f %z "$STATE/update.log") > 1048576)); then
     tail -c 262144 "$STATE/update.log" >"$STATE/update.log.tmp" && cat "$STATE/update.log.tmp" >"$STATE/update.log"
