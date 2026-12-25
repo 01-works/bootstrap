@@ -11,7 +11,6 @@ import time
 
 CONFIG = Path.home() / ".config/bootstrap/service-backup.json"
 STATE = Path.home() / ".local/state/bootstrap/service-backup"
-PASSWORD = "/usr/bin/security find-generic-password -s bootstrap.restic -a backup -w"
 
 
 def mount(cfg):
@@ -63,7 +62,7 @@ def source(spec):
 
 
 def restic(*args):
-    sp.run(["restic", "-r", ".", "--password-command", PASSWORD, *args],
+    sp.run(["restic", "-r", ".", "--insecure-no-password", *args],
            check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 
 

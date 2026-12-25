@@ -39,7 +39,7 @@
 
 ## 외장 디스크 백업 (선택)
 
-Brewfile의 [restic](https://restic.readthedocs.io/)으로 여러 원본을 전용 저장소 하나에 보관한다. 서비스마다 고유한 태그 하나를 쓴다. 중복 자료와 키 관리가 줄어드는 대신 저장소 손상이나 암호 노출이 여러 서비스에 영향을 준다. 별도 장소의 사본도 유지한다. bootstrap은 예약 작업이나 저장소를 만들지 않는다.
+Brewfile의 [restic](https://restic.readthedocs.io/)으로 여러 원본을 전용 저장소 하나에 보관한다. 서비스마다 고유한 태그 하나를 쓴다. 중복 자료가 줄지만 저장소 손상은 여러 서비스에 영향을 준다. [빈 암호](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html#repositories-with-empty-password)를 사용하므로 디스크를 읽을 수 있는 사람이면 누구나 복원할 수 있다. 별도 장소의 사본도 유지한다. bootstrap은 예약 작업이나 저장소를 만들지 않는다.
 
 ### 소유자가 처음 한 번
 
@@ -57,18 +57,16 @@ Brewfile의 [restic](https://restic.readthedocs.io/)으로 여러 원본을 전�
 
    폴더 전체 또는 수정 시각 기준 36시간 이내의 최신 완료 파일을 쓴다. 활성 SQLite는 원본에 넣지 말고 온라인 백업 사본을 준비한다. 일일 폴더는 `daily`에 날짜 형식, `revision`·`dump`·`data`·`usage`에 폴더 안의 상대 경로를 지정한다. 버전 기록에 usage 줄이 있으면 추가 사본도 있어야 한다.
 
-2. 아래 경로를 설정에 맞게 바꾼다. 연결된 디스크의 마운트 경로와 UUID를 직접 대조한 뒤에만 초기화한다. 첫 명령의 프롬프트에서 로그인 키체인에 넣을 긴 무작위 암호를 입력한다. `key add`에는 다른 복구 암호를 입력해 디스크와 따로 안전하게 보관한다. 마지막 명령에는 복구 암호를 직접 입력해 검증한다.
+2. 아래 경로를 설정에 맞게 바꾼다. 연결된 디스크의 마운트 경로와 UUID를 직접 대조한 뒤에만 초기화한다.
 
    ```sh
-   security add-generic-password -s bootstrap.restic -a backup -w
    repo=/Volumes/REPLACE/backups
-   keycmd='/usr/bin/security find-generic-password -s bootstrap.restic -a backup -w'
-   restic -r "$repo" --password-command "$keycmd" init
-   restic -r "$repo" --password-command "$keycmd" key add
-   restic -r "$repo" snapshots
+   mkdir -m 700 "$repo" && restic -r "$repo" --insecure-no-password init
    ```
 
-3. 검토와 승인 뒤 설정을 활성화하고 수동 실행한다. 키체인·외장 볼륨·알림 권한은 소유자가 확인한다.
+   SSD를 버리거나 남에게 줄 때는 지운다.
+
+3. 검토와 승인 뒤 설정을 활성화하고 수동 실행한다. 외장 볼륨·알림 권한은 소유자가 확인한다.
 
    ```sh
    cd ~/dev/bootstrap
@@ -79,21 +77,21 @@ Brewfile의 [restic](https://restic.readthedocs.io/)으로 여러 원본을 전�
 
 4. 복원까지 확인한 다음 로그인 뒤 하루 한 번 실행할 작업을 별도로 등록한다. 절대 경로의 스크립트, Homebrew를 포함한 PATH, 내장 디스크의 로그 경로를 지정한다. 재부팅 후 무인 실행과 분리 시 실패 알림을 확인한다. 자동 갱신 작업도 동작해야 48시간이 넘은 서비스를 감지한다.
 
-`lockf`로 중복 실행을 막고 기본 `restic unlock`으로 오래된 잠금만 정리한다. 서비스별 백업이 성공해야 해당 태그의 `forget --keep-daily 7 --keep-weekly 4`를 실행한다. 전체 작업 뒤 `prune`은 한 번만 실행하고, 실패해도 각 백업의 성공 시각은 유지한다. 일간·주간이 겹치므로 합계가 11개보다 적을 수 있다. 첫 실행과 마지막 검사 성공 7일 뒤 전체 `check --read-data`를 한다. 실패한 단계와 코드는 stderr에 남고 마지막에 실패를 알린다. 성공 시각은 `~/.local/state/bootstrap/service-backup/`의 태그별 파일 수정 시각이다. `--status`는 디스크와 키체인에 접근하지 않는다.
+`lockf`로 중복 실행을 막고 기본 `restic unlock`으로 오래된 잠금만 정리한다. 서비스별 백업이 성공해야 해당 태그의 `forget --keep-daily 7 --keep-weekly 4`를 실행한다. 전체 작업 뒤 `prune`은 한 번만 실행하고, 실패해도 각 백업의 성공 시각은 유지한다. 일간·주간이 겹치므로 합계가 11개보다 적을 수 있다. 첫 실행과 마지막 검사 성공 7일 뒤 전체 `check --read-data`를 한다. 실패한 단계와 코드는 stderr에 남고 마지막에 실패를 알린다. 성공 시각은 `~/.local/state/bootstrap/service-backup/`의 태그별 파일 수정 시각이다. `--status`는 백업 디스크에 접근하지 않는다.
 
 백업 성공 기록이 48시간 넘게 없으면 자동 갱신 작업이 복구될 때까지 하루마다 알린다. 백업 종료 코드 3은 일부 파일을 읽지 못했다는 뜻이다. 불완전한 스냅샷도 보존 개수에 포함될 수 있으므로 원인을 해결하고 백업을 다시 실행한 뒤 복원할 날짜를 확인한다. `check` 실패 시 [restic 공식 복구 절차](https://restic.readthedocs.io/en/stable/077_troubleshooting.html)를 따른다.
 
 ### 새 기기에서 복구
 
-restic을 설치하고 디스크를 연결한다. 원래 설정이나 키체인 없이 새 마운트 위치를 지정해 아래 명령마다 복구 암호를 입력한다. 목록에서 원하는 스냅샷 ID를 골라 빈 비공개 폴더에 복원하고 내용을 확인한 뒤 운영 복구 절차를 따른다.
+restic을 설치하고 디스크를 연결한다. 새 마운트 위치에 맞게 저장소 경로를 지정한다. 목록에서 원하는 스냅샷 ID를 골라 빈 비공개 폴더에 복원하고 내용을 확인한 뒤 운영 복구 절차를 따른다.
 
 ```sh
 brew install restic
 repo=/Volumes/REPLACE/backups
-restic -r "$repo" snapshots
-restic -r "$repo" check --read-data
+restic -r "$repo" --insecure-no-password snapshots
+restic -r "$repo" --insecure-no-password check --read-data
 target=$(mktemp -d)
-restic -r "$repo" restore SNAPSHOT_ID --target "$target" --verify
+restic -r "$repo" --insecure-no-password restore SNAPSHOT_ID --target "$target" --verify
 ```
 
 복구를 마치면 이번에 만든 평문 임시 폴더를 확인하고 삭제한다.
