@@ -34,7 +34,7 @@ test('only P0/P1 block, and the review body escapes table cells', () => {
   const body = reviewBody({ result: { summary: 's', findings }, sha: 'a'.repeat(40), risky: ['b|c'] });
   assert.match(body, /차단/);
   assert.match(body, /`b\\\|c:2`/);
-  const advice = 'P2·P3는 이번 PR에서 고치지 않아도 되며, 고객에게 바로 피해가 가는 회귀만 고치고 나머지는 PR의 Risk나 이슈에 남긴다.';
+  const advice = 'P2·P3는 이번 PR에서 고치지 않아도 되며, 실제 돈·권한·데이터 유실 결함과 고객에게 바로 피해가 가는 회귀만 고치고 나머지는 PR의 Risk나 이슈에 남긴다.';
   assert.ok(!body.includes(advice), '차단이면 P2/P3 안내를 넣지 않는다');
   assert.ok(reviewBody({ result: { summary: 's', findings: findings.slice(0, 1) }, sha: 'a'.repeat(40), risky: ['x'] }).includes(advice));
   assert.match(reviewBody({ result: { summary: 's', findings: [] }, sha: 'a'.repeat(40), risky: ['x'] }), /통과/);
@@ -2776,6 +2776,18 @@ test('a key cut at the length limit is masked before it is cut', async () => {
       { status: 0, json: { is_error: false, structured_output: { summary: 'ok', findings: [] } } }] });
   assert.equal(await f.go(), 0);
   for (const m of f.logs) assert.ok(!m.includes(key.slice(0, 9)), m);
+});
+
+test('a failure after long warnings keeps the end of the error, masked before it is cut', async () => {
+  const key = 'sk-test-openai-hi-00000';
+  const tail = ` Quota exceeded ${'y'.repeat(270)}`; // 끝 300자의 경계가 키 가운데에 온다.
+  const f = fixture({ prs: [pr(104, '8'.repeat(39) + '4')], files: { 104: ['secure/a'] }, credits: true,
+    codexScript: [{ status: 1, stderr: `${'warning: noise '.repeat(40)}${key}${tail}` }, { write: { summary: 'ok', findings: [] } }] });
+  assert.equal(await f.go(), 0);
+  const line = f.logs.find(m => m.includes('HI 실패, 다음 계정'));
+  assert.ok(line.endsWith(tail), line);
+  assert.equal(line.split('다음 계정 ')[1].length, 300);
+  for (const m of f.logs) assert.ok(!m.includes('hi-00000'), m);
 });
 
 test('Claude falls back on a status only in stderr or a balance message past 200 characters', async () => {
