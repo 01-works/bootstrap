@@ -1,0 +1,6 @@
+{
+  "volume": "/Volumes/REPLACE",
+  "uuid": "REPLACE",
+  "directory": "service-backups",
+  "source": "/absolute/path/to/hosted/backups"
+}
