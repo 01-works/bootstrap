@@ -1,4 +1,4 @@
-// Claude Code·Codex 로컬 메모리를 끄고, 이전 기본값과 같은 Claude 자동 요약 창을 지워 모델별 기본값(auto)을 쓰게 하며, Codex 자동 요약 한도가 없으면 넣는다. 사용: node scripts/agent-memory.mjs [--check|--dry-run]
+// Claude Code·Codex 로컬 메모리를 끄고, 이전 기본값과 같은 Claude 자동 요약 창을 지워 모델별 기본값(auto)을 쓰게 하고, Claude 기록 보존 기간을 6개월 이상으로 하며, Codex 자동 요약 한도가 없으면 넣는다. 사용: node scripts/agent-memory.mjs [--check|--dry-run]
 // 기본 홈(~/.claude, ~/.codex)만 고친다.
 import { existsSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -17,11 +17,13 @@ const fail = text => { console.error(`  ! ${text}`); failed = true; };
 // Claude는 모델별 기본값(auto)을 쓴다 (agents/claude-code.md#자동-요약). 최상위 값이 이전 기본값(250000·400000)과 같으면
 // 출처와 상관없이 지우고, 그 밖의 값과 modelSettings는 그대로 둔다.
 const MANAGED_COMPACT_WINDOWS = [250000, 400000];
+// Claude Code 기본값은 30일이다. 6개월은 가장 길 때 184일이다 (agents/claude-code.md#기록-보존).
+const CLEANUP_DAYS = 184;
 const CODEX_COMPACT_LIMIT = 200000;
 
 function claude() {
   const file = join(homedir(), '.claude/settings.json');
-  const label = 'Claude 자동 메모리·자동 요약 창';
+  const label = 'Claude 자동 메모리·자동 요약 창·기록 보존';
   if (!existsSync(file)) {
     if (mode === '--dry-run') return console.log(`  [dry-run] ${label}: dotfiles 단계가 꺼진 기본값을 만든다`);
     return fail(`${label}: ~/.claude/settings.json 없음 → ./bootstrap.sh --only dotfiles`);
@@ -29,7 +31,10 @@ function claude() {
   const before = readFileSync(file, 'utf8');
   const settings = JSON.parse(before);
   if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('settings.json이 객체가 아닙니다');
-  const wanted = settings.autoMemoryEnabled === false ? {} : { autoMemoryEnabled: false };
+  const wanted = {
+    ...(settings.autoMemoryEnabled === false ? {} : { autoMemoryEnabled: false }),
+    ...(Number.isInteger(settings.cleanupPeriodDays) && settings.cleanupPeriodDays >= CLEANUP_DAYS ? {} : { cleanupPeriodDays: CLEANUP_DAYS }),
+  };
   const drop = MANAGED_COMPACT_WINDOWS.includes(settings.autoCompactWindow);
   const changes = [...Object.entries(wanted).map(([key, value]) => `${key}=${value}`), ...(drop ? ['autoCompactWindow 지움(auto)'] : [])].join(', ');
   if (!changes) return ok(`${label} 맞음`);
