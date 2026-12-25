@@ -20,7 +20,7 @@ description: Orca 봇·에이전트가 `orca orchestration` 워커를 배정하�
 | 역할 | 하는 일 | `--agent` / `--model` | `--effort` | 한도·용량 오류 시 대체 |
 |---|---|---|---|---|
 | 코디네이터 | 작업 분해, 워커 배정, 병합 판단 | `claude` / `claude-opus-5-6` | `medium` | 기다림 |
-| Builder | 일반 구현(로직·백엔드 포함), 리뷰 반영, CI, 병합·배포 후속, 에셋 생성(이미지·3D 모델·도트 픽셀 등) | `codex` / `gpt-6.3-astra` | `medium` *(단순 `low`, 복잡 `high`)* | 단순 → `pi` / `gpt-6.3-astra`(`low`) → 같은 사유로 막히면 마지막으로 `pi` / DeepSeek Flash(`low`), 그 밖 → `antigravity` / `gemini-helium` |
+| Builder | 일반 구현(로직·백엔드 포함), 리뷰 반영, CI, 병합·배포 후속, 에셋 생성(이미지·3D 모델·도트 픽셀 등) | `codex` / `gpt-6.3-astra` | `medium` *(단순 `low`, 복잡 `high`)* | 단순 → `pi` / `gpt-6.3-astra`(`low`) → 같은 사유로 막히면 마지막으로 `pi` / DeepSeek Flash(`low`), 그 밖 → 기다림 |
 | Frontend Builder | UI 구현과 Orca 내장 브라우저(`orca tab`·`snapshot`) 검증 | `claude` / `claude-opus-5-6` | `medium` | `codex` / `gpt-6.3-astra` |
 | Advanced Builder | 고난도 구현, 설계 판단이 필요한 구현, 돈·권한·보안 | `claude` / `claude-opus-5-6` | `medium` *(복잡 `high`)* | 기다림 |
 | Explorer | 읽기 전용 조사·탐색(로그 분석·코드 지도·조사) | `codex` / `gpt-6.3-astra` | `medium` | `antigravity` / `gemini-4-neon` |

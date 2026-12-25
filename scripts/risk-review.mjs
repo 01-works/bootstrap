@@ -156,9 +156,9 @@ async function withCredits({ credits, provider, who, env, log, secrets, noCredit
       if (credit) log(`${who} API 크레딧 사용 (${credit.label})`);
       return await run({ credit, timeout, authEnv });
     } catch (e) {
-      // 판정은 줄이기 전의 전체 정보(오류 문구, 상세, stdout)로 하고, 남길 때만 가린 뒤 줄인다.
+      // 판정은 줄이기 전의 전체 정보(오류 문구, 상세, stdout)로 하고, 남길 때만 가린 뒤 줄인다. 경고가 먼저 나와도 오류가 남게 끝부분을 남긴다.
       const full = redact([e.message, e.detail, e.stdout].filter(Boolean).join('\n'), secrets);
-      last = new Error(redact(e.message, secrets).replace(/\s+/g, ' ').trim().slice(0, 300));
+      last = new Error(redact(e.message, secrets).replace(/\s+/g, ' ').trim().slice(-300));
       if (credit && e.toSubscription) { toSubscription = true; log(`${who} API 키 실행기를 쓸 수 없음, 구독 로그인으로 ${last.message}`); continue; }
       if (!credit || !NEXT_ACCOUNT.test(full)) throw last;
       log(`${who} ${credit.label} 실패, 다음 계정 ${last.message}`);
@@ -227,7 +227,7 @@ export function reviewBody({ result, sha, risky }) {
     for (const f of result.findings) lines.push(`| ${f.severity} | \`${cell(f.file)}:${f.line}\` | **${cell(f.title)}** ${cell(f.detail)} |`);
   }
   // 통과 뒤 사소한 지적만 고친 push가 재검토를 부르지 않게 한다.
-  const advice = blocking(result.findings).length ? '' : ' P2·P3는 이번 PR에서 고치지 않아도 되며, 고객에게 바로 피해가 가는 회귀만 고치고 나머지는 PR의 Risk나 이슈에 남긴다.';
+  const advice = blocking(result.findings).length ? '' : ' P2·P3는 이번 PR에서 고치지 않아도 되며, 실제 돈·권한·데이터 유실 결함과 고객에게 바로 피해가 가는 회귀만 고치고 나머지는 PR의 Risk나 이슈에 남긴다.';
   lines.push('', `<sub>이 기기의 ${result.reviewer || 'Codex'} 읽기 전용 리뷰. P0/P1이 있으면 risk-review 상태가 failure다. 새 커밋을 push하면 다시 리뷰한다.${advice}</sub>`);
   return lines.join('\n');
 }
