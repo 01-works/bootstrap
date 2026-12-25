@@ -53,5 +53,43 @@ class BackupTest(unittest.TestCase):
                 self.assertEqual(backup.run(cfg), 1)
 
 
+    def test_remote_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "data"
+            root.mkdir()
+            db = root / "copy.db"
+            with backup.closing(backup.sqlite3.connect(db)) as conn:
+                conn.execute("CREATE TABLE sample(id)")
+            index = {"at": time.time(), "files": {db.name: backup.digest(db)}}
+            spec = dict(ssh="example", export="copy", sqlite="*.db")
+            with patch.object(backup.sp, "check_output", side_effect=lambda *a, **kw: backup.json.dumps(index)), \
+                    patch.object(backup.sp, "run") as sync:
+                backup.pull(spec, root)
+                self.assertEqual(sync.call_count, 1)
+                index["at"] -= 37 * 3600
+                with self.assertRaises(ValueError):
+                    backup.pull(spec, root)
+                self.assertEqual(sync.call_count, 1)
+                index["at"] = time.time()
+                db.write_bytes(b"invalid")
+                with self.assertRaises(ValueError):
+                    backup.pull(spec, root)
+                index["files"][db.name] = backup.digest(db)
+                with self.assertRaises(backup.sqlite3.DatabaseError):
+                    backup.pull(spec, root)
+
+    def test_offline_remote_runs_last_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(backup, "mount"), \
+                patch.object(backup, "restic") as restic, patch.object(backup, "STATE", Path(tmp)), \
+                patch.object(backup, "pull", side_effect=TimeoutError) as pull, patch.object(backup, "log"):
+            (Path(tmp) / "sample").touch()
+            cfg = dict(sources={"remote": {"ssh": "example"}, "local": {"path": tmp}})
+            self.assertEqual(backup.run(cfg), 1)
+            self.assertTrue((Path(tmp) / "local").exists())
+            self.assertFalse(pull.call_args.args[1].exists())
+            self.assertFalse((Path(tmp) / "remote").exists())
+            self.assertEqual(restic.call_args_list[1].args[2], "local")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,12 +1,17 @@
 """Manual or scheduled macOS backup. Never initializes a repository."""
+from contextlib import closing
+import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
 import plistlib
 import re
 import shutil
+import sqlite3
 import subprocess as sp
 import sys
+import tempfile
 import time
 
 CONFIG = Path.home() / ".config/bootstrap/service-backup.json"
@@ -62,8 +67,63 @@ def source(spec):
     return root
 
 
-def restic(*args):
-    sp.run(["restic", "-r", ".", "--password-command", PASSWORD, *args],
+SSH = "/usr/bin/ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=10 -oServerAliveInterval=15 -oServerAliveCountMax=2 -oClearAllForwardings=yes"
+
+
+def digest(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError()
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def pull(spec, root):
+    host, name = spec["ssh"], spec["export"]
+    if not all(re.fullmatch("[a-z0-9][a-z0-9-]*", x) for x in (host, name)):
+        raise ValueError()
+    index = json.loads(sp.check_output([*SSH.split(), host, name, "index"],
+                                       stderr=sp.DEVNULL, timeout=180))
+    if not -60 <= time.time() - index["at"] <= 36 * 3600:
+        raise ValueError()
+    files = index["files"]
+    if not files or any(not re.fullmatch("[a-zA-Z0-9._/-]+", key) or
+                        Path(key).is_absolute() or ".." in Path(key).parts for key in files):
+        raise ValueError()
+    # Reuse yesterday's single file as the delta base even when its date changed.
+    if root.is_symlink():
+        raise ValueError()
+    old = list(root.iterdir())
+    if len(files) == len(old) == 1 and old[0].is_file() and "/" not in next(iter(files)):
+        old[0].rename(root / next(iter(files)))
+    for path in sorted(root.rglob("*"), reverse=True):
+        if path.is_symlink():
+            raise ValueError()
+        if path.is_file() and str(path.relative_to(root)) not in files:
+            path.unlink()
+        elif path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+    sp.run(["/usr/bin/rsync", "-rc", "-e", SSH, "--rsync-path=" + name, host + ":./",
+            str(root) + "/"], check=True, timeout=900, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    if any(p.is_symlink() for p in root.rglob("*")):
+        raise ValueError()
+    if {str(p.relative_to(root)): digest(p) for p in root.rglob("*") if not p.is_dir()} != files:
+        raise ValueError()
+    db, = root.glob(spec["sqlite"])
+    if db.suffix == ".gz":
+        with gzip.open(db, "rb") as src, (root.parent / "check.db").open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+        db = root.parent / "check.db"
+    with closing(sqlite3.connect(db.as_uri() + "?immutable=1", uri=True)) as conn:
+        if not conn.execute("PRAGMA page_count").fetchone()[0] or conn.execute(
+                "PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise ValueError()
+
+
+def restic(*args, cwd=None):
+    sp.run(["restic", "-r", "." if cwd is None else os.getcwd(), "--password-command", PASSWORD, *args], cwd=cwd,
            check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 
 
@@ -84,12 +144,25 @@ def run(cfg):
         raise OSError(28, "space")
     restic("unlock")
     failed = False
-    for tag, spec in tags.items():
+    for tag, spec in sorted(tags.items(), key=lambda pair: "ssh" in pair[1]):
         step = "source"
         try:
-            path = source(spec)
-            step = "backup"
-            restic("backup", "--tag", tag, "--group-by", "tags", str(path))
+            args = ("backup", "--tag", tag, "--group-by", "tags")
+            if "ssh" in spec:
+                with tempfile.TemporaryDirectory(prefix="pull-", dir=STATE) as tmp:
+                    root = Path(tmp) / "data"
+                    root.mkdir()
+                    if (STATE / tag).exists():
+                        step = "restore"
+                        restic("restore", "latest", "--tag", tag, "--target", tmp)
+                    step = "pull"
+                    pull(spec, root)
+                    step = "backup"
+                    restic(*args, "--force", "data", cwd=tmp)
+            else:
+                path = source(spec)
+                step = "backup"
+                restic(*args, str(path))
             step = "forget"
             restic("forget", "--tag", tag, "--group-by", "tags", "--keep-daily", "7",
                    "--keep-weekly", "4")
