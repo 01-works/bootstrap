@@ -5,6 +5,7 @@
 # git·GitHub
 brew "gh"
 brew "gitleaks"  # 이 저장소의 커밋 전 비밀값 검사
+brew "restic"   # 외장 디스크 백업
 
 # 비밀값: Infisical CLI. 기기마다 infisical login. 기기 배치표·API 키를 읽는다 (README "Infisical 변수 찾기")
 tap "infisical/get-cli"

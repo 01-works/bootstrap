@@ -37,6 +37,63 @@
 
 브라우저 작업은 [Orca 내장 브라우저](agents/browser.md), 네이티브 앱 GUI 작업은 [Computer Use](agents/computer-use.md)를 쓴다. Computer Use는 앱 설치와 별개로 기기마다 활성화·권한 설정이 필요하다.
 
+## 외장 디스크 백업 (선택)
+
+Brewfile의 [restic](https://restic.readthedocs.io/)으로 여러 원본을 전용 저장소 하나에 보관한다. 서비스마다 고유한 태그 하나를 쓴다. 중복 자료와 키 관리가 줄어드는 대신 저장소 손상이나 암호 노출이 여러 서비스에 영향을 준다. 별도 장소의 사본도 유지한다. bootstrap은 예약 작업이나 저장소를 만들지 않는다.
+
+### 소유자가 처음 한 번
+
+1. 저장소 밖 `~/.config/bootstrap/service-backup.json.pending`에 로컬 설정을 준비한다. 예시는 아래와 같다. `volume`에는 실제 마운트 경로, `uuid`에는 `diskutil info`의 Volume UUID, `repository`에는 볼륨 바로 아래 전용 폴더 이름을 넣는다. 각 원본은 절대 경로로 지정한다.
+
+   ```json
+   {
+     "volume": "/Volumes/REPLACE", "uuid": "REPLACE", "repository": "backups",
+     "sources": {
+       "sample": {"path": "/absolute/example"},
+       "copy": {"path": "/absolute/archive", "latest": "*.snapshot"}
+     }
+   }
+   ```
+
+   폴더 전체 또는 수정 시각 기준 36시간 이내의 최신 완료 파일을 쓴다. 활성 SQLite는 원본에 넣지 말고 온라인 백업 사본을 준비한다. 일일 폴더는 `daily`에 날짜 형식, `revision`·`dump`·`data`·`usage`에 폴더 안의 상대 경로를 지정한다. 버전 기록에 usage 줄이 있으면 추가 사본도 있어야 한다.
+
+2. 아래 경로를 설정에 맞게 바꾼다. 연결된 디스크의 마운트 경로와 UUID를 직접 대조한 뒤에만 초기화한다. 첫 명령의 프롬프트에서 로그인 키체인에 넣을 긴 무작위 암호를 입력한다. `key add`에는 다른 복구 암호를 입력해 디스크와 따로 안전하게 보관한다. 마지막 명령에는 복구 암호를 직접 입력해 검증한다.
+
+   ```sh
+   security add-generic-password -s bootstrap.restic -a backup -w
+   repo=/Volumes/REPLACE/backups
+   keycmd='/usr/bin/security find-generic-password -s bootstrap.restic -a backup -w'
+   restic -r "$repo" --password-command "$keycmd" init
+   restic -r "$repo" --password-command "$keycmd" key add
+   restic -r "$repo" snapshots
+   ```
+
+3. 검토와 승인 뒤 설정을 활성화하고 수동 실행한다. 키체인·외장 볼륨·알림 권한은 소유자가 확인한다.
+
+   ```sh
+   cd ~/dev/bootstrap
+   mv -n ~/.config/bootstrap/service-backup.json.pending ~/.config/bootstrap/service-backup.json
+   nice /usr/bin/python3 -I scripts/service-backup.py
+   /usr/bin/python3 -I scripts/service-backup.py --status
+   ```
+
+4. 복원까지 확인한 다음 로그인 뒤 하루 한 번 실행할 작업을 별도로 등록한다. 절대 경로의 스크립트, Homebrew를 포함한 PATH, 내장 디스크의 로그 경로를 지정한다. 재부팅 후 무인 실행과 분리 시 실패 알림을 확인한다. 자동 갱신 작업도 동작해야 48시간이 넘은 서비스를 감지한다.
+
+`lockf`로 중복 실행을 막고 기본 `restic unlock`으로 오래된 잠금만 정리한다. 서비스별 백업이 성공해야 해당 태그의 `forget --keep-daily 7 --keep-weekly 4 --prune`을 실행한다. 일간·주간이 겹치므로 합계가 11개보다 적을 수 있다. 첫 실행과 마지막 검사 성공 7일 뒤 전체 `check --read-data`를 한다. 실패한 단계와 코드는 stderr에 남고 마지막에 실패를 알린다. 성공 시각은 `~/.local/state/bootstrap/service-backup/`의 태그별 파일 수정 시각이다. `--status`는 디스크와 키체인에 접근하지 않는다.
+
+### 새 기기에서 복구
+
+restic을 설치하고 디스크를 연결한다. 원래 설정이나 키체인 없이 새 마운트 위치를 지정해 아래 명령마다 복구 암호를 입력한다. 목록에서 원하는 스냅샷 ID를 골라 빈 비공개 폴더에 복원하고 내용을 확인한 뒤 운영 복구 절차를 따른다.
+
+```sh
+brew install restic
+repo=/Volumes/REPLACE/backups
+restic -r "$repo" snapshots
+restic -r "$repo" check --read-data
+target=$(mktemp -d)
+restic -r "$repo" restore SNAPSHOT_ID --target "$target" --verify
+```
+
 ## 자사 서비스 공통 기준
 
 새로 만드는 자사 웹 서비스와 사내 업무 앱에 적용한다. 고객 프로젝트와 화면 없는 API·CLI는 이 체크리스트의 대상에서 제외한다. 기존 제품은 해당 저장소의 UI·권한·배포 지침을 먼저 확인하고, 공통 기준과 다른 선택과 이유를 제품 문서나 이슈에 남긴다.
