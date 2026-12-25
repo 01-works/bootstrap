@@ -9,14 +9,16 @@ import plistlib
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess as sp
 import sys
+import tarfile
 import tempfile
+from threading import Timer
 import time
 
 CONFIG = Path.home() / ".config/bootstrap/service-backup.json"
 STATE = Path.home() / ".local/state/bootstrap/service-backup"
-PASSWORD = "/usr/bin/security find-generic-password -s bootstrap.restic -a backup -w"
 
 
 def mount(cfg):
@@ -67,63 +69,91 @@ def source(spec):
     return root
 
 
-SSH = "/usr/bin/ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=10 -oServerAliveInterval=15 -oServerAliveCountMax=2 -oClearAllForwardings=yes"
-
-
-def digest(path):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError()
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
+def unpack(stream, root):
+    with tarfile.open(fileobj=stream, mode="r|", bufsize=65536) as archive:
+        first = archive.next()
+        if not first or first.name != "index.json" or not first.isfile() or first.size > 32 * 1024**2:
+            raise ValueError()
+        index = json.load(archive.extractfile(first))
+        at, files = index["at"], index["files"]
+        if not -60 <= time.time() - at <= 36 * 3600 or not isinstance(files, dict) or not files:
+            raise ValueError()
+        while (entry := archive.next()) is not None:
+            name = entry.name
+            if (not entry.isfile() or name not in files or name.startswith("/") or
+                    any(p in ("", ".", "..") for p in name.split("/"))):
+                raise ValueError()
+            if shutil.disk_usage(root).free < entry.size + 1024**3:
+                raise OSError(28, "space")
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            digest = hashlib.sha256()
+            with path.open("xb") as dst, archive.extractfile(entry) as src:
+                for block in iter(lambda: src.read(1024**2), b""):
+                    digest.update(block)
+                    dst.write(block)
+            if digest.hexdigest() != files.pop(name):
+                raise ValueError()
+        if files:
+            raise ValueError()
+        return min(at, time.time())
 
 
 def pull(spec, root):
-    host, name = spec["ssh"], spec["export"]
-    if not all(re.fullmatch("[a-z0-9][a-z0-9-]*", x) for x in (host, name)):
+    host, name, key = spec["ssh"], spec["export"], Path(spec["identity"])
+    if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._-]*@[a-zA-Z0-9.-]+", host) or
+            not re.fullmatch("[a-z0-9-]+", name) or not key.is_absolute()):
         raise ValueError()
-    index = json.loads(sp.check_output([*SSH.split(), host, name, "index"],
-                                       stderr=sp.DEVNULL, timeout=180))
-    if not -60 <= time.time() - index["at"] <= 36 * 3600:
-        raise ValueError()
-    files = index["files"]
-    if not files or any(not re.fullmatch("[a-zA-Z0-9._/-]+", key) or
-                        Path(key).is_absolute() or ".." in Path(key).parts for key in files):
-        raise ValueError()
-    # Reuse yesterday's single file as the delta base even when its date changed.
-    if root.is_symlink():
-        raise ValueError()
-    old = list(root.iterdir())
-    if len(files) == len(old) == 1 and old[0].is_file() and "/" not in next(iter(files)):
-        old[0].rename(root / next(iter(files)))
-    for path in sorted(root.rglob("*"), reverse=True):
-        if path.is_symlink():
-            raise ValueError()
-        if path.is_file() and str(path.relative_to(root)) not in files:
-            path.unlink()
-        elif path.is_dir() and not any(path.iterdir()):
-            path.rmdir()
-    sp.run(["/usr/bin/rsync", "-rc", "-e", SSH, "--rsync-path=" + name, host + ":./",
-            str(root) + "/"], check=True, timeout=900, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-    if any(p.is_symlink() for p in root.rglob("*")):
-        raise ValueError()
-    if {str(p.relative_to(root)): digest(p) for p in root.rglob("*") if not p.is_dir()} != files:
-        raise ValueError()
+    args = ["/usr/bin/ssh", "-F", "/dev/null", "-4", "-T", "-i", regular(key), "-oBatchMode=yes",
+            "-oIdentitiesOnly=yes", "-oIdentityAgent=none", "-oForwardAgent=no", "-oForwardX11=no",
+            "-oClearAllForwardings=yes", "-oControlMaster=no", "-oControlPath=none",
+            "-oStrictHostKeyChecking=yes", "-oConnectTimeout=10", "-oServerAliveInterval=15",
+            "-oServerAliveCountMax=2", host, name]
+    with sp.Popen(args, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL) as proc:
+        timer = Timer(1800, proc.kill)
+        timer.start()
+        try:
+            at = unpack(proc.stdout, root)
+            # Consume tar padding before checking the SSH exit status.
+            while proc.stdout.read(65536):
+                pass
+            if proc.wait():
+                raise ValueError()
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
     db, = root.glob(spec["sqlite"])
     if db.suffix == ".gz":
         with gzip.open(db, "rb") as src, (root.parent / "check.db").open("xb") as dst:
-            shutil.copyfileobj(src, dst)
+            for block in iter(lambda: src.read(1024**2), b""):
+                if shutil.disk_usage(root).free < len(block) + 1024**3:
+                    raise OSError(28, "space")
+                dst.write(block)
         db = root.parent / "check.db"
     with closing(sqlite3.connect(db.as_uri() + "?immutable=1", uri=True)) as conn:
         if not conn.execute("PRAGMA page_count").fetchone()[0] or conn.execute(
                 "PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise ValueError()
+    if db == root.parent / "check.db":
+        db.unlink()
+    return at
 
 
-def restic(*args, cwd=None):
-    sp.run(["restic", "-r", "." if cwd is None else os.getcwd(), "--password-command", PASSWORD, *args], cwd=cwd,
+def clean_pulls():
+    if STATE.is_symlink() or STATE.stat().st_uid != os.getuid():
+        raise ValueError()
+    STATE.chmod(0o700)
+    for path in STATE.glob("pull-*"):
+        st = path.lstat()
+        if (re.fullmatch("pull-[a-z0-9_]{8}", path.name) and st.st_uid == os.getuid()
+                and stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o700
+                and (path / ".service-backup").is_file() and not (path / ".service-backup").is_symlink()):
+            shutil.rmtree(path)
+
+
+def restic(*args):
+    sp.run(["restic", "-r", ".", "--insecure-no-password", *args],
            check=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 
 
@@ -139,6 +169,7 @@ def run(cfg):
     if sys.argv[1:] == ["--status"]:
         return int(any(not (STATE / tag).exists() or
                        time.time() - (STATE / tag).stat().st_mtime > 48 * 3600 for tag in tags))
+    clean_pulls()
     mount(cfg)
     if shutil.disk_usage(".").free < 1024**3:
         raise OSError(28, "space")
@@ -147,18 +178,17 @@ def run(cfg):
     for tag, spec in sorted(tags.items(), key=lambda pair: "ssh" in pair[1]):
         step = "source"
         try:
+            at = None
             args = ("backup", "--tag", tag, "--group-by", "tags")
             if "ssh" in spec:
                 with tempfile.TemporaryDirectory(prefix="pull-", dir=STATE) as tmp:
+                    (Path(tmp) / ".service-backup").touch()
                     root = Path(tmp) / "data"
                     root.mkdir()
-                    if (STATE / tag).exists():
-                        step = "restore"
-                        restic("restore", "latest", "--tag", tag, "--target", tmp)
                     step = "pull"
-                    pull(spec, root)
+                    at = pull(spec, root)
                     step = "backup"
-                    restic(*args, "--force", "data", cwd=tmp)
+                    restic(*args, str(root))
             else:
                 path = source(spec)
                 step = "backup"
@@ -166,7 +196,13 @@ def run(cfg):
             step = "forget"
             restic("forget", "--tag", tag, "--group-by", "tags", "--keep-daily", "7",
                    "--keep-weekly", "4")
-            (STATE / tag).touch()
+            stamp = STATE / tag
+            if at is None:
+                stamp.touch()
+            else:
+                with tempfile.NamedTemporaryFile(dir=STATE, delete=False) as fresh:
+                    os.utime(fresh.name, (at, at))
+                    os.replace(fresh.name, stamp)
         except Exception as exc:
             log(tag, step, exc)
             failed = True

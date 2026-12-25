@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import os
 from pathlib import Path
 import tempfile
@@ -55,28 +56,61 @@ class BackupTest(unittest.TestCase):
 
     def test_remote_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "data"
-            root.mkdir()
-            db = root / "copy.db"
+            base = Path(tmp)
+            db = base / "copy.db"
             with backup.closing(backup.sqlite3.connect(db)) as conn:
                 conn.execute("CREATE TABLE sample(id)")
-            index = {"at": time.time(), "files": {db.name: backup.digest(db)}}
-            spec = dict(ssh="example", export="copy", sqlite="*.db")
-            with patch.object(backup.sp, "check_output", side_effect=lambda *a, **kw: backup.json.dumps(index)), \
-                    patch.object(backup.sp, "run") as sync:
-                backup.pull(spec, root)
-                self.assertEqual(sync.call_count, 1)
-                index["at"] -= 37 * 3600
+            at = int(time.time()) - 30 * 3600
+            spec = dict(ssh="example@example", identity=str(db), export="copy", sqlite="*.db")
+
+            def receive(name="copy.db", data=db.read_bytes(), age=0, missing=False, wrong=False):
+                root = Path(tempfile.mkdtemp(dir=tmp))
+                stream = io.BytesIO()
+                sha = backup.hashlib.sha256(data).hexdigest()
+                index = {"at": at - age, "files": {name: "bad" if wrong else sha}}
+                with backup.tarfile.open(fileobj=stream, mode="w") as archive:
+                    for key, body in [("index.json", backup.json.dumps(index).encode()), (name, data)]:
+                        if missing and key == name:
+                            continue
+                        header = backup.tarfile.TarInfo(key)
+                        header.size = len(body)
+                        archive.addfile(header, io.BytesIO(body))
+                stream.seek(0)
+                with patch.object(backup.sp, "Popen") as popen:
+                    proc = popen.return_value.__enter__.return_value
+                    proc.stdout = stream
+                    proc.wait.return_value = 0
+                    return backup.pull(spec, root)
+
+            self.assertEqual(receive(), at)
+            for bad in [dict(name="../out"), dict(age=7 * 3600), dict(missing=True), dict(wrong=True)]:
                 with self.assertRaises(ValueError):
-                    backup.pull(spec, root)
-                self.assertEqual(sync.call_count, 1)
-                index["at"] = time.time()
-                db.write_bytes(b"invalid")
-                with self.assertRaises(ValueError):
-                    backup.pull(spec, root)
-                index["files"][db.name] = backup.digest(db)
-                with self.assertRaises(backup.sqlite3.DatabaseError):
-                    backup.pull(spec, root)
+                    receive(**bad)
+            with self.assertRaises(backup.sqlite3.DatabaseError):
+                receive(data=b"invalid")
+            self.assertFalse((base / "out").exists())
+
+    def test_restart_and_source_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(backup, "mount"), \
+                patch.object(backup, "restic"), patch.object(backup, "STATE", Path(tmp)):
+            state = Path(tmp)
+            stale = Path(tempfile.mkdtemp(prefix="pull-", dir=tmp))
+            (stale / ".service-backup").touch()
+            (stale / "plaintext").touch()
+            keep = state / "pull-other123"
+            keep.mkdir()
+            (state / "pull-abcdefgh").symlink_to(keep)
+            cfg = dict(sources={"remote": {"ssh": "example"}})
+            at = int(time.time()) - 30 * 3600
+            with patch.object(backup, "pull", return_value=at):
+                self.assertEqual(backup.run(cfg), 0)
+                self.assertEqual(backup.run(cfg), 0)
+            self.assertEqual((state / "remote").stat().st_mtime, at)
+            self.assertFalse(stale.exists())
+            self.assertTrue(keep.exists())
+            self.assertTrue((state / "pull-abcdefgh").is_symlink())
+            with patch("sys.argv", ["backup", "--status"]), patch.object(time, "time", return_value=at + 49 * 3600):
+                self.assertEqual(backup.run(cfg), 1)
 
     def test_offline_remote_runs_last_and_cleans_up(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(backup, "mount"), \
