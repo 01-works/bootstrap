@@ -73,8 +73,8 @@ Brewfile의 [restic](https://restic.readthedocs.io/)으로 여러 원본을 전�
    ```sh
    cd ~/dev/bootstrap
    mv -n ~/.config/bootstrap/service-backup.json.pending ~/.config/bootstrap/service-backup.json
-   nice /usr/bin/python3 -I scripts/service-backup.py
-   /usr/bin/python3 -I scripts/service-backup.py --status
+   nice /usr/bin/python3 -I scripts/service-backup.py && echo 정상
+   /usr/bin/python3 -I scripts/service-backup.py --status && echo 정상  # 첫 시험 복원과 평문 삭제는 아래 ‘새 기기에서 복구’ 절을 따른다.
    ```
 
 4. 복원까지 확인한 다음 로그인 뒤 하루 한 번 실행할 작업을 별도로 등록한다. 절대 경로의 스크립트, Homebrew를 포함한 PATH, 내장 디스크의 로그 경로를 지정한다. 재부팅 후 무인 실행과 분리 시 실패 알림을 확인한다. 자동 갱신 작업도 동작해야 48시간이 넘은 서비스를 감지한다.
