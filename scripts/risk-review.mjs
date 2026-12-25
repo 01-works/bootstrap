@@ -114,8 +114,10 @@ export function creditKeys(secrets, provider) {
 
 // 계정을 바꾸면 나아질 수 있는 오류만 다음 시도로 넘어간다: HTTP 401·402·403·429, 인증·잔액·한도를 뜻하는 구체적 문구, 결과 형식 오류.
 const NEXT_ACCOUNT = /\b(?:401|402|403|429)\b|quota|credit balance|insufficient[_ ](?:quota|credit|balance|funds)|no credits remaining|invalid[_ ](?:api[_ ]?key|x-api-key)|unauthori[sz]ed|authentication_error|authentication failed|rate[- _]?limit|usage limit|결과 형식/i;
-// 그중 잔액 없음은 충전하거나 키를 바꾸기 전에는 풀리지 않는다. 일시 제한과 섞이지 않게 두 제공자의 실제 문구만 본다.
-const NO_CREDIT = /You have no credits remaining|Credit balance is too low/i;
+// 그중 잔액 없음은 충전하거나 키를 바꾸기 전에는 풀리지 않는다. 계속 건너뛰게 되므로 제공자별로 확정된 오류만 인정한다.
+// Pi는 상태 코드를 따로 주지 않아 오류가 그 문구로 시작할 때만, Claude는 구조화된 상태와 문구가 모두 맞을 때만이다.
+const piNoCredit = e => /^pi [^:]*: You have no credits remaining\b/.test(e.message);
+const claudeNoCredit = res => [400, 402].includes(res.api_error_status) && /^Credit balance is too low\b/.test(res.result);
 
 // 잔액 없는 계정 기록({"제공자 라벨": 키의 짧은 SHA-256}). 다음 주기와 동시에 도는 리뷰가 같이 보도록 매번 파일을 읽는다.
 // 키가 바뀌면 해시가 달라 저절로 무효가 되고, 충전한 뒤에는 파일을 지운다. 파일을 쓰지 못해도 리뷰는 계속한다.
@@ -123,7 +125,7 @@ function noCreditStore(file, log) {
   const hash = key => createHash('sha256').update(key).digest('hex').slice(0, 12);
   const has = (account, key) => readJson(file, null)?.[account] === hash(key);
   const add = (account, key) => {
-    try { writeFileSync(file, `${JSON.stringify({ ...readJson(file, null), [account]: hash(key) }, null, 2)}\n`, { mode: 0o600 }); }
+    try { writeJson(file, { ...readJson(file, null), [account]: hash(key) }); }
     catch (e) { log(`잔액 없는 계정을 기록하지 못함(${e.code})`); }
   };
   return { has, add };
@@ -156,8 +158,7 @@ async function withCredits({ credits, provider, who, env, log, secrets, noCredit
       if (credit && e.toSubscription) { toSubscription = true; log(`${who} API 키 실행기를 쓸 수 없음, 구독 로그인으로 ${last.message}`); continue; }
       if (!credit || !NEXT_ACCOUNT.test(full)) throw last;
       log(`${who} ${credit.label} 실패, 다음 계정 ${last.message}`);
-      // stdout에는 모델이 인용한 문구가 섞일 수 있어 오류 문구와 상세만 본다.
-      if (NO_CREDIT.test(`${e.message}\n${e.detail ?? ''}`) && !noCredit.has(account, credit.key)) {
+      if (e.noCredit && !noCredit.has(account, credit.key)) {
         noCredit.add(account, credit.key);
         log(`${who} ${credit.label} 잔액 없음, 키를 바꾸거나 no-credit.json을 지울 때까지 건너뜀`);
       }
@@ -351,6 +352,15 @@ function readJson(path, fallback) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; }
 }
 
+// 갱신 중 종료돼도 직전 내용 전체가 빈 값으로 바뀌지 않게 같은 디렉터리에서 교체한다.
+function writeJson(path, value) {
+  const tmp = `${path}.${randomUUID()}`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, path);
+  } finally { rmSync(tmp, { force: true }); }
+}
+
 // 저장소는 blob 없이 한 번 받아 두고 재사용한다. 파일 목록과 diff는 여기서(샌드박스 밖) 만든다.
 function mirrorOf({ repo, mirrors, gh, git }) {
   const dir = join(mirrors, repo.replace('/', '__'));
@@ -382,15 +392,10 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
     const { comment } = entry;
     if (comment?.body) comment.body = boundedBody(comment.body, comment.marker);
   }
-  // 갱신 중 종료돼도 직전 판정 전체가 빈 캐시로 바뀌지 않게 같은 디렉터리에서 교체한다.
   const save = () => {
     if (dryRun) return;
     mkdirSync(p.state, { recursive: true });
-    const tmp = `${p.stateFile}.${randomUUID()}`;
-    try {
-      writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
-      renameSync(tmp, p.stateFile);
-    } finally { rmSync(tmp, { force: true }); }
+    writeJson(p.stateFile, state);
   };
   const at = () => new Date(now()).toISOString();
   // 저장소 전체에서 PR 세 개까지만 실행한다. 같은 PR 또는 같은 판정 키가 목록에 중복돼도 한 번만 본다.
@@ -1053,6 +1058,7 @@ async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude
             } catch (e) {
               // Pi가 없거나 옵션이 맞지 않으면 키를 바꿔도 소용없으니 구독 Codex로 넘어간다.
               if (/^pi [^:]*: (?:spawnSync pi ENOENT|Error: Unknown option)/.test(e.message)) e.toSubscription = true;
+              e.noCredit = piNoCredit(e);
               throw e;
             }
             let parsed;
@@ -1111,6 +1117,7 @@ async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude
         if (res.is_error) {
           const err = new Error(`Claude 실패 ${[res.api_error_status, res.subtype, redact(String(res.result || ''), secrets).slice(0, 200)].filter(Boolean).join(' ')}`);
           err.detail = [failed?.message, res.api_error_status, res.result].filter(x => x != null && x !== '').join('\n');
+          err.noCredit = claudeNoCredit(res);
           throw err;
         }
         return { ...valid(res.structured_output, 'Claude'), reviewer: 'Claude' };

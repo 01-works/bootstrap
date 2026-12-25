@@ -2613,7 +2613,7 @@ test('an account without credits is skipped from then on, while other failures a
     'sk-test-openai-limited-0': { stderr: '429 Too Many Requests', stdout: 'Credit balance is too low' },
     'sk-test-openai-auth-000': { stderr: '401 invalid api key sk-test-openai-auth-000' },
     'sk-test-openai-format-0': { status: 0, stdout: 'You have no credits remaining' },
-    'sk-test-anthropic-empty': claudeError(`${'x'.repeat(250)} Credit balance is too low`),
+    'sk-test-anthropic-empty': { stdout: JSON.stringify({ is_error: true, api_error_status: 400, result: 'Credit balance is too low' }) },
     'sk-test-anthropic-limited': claudeError('429 rate limit'),
   };
   const f = fixture({ prs: numbers.map(n => pr(n, '3'.repeat(37) + n)), credits: true, claude: {},
@@ -2649,7 +2649,7 @@ test('accounts without credits stay skipped in later ticks and parallel reviews 
   const empty = { openai: true };
   const f = fixture({ prs: all, files: Object.fromEntries(all.map(p => [p.number, ['secure/a']])), credits: true, claude: {}, accountKeys,
     modelScript: (cmd, key) => cmd === 'pi' && empty.openai ? { stderr: 'You have no credits remaining' }
-      : cmd === 'claude' && key !== 'login' ? { stdout: JSON.stringify({ is_error: true, result: 'Credit balance is too low' }) }
+      : cmd === 'claude' && key !== 'login' ? { stdout: JSON.stringify({ is_error: true, api_error_status: 400, result: 'Credit balance is too low' }) }
         : cmd === 'codex' ? { stderr: 'usage limit' } : { write: { summary: 'ok', findings: [] } } });
   const cycle = async (...prs) => {
     const from = f.runs.length;
@@ -2674,6 +2674,33 @@ test('accounts without credits stay skipped in later ticks and parallel reviews 
   rmSync(f.p.noCreditFile);
   empty.openai = false;
   assert.deepEqual(await cycle(all[6]), ['sk-test-openai-new-0000'], '기록을 지우면 다시 부른다');
+});
+
+test('a transient error that only mentions missing credits is not remembered, for either provider', async () => {
+  const mention = 'Credit balance is too low';
+  const claude = (status, result, stderr = '') => ({ stderr, stdout: JSON.stringify({ is_error: true, api_error_status: status, result }) });
+  const cases = [
+    ['pi', { stderr: '500 server error: You have no credits remaining' }],
+    ['pi', { stderr: '429 rate limit\nYou have no credits remaining' }],
+    ['claude', claude(429, 'rate limit', `warning: ${mention}`)],
+    ['claude', claude(429, mention)],
+    ['claude', claude(529, mention)],
+    ['claude', claude(undefined, mention)],
+    ['claude', claude(400, `invalid request quoting "${mention}"`)],
+  ];
+  for (const [i, [tool, answer]] of cases.entries()) {
+    const prs = [0, 1].map(n => pr(230 + 2 * i + n, '1'.repeat(37) + (230 + 2 * i + n)));
+    const f = fixture({ prs, files: Object.fromEntries(prs.map(p => [p.number, ['secure/a']])), credits: true, claude: {},
+      accountKeys: [{ key: tool === 'pi' ? 'GPT_API_KEY_A' : 'ANTHROPIC_API_KEY_A', value: 'sk-test-only-key-00000' }],
+      modelScript: (cmd, key) => key !== 'login' ? answer : cmd === 'codex' ? { stderr: 'usage limit' } : { write: { summary: 'ok', findings: [] } } });
+    for (const [n, p] of prs.entries()) {
+      f.open.list = [p];
+      f.open.head = p.sha;
+      assert.equal(await f.go(), 0, f.logs.join('\n'));
+      assert.equal(f.runs.filter(o => keyOf(o) !== 'login').length, n + 1, JSON.stringify(answer));
+    }
+    assert.equal(existsSync(f.p.noCreditFile), false);
+  }
 });
 
 test('timeouts and server errors are not remembered as missing credits', async () => {
