@@ -61,7 +61,7 @@ test('review rules come from the AGENTS.md section only', () => {
 });
 
 // gh·git·codex를 흉내 낸다. 호출 기록을 남기고 PR별 파일 목록과 Codex 결과를 돌려준다.
-function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head, claude, claudeOut, credits = false, codexScript = null, claudeScript = null, accountKeys = null, keychainKeys = null, modelScript = null }) {
+function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = null, app, installed = true, extra = {}, codex = { summary: 'ok', findings: [] }, codexFails = false, head, claude, claudeOut, credits = false, codexScript = null, claudeScript = null, accountKeys = null, keychainKeys = null, modelScript = null, orca = null }) {
   const home = mkdtempSync(join(tmpdir(), 'risk-review-'));
   const env = { XDG_CONFIG_HOME: join(home, 'c'), XDG_STATE_HOME: join(home, 's') };
   const p = paths({ home, env });
@@ -98,6 +98,10 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       if (keychainKeys?.[name] === 'TIMEOUT') return { status: null, error: Object.assign(new Error('spawnSync /usr/bin/security ETIMEDOUT'), { code: 'ETIMEDOUT' }), stdout: '', stderr: '' };
       return keychainKeys && name in keychainKeys && args[args.indexOf('-s') + 1] === KEYCHAIN_SERVICE && args.at(-1) === loginKeychain(home)
         ? ok(`${keychainKeys[name]}\n`) : { status: 44, stdout: '', stderr: 'security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.' };
+    }
+    if (cmd === 'orca') {
+      const r = orca();
+      return r.status === undefined ? ok(typeof r === 'string' ? r : JSON.stringify(r)) : { stdout: '', stderr: '', ...r };
     }
     if (cmd === 'infisical' && args[0] === 'profile') return ok('default\n');
     if (cmd === 'infisical' && args[0] === 'export') {
@@ -2939,6 +2943,72 @@ test('without keychain credits the existing paths are unchanged: true reads Infi
   assert.equal(await g.go(), 0);
   assert.equal(g.calls.filter(c => c[0] === SECURITY || c[0] === 'infisical').length, 0, '목록이 아니면 끈 것으로 본다');
   assert.deepEqual(g.runs.map(keyOf), ['login']);
+});
+
+const orcaAccounts = (active, homes) => ({ ok: true, result: { activeAccountId: active,
+  accounts: Object.entries(homes).map(([id, home]) => ({ id, home, email: `${id}@private.example` })) } });
+
+test('configDir "orca-active" follows the account selected in Orca at each subscription review; system leaves the config dir unset', async () => {
+  const homes = Object.fromEntries(['one', 'two'].map(id => [id, mkdtempSync(join(tmpdir(), `orca active ${id} `))]));
+  let active = 'one';
+  const prs = [pr(200, 'a'.repeat(37) + '200'), pr(201, 'a'.repeat(37) + '201'), pr(202, 'a'.repeat(37) + '202')];
+  const f = fixture({ prs, files: { 200: ['secure/a'], 201: ['secure/a'], 202: ['secure/a'] }, codexFails: true,
+    claude: { configDir: 'orca-active' }, claudeOut: { is_error: false, structured_output: { summary: 'ok', findings: [] } },
+    orca: () => orcaAccounts(active, homes) });
+  // 다른 계정의 인증이 상속돼도 활성 계정의 구독 로그인만 쓴다.
+  const inherited = ['CLAUDE_CONFIG_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
+  const before = Object.fromEntries(inherited.map(name => [name, process.env[name]]));
+  for (const name of inherited) process.env[name] = '/inherited';
+  try {
+    for (const [i, id] of ['one', 'two', null].entries()) {
+      active = id;
+      f.open.list = [prs[i]];
+      f.open.head = prs[i].sha;
+      assert.equal(await f.go(), 0, f.logs.join('\n'));
+      const { env } = f.opts.at(-1);
+      assert.equal(env.CLAUDE_CONFIG_DIR, id ? homes[id] : undefined);
+      for (const name of inherited.slice(1)) assert.equal(name in env, false, `${name} ${id}`);
+    }
+  } finally {
+    for (const name of inherited) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name];
+  }
+  assert.deepEqual(f.calls.filter(c => c[0] === 'orca'), Array(3).fill(['orca', 'account', 'list', '--agent', 'claude', '--json']), '읽기 명령만');
+});
+
+test('when the active Orca account is unknown, no Claude runs and the review fails with a reason but no account details', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'orca-active-'));
+  const cases = [
+    [{ status: 1, stdout: '{"ok":false,"error":{"code":"runtime_unavailable"}}', stderr: 'x@private.example' }, 'orca 실패'],
+    [{ status: null, error: Object.assign(new Error('spawnSync orca ENOENT'), { code: 'ENOENT' }) }, 'ENOENT'],
+    ['not json', '형식'],
+    [{ ok: true, result: { accounts: [] } }, '형식'],
+    [{ ...orcaAccounts(null, {}), ok: false }, '형식'],
+    [orcaAccounts('one', { one: resolve('scripts/risk-review.mjs') }), '설정 폴더'],
+    [orcaAccounts('gone', { one: home }), '설정 폴더'],
+    [orcaAccounts('one', { one: join(home, 'missing') }), '설정 폴더'],
+    [orcaAccounts('one', { one: 'relative' }), '설정 폴더'],
+  ];
+  for (const [i, [answer, why]] of cases.entries()) {
+    const f = fixture({ prs: [pr(210 + i, 'a'.repeat(37) + (210 + i))], files: { [210 + i]: ['secure/a'] }, codexFails: true,
+      claude: { configDir: 'orca-active' }, claudeOut: { is_error: false, structured_output: { summary: 'ok', findings: [] } }, orca: () => answer });
+    assert.equal(await f.go(), 1, why);
+    assert.equal(f.runs.filter(o => o.cmd === 'claude').length, 0, why);
+    assert.deepEqual(f.statuses().map(s => s.state), ['pending'], why);
+    assert.ok(f.logs.some(m => m.includes('Orca 활성 계정을 알 수 없음') && m.includes(why)), f.logs.join('\n'));
+    assert.ok(f.logs.every(m => !m.includes('private.example') && !m.includes(home)));
+  }
+});
+
+test('Orca is not asked for API key attempts or for a fixed configDir', async () => {
+  const out = { is_error: false, structured_output: { summary: 'ok', findings: [] } };
+  const orca = () => { throw new Error('orca를 부르면 안 됨'); };
+  const f = fixture({ prs: [pr(220, 'a'.repeat(37) + '220')], files: { 220: ['secure/a'] }, credits: true, orca,
+    claude: { configDir: 'orca-active' }, modelScript: cmd => cmd === 'claude' ? { stdout: JSON.stringify(out), status: 0 } : { stderr: 'usage limit' } });
+  assert.equal(await f.go(), 0, f.logs.join('\n'));
+  assert.equal(keyOf(f.runs.at(-1)), 'sk-test-anthropic-contact');
+  const g = fixture({ prs: [pr(221, 'a'.repeat(37) + '221')], files: { 221: ['secure/a'] }, codexFails: true, orca, claude: { configDir: '~/fixed' }, claudeOut: out });
+  assert.equal(await g.go(), 0, g.logs.join('\n'));
+  assert.equal(g.opts[0].env.CLAUDE_CONFIG_DIR, join(g.home, 'fixed'));
 });
 
 // 문서의 키 등록 절차를 그대로 꺼내 모의 security로 돌린다. 실제 키체인은 건드리지 않는다.

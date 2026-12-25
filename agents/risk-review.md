@@ -88,7 +88,7 @@ risk_review_add_key GPT_API_KEY_<계정>
 
 `-T`·`-A`로 접근 앱을 더하지 않는다. 기본 ACL은 만든 프로그램(`/usr/bin/security`)만 확인 창 없이 읽게 하지만, 같은 사용자의 어느 프로세스든 그 프로그램을 부르면 읽을 수 있다는 뜻이다. 로그인 키체인이 잠겨 있거나(GUI 로그인 전) ACL 때문에 확인 창이 뜨면 등록·조회가 GUI 응답을 기다릴 수 있고, 리뷰는 10초 뒤 시간 초과로 그 키를 건너뛴다. 에이전트는 키체인 확인 창·잠금 해제를 대신 승인하지 않는다.
 
-Claude 예비를 쓰려면 설정에 `"claude": {}`를 더한다. Claude Code 설정 폴더를 따로 쓰면 `"claude": {"configDir": "~/<CLAUDE_CONFIG_DIR>"}`로 알려 준다(LaunchAgent는 셸 환경 변수를 받지 않는다). 모든 시도에서 상속된 `ANTHROPIC_API_KEY`·`ANTHROPIC_AUTH_TOKEN`·`ANTHROPIC_BASE_URL`·`OPENAI_API_KEY`·`OPENAI_BASE_URL`·`CODEX_API_KEY`를 지운다(키는 다른 주소로 새지 않게, 구독은 구독 로그인으로만). Claude 사용자 설정의 `apiKeyHelper`는 지우지 못하므로 리뷰 기기에는 두지 않는다. `--bare`는 API 키만 받아 키가 없을 때 구독으로 돌아가지 못하므로 쓰지 않는다.
+Claude 예비를 쓰려면 설정에 `"claude": {}`를 더한다. Claude Code 설정 폴더를 따로 쓰면 `"claude": {"configDir": "~/<CLAUDE_CONFIG_DIR>"}`로 알려 준다(LaunchAgent는 셸 환경 변수를 받지 않는다). `"claude": {"configDir": "orca-active"}`로 두면 구독 로그인 리뷰를 시작할 때마다 `orca account list --agent claude --json`으로 Orca에서 활성으로 고른 계정을 읽어 그 설정 폴더를 쓴다(`system`을 골랐으면 기본 로그인). 이때 상속된 `CLAUDE_CONFIG_DIR`·`CLAUDE_SECURESTORAGE_CONFIG_DIR`·`CLAUDE_CODE_OAUTH_TOKEN`·`CLAUDE_CODE_USE_*`(Bedrock·Vertex·Foundry)도 지워 다른 계정으로 돌지 않게 한다. 진행 중인 리뷰는 시작할 때의 계정으로 끝낸다. Orca가 꺼져 있거나 출력 형식·설정 폴더를 확인할 수 없으면 다른 계정으로 돌리지 않고 이유를 로그에 남긴 뒤 리뷰 실패로 처리한다. 모든 시도에서 상속된 `ANTHROPIC_API_KEY`·`ANTHROPIC_AUTH_TOKEN`·`ANTHROPIC_BASE_URL`·`OPENAI_API_KEY`·`OPENAI_BASE_URL`·`CODEX_API_KEY`를 지운다(키는 다른 주소로 새지 않게, 구독은 구독 로그인으로만). Claude 사용자 설정의 `apiKeyHelper`는 지우지 못하므로 리뷰 기기에는 두지 않는다. `--bare`는 API 키만 받아 키가 없을 때 구독으로 돌아가지 못하므로 쓰지 않는다.
 
 끄려면 설정 파일을 지우고 `./bootstrap.sh --only autoupdate`를 다시 실행한다.
 

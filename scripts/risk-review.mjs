@@ -5,13 +5,14 @@
 // 설정에 "app": {"id": <App ID>, "keyFile": "<비밀키 경로>"}가 있고 그 App이 저장소에 설치돼 있으면 상태와 코멘트를 App 이름으로 올린다.
 // 필수 체크를 그 App으로 한정하면 작성자 계정(gh 로그인)으로는 상태를 흉내 낼 수 없다. 설치되지 않은 저장소는 gh 로그인으로 올린다.
 // 설정에 "claude": {"configDir": "<CLAUDE_CONFIG_DIR, 생략 가능>"}가 있으면 Codex가 실패(한도 포함)할 때 Claude Code(읽기 도구만)로 대신 리뷰한다.
+// configDir이 "orca-active"이면 구독 로그인 리뷰를 시작할 때마다 Orca에서 활성으로 고른 Claude 계정의 설정 폴더를 쓴다.
 // 설정에 "credits": true가 있으면 Infisical /ai의 계정별 API 키를 먼저 차례로 쓰고, 모두 실패하면 구독 로그인으로 한다.
 // "credits": {"keychain": ["GPT_API_KEY_<계정>", ...]}이면 같은 차례를 Infisical 대신 이 기기 로그인 키체인의 키로 한다.
 // OpenAI API 키는 Codex에서 막히는 조직(ChatGPT 구독의 월간 API 크레딧)이 있어 Pi로 부르고, 구독 로그인은 Codex로 한다.
 // launchd는 같은 작업을 겹쳐 띄우지 않는다. 손으로는 --dry-run만 돌린다.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { spawnSync } from 'node:child_process';
@@ -51,6 +52,9 @@ export const SECURITY = '/usr/bin/security';
 export const loginKeychain = home => join(home, 'Library/Keychains/login.keychain-db');
 // 모든 시도에서 지우는 상속 API 인증·주소 환경 변수(키가 다른 주소로 가지 않게). Claude 사용자 설정의 apiKeyHelper는 지울 수 없다.
 const API_AUTH_ENV = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
+
+// Orca 활성 계정을 따를 때 함께 지우는 변수. 남으면 고른 설정 폴더의 구독 로그인 대신 상속된 계정·키체인 경로로 돈다.
+const CLAUDE_LOGIN_ENV = ['CLAUDE_CONFIG_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
 
 // 비밀값처럼 보이는 문자열과 이번 실행에서 읽은 키 값을 지운다. 로그·오류·리뷰 본문에 쓰기 직전에 거친다.
 const SECRET_PATTERN = /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g;
@@ -1015,6 +1019,23 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
   return failed ? 1 : 0;
 }
 
+// Orca에서 활성으로 고른 Claude 계정의 설정 폴더를 공식 읽기 명령으로 얻는다. null은 Orca의 system(기본 로그인)이다.
+// 알 수 없으면 다른 계정으로 돌리지 않고 리뷰 실패로 넘긴다. 출력에 계정 이메일이 있어 이유만 남긴다.
+function orcaClaudeHome({ exec, env }) {
+  const unknown = why => new Error(`Orca 활성 계정을 알 수 없음(${why})`);
+  let raw;
+  try { raw = exec('orca', ['account', 'list', '--agent', 'claude', '--json'], { timeout: 10_000, env }); }
+  catch (e) { throw unknown(e.code || `orca 실패${e.status != null ? ` 종료 ${e.status}` : ''}`); }
+  let ok;
+  let result;
+  try { ({ ok, result } = JSON.parse(raw)); } catch { /* 아래에서 형식 오류로 처리 */ }
+  if (ok !== true || !Array.isArray(result?.accounts) || result.activeAccountId === undefined) throw unknown('출력 형식이 다름');
+  if (result.activeAccountId === null) return null;
+  const dir = result.accounts.find(a => a?.id === result.activeAccountId)?.home;
+  if (typeof dir !== 'string' || !isAbsolute(dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw unknown('설정 폴더 없음');
+  return dir;
+}
+
 // PR head를 임시 worktree로 꺼내 Codex를 읽기 전용으로 돌린다. diff는 샌드박스 밖에서 만들어 파일로 넘긴다
 // (blob 없이 받은 저장소라 샌드박스 안에서는 base 쪽 내용을 받아 오지 못한다).
 // PR이 바꾼 AGENTS.md가 리뷰 지침이 되지 않게 프로젝트 문서 읽기를 끄고, 규칙은 병합 대상 브랜치에서 넣는다.
@@ -1085,11 +1106,15 @@ async function review({ mirror, base, sha, risky, rules, repo, exec, git, claude
       // 예비: Claude Code(--bare는 API 키만 받으므로 쓰지 않는다).
       // 작업 폴더를 checkout과 나란한 빈 폴더(diff만 둠)로 두어 PR의 CLAUDE.md·.claude 설정을 읽지 않고, 읽기 도구만 연다.
       // checkout은 --add-dir로만 열고, 추가 폴더의 CLAUDE.md 읽기는 끈다.
-      const configDir = typeof claude.configDir === 'string' ? claude.configDir.replace(/^~(?=\/)/, home) : null;
+      const followOrca = claude.configDir === 'orca-active';
+      const fixedDir = !followOrca && typeof claude.configDir === 'string' ? claude.configDir.replace(/^~(?=\/)/, home) : null;
       const cwd = join(tmp, 'run');
       mkdirSync(cwd);
       writeFileSync(join(cwd, 'pr.diff'), readFileSync(diffPath));
       return await codex(() => withCredits({ ...shared, provider: 'anthropic', who: 'Claude', run: async ({ credit, timeout, authEnv }) => {
+        if (followOrca) for (const name of CLAUDE_LOGIN_ENV) delete authEnv[name];
+        // API 키 시도는 로그인 계정을 쓰지 않으므로 Orca에 묻지 않는다.
+        const configDir = followOrca && !credit ? orcaClaudeHome({ exec, env: authEnv }) : fixedDir;
         const claudeEnv = {
           ...authEnv,
           CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '0',
