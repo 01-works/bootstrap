@@ -359,6 +359,7 @@ scripts/ws.mjs        workspace 기록·일정 CLI (dotfiles 단계가 ~/.local/
 scripts/slack-search.mjs  개인 Mac의 Slack 읽기 전용 검색 (dotfiles 단계가 ~/.local/bin/slack-search로 연결)
 scripts/api-credits.py  API 사용액을 조회해 workspace 설정 › AI › 사용량에 반영 (check는 조회만, push는 반영까지)
 scripts/role.sh       기기 역할 (./bootstrap.sh role, roles 단계)
+scripts/yw-heavy.sh   여러 세션이 같이 쓰는 무거운 작업 대기열 (자동 설치 안 함. 쓰는 기기의 ~/.local/bin/yw-heavy에 직접 복사)
 scripts/verifier-logs.sh  verifier 기기의 읽기 전용 SSH 강제 명령
 scripts/doctor.sh     검증
 scripts/snapshot.sh   저장소에 빠진 것 찾기
