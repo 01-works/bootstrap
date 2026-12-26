@@ -465,6 +465,26 @@ test('키 순서만 바뀐 JSON은 되돌리고 받으며, 값이 바뀐 JSON은
   assert.equal(f.status().result, 'held', '배열 순서는 값으로 본다');
 });
 
+test('스테이징한 JSON 변경이 있으면 작업 파일의 값이 HEAD와 같아도 되돌리지 않고 보류한다', t => {
+  const f = fixture(t);
+  const path = 'agents/orca-plugins.json';
+  f.push({ [path]: '{\n  "a": 1,\n  "b": 2\n}\n' });
+  assert.equal(f.update('--auto').status, 0);
+  f.calls();
+  const head = f.head(), file = join(f.work, path);
+  const staged = '{\n  "a": 9,\n  "b": 2\n}', reordered = '{"b":2,"a":1}\n';
+  writeFileSync(file, staged + '\n');
+  f.git(f.work, 'add', path);
+  writeFileSync(file, reordered);
+  f.push({ 'home/zsh/.zshrc': '# changed\n' });
+  assert.doesNotMatch(output(f.update('--dry-run')), /키 순서만 바뀐/);
+  assert.equal(f.update('--auto').status, 0);
+  assert.equal(f.git(f.work, 'show', `:${path}`), staged, '스테이징한 값은 그대로');
+  assert.equal(readFileSync(file, 'utf8'), reordered, '작업 파일도 그대로');
+  assert.equal(f.head(), head, '받지 않음');
+  assert.equal(f.status().result, 'held');
+});
+
 // 전환 전 설치는 settings.json을 저장소에 연결한다. update는 이전과 같은 fast-forward 경로를 쓴다.
 function linkedSettings(t) {
   const f = fixture(t);
