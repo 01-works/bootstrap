@@ -689,6 +689,7 @@ async function driveUpload(args) {
   const tok = tokenSource(url);
   const files = driveFiles(left);
   const total = files.reduce((n, f) => n + f.size, 0);
+  tok(); // 로그인이 안 되어 있으면 큰 파일을 읽기 전에 멈춘다.
   note(`${files.length}개 파일 ${gb(total)}의 MD5를 계산합니다.`);
   for (const f of files) f.md5 = await md5File(f);
   const want = files.map(({ name, size, md5 }) => ({ name, size, md5 }));

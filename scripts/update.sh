@@ -104,20 +104,18 @@ hold() {
   notify "held|$1" 'bootstrap 갱신 보류' "$2 → $3" push
 }
 
-# 키 순서·들여쓰기만 HEAD와 다른 JSON 파일 (한 줄에 하나). Node가 없으면 고르지 않는다.
+# JSON 파일이 키 순서·들여쓰기만 HEAD와 다른가. 스테이징한 변경이 있거나 Node가 없으면 아니라고 본다.
 # seed 전환 전의 Claude Code 설정처럼, 도구가 링크된 JSON을 다시 쓰며 생긴 포맷 변경도 처리한다.
-reordered_json() {
-  has node || return 0
-  local path
-  git_ diff --name-only HEAD -- '*.json' | while IFS= read -r path; do
-    git_ show "HEAD:$path" 2>/dev/null | node -e '
-      const fs = require("fs");
-      const sort = v => Array.isArray(v) ? v.map(sort) : v && typeof v === "object"
-        ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sort(v[k])])) : v;
-      const norm = text => JSON.stringify(sort(JSON.parse(text)));
-      try { process.exit(norm(fs.readFileSync(0, "utf8")) === norm(fs.readFileSync(process.argv[1], "utf8")) ? 0 : 1); }
-      catch { process.exit(1); }' "$BOOTSTRAP_ROOT/$path" && printf '%s\n' "$path"
-  done
+json_reordered() {
+  has node || return 1
+  git_ diff --cached --quiet HEAD -- "$1" || return 1
+  git_ show "HEAD:$1" 2>/dev/null | node -e '
+    const fs = require("fs");
+    const sort = v => Array.isArray(v) ? v.map(sort) : v && typeof v === "object"
+      ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sort(v[k])])) : v;
+    const norm = text => JSON.stringify(sort(JSON.parse(text)));
+    try { process.exit(norm(fs.readFileSync(0, "utf8")) === norm(fs.readFileSync(process.argv[1], "utf8")) ? 0 : 1); }
+    catch { process.exit(1); }' "$BOOTSTRAP_ROOT/$1"
 }
 
 # --auto는 할 일이 있을 때만 시각과 함께 기록한다 (update.log). 아무것도 안 한 확인은 남기지 않는다.
@@ -316,24 +314,21 @@ main() {
     hold diverged "이 기기의 커밋과 원격 커밋($remote)이 갈라졌습니다" "git -C $repo pull --rebase 후 push"
     return
   fi
-  # 새 커밋을 받아야 하는데 내용이 같은 JSON만 걸려 있으면 HEAD로 되돌리고 받는다. 잃는 설정이 없다.
+  # 새 커밋을 받아야 하는데 내용이 같은 JSON만 걸려 있으면 작업 파일만 HEAD로 되돌리고 받는다. 잃는 설정이 없다.
   if [[ "$behind" != 0 && -n "$dirty" ]]; then
-    local path excludes=()
+    local path paths=(.)
     while IFS= read -r path; do
-      [[ -n "$path" ]] || continue
+      # 비교한 뒤 저장된 값을 덮는 틈을 줄이려고 파일마다 비교한 직후 되돌린다.
+      [[ -n "$path" ]] && json_reordered "$path" || continue
       header
       if [[ "$DRY_RUN" == 1 ]]; then
         info "[dry-run] 키 순서만 바뀐 $path 되돌리기"
-      elif git_ checkout HEAD -- "$path"; then
+        paths+=(":(exclude)$path")
+      elif git_ restore --source=HEAD --worktree -- "$path"; then
         info "키 순서만 바뀐 $path 되돌림"
-      else
-        continue
       fi
-      excludes+=(":(exclude)$path")
-    done <<<"$(reordered_json)"
-    if ((${#excludes[@]})); then
-      dirty="$(git_ status --porcelain --untracked-files=no -- . "${excludes[@]}")"
-    fi
+    done <<<"$(git_ diff --name-only HEAD -- '*.json')"
+    dirty="$(git_ status --porcelain --untracked-files=no -- "${paths[@]}")"
   fi
   if [[ "$behind" != 0 && -n "$dirty" ]]; then
     hold dirty "커밋 안 된 변경이 있어 새 커밋($remote)을 받지 않았습니다" "git -C $repo status 로 확인하고 커밋·push 또는 되돌리기"

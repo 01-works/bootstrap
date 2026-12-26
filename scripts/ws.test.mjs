@@ -981,6 +981,19 @@ test('drive-upload: 용량이 모자라면 아무것도 올리지 않는다', as
 });
 
 const driveArgs = ['drive-upload', '--account', 'me@example.com', '--to', 'a/b'];
+test('drive-upload: 로그인이 필요하면 파일을 읽기 전에 멈춘다', async (t) => {
+  const { url, log } = await withDriveServer(t);
+  const home = makeHome(t, { cloudflared: 'login' });
+  setUrl(home, url);
+  const dir = mediaDir(home, { 'G.MOV': pattern(2000, 1) });
+  chmodSync(join(dir, 'G.MOV'), 0o000); // reading it first would fail with exit code 1
+  const r = await runWs([...driveArgs, dir], { home });
+  assert.equal(r.code, 2, r.stderr);
+  assert.match(r.stderr, /ws login/);
+  assert.doesNotMatch(r.stderr, /MD5/);
+  assert.equal(log.length, 0);
+});
+
 test('drive-upload: 폴더의 외부·끊어진 링크를 제외하고 직접 지정한 링크는 모두 거절한다', async (t) => {
   const { url, log, stored } = await withDriveServer(t);
   const home = makeHome(t);
