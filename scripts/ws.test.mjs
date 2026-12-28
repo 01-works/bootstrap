@@ -1279,7 +1279,7 @@ test('portfolio: 명령별 요청 본문, 사진 올리기와 미리보기 파�
   const sent = requests.length;
   const big = join(home, 'big.png'); writeFileSync(big, ''); truncateSync(big, 20 * 1024 * 1024 + 1);
   const over = await runWs(['portfolio', 'upload', big], { home }); assert.equal(over.code, 1); assert.match(over.stderr, /20MB까지/);
-  for (const args of [['upload', home], [], ['drop'], ['get', 'x'], ['edit', file], ['edit', file, '--revision', 'x'], ['publish'], ['undo'], ['undo', 'x'], ['preview', 'p1'], ['preview', 'p1', '--out', out], ['upload'], ['upload', join(home, 'none.png')], ['get', '--publish']]) {
+  for (const args of [['upload', home], [], ['drop'], ['get', 'x'], ['edit', file], ['edit', file, '--revision', 'x'], ['publish'], ['undo'], ['undo', 'x'], ['undo', '3', '--publish'], ['preview', 'p1'], ['preview', 'p1', '--out', out], ['upload'], ['upload', join(home, 'none.png')], ['get', '--publish']]) {
     const r = await runWs(['portfolio', ...args], { home }); assert.equal(r.code, 1, args.join(' ')); assert.match(r.stderr, /^ws: [^\n]*\n$/, args.join(' '));
   }
   assert.equal(requests.length, sent);

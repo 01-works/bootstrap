@@ -64,7 +64,7 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
                                                모두 적용하거나 모두 적용하지 않음. 바뀐 곳의 전/후를 보임. --publish면 공개 링크까지
   ws portfolio publish --revision <번호>       저장된 내용을 게시(고객 링크가 켜져 있을 때만)
   ws portfolio history                         최근 저장마다 바뀐 곳과 revision
-  ws portfolio undo <revision…> [--publish]    고른 저장만 되돌림. 그 뒤 같은 곳이 바뀌었으면 되돌리지 않음
+  ws portfolio undo <revision…>                고른 저장만 되돌림. 그 뒤 같은 곳이 바뀌었으면 되돌리지 않음. 게시는 get으로 확인한 뒤 publish로
   ws portfolio preview <장 id> --out <파일.jpg> [--edits <JSON 파일 또는 ->]
                                                한 장을 그림으로 저장(edits는 저장하지 않고 그려 봄). 있는 파일은 바꾸지 않음
   ws portfolio upload <사진 파일>               사진(JPG·PNG·WebP·GIF, 20MB)을 올려 사진 칸에 넣을 값을 받음
@@ -242,12 +242,13 @@ function portfolioRequest(sub, args) {
     history: 'ws portfolio history',
     edit: 'ws portfolio edit <edits JSON 파일 또는 -> --revision <번호> [--publish]',
     publish: 'ws portfolio publish --revision <번호>',
-    undo: 'ws portfolio undo <revision…> [--publish]',
+    undo: 'ws portfolio undo <revision…>',
     preview: 'ws portfolio preview <장 id> --out <파일.jpg> [--edits <JSON 파일 또는 ->]',
     upload: 'ws portfolio upload <사진 파일>',
   }[sub];
   if (!usage) fail('ws portfolio get|edit|publish|history|undo|preview|upload (ws help)');
-  const publish = (sub === 'edit' || sub === 'undo') && args.includes('--publish');
+  // Not undo: it names no current revision, so publishing with it could make public a save nobody looked at.
+  const publish = sub === 'edit' && args.includes('--publish');
   const { opts, left } = options(publish ? args.filter((a) => a !== '--publish') : args, { edit: ['--revision'], publish: ['--revision'], preview: ['--out', '--edits'] }[sub] ?? [], usage);
   if (left.some((a) => a.startsWith('--'))) fail(usage);
   const count = { get: 0, history: 0, publish: 0, edit: 1, preview: 1, upload: 1 }[sub];
@@ -257,7 +258,7 @@ function portfolioRequest(sub, args) {
   switch (sub) {
     case 'edit': return { op, revision: Number(opts.revision), edits: quoteFile(left[0], usage), ...more };
     case 'publish': return { op, revision: Number(opts.revision) };
-    case 'undo': return { op, undo: left.map(Number), ...more };
+    case 'undo': return { op, undo: left.map(Number) };
     case 'preview': {
       if (!opts.out) fail(usage);
       const out = resolve(opts.out);
