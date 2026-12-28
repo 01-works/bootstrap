@@ -49,27 +49,31 @@ ChatGPT 앱은 `~/.codex/config.toml`에 앱 안의 실행 파일을 쓰는 `nod
 
 기기마다 사용자가 한 대씩 한다. 한 대에서 끝까지 확인한 뒤 다음 기기로 넘어간다.
 
-1. 위 표에서 대체가 없는 기능을 쓰지 않는지 확인하고, 진행 중인 Codex·Claude 세션이 끝난 뒤 두 앱을 종료한다. 앱에서 로그아웃하지 않는다. ChatGPT 앱은 CLI와 `~/.codex`의 로그인을 함께 쓴다.
-2. 설정을 백업하고 앱 전용 항목만 지운다. 없는 항목의 오류는 넘어간다. 문서·PDF·스프레드시트·`plan`·`visualize` 플러그인은 앱 경로를 쓰지 않으므로 둔다.
+1. 위 표에서 대체가 없는 기능을 쓰지 않는지 확인하고, 진행 중인 Codex·Claude 세션이 끝난 뒤 지울 앱을 종료한다. 로그인 정보를 CLI와 함께 쓸 수 있으므로 앱에서 로그아웃하지 않는다. Claude 앱만 지우면 2·3번은 건너뛴다.
+2. ChatGPT 앱을 지울 때는 기본 홈과 Orca 계정별 홈의 설정을 각각 백업하고 앱 전용 항목만 지운다. `node_repl`은 앱 경로를 가리킬 때만 지운다. 문서·PDF·스프레드시트·`plan`·`visualize` 플러그인은 앱 경로를 쓰지 않으므로 둔다.
 
    ```sh
-   cp -p ~/.codex/config.toml ~/.codex/config.toml.before-app-removal
-   env -u CODEX_HOME codex mcp remove node_repl
-   for p in browser chrome unified-computer-use computer-use codex-app-tools; do
-     env -u CODEX_HOME codex plugin remove "$p@openai-bundled"
+   { echo "$HOME/.codex/config.toml"
+     find "$HOME/Library/Application Support/orca/codex-accounts" -maxdepth 3 -path '*/home/config.toml' 2>/dev/null
+   } | while IFS= read -r f; do
+     grep -qE 'ChatGPT\.app|@openai-bundled"' "$f" || continue
+     h="${f%/config.toml}"
+     [ -e "$f.before-app-removal" ] || cp -p "$f" "$f.before-app-removal" || continue
+     if CODEX_HOME="$h" codex mcp get node_repl </dev/null 2>/dev/null | grep -q 'ChatGPT\.app'; then
+       CODEX_HOME="$h" codex mcp remove node_repl </dev/null
+     fi
+     for p in browser chrome unified-computer-use computer-use codex-app-tools; do
+       CODEX_HOME="$h" codex plugin remove "$p@openai-bundled" </dev/null
+     done
+     grep -HnE 'ChatGPT\.app|"(browser|chrome|unified-computer-use|computer-use|codex-app-tools)@openai-bundled"' "$f"
    done
    ```
 
-3. Orca에 등록한 Codex 계정은 계정마다 `config.toml`이 따로 있다. 새 Codex 세션을 하나 띄운 뒤 아래 명령에 나온 파일은 `CODEX_HOME=<그 파일의 폴더>`로 2번의 명령을 다시 실행한다. `notify`가 앱 경로를 가리키면 그 줄도 지운다.
-
-   ```sh
-   grep -l 'ChatGPT\.app' ~/.codex/config.toml ~/Library/Application\ Support/orca/codex-accounts/*/home/config.toml
-   ```
-
-4. `brew uninstall --cask chatgpt`와 `brew uninstall --cask claude`를 실행한다. 앱 데이터까지 지우는 `--zap`은 쓰지 않는다. Homebrew 밖에서 설치한 앱은 Finder에서 휴지통으로 옮긴다. 앱을 이미 손으로 지웠어도 Homebrew 기록이 남아 있으면 `brew upgrade`가 다시 설치할 수 있으므로 `brew uninstall --cask`로 기록을 지운다.
+3. 마지막 `grep`이 줄을 출력하면 남은 항목이다. `notify`처럼 앱 경로를 가리키는 줄은 직접 지운다. Orca로 새 Codex 세션을 띄운 뒤 2번을 다시 실행해 계정별 설정에 되살아난 항목이 없는지 확인한다. 처음 만든 백업은 덮어쓰지 않는다.
+4. 지울 앱만 `brew uninstall --cask chatgpt` 또는 `brew uninstall --cask claude`로 제거한다. 앱 데이터까지 지우는 `--zap`은 쓰지 않는다. Homebrew 밖에서 설치한 앱은 Finder에서 휴지통으로 옮긴다. 앱을 이미 손으로 지웠어도 Homebrew 기록이 남아 있으면 `brew upgrade`가 다시 설치할 수 있으므로 `brew uninstall --cask`로 기록을 지운다.
 5. 새 세션에서 `codex mcp list`에 앱 경로가 없는지, `codex`·`claude`의 로그인과 Orca의 두 에이전트가 정상인지 확인하고 `./bootstrap.sh doctor`를 실행한다.
 
-되돌리려면 앱을 다시 설치하고 한 번 실행한다. 앱이 자기 항목을 다시 등록한다. 백업으로 덮으면 그 뒤에 추가된 설정이 사라지므로 필요한 항목만 옮긴다.
+되돌리려면 앱을 다시 설치해 실행하고 `codex mcp list`와 앱의 Plugins에서 항목이 다시 등록됐는지 확인한다. 없으면 백업에서 필요한 항목만 옮긴다. 백업으로 통째로 덮으면 그 뒤에 추가된 설정이 사라진다.
 
 ## 메모리
 
