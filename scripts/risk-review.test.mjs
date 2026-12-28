@@ -178,6 +178,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       return ok('');
     }
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
+    if (cmd === 'git' && args.includes('multi-pack-index') && fail.packIndex) return { status: 1, stderr: 'index failed' };
     if (cmd === 'git' && args.includes('cat-file') && fail.missingHead) return { status: 1, stderr: 'missing' };
     if (cmd === 'git' && args.includes('rev-parse')) return ok(`${open.head ?? head ?? prs.find(pr => pr.number === fetched).sha}\n`);
     if (cmd === 'git' && args.includes('--is-ancestor')) return fail.rewind ? { status: 1 } : ok('');
@@ -706,6 +707,29 @@ test('reviews sharing a moved base fetch it once and unchanged ticks do no git o
   assert.equal(f.count('merge-base'), 0);
   assert.equal(f.count('fetch'), 0);
   assert.equal(f.count('codex'), 0);
+});
+
+test('a moved base indexes the mirror packs once before comparing saved verdicts, and an index failure changes nothing', async () => {
+  for (const broken of [false, true]) {
+    const prs = [1, 2, 3].map(n => pr(n, String(n).repeat(40), { baseSha: 'current' }));
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'], 3: ['x'] } });
+    assert.equal(await f.go(), 0);
+    f.calls.length = 0;
+    for (const item of prs) item.baseSha = 'next';
+    f.fail.packIndex = broken;
+    assert.equal(await f.go(), 0);
+    const git = f.calls.filter(c => c[0] === 'git').map(c => c.slice(3).join(' '));
+    assert.equal(git.filter(c => c.startsWith('multi-pack-index write')).length, 1);
+    assert.ok(git.findIndex(c => c.startsWith('multi-pack-index')) < git.findIndex(c => /^(cat-file|merge-base|diff)/.test(c)));
+    assert.equal(f.count('merge-base --all'), 3);
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.logs.some(l => l.includes('pack 색인 묶기 실패')), broken);
+    assert.deepEqual(prs.map(p => [f.state()[`o/r@main@${p.sha}`].result, f.state()[`o/r@main@${p.sha}`].baseSha, f.remote.get(p.sha)]),
+      [['pass', 'next', 'success'], ['pass', 'next', 'success'], ['not-risky', 'next', 'success']]);
+    f.calls.length = 0;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('multi-pack-index'), 0);
+  }
 });
 
 test('posted non-risky verdicts are invalidated on rewind, including shared SHA republication', async () => {
