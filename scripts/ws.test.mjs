@@ -1257,6 +1257,30 @@ test('quote: 명령별 요청 본문, 파일·stdin 입력, 프로젝트 링크,
   assert.equal(requests.length, sent);
 });
 
+test('portfolio: 명령별 요청 본문, 사진 올리기와 미리보기 파일, 잘못된 인자는 요청 없이 거절', async (t) => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: req.body?.op === 'portfolio_preview' ? { jpeg: jpeg.toString('base64'), problems: ['넘침'] } : { revision: 4 } }));
+  const home = makeHome(t); setUrl(home, url);
+  const file = join(home, 'e.json'); writeFileSync(file, '[{"op":"remove","at":"about"}]'); const edits = [{ op: 'remove', at: 'about' }];
+  for (const [args, body, input] of [
+    [['get'], { op: 'portfolio_get' }], [['history'], { op: 'portfolio_history' }],
+    [['edit', file, '--revision', '3', '--publish'], { op: 'portfolio_edit', revision: 3, edits, publish: true }],
+    [['edit', '-', '--revision', '3'], { op: 'portfolio_edit', revision: 3, edits }, JSON.stringify(edits)],
+    [['publish', '--revision', '3'], { op: 'portfolio_publish', revision: 3 }],
+    [['undo', '3', '2'], { op: 'portfolio_undo', undo: [3, 2] }],
+  ]) {
+    const r = await runWs(['portfolio', ...args], { home, input });
+    assert.equal(r.code, 0, r.stderr); assert.deepEqual(requests.at(-1).body, body); assert.deepEqual(JSON.parse(r.stdout), { revision: 4 });
+  }
+  const out = join(home, 'p.jpg'); const drawn = await runWs(['portfolio', 'preview', 'p1', '--out', out, '--edits', file], { home });
+  assert.equal(drawn.code, 0, drawn.stderr); assert.deepEqual(requests.at(-1).body, { op: 'portfolio_preview', slide: 'p1', edits }); assert.deepEqual(readFileSync(out), jpeg); assert.deepEqual(JSON.parse(drawn.stdout), { path: out, problems: ['넘침'] });
+  const sent = requests.length;
+  for (const args of [[], ['drop'], ['get', 'x'], ['edit', file], ['edit', file, '--revision', 'x'], ['publish'], ['undo'], ['undo', 'x'], ['preview', 'p1'], ['preview', 'p1', '--out', out], ['upload'], ['upload', join(home, 'none.png')], ['get', '--publish']]) {
+    const r = await runWs(['portfolio', ...args], { home }); assert.equal(r.code, 1, args.join(' ')); assert.match(r.stderr, /^ws: [^\n]*\n$/, args.join(' '));
+  }
+  assert.equal(requests.length, sent);
+});
+
 test('quote render: 서버 PDF를 해시 확인 후 폴더에 저장하고, 있는 파일은 --force로만 바꾸며, 검사 문제는 종료 코드 1', async (t) => {
   const pdf = Buffer.from('%PDF-1.4 test');
   const sha256 = createHash('sha256').update(pdf).digest('hex');
