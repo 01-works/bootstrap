@@ -709,23 +709,30 @@ test('reviews sharing a moved base fetch it once and unchanged ticks do no git o
   assert.equal(f.count('codex'), 0);
 });
 
-test('a moved base indexes the mirror packs once before comparing saved verdicts, and an index failure changes nothing', async () => {
+test('a moved base indexes each mirror once before comparing saved verdicts, and an index failure changes nothing', async () => {
   for (const broken of [false, true]) {
-    const prs = [1, 2, 3].map(n => pr(n, String(n).repeat(40), { baseSha: 'current' }));
-    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'], 3: ['x'] } });
+    // 한 저장소의 두 대상 커밋과 다른 저장소를 섞어 미러마다 한 번인지 본다.
+    const prs = [pr(1, '1'.repeat(40), { baseSha: 'current' }), pr(2, '2'.repeat(40), { base: 'release', baseSha: 'current-release' }),
+      pr(3, '3'.repeat(40), { baseSha: 'current' }), pr(4, '4'.repeat(40), { headRepo: 'o/s', baseSha: 'current' })];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'], 3: ['x'], 4: ['secure/d'] } });
+    writeFileSync(f.p.config, JSON.stringify({ repos: ['o/r', 'o/s'] }));
     assert.equal(await f.go(), 0);
     f.calls.length = 0;
-    for (const item of prs) item.baseSha = 'next';
+    for (const item of prs) item.baseSha = item.baseSha.replace('current', 'next');
     f.fail.packIndex = broken;
     assert.equal(await f.go(), 0);
-    const git = f.calls.filter(c => c[0] === 'git').map(c => c.slice(3).join(' '));
-    assert.equal(git.filter(c => c.startsWith('multi-pack-index write')).length, 1);
-    assert.ok(git.findIndex(c => c.startsWith('multi-pack-index')) < git.findIndex(c => /^(cat-file|merge-base|diff)/.test(c)));
-    assert.equal(f.count('merge-base --all'), 3);
+    for (const mirror of ['o__r', 'o__s']) {
+      const git = f.calls.filter(c => c[0] === 'git' && c[2].endsWith(mirror)).map(c => c.slice(3).join(' '));
+      assert.equal(git.filter(c => c.startsWith('multi-pack-index write')).length, 1);
+      assert.ok(git.findIndex(c => c.startsWith('multi-pack-index')) < git.findIndex(c => /^(cat-file|merge-base|diff)/.test(c)));
+    }
+    assert.equal(f.count('merge-base --all'), 4);
     assert.equal(f.count('codex'), 0);
     assert.equal(f.logs.some(l => l.includes('pack 색인 묶기 실패')), broken);
-    assert.deepEqual(prs.map(p => [f.state()[`o/r@main@${p.sha}`].result, f.state()[`o/r@main@${p.sha}`].baseSha, f.remote.get(p.sha)]),
-      [['pass', 'next', 'success'], ['pass', 'next', 'success'], ['not-risky', 'next', 'success']]);
+    assert.deepEqual(prs.map(p => {
+      const e = f.state()[`${p.headRepo || 'o/r'}@${p.base || 'main'}@${p.sha}`];
+      return [e.result, e.baseSha, f.remote.get(p.sha)];
+    }), [['pass', 'next', 'success'], ['pass', 'next-release', 'success'], ['not-risky', 'next', 'success'], ['pass', 'next', 'success']]);
     f.calls.length = 0;
     assert.equal(await f.go(), 0);
     assert.equal(f.count('multi-pack-index'), 0);
