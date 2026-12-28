@@ -305,6 +305,9 @@ function runModel(cmd, args, opts) {
   });
 }
 
+// 색인을 쓰는 동안 자동 정리가 pack을 지우면 색인이 없는 pack을 가리킨다. 미러를 다루는 명령(지연 fetch 같은 자식 포함)에서만 자동 정리를 끈다.
+const NO_AUTO_MAINTENANCE = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0' };
+
 function makeRunner(run) {
   // full: true면 stdout 대신 { stdout, stderr }를 돌려준다.
   const exec = (cmd, args, { full = false, ...opts } = {}) => {
@@ -323,7 +326,8 @@ function makeRunner(run) {
       return full ? { stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') } : r.stdout;
     }
   };
-  return { exec, gh: (args, opts) => exec('gh', args, opts), git: (dir, args, opts) => exec('git', ['-C', dir, ...args], opts) };
+  return { exec, gh: (args, opts) => exec('gh', args, opts), git: (dir, args, opts) =>
+    exec('git', ['-C', dir, ...args], { ...opts, env: { ...(opts?.env ?? process.env), ...NO_AUTO_MAINTENANCE } }) };
 }
 
 // GitHub App JWT (RS256, 10분 미만). 설치 토큰을 받을 때만 쓴다.
@@ -370,7 +374,8 @@ function mirrorOf({ repo, mirrors, gh, git }) {
   const dir = join(mirrors, repo.replace('/', '__'));
   if (!existsSync(join(dir, '.git'))) {
     mkdirSync(mirrors, { recursive: true });
-    gh(['repo', 'clone', repo, dir, '--', '--filter=blob:none', '--no-checkout', '--quiet'], { timeout: LONG_TIMEOUT_MS });
+    gh(['repo', 'clone', repo, dir, '--', '--filter=blob:none', '--no-checkout', '--quiet'],
+      { timeout: LONG_TIMEOUT_MS, env: { ...process.env, ...NO_AUTO_MAINTENANCE } });
   }
   return dir;
 }

@@ -739,6 +739,33 @@ test('a moved base indexes each mirror once before comparing saved verdicts, and
   }
 });
 
+test('every mirror command, including clone, turns off git auto maintenance for real fetches', async () => {
+  const item = pr(1, 'a'.repeat(40), { baseSha: 'current' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  const seen = [];
+  const go = () => f.go({ tick: o => tick({ ...o, run: (cmd, args, opts) => {
+    if (cmd === 'git' || (cmd === 'gh' && args[0] === 'repo')) seen.push({ args, env: opts.env });
+    return o.run(cmd, args, opts);
+  } }) });
+  assert.equal(await go(), 0);
+  item.baseSha = 'next';
+  assert.equal(await go(), 0);
+  for (const name of ['clone', 'fetch', 'worktree', 'multi-pack-index', 'cat-file', 'diff']) assert.ok(seen.some(c => c.args.includes(name)), name);
+  // 실제 git에서 모든 호출의 환경이 fetch 뒤 자동 정리를 막는지 본다. 설정이 없으면 자동 정리를 부르는 저장소다.
+  const dir = mkdtempSync(join(tmpdir(), 'risk-review-gc-'));
+  const git = (args, env = process.env) => {
+    const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...env, GIT_TRACE: '1' } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stderr;
+  };
+  git(['init', '-q', 'src']);
+  git(['-C', 'src', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x']);
+  git(['init', '-q', 'mirror']);
+  const fetch = env => git(['-C', 'mirror', '-c', 'maintenance.autoDetach=false', 'fetch', '-q', '../src', 'HEAD'], env);
+  assert.match(fetch(), /maintenance run --auto/);
+  for (const env of new Map(seen.map(c => [JSON.stringify(c.env), c.env])).values()) assert.doesNotMatch(fetch(env), /maintenance run|gc --auto/);
+});
+
 test('posted non-risky verdicts are invalidated on rewind, including shared SHA republication', async () => {
   for (const shared of [false, true]) {
     const sha = 'a'.repeat(40);
