@@ -70,6 +70,10 @@ ChatGPT 앱은 `~/.codex/config.toml`에 앱 안의 실행 파일을 쓰는 `nod
            drop += r'|\s*\[mcp_servers\.node_repl[\].]'
        new = ''.join(b for b in blocks if not re.match(drop, b)).encode()
        if new != raw:
+           # 여러 줄 문자열 안의 예시를 실제 표로 잘못 볼 수 있다.
+           if re.search(rb'"""|\'\'\'', raw):
+               print('여러 줄 문자열이 있어 바꾸지 않음, 직접 정리:', path)
+               continue
            if not os.path.exists(path + '.before-app-removal'):
                shutil.copy2(path, path + '.before-app-removal')
            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
@@ -86,7 +90,7 @@ ChatGPT 앱은 `~/.codex/config.toml`에 앱 안의 실행 파일을 쓰는 `nod
    EOF
    ```
 
-3. `남은 항목 있음`이 나온 파일은 `grep -nE 'ChatGPT\.app|@openai-bundled'`로 그 줄을 직접 확인한다. Orca로 새 Codex 세션을 띄운 뒤 2번을 다시 실행해 되살아난 항목이 없는지 확인한다. 처음 만든 백업은 덮어쓰지 않는다. 앱은 2번을 실행하기 전에 시작한 Codex 세션이 모두 끝난 뒤에 지운다. 아직 앱을 부르지 않은 세션은 아래 명령에 나오지 않는다. 지우기 직전에 이 명령이 PID를 출력하면 앱을 쓰는 프로세스가 남은 것이므로 지우지 않는다.
+3. `남은 항목 있음`이나 `직접 정리`가 나온 파일은 `grep -nE 'ChatGPT\.app|@openai-bundled'`로 그 줄을 직접 확인한다. `직접 정리`가 나온 파일은 백업한 뒤 2번의 앱 전용 항목만 손으로 지운다. Orca로 새 Codex 세션을 띄운 뒤 2번을 다시 실행해 되살아난 항목이 없는지 확인한다. 처음 만든 백업은 덮어쓰지 않는다. 앱은 2번을 실행하기 전에 시작한 Codex 세션이 모두 끝난 뒤에 지운다. 아직 앱을 부르지 않은 세션은 아래 명령에 나오지 않는다. 지우기 직전에 이 명령이 PID를 출력하면 앱을 쓰는 프로세스가 남은 것이므로 지우지 않는다.
 
    ```sh
    lsof -n -P -u "$(id -un)" -Fpn 2>/dev/null | awk '/^p/ {p = substr($0, 2)} /^n.*\/ChatGPT\.app\// {print p}' | sort -u
