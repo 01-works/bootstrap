@@ -82,6 +82,12 @@ brew() { if [[ "$1" == --version ]]; then echo 'Homebrew test'; else return 1; f
   assert.equal(result.status, 3, result.stderr);
 });
 
+test('Claude·ChatGPT 데스크톱 앱은 기본 설치 목록에 없고 Orca는 있다', () => {
+  const casks = [...readFileSync(join(repo, 'Brewfile'), 'utf8').matchAll(/^\s*cask\s+["']([^"']+)["']/gm)].map(m => m[1]);
+  assert.ok(casks.includes('stablyai/orca/orca'));
+  for (const app of ['claude', 'chatgpt']) assert.ok(!casks.includes(app), app);
+});
+
 test('Claude/Codex 실행 실패를 설치 성공으로 처리하거나 덮어쓰지 않는다', t => {
   const { result } = mockStep(t, '60-agents.sh', `
 claude() { return 1; }
@@ -148,7 +154,8 @@ is_laptop() { return 0; }
   assert.equal(result.status, 0, result.stderr);
   let calls = readFileSync(join(root, 'calls'), 'utf8');
   assert.match(calls, /gh auth login --web --clipboard --git-protocol https/);
-  assert.match(calls, /open -a Claude/);
+  assert.match(calls, /open -a Orca/);
+  assert.doesNotMatch(calls, /open -a (Claude|ChatGPT)/, '선택 앱은 열지 않음');
   assert.match(result.stdout, /cloudflare\s+Cloudflare CLI를 쓸 때 cloudflare auth login/);
   assert.match(calls, /launchctl kickstart gui\/\d+\/local\.bootstrap\.agent-chrome/);
   assert.doesNotMatch(calls, /ssh-keygen/);

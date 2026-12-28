@@ -20,8 +20,7 @@ brew "colima"
 brew "docker"
 
 # 앱. Claude Code·Codex CLI는 자동 업데이트되는 공식 스크립트로 설치한다 (scripts/steps/60-agents.sh)
-cask "claude"
-cask "chatgpt"        # Codex 앱 포함
+# Claude·ChatGPT 데스크톱 앱은 선택이라 여기 넣지 않는다 (agents/README.md#데스크톱-앱-선택)
 # 에이전트 관리는 Orca (agents/orca.md).
 tap "stablyai/orca"
 cask "stablyai/orca/orca"  # 그냥 "orca"는 다른 앱(Plotly)이다

@@ -6,7 +6,7 @@
 
 npm이나 Homebrew로 설치한 Codex가 이미 있으면, 설치 스크립트가 `~/.zprofile`에 `# >>> Codex installer >>>` PATH 줄을 추가한다. `.zprofile`은 이 저장소 파일에 링크되므로, 기존 설치를 지운 뒤 그 줄은 빼면 된다(우리 `.zprofile`에 `~/.local/bin`이 이미 있다).
 
-ChatGPT 앱(Codex 앱 포함)은 따로 `cask "chatgpt"`로 설치한다. 둘의 관계는 [README.md](README.md).
+ChatGPT 앱(Codex 앱 포함)은 선택이며 CLI 실행에 필요하지 않다. 설치와 제거, 앱이 `config.toml`에 남긴 항목 정리는 [데스크톱 앱](README.md#데스크톱-앱-선택).
 
 ## 설정
 
@@ -19,7 +19,7 @@ ChatGPT 앱(Codex 앱 포함)은 따로 `cask "chatgpt"`로 설치한다. 둘의
 
 ### config.toml을 링크하지 않는 이유
 
-Codex는 새 폴더에서 실행될 때마다 신뢰 폴더 목록(`[projects."/Users/..."]`)을 이 파일에 추가한다. 그래서 기기마다 다르고, 링크하면 커밋할 때마다 의미 없는 변경이 생기고 프로젝트 경로가 저장소에 남는다. 플러그인 목록, ChatGPT 앱 내부 경로, `node_repl` MCP 설정, `notify` 명령도 앱이 관리한다. 이런 항목은 각 기기에 그대로 두고 seed로 옮기지 않는다.
+Codex는 새 폴더에서 실행될 때마다 신뢰 폴더 목록(`[projects."/Users/..."]`)을 이 파일에 추가한다. 그래서 기기마다 다르고, 링크하면 커밋할 때마다 의미 없는 변경이 생기고 프로젝트 경로가 저장소에 남는다. 플러그인 목록, ChatGPT 앱 내부 경로, `node_repl` MCP 설정, `notify` 명령도 앱이 관리한다. 이런 항목은 seed로 옮기지 않고, 앱을 쓰는 동안 그대로 둔다. 앱을 지울 때는 [정리한다](README.md#앱-제거).
 
 seed에는 모델, 추론 강도, 에이전트 수, 기능 플래그, 데스크톱 설정을 넣었다.
 

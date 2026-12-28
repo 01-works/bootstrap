@@ -5,9 +5,9 @@
 | 도구 | 역할 | 설치 | 저장소에 있는 설정 | 로그인 |
 |---|---|---|---|---|
 | [Claude Code](claude-code.md) | 터미널·Orca 코딩 작업 | 공식 설치 스크립트 (`agents` 단계) | `CLAUDE.md` (링크), `settings.json` (초기값, 없을 때만 복사) | `claude` 실행 |
-| Claude 앱 | Cowork·데스크톱 Claude Code | `cask "claude"` | | 앱에서 |
+| Claude 앱 ([선택](#데스크톱-앱-선택)) | Cowork·데스크톱 Claude Code | `brew install --cask claude` | | 앱에서 |
 | [Codex CLI](codex.md) | 터미널·Orca 코딩 작업 | 공식 설치 스크립트 (`agents` 단계) | `AGENTS.md` (링크), `config.toml` (seed) | `codex` 실행 |
-| ChatGPT 앱 (Codex 앱) | Work·Codex | `cask "chatgpt"` | | 앱에서 |
+| ChatGPT 앱 (Codex 앱, [선택](#데스크톱-앱-선택)) | Work·Codex | `brew install --cask chatgpt` | | 앱에서 |
 | [Orca](orca.md) | 여러 기기의 에이전트·workspace 관리 (Remote Orca Server) | `cask "stablyai/orca/orca"`, 데스크톱 서비스·텔레메트리 차단은 `orca` 단계 | [사용자 스킬](#사용자-스킬) (`orca` 단계가 링크), Orca `orchestration` 스킬 (`orca` 단계가 강제 덮어쓰기 없이 설치). 서버 등록·계정·bot은 기기에서 관리 | 계정마다 `orca account add` |
 | [위험 경로 PR 리뷰](risk-review.md) | 돈·권한 등 위험 경로를 바꾼 PR만 이 기기의 Codex로 읽기 전용 리뷰하고 커밋 상태 `risk-review`로 남김 | 설정 파일이 있는 기기 한 대 (`autoupdate` 단계, LaunchAgent) | 원본 `scripts/risk-review.mjs` | `gh`·`codex` |
 | [보안 감사 스킬](security-audit.md) | 위험 경로를 크게 바꾼 뒤나 릴리스 전 범위를 정한 수동 보안 감사 (매 PR 자동 실행 안 함). Claude Code(`claude-opus-5-6`, `medium`) 고정 | 외부 스킬을 고정 커밋으로 `~/.agents/skills`·`~/.claude/skills`에 실폴더 설치 (`orca` 단계) | 고정 커밋 `scripts/security-audit-skill.mjs` | |
@@ -26,10 +26,50 @@
 
 `orca` 단계가 `scripts/agent-skills.mjs`로 각 스킬의 같은 원본 폴더를 `~/.agents/skills/<스킬 이름>`과 `~/.claude/skills/<스킬 이름>`에 연결한다. `~/.codex/skills`에는 중복 설치하지 않는다. 다른 내용의 같은 이름 스킬이나 Codex 중복 경로가 있으면 덮어쓰지 않고 중단한다.
 
-## ChatGPT 앱과 Codex
+## 데스크톱 앱 (선택)
 
-- **앱**: Codex 데스크톱 앱은 2026-07부터 ChatGPT 앱에 합쳐졌다. ChatGPT 앱 하나만 설치하면 된다.
-- **터미널용 Codex CLI는 따로 설치한다.** ChatGPT 앱 안에도 `codex` 실행 파일이 있지만 앱 내부용이라 터미널에서 쓸 수 없다. 공식 문서도 CLI 설치를 따로 안내한다. 터미널에서 `codex`를 쓰거나 Orca가 Codex를 돌릴 때는 이 CLI가 필요하다.
+Claude 앱과 ChatGPT 앱은 기본 설치·자동 갱신·`doctor` 대상이 아니다. 이미 설치된 앱은 그대로 두고, 지운 앱은 다시 설치하지 않는다. 필요한 기기에서만 `brew install --cask claude` 또는 `brew install --cask chatgpt`로 설치한다. Orca와 독립 설치한 Claude Code·Codex CLI, 두 CLI의 로그인은 앱 없이 동작한다.
+
+- Codex 데스크톱 앱은 2026-07부터 ChatGPT 앱에 합쳐졌다. 앱 안의 `codex`는 앱 내부용이라 터미널과 Orca에는 `agents` 단계가 설치하는 CLI를 쓴다.
+- `codex app`은 앱이 없으면 설치 화면을 열므로 앱 없는 기기에서는 쓰지 않는다.
+
+### 앱이 없을 때
+
+| 앱 전용 기능 | 앱 없이 쓰는 방법 |
+|---|---|
+| ChatGPT 앱의 내장 브라우저·브라우저 확장 연결. [Codex CLI는 지원하지 않는다](https://learn.chatgpt.com/docs/browser) | [Orca 내장 브라우저](browser.md), 예비로 [Browser Use](browser-use.md) |
+| ChatGPT 앱의 Computer Use | [`orca computer`](computer-use.md) |
+| ChatGPT 앱의 Work 화면·앱 안 예약 작업 | 대체 없음. 필요하면 앱을 유지한다 |
+| Claude 앱의 Cowork·Dispatch·데스크톱 Claude Code | 터미널·Orca의 Claude Code. Cowork·Dispatch는 대체 없음 |
+| Claude 앱이 등록한 Chrome 연결(`com.anthropic.claude_browser_extension`) | Chrome 확장을 두고 `claude --chrome`을 실행하면 CLI가 자기 연결(`com.anthropic.claude_code_browser_extension`)을 등록한다. 처음에는 Chrome을 다시 시작한다 ([공식](https://code.claude.com/docs/en/chrome)) |
+
+### 앱 제거
+
+ChatGPT 앱은 `~/.codex/config.toml`에 앱 안의 실행 파일을 쓰는 `node_repl` MCP와 플러그인을 등록한다. 앱만 지우면 Codex CLI는 계속 동작하지만 세션마다 MCP 시작 경고가, 턴마다 `Stop` 훅 실패가 나온다(CLI 0.180.0에서 확인). 앱 안의 `cua_node`를 다른 곳에 복사해 쓰는 방법은 공식 지원 경로가 아니므로 쓰지 않는다.
+
+기기마다 사용자가 한 대씩 한다. 한 대에서 끝까지 확인한 뒤 다음 기기로 넘어간다.
+
+1. 위 표에서 대체가 없는 기능을 쓰지 않는지 확인하고, 진행 중인 Codex·Claude 세션이 끝난 뒤 두 앱을 종료한다. 앱에서 로그아웃하지 않는다. ChatGPT 앱은 CLI와 `~/.codex`의 로그인을 함께 쓴다.
+2. 설정을 백업하고 앱 전용 항목만 지운다. 없는 항목의 오류는 넘어간다. 문서·PDF·스프레드시트·`plan`·`visualize` 플러그인은 앱 경로를 쓰지 않으므로 둔다.
+
+   ```sh
+   cp -p ~/.codex/config.toml ~/.codex/config.toml.before-app-removal
+   env -u CODEX_HOME codex mcp remove node_repl
+   for p in browser chrome unified-computer-use computer-use codex-app-tools; do
+     env -u CODEX_HOME codex plugin remove "$p@openai-bundled"
+   done
+   ```
+
+3. Orca에 등록한 Codex 계정은 계정마다 `config.toml`이 따로 있다. 새 Codex 세션을 하나 띄운 뒤 아래 명령에 나온 파일은 `CODEX_HOME=<그 파일의 폴더>`로 2번의 명령을 다시 실행한다. `notify`가 앱 경로를 가리키면 그 줄도 지운다.
+
+   ```sh
+   grep -l 'ChatGPT\.app' ~/.codex/config.toml ~/Library/Application\ Support/orca/codex-accounts/*/home/config.toml
+   ```
+
+4. `brew uninstall --cask chatgpt`와 `brew uninstall --cask claude`를 실행한다. 앱 데이터까지 지우는 `--zap`은 쓰지 않는다. Homebrew 밖에서 설치한 앱은 Finder에서 휴지통으로 옮긴다. 앱을 이미 손으로 지웠어도 Homebrew 기록이 남아 있으면 `brew upgrade`가 다시 설치할 수 있으므로 `brew uninstall --cask`로 기록을 지운다.
+5. 새 세션에서 `codex mcp list`에 앱 경로가 없는지, `codex`·`claude`의 로그인과 Orca의 두 에이전트가 정상인지 확인하고 `./bootstrap.sh doctor`를 실행한다.
+
+되돌리려면 앱을 다시 설치하고 한 번 실행한다. 앱이 자기 항목을 다시 등록한다. 백업으로 덮으면 그 뒤에 추가된 설정이 사라지므로 필요한 항목만 옮긴다.
 
 ## 메모리
 

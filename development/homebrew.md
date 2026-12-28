@@ -2,7 +2,7 @@
 
 설치 목록은 Brewfile이 기준이다.
 
-- [`Brewfile`](../Brewfile) 하나에 모든 기기가 설치할 것을 적는다. 항목별 이유는 [TOOLS.md](../TOOLS.md).
+- [`Brewfile`](../Brewfile) 하나에 모든 기기가 설치할 것을 적는다. Claude·ChatGPT 데스크톱 앱은 [선택 설치](../agents/README.md#데스크톱-앱-선택)라 넣지 않는다. 설치한 기기에서는 `snapshot`에 "Brewfile에 없음"으로 나오지만 옮겨 적지 않는다. 항목별 이유는 [TOOLS.md](../TOOLS.md).
 
 ## Intel Mac
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 코딩 에이전트 CLI. Claude Code와 Codex는 공식 문서가 기본으로 안내하는 설치 스크립트를 쓰고 스스로 업데이트된다. 근거: TOOLS.md
 # claude·codex는 ~/.local/bin에 설치된다.
-# 앱(Claude, ChatGPT, Orca)은 Brewfile에서 설치된다. 로그인 안내는 auth 단계가 모아서 보여 준다.
+# Orca 앱은 Brewfile에서 설치된다. Claude·ChatGPT 앱은 선택이라 설치하지 않으며 CLI는 앱 없이 동작한다 (agents/README.md#데스크톱-앱-선택). 로그인 안내는 auth 단계가 모아서 보여 준다.
 set -euo pipefail
 source "$BOOTSTRAP_ROOT/scripts/lib.sh"
 
