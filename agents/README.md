@@ -52,11 +52,11 @@ ChatGPT 앱은 `~/.codex/config.toml`에 앱 안의 실행 파일을 쓰는 `nod
 1. 위 표에서 대체가 없는 기능을 쓰지 않는지 확인하고 지울 앱을 종료한다. Chrome의 ChatGPT 확장도 앱과 함께 쓰는 기능이다. 진행 중인 세션은 종료하지 않는다. 로그인 정보를 CLI와 함께 쓸 수 있으므로 앱에서 로그아웃하지 않는다. Claude 앱만 지우면 2·3번은 건너뛴다.
 2. ChatGPT 앱을 지울 때는 기본 홈과 Orca 계정별 홈의 `config.toml`을 각각 백업하고 앱 전용 항목만 지운다. `node_repl`은 앱 경로를 가리킬 때만 지운다. `notify`·훅·신뢰 기록과 다른 플러그인은 그대로 둔다.
    - `codex plugin remove`는 쓰지 않는다. `~/.codex/plugins/cache`까지 지워 실행 중인 세션의 훅과 Chrome의 ChatGPT 확장 연결이 끊긴다.
-   - 아래 방식은 이미 떠 있는 세션의 앱 도구를 유지하고 새 세션에만 적용된다(CLI 0.180.0에서 확인). 그 세션이 끝나기 전에 MCP '다시 연결'을 누르면 앱 도구가 끊긴다.
+   - 아래 방식은 이미 떠 있는 세션의 앱 도구를 유지하고 새 세션에만 적용된다(CLI 0.180.0에서 확인). 실행하는 동안에는 Codex 설정을 바꾸거나 새 세션을 띄우지 않는다. 기존 세션이 끝나기 전에 MCP '다시 연결'을 누르면 앱 도구가 끊긴다.
 
    ```sh
    /usr/bin/python3 -I - <<'EOF'
-   import glob, os, re, shutil
+   import glob, os, re, shutil, tempfile
    home = os.path.expanduser('~')
    apps = 'browser|chrome|unified-computer-use|computer-use|codex-app-tools'
    for path in [home + '/.codex/config.toml'] + glob.glob(home + '/Library/Application Support/orca/codex-accounts/*/home/config.toml'):
@@ -64,7 +64,7 @@ ChatGPT 앱은 `~/.codex/config.toml`에 앱 안의 실행 파일을 쓰는 `nod
            continue
        raw = open(path, 'rb').read()
        blocks = re.split(r'(?m)^(?=[ \t]*\[)', raw.decode())
-       app_repl = any(re.match(r'\s*\[mcp_servers\.node_repl\]', b) and re.search(r'(?m)^\s*command\s*=.*/ChatGPT\.app/', b) for b in blocks)
+       app_repl = any(re.match(r'\s*\[mcp_servers\.node_repl\]', b) and re.search(r'''(?m)^\s*command\s*=\s*["'][^"'\n]*/ChatGPT\.app/''', b) for b in blocks)
        drop = r'''\s*\[plugins\.["'](%s)@openai-bundled["'][\].]''' % apps
        if app_repl:
            drop += r'|\s*\[mcp_servers\.node_repl[\].]'
@@ -72,22 +72,24 @@ ChatGPT 앱은 `~/.codex/config.toml`에 앱 안의 실행 파일을 쓰는 `nod
        if new != raw:
            if not os.path.exists(path + '.before-app-removal'):
                shutil.copy2(path, path + '.before-app-removal')
-           shutil.copy2(path, path + '.tmp')
-           with open(path + '.tmp', 'wb') as f:
+           fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+           with os.fdopen(fd, 'wb') as f:
                f.write(new)
+           shutil.copymode(path, tmp)
            if open(path, 'rb').read() != raw:
-               os.unlink(path + '.tmp')
+               os.unlink(tmp)
                print('그사이 바뀜, 다시 실행:', path)
                continue
-           os.replace(path + '.tmp', path)
-       print('앱 경로 남음:' if b'/ChatGPT.app/' in new else '정리됨:', path)
+           os.replace(tmp, path)
+       left = re.search(r'''/ChatGPT\.app/|["'](%s)@openai-bundled["']''' % apps, new.decode())
+       print('남은 항목 있음:' if left else '정리됨:', path)
    EOF
    ```
 
-3. `앱 경로 남음`이 나온 파일은 `grep -n 'ChatGPT\.app'`으로 그 줄을 직접 확인한다. Orca로 새 Codex 세션을 띄운 뒤 2번을 다시 실행해 되살아난 항목이 없는지 확인한다. 처음 만든 백업은 덮어쓰지 않는다. 앱을 지우기 직전에 아래 명령이 PID를 출력하면 아직 앱을 쓰는 세션이 있으므로 끝날 때까지 앱을 지우지 않는다.
+3. `남은 항목 있음`이 나온 파일은 `grep -nE 'ChatGPT\.app|@openai-bundled'`로 그 줄을 직접 확인한다. Orca로 새 Codex 세션을 띄운 뒤 2번을 다시 실행해 되살아난 항목이 없는지 확인한다. 처음 만든 백업은 덮어쓰지 않는다. 앱은 2번을 실행하기 전에 시작한 Codex 세션이 모두 끝난 뒤에 지운다. 아직 앱을 부르지 않은 세션은 아래 명령에 나오지 않는다. 지우기 직전에 이 명령이 PID를 출력하면 앱을 쓰는 프로세스가 남은 것이므로 지우지 않는다.
 
    ```sh
-   lsof -n -P -u "$(id -un)" -Fpn 2>/dev/null | awk '/^p/ {p = substr($0, 2)} /^n\/Applications\/ChatGPT\.app\// {print p}' | sort -u
+   lsof -n -P -u "$(id -un)" -Fpn 2>/dev/null | awk '/^p/ {p = substr($0, 2)} /^n.*\/ChatGPT\.app\// {print p}' | sort -u
    ```
 
 4. 지울 앱만 `brew uninstall --cask chatgpt` 또는 `brew uninstall --cask claude`로 제거한다. 앱 데이터까지 지우는 `--zap`은 쓰지 않는다. Homebrew 밖에서 설치한 앱은 Finder에서 휴지통으로 옮긴다. 앱을 이미 손으로 지웠어도 Homebrew 기록이 남아 있으면 `brew upgrade`가 다시 설치할 수 있으므로 `brew uninstall --cask`로 기록을 지운다.
