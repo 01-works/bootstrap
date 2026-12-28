@@ -178,6 +178,7 @@ function fixture({ repo = 'o/r', prs, files, riskText = 'secure/\n', agentsMd = 
       return ok('');
     }
     if (cmd === 'git' && args.includes('fetch')) { fetched = Number(a.match(/refs\/pull\/(\d+)\/head/)[1]); return ok(''); }
+    if (cmd === 'git' && args.includes('multi-pack-index') && fail.packIndex) return { status: 1, stderr: 'index failed' };
     if (cmd === 'git' && args.includes('cat-file') && fail.missingHead) return { status: 1, stderr: 'missing' };
     if (cmd === 'git' && args.includes('rev-parse')) return ok(`${open.head ?? head ?? prs.find(pr => pr.number === fetched).sha}\n`);
     if (cmd === 'git' && args.includes('--is-ancestor')) return fail.rewind ? { status: 1 } : ok('');
@@ -706,6 +707,63 @@ test('reviews sharing a moved base fetch it once and unchanged ticks do no git o
   assert.equal(f.count('merge-base'), 0);
   assert.equal(f.count('fetch'), 0);
   assert.equal(f.count('codex'), 0);
+});
+
+test('a moved base indexes each mirror once before comparing saved verdicts, and an index failure changes nothing', async () => {
+  for (const broken of [false, true]) {
+    // 한 저장소의 두 대상 커밋과 다른 저장소를 섞어 미러마다 한 번인지 본다.
+    const prs = [pr(1, '1'.repeat(40), { baseSha: 'current' }), pr(2, '2'.repeat(40), { base: 'release', baseSha: 'current-release' }),
+      pr(3, '3'.repeat(40), { baseSha: 'current' }), pr(4, '4'.repeat(40), { headRepo: 'o/s', baseSha: 'current' })];
+    const f = fixture({ prs, files: { 1: ['secure/a'], 2: ['secure/b'], 3: ['x'], 4: ['secure/d'] } });
+    writeFileSync(f.p.config, JSON.stringify({ repos: ['o/r', 'o/s'] }));
+    assert.equal(await f.go(), 0);
+    f.calls.length = 0;
+    for (const item of prs) item.baseSha = item.baseSha.replace('current', 'next');
+    f.fail.packIndex = broken;
+    assert.equal(await f.go(), 0);
+    for (const mirror of ['o__r', 'o__s']) {
+      const git = f.calls.filter(c => c[0] === 'git' && c[2].endsWith(mirror)).map(c => c.slice(3).join(' '));
+      assert.equal(git.filter(c => c.startsWith('multi-pack-index write')).length, 1);
+      assert.ok(git.findIndex(c => c.startsWith('multi-pack-index')) < git.findIndex(c => /^(cat-file|merge-base|diff)/.test(c)));
+    }
+    assert.equal(f.count('merge-base --all'), 4);
+    assert.equal(f.count('codex'), 0);
+    assert.equal(f.logs.some(l => l.includes('pack 색인 묶기 실패')), broken);
+    assert.deepEqual(prs.map(p => {
+      const e = f.state()[`${p.headRepo || 'o/r'}@${p.base || 'main'}@${p.sha}`];
+      return [e.result, e.baseSha, f.remote.get(p.sha)];
+    }), [['pass', 'next', 'success'], ['pass', 'next-release', 'success'], ['not-risky', 'next', 'success'], ['pass', 'next', 'success']]);
+    f.calls.length = 0;
+    assert.equal(await f.go(), 0);
+    assert.equal(f.count('multi-pack-index'), 0);
+  }
+});
+
+test('every mirror command, including clone, turns off git auto maintenance for real fetches', async () => {
+  const item = pr(1, 'a'.repeat(40), { baseSha: 'current' });
+  const f = fixture({ prs: [item], files: { 1: ['secure/a'] } });
+  const seen = [];
+  const go = () => f.go({ tick: o => tick({ ...o, run: (cmd, args, opts) => {
+    if (cmd === 'git' || (cmd === 'gh' && args[0] === 'repo')) seen.push({ args, env: opts.env });
+    return o.run(cmd, args, opts);
+  } }) });
+  assert.equal(await go(), 0);
+  item.baseSha = 'next';
+  assert.equal(await go(), 0);
+  for (const name of ['clone', 'fetch', 'worktree', 'multi-pack-index', 'cat-file', 'diff']) assert.ok(seen.some(c => c.args.includes(name)), name);
+  // 실제 git에서 모든 호출의 환경이 fetch 뒤 자동 정리를 막는지 본다. 설정이 없으면 자동 정리를 부르는 저장소다.
+  const dir = mkdtempSync(join(tmpdir(), 'risk-review-gc-'));
+  const git = (args, env = process.env) => {
+    const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...env, GIT_TRACE: '1' } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stderr;
+  };
+  git(['init', '-q', 'src']);
+  git(['-C', 'src', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x']);
+  git(['init', '-q', 'mirror']);
+  const fetch = env => git(['-C', 'mirror', '-c', 'maintenance.autoDetach=false', 'fetch', '-q', '../src', 'HEAD'], env);
+  assert.match(fetch(), /maintenance run --auto/);
+  for (const env of new Map(seen.map(c => [JSON.stringify(c.env), c.env])).values()) assert.doesNotMatch(fetch(env), /maintenance run|gc --auto/);
 });
 
 test('posted non-risky verdicts are invalidated on rewind, including shared SHA republication', async () => {

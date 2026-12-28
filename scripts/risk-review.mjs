@@ -305,6 +305,9 @@ function runModel(cmd, args, opts) {
   });
 }
 
+// 색인을 쓰는 동안 자동 정리가 pack을 지우면 색인이 없는 pack을 가리킨다. 미러를 다루는 명령(지연 fetch 같은 자식 포함)에서만 자동 정리를 끈다.
+const NO_AUTO_MAINTENANCE = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0' };
+
 function makeRunner(run) {
   // full: true면 stdout 대신 { stdout, stderr }를 돌려준다.
   const exec = (cmd, args, { full = false, ...opts } = {}) => {
@@ -323,7 +326,8 @@ function makeRunner(run) {
       return full ? { stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') } : r.stdout;
     }
   };
-  return { exec, gh: (args, opts) => exec('gh', args, opts), git: (dir, args, opts) => exec('git', ['-C', dir, ...args], opts) };
+  return { exec, gh: (args, opts) => exec('gh', args, opts), git: (dir, args, opts) =>
+    exec('git', ['-C', dir, ...args], { ...opts, env: { ...(opts?.env ?? process.env), ...NO_AUTO_MAINTENANCE } }) };
 }
 
 // GitHub App JWT (RS256, 10분 미만). 설치 토큰을 받을 때만 쓴다.
@@ -370,9 +374,17 @@ function mirrorOf({ repo, mirrors, gh, git }) {
   const dir = join(mirrors, repo.replace('/', '__'));
   if (!existsSync(join(dir, '.git'))) {
     mkdirSync(mirrors, { recursive: true });
-    gh(['repo', 'clone', repo, dir, '--', '--filter=blob:none', '--no-checkout', '--quiet'], { timeout: LONG_TIMEOUT_MS });
+    gh(['repo', 'clone', repo, dir, '--', '--filter=blob:none', '--no-checkout', '--quiet'],
+      { timeout: LONG_TIMEOUT_MS, env: { ...process.env, ...NO_AUTO_MAINTENANCE } });
   }
   return dir;
+}
+
+// blob 없는 clone은 받을 때마다 promisor pack이 쌓이는데 git 자동 정리는 이를 합치지 않는다. 수천 개가 되면 git 명령마다 색인을 모두 연다.
+// 색인만 하나로 묶고 pack과 객체는 바꾸지 않는다. 속도만 위한 일이라 실패해도 검토는 그대로 한다.
+function indexPacks({ mirror, git, log }) {
+  try { git(mirror, ['multi-pack-index', 'write', '--no-progress']); }
+  catch (e) { log(`pack 색인 묶기 실패, 그대로 진행 ${e.message}`); }
 }
 
 export async function tick({ home = homedir(), env = process.env, run = spawnSync, dryRun = false, now = Date.now, log = console.log } = {}) {
@@ -747,6 +759,7 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
         ? entry.list === risk.list : entry.policy === policyHash(riskyIn(mirror, base, sha, risk), rulesFor(baseSha));
       return same ? base : null;
     };
+    let indexed = false;
     // 새 대상의 보류 처리를 모두 마친 뒤 git 작업을 시작한다. 게시 여부와 무관하게 같은 diff만 재사용한다.
     for (const [sha, group] of groups) {
       if (unavailable.has(sha)) continue;
@@ -759,6 +772,10 @@ export async function tick({ home = homedir(), env = process.env, run = spawnSyn
           if (risk === null) continue; // 설정이 없는 대상은 아래 finish(null)에서 함께 처리한다.
           const mirror = mirrorOf({ repo, mirrors: p.mirrors, gh, git });
           fetchBase(mirror, pr);
+          if (!indexed) {
+            indexed = true;
+            indexPacks({ mirror, git, log: m => log(`${repo}: ${m}`) });
+          }
           // 미러를 다시 만들었거나 이전 PR 객체가 정리된 경우에만 HEAD를 복원한다.
           try { git(mirror, ['cat-file', '-e', sha], { env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } }); } catch {
             if (!fetchHead(mirror, pr)) {
