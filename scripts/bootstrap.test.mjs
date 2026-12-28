@@ -82,6 +82,12 @@ brew() { if [[ "$1" == --version ]]; then echo 'Homebrew test'; else return 1; f
   assert.equal(result.status, 3, result.stderr);
 });
 
+test('Claude·ChatGPT 데스크톱 앱은 기본 설치 목록에 없고 Orca는 있다', () => {
+  const casks = [...readFileSync(join(repo, 'Brewfile'), 'utf8').matchAll(/^\s*cask\s+["']([^"']+)["']/gm)].map(m => m[1]);
+  assert.ok(casks.includes('stablyai/orca/orca'));
+  for (const app of ['claude', 'chatgpt']) assert.ok(!casks.includes(app), app);
+});
+
 test('Claude/Codex 실행 실패를 설치 성공으로 처리하거나 덮어쓰지 않는다', t => {
   const { result } = mockStep(t, '60-agents.sh', `
 claude() { return 1; }
@@ -148,7 +154,8 @@ is_laptop() { return 0; }
   assert.equal(result.status, 0, result.stderr);
   let calls = readFileSync(join(root, 'calls'), 'utf8');
   assert.match(calls, /gh auth login --web --clipboard --git-protocol https/);
-  assert.match(calls, /open -a Claude/);
+  assert.match(calls, /open -a Orca/);
+  assert.doesNotMatch(calls, /open -a (Claude|ChatGPT)/, '선택 앱은 열지 않음');
   assert.match(result.stdout, /cloudflare\s+Cloudflare CLI를 쓸 때 cloudflare auth login/);
   assert.match(calls, /launchctl kickstart gui\/\d+\/local\.bootstrap\.agent-chrome/);
   assert.doesNotMatch(calls, /ssh-keygen/);
@@ -447,4 +454,40 @@ test('모든 bash 스크립트는 변수 이름 바로 뒤에 비ASCII 문자를
     // UTF-8 로캘의 bash 3.2는 변수 이름 바로 뒤의 비ASCII 문자를 이름의 일부로 읽어 set -u에서 멈춘다: ${installed}로 처럼 쓴다.
     assert.doesNotMatch(readFileSync(join(repo, file), 'utf8'), /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/, `${file}: 변수 뒤에 붙은 비ASCII 문자`);
   }
+});
+
+test('앱 제거 안내의 설정 정리는 앱 항목만 지우고 여러 줄 문자열이 있으면 파일을 바꾸지 않는다', t => {
+  const code = readFileSync(join(repo, 'agents/README.md'), 'utf8').match(/python3 -I - <<'EOF'\n([\s\S]*?)\n {3}EOF\n/)[1].replace(/^ {3}/gm, '');
+  const app = '[mcp_servers.node_repl]\ncommand = "/Applications/ChatGPT.app/Contents/node_repl"\n\n[plugins."browser@openai-bundled"]\nenabled = true\n\n';
+  const keep = 'model = "x"\n\n[features]\nhooks = true\n';
+  const clean = config => {
+    const home = mkdtempSync(join(tmpdir(), 'bootstrap-app-removal-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+    mkdirSync(join(home, '.codex'));
+    const path = join(home, '.codex/config.toml');
+    writeFileSync(path, config);
+    const result = spawnSync('/usr/bin/python3', ['-I', '-'], { input: code, env: { ...process.env, HOME: home }, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return { text: readFileSync(path, 'utf8'), files: readdirSync(join(home, '.codex')), out: result.stdout };
+  };
+
+  let result = clean(keep.replace('[features]', app + '[features]'));
+  assert.equal(result.text, keep);
+  assert.match(result.out, /^정리됨:/);
+  assert.deepEqual(result.files.sort(), ['config.toml', 'config.toml.before-app-removal']);
+
+  for (const mark of ['"""', "'''"]) {
+    // 닫는 따옴표가 예시 바로 뒤에 있는 경우와 다른 표 예시 뒤에 있는 경우.
+    for (const tail of ['', '[other]\n']) {
+      const config = `developer_instructions = ${mark}\n[plugins."browser@openai-bundled"]\nenabled = true\n${tail}${mark}\n\n${app}${keep}`;
+      result = clean(config);
+      assert.equal(result.text, config);
+      assert.match(result.out, /직접 정리:/);
+      assert.deepEqual(result.files, ['config.toml']);
+    }
+  }
+  const unrelated = `developer_instructions = """\n[example]\n"""\n${keep}`;
+  result = clean(unrelated);
+  assert.equal(result.text, unrelated);
+  assert.match(result.out, /^정리됨:/);
 });

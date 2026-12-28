@@ -25,7 +25,7 @@ normalize <"$BOOTSTRAP_ROOT/Brewfile" >"$tmp/listed"
 
 step "설치되어 있지만 Brewfile에 없음"
 comm -23 "$tmp/installed" "$tmp/listed" | sed 's/^/    /'
-info "${_dim}→ 계속 쓸 거면 Brewfile에 추가, 안 쓰면 지우기${_reset}"
+info "${_dim}→ 계속 쓸 거면 Brewfile에 추가, 안 쓰면 지우기 (선택 앱 claude·chatgpt는 그대로 둠)${_reset}"
 
 step "Brewfile에 있지만 설치 안 됨"
 comm -13 "$tmp/installed" "$tmp/listed" | grep -v '^tap ' | sed 's/^/    /'
@@ -48,4 +48,4 @@ for app in /Applications/*.app; do
   case "$name" in Safari.app | Utilities.app) continue ;; esac
   printf '    %s\n' "$name"
 done
-info "${_dim}→ cask가 있으면 Brewfile에 추가하고 brew install --cask --adopt <이름> (development/homebrew.md)${_reset}"
+info "${_dim}→ 선택 앱(Claude·ChatGPT)이 아니고 cask가 있으면 Brewfile에 추가하고 brew install --cask --adopt <이름> (development/homebrew.md)${_reset}"

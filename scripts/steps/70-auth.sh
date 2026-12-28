@@ -51,13 +51,13 @@ printf '      %s\n' \
   'vercel          vercel login' \
   'cloudflare      Cloudflare CLI를 쓸 때 cloudflare auth login' \
   'cloudflared     고정 이름 터널을 쓸 때 cloudflared tunnel login' \
-  'Claude·ChatGPT·Orca 앱, Tailscale 앱'
+  'Orca 앱, Tailscale 앱 (Claude·ChatGPT 앱은 선택, 설치했을 때만)'
 
 # 처음 한 번만 로그인할 앱을 열어 준다. 에이전트 Chrome은 전용 프로필로 띄워야 하므로 LaunchAgent로 시작한다.
 # 자동 갱신 중에는 갑자기 앱을 띄우지 않는다.
 marker="$BOOTSTRAP_STATE/login-apps-opened"
 if [[ "$DRY_RUN" != 1 && ! -e "$marker" ]] && ! unattended; then
-  for app in Claude ChatGPT Orca Tailscale; do open -a "$app" 2>/dev/null || true; done
+  for app in Orca Tailscale; do open -a "$app" 2>/dev/null || true; done
   launchctl kickstart "gui/$(id -u)/local.bootstrap.agent-chrome" 2>/dev/null || true
   mkdir -p "$BOOTSTRAP_STATE" && touch "$marker"
   info '로그인할 앱을 열었습니다. Chrome Beta의 에이전트 전용 창에는 직접 로그인하지 마세요'

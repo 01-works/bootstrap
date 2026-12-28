@@ -57,14 +57,14 @@ flowchart LR
 
   subgraph sgAgents["에이전트"]
     CC["Claude Code"]
-    CLAUDEAPP["Claude 앱"]
-    CHATGPT["ChatGPT 앱<br/>= Codex 앱"]
+    CLAUDEAPP["Claude 앱<br/>선택"]
+    CHATGPT["ChatGPT 앱<br/>= Codex 앱, 선택"]
     CODEX["Codex CLI<br/>터미널용"]
     PI["Pi<br/>DeepSeek 공식 API"]
     AGY["Antigravity CLI (agy)<br/>Gemini 모델·Opus"]
     ORCA["Orca<br/>앱 · CLI · Remote Server"]
   end
-  CHATGPT -->|브라우저 · 컴퓨터 사용 도구| CODEX
+  CHATGPT -.->|브라우저 · 컴퓨터 사용 도구| CODEX
   CC --> ORCA
   CODEX --> ORCA
   PNPM -->|전역 설치| PI
@@ -147,11 +147,11 @@ flowchart LR
 | 도구 | 우리 설치 방법 | 공식 문서 | 비고 | 확인일 |
 |---|---|---|---|---|
 | Claude Code | `agents` 단계 (공식 설치 스크립트) | [code.claude.com](https://code.claude.com/docs/en/setup) | 공식 권장. 스스로 업데이트되고, 자동 갱신이 하루에 한 번 `claude update`도 실행한다 | 2026-11-18 |
-| Claude 앱 | `cask "claude"` | [claude.com](https://claude.com/download) | | 2026-10-07 |
+| Claude 앱 (선택) | 기본 설치 안 함. `brew install --cask claude` | [claude.com](https://claude.com/download) | [선택 설치와 제거](agents/README.md#데스크톱-앱-선택) | 2026-10-07 |
 | Sites CLI | `agents` 단계 | [공식 배포 파일](https://sites.01.software/sites.mjs) | Node.js로 실행하는 단일 파일을 `~/.local/bin/sites`에 설치한다. 기기 연결 전에도 `--help`로 검사할 수 있다 | 2026-12-15 |
 | security-audit 스킬 | `orca` 단계 (고정 커밋을 실폴더로 복사) | [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill#install) | 공식 안내대로 링크를 풀어 복사한다. 자동으로 최신을 따라가지 않고 `scripts/security-audit-skill.mjs`의 커밋을 바꾸는 PR로만 올린다 ([agents/security-audit.md](agents/security-audit.md)) | 2026-12-20 |
 | Codex CLI | `agents` 단계 (공식 설치 스크립트) | [learn.chatgpt.com](https://learn.chatgpt.com/docs/codex/cli) | 공식 기본 방법. `~/.local/bin`에 설치된다. 자체 업데이트는 직접 실행할 때만 돌아서 자동 갱신이 하루에 한 번 `codex update`를 실행한다 ([agents/codex.md](agents/codex.md)) | 2026-11-18 |
-| ChatGPT 앱 | `cask "chatgpt"` | [learn.chatgpt.com](https://learn.chatgpt.com/docs/app) | 2026-07부터 Codex 앱이 ChatGPT 앱에 합쳐졌다 ([changelog](https://learn.chatgpt.com/docs/changelog)). 업데이트가 잦아 Homebrew가 OpenAI보다 먼저 새 버전으로 올라가 설치가 실패할 때가 있다. 하루쯤 뒤 다시 하거나 공식 페이지에서 받는다 | 2026-10-07 |
+| ChatGPT 앱 (선택) | 기본 설치 안 함. `brew install --cask chatgpt` | [learn.chatgpt.com](https://learn.chatgpt.com/docs/app) | 2026-07부터 Codex 앱이 ChatGPT 앱에 합쳐졌다 ([changelog](https://learn.chatgpt.com/docs/changelog)). 업데이트가 잦아 Homebrew가 OpenAI보다 먼저 새 버전으로 올라가 설치가 실패할 때가 있다. 하루쯤 뒤 다시 하거나 공식 페이지에서 받는다 | 2026-10-07 |
 | Orca | `cask "stablyai/orca/orca"` (`stablyai/orca` tap) | [Orca 설치](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/install.mdx) | 공식 tap. cask가 앱 안의 `orca` CLI도 연결한다. 그냥 `orca`는 다른 앱 | 2026-12-17 |
 | Antigravity CLI (`agy`) | `cask "antigravity-cli"` (Apple Silicon·Intel) | [antigravity.google](https://antigravity.google/product/antigravity-cli) | Orca의 Antigravity 에이전트가 Gemini 모델을 쓰는 경로(Builder·Explorer·Logic·Architect 리뷰 대체와 Scan Reviewer / Cross-check). Gemini CLI는 개인 Google 계정 로그인이 막혀(Antigravity로 이전 안내) 쓰지 않는다. Homebrew 설치는 `agy update`가 꺼져 있어 `brew upgrade --cask antigravity-cli`로 갱신한다. 로그인은 기기마다 `agy`를 한 번 실행해 사용자가 한다 | 2026-11-21 |
 | Pi | 직접 설치 (`pnpm add -g --ignore-scripts @earendil-works/pi-coding-agent`, [agents/orca.md](agents/orca.md#deepseek-가져오기-pi)) | [pi.dev](https://pi.dev) | 단순 `Builder`의 한도·용량 오류 시 [역할표](agents/orca.md#역할별-모델과-워크플로우)에 따라 쓴다. 쓸 기기에만 설치하며 bootstrap이 설치·갱신하지 않는다. 공식 설치 스크립트(`pi.dev/install.sh`)는 대화형이고, 공식 문서의 npm 전역 설치는 Node 버전별로 깔려서 Vercel CLI처럼 pnpm 전역(`~/Library/pnpm`)을 쓴다. Node 22.19 이상이 필요하다. 갱신은 `pi update`(pnpm 설치를 알아보고 `pnpm install -g --ignore-scripts`로 다시 설치). 공통 지시는 `~/.pi/agent/AGENTS.md` 링크로 읽는다. DeepSeek 공식 API 키는 사용할 기기에서 한 번 `pi-api-key.py --deepseek`(Infisical)로 `~/.pi/agent/auth.json`에 넣는다 | 2026-12-18 |

@@ -260,8 +260,8 @@ printf '    - %s\n' \
   '디스플레이 가장 작은 배율("더 많은 공간"): 시스템 설정 > 디스플레이'
 if ! is_laptop; then
   printf '    - %s\n' \
-    'Computer Use: Claude 앱 설정 > 이 컴퓨터에서 켜고, ChatGPT 앱 Plugins > Computer Use 설치' \
-    '권한: 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Claude, Codex, Orca Computer Use 허용'
+    'Computer Use (Claude·ChatGPT 앱을 설치했을 때만): Claude 앱 설정 > 이 컴퓨터에서 켜고, ChatGPT 앱 Plugins > Computer Use 설치' \
+    '권한: 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Orca Computer Use 허용 (설치했으면 Claude, Codex도)'
 fi
 
 printf '\n통과 %d, 실패 %d, 수동 작업 대기 %d\n' "$passed" "$failed" "$pending"

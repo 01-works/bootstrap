@@ -2,7 +2,7 @@
 
 CLI·API·MCP로 처리할 수 있으면 그것을 우선한다. macOS 시스템 설정 작업(`pmset`, `defaults`, `networksetup`, `systemsetup` 등)도 GUI를 열기 전에 CLI 가능 여부부터 확인한다. 웹 작업은 [브라우저 작업](browser.md)을 따른다. 그 밖의 네이티브 GUI는 `orca computer` CLI를 우선 쓰고, 쓸 수 없으면 아래 제품별 Computer Use를 쓴다.
 
-앱·CLI 설치는 bootstrap이 하지만, Computer Use 활성화·OS 권한·앱 접근 승인은 기기마다 직접 한다. bootstrap·doctor 통과가 GUI 작업 준비 완료를 뜻하지 않는다.
+Orca와 CLI는 bootstrap이 설치하고 Claude·ChatGPT 앱은 [선택 설치](README.md#데스크톱-앱-선택)다. Computer Use 활성화·OS 권한·앱 접근 승인은 기기마다 직접 한다. bootstrap·doctor 통과가 GUI 작업 준비 완료를 뜻하지 않는다.
 
 ## 제품과 실행 환경
 
@@ -31,8 +31,8 @@ CLI·API·MCP로 처리할 수 있으면 그것을 우선한다. macOS 시스템
 
 macOS가 화면 기록·손쉬운 사용 권한을 프로그램이 스스로 허용하지 못하게 막고, 각 앱의 켜기 스위치도 공식 설정 명령이 없기 때문이다. doctor가 마지막에 이 항목을 "직접 확인할 것"으로 보여 준다.
 
-- Claude 앱: 설정 > 이 컴퓨터에서 Computer use 켜기. 원격에서 Dispatch로 시킬 때 이 경로를 쓴다.
-- 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Claude와 Codex Computer Use, Orca 서버라면 `Orca Computer Use`를 허용(`orca computer permissions --json`으로 확인).
+- Claude 앱(설치했을 때만): 설정 > 이 컴퓨터에서 Computer use 켜기. 원격에서 Dispatch로 시킬 때 이 경로를 쓴다.
+- 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용·화면 녹음에서 Orca 서버라면 `Orca Computer Use`를 허용(`orca computer permissions --json`으로 확인). Claude·ChatGPT 앱을 설치했으면 Claude와 Codex Computer Use도 허용.
 
 무인으로 조작할 기기는 화면이 잠기면 안 된다. 잠긴 동안 `orca computer`는 `screen_locked`로 멈춘다. 디스플레이가 꺼지는 것은 괜찮다(꺼진 상태에서 동작 확인). 시스템 설정 > 잠금 화면 > "화면 보호기 시작 후 또는 디스플레이가 꺼진 후 암호 요구"를 "안 함"으로 둔다. 명령(`sysadminctl -screenLock off`)도 사용자 암호를 물어서 사람이 바꾼다. 사람이 직접 잠근 화면은 사람이 다시 풀어야 하고, 노트북은 덮개를 닫거나 배터리로 잠들면 멈춘다.
 
