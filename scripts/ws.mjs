@@ -59,6 +59,15 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws quote render <견적 번호> [--out <폴더>] [--force]
                                                서버에서 견적서(부록 포함) PDF 한 파일을 만들어 폴더(기본 현재 폴더)에 저장.
                                                같은 이름 파일은 --force일 때만 바꿈. 검사에 걸리면 저장하고 종료 코드 1
+  ws portfolio get                             회사 포트폴리오(관리자). 장마다 이름·at(고칠 곳)·내용, revision, 공개 링크가 최신인지, edits 형식(help)
+  ws portfolio edit <edits JSON 파일 또는 -> --revision <번호> [--publish]
+                                               모두 적용하거나 모두 적용하지 않음. 바뀐 곳의 전/후를 보임. --publish면 공개 링크까지
+  ws portfolio publish --revision <번호>       저장된 내용을 게시(고객 링크가 켜져 있을 때만)
+  ws portfolio history                         최근 저장마다 바뀐 곳과 revision
+  ws portfolio undo <revision…>                고른 저장만 되돌림. 그 뒤 같은 곳이 바뀌었으면 되돌리지 않음. 게시는 get으로 확인한 뒤 publish로
+  ws portfolio preview <장 id> --out <파일.jpg> [--edits <JSON 파일 또는 ->]
+                                               한 장을 그림으로 저장(edits는 저장하지 않고 그려 봄). 있는 파일은 바꾸지 않음
+  ws portfolio upload <사진 파일>               사진(JPG·PNG·WebP·GIF, 20MB)을 올려 사진 칸에 넣을 값을 받음
 날짜는 YYYY-MM-DD.
 결과는 stdout의 JSON(파이프면 들여쓰기 없는 한 줄, 터미널이면 보기 좋게). 레코드 번호가 있는 결과에는
 workspace 웹 링크(web_url)가 붙는다. 실패는 stderr 한 줄과 종료 코드 1, 사람이 로그인해야 하면 2.
@@ -72,12 +81,16 @@ const envMs = (name, fallback) => {
 };
 const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
-const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status']);
+const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
+  'portfolio_edit', 'portfolio_publish', 'portfolio_undo']);
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'canceled'];
 // What `ws quote status` may move a quote to: a quote is a draft only when made (create, copy).
 const QUOTE_MOVES = ['sent', 'accepted', 'canceled'];
 // A quote's PDFs are printed in Chrome on the server: a longer wait than other requests.
 const RENDER_TIMEOUT = envMs('WS_RENDER_TIMEOUT_MS', 120_000);
+// 포트폴리오 waits for Chrome too: the public page, or a slide drawn.
+const SLOW_OPS = new Set(['quote_render', 'portfolio_edit', 'portfolio_publish', 'portfolio_undo', 'portfolio_preview', 'portfolio_upload']);
+const PICTURE_MAX = 20 * 1024 * 1024;
 const TASK_STATUSES = ['todo', 'doing', 'done', 'canceled'];
 const TASK_FILTERS = ['open', 'all', ...TASK_STATUSES];
 const URL_MODULE = { project: 'projects', task: 'tasks', contract: 'contracts', notice: 'notices', org: 'orgs' };
@@ -223,6 +236,53 @@ function quoteRequest(sub, args) {
   }
 }
 
+function portfolioRequest(sub, args) {
+  const usage = {
+    get: 'ws portfolio get',
+    history: 'ws portfolio history',
+    edit: 'ws portfolio edit <edits JSON 파일 또는 -> --revision <번호> [--publish]',
+    publish: 'ws portfolio publish --revision <번호>',
+    undo: 'ws portfolio undo <revision…>',
+    preview: 'ws portfolio preview <장 id> --out <파일.jpg> [--edits <JSON 파일 또는 ->]',
+    upload: 'ws portfolio upload <사진 파일>',
+  }[sub];
+  if (!usage) fail('ws portfolio get|edit|publish|history|undo|preview|upload (ws help)');
+  // Not undo: it names no current revision, so publishing with it could make public a save nobody looked at.
+  const publish = sub === 'edit' && args.includes('--publish');
+  const { opts, left } = options(publish ? args.filter((a) => a !== '--publish') : args, { edit: ['--revision'], publish: ['--revision'], preview: ['--out', '--edits'] }[sub] ?? [], usage);
+  if (left.some((a) => a.startsWith('--'))) fail(usage);
+  const count = { get: 0, history: 0, publish: 0, edit: 1, preview: 1, upload: 1 }[sub];
+  if (count === undefined ? !left.length || !left.every((n) => ID.test(n)) : left.length !== count) fail(usage);
+  if ((sub === 'edit' || sub === 'publish') && !ID.test(opts.revision ?? '')) fail(usage);
+  const op = `portfolio_${sub}`; const more = publish ? { publish: true } : {};
+  switch (sub) {
+    case 'edit': return { op, revision: Number(opts.revision), edits: quoteFile(left[0], usage), ...more };
+    case 'publish': return { op, revision: Number(opts.revision) };
+    case 'undo': return { op, undo: left.map(Number) };
+    case 'preview': {
+      if (!opts.out) fail(usage);
+      const out = resolve(opts.out);
+      if (present(out)) fail(`이미 있는 파일입니다: ${out}`);
+      return { op, slide: left[0], ...(opts.edits ? { edits: quoteFile(opts.edits, usage) } : {}), out };
+    }
+    case 'upload':
+      try {
+        const info = statSync(left[0]); // before reading: a camera original can be far larger than the server takes
+        if (!info.isFile()) fail(`파일이 아닙니다: ${left[0]}`);
+        if (info.size > PICTURE_MAX) fail(`사진은 20MB까지 올릴 수 있습니다: ${left[0]}`);
+        return { op, bytes: readFileSync(left[0]) };
+      } catch (e) { fail(`파일을 읽지 못했습니다: ${left[0]} (${e.code ?? e.message})`); }
+    default: return { op };
+  }
+}
+/** The slide the server drew, written as a file; the JSON printed has its path. */
+function savePreview({ out }, { jpeg, ...rest }) {
+  const bytes = Buffer.from(String(jpeg ?? ''), 'base64');
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) fail('받은 그림이 온전하지 않습니다. 다시 실행해 주세요.');
+  try { writeFileSync(out, bytes, { flag: 'wx', mode: 0o600 }); } catch (e) { fail(`그림을 쓰지 못했습니다: ${out} (${e.code ?? e.message})`); }
+  return { path: out, ...rest };
+}
+
 // quote render: the server's PDFs, checked against their SHA-256 and written as files; the JSON printed has paths,
 // not bytes. A name is the server's, reduced to its last path part (never a path the server chose). A new file is
 // created only if nothing (not even a dangling link) has that name; --force writes a temporary file beside it and
@@ -266,6 +326,8 @@ function request(cmd, args) {
   switch (cmd) {
     case 'quote':
       return quoteRequest(args[0], args.slice(1));
+    case 'portfolio':
+      return portfolioRequest(args[0], args.slice(1));
     case 'login':
       return login(args[0]);
     case 'search': {
@@ -728,11 +790,13 @@ const childEnv = body.op === 'credits_sync'
   : process.env;
 let res; let text;
 try {
-  res = await fetch(`${url}/api/cli`, {
-    method: 'POST', redirect: 'manual',
-    headers: { 'cf-access-token': token(url, childEnv), 'content-type': 'application/json', 'x-workspace-cli': '1' },
-    body: JSON.stringify(body.op === 'quote_render' ? { op: body.op, id: body.id } : body),
-    signal: AbortSignal.timeout(body.op === 'quote_render' ? RENDER_TIMEOUT : HTTP_TIMEOUT),
+  // `out` is where this computer keeps the picture; the server does not hear of it. A picture goes up as its bytes.
+  const { out: _out, bytes, ...sent } = body;
+  res = await fetch(`${url}/api/cli${bytes ? '/portfolio-image' : ''}`, {
+    method: bytes ? 'PUT' : 'POST', redirect: 'manual',
+    headers: { 'cf-access-token': token(url, childEnv), 'content-type': bytes ? 'application/octet-stream' : 'application/json', 'x-workspace-cli': '1' },
+    body: bytes ?? JSON.stringify(body.op === 'quote_render' ? { op: body.op, id: body.id } : sent),
+    signal: AbortSignal.timeout(SLOW_OPS.has(body.op) ? RENDER_TIMEOUT : HTTP_TIMEOUT),
   });
   // Access answers an ended session with a redirect to its login page, the app with 401.
   if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
@@ -760,6 +824,8 @@ if (body.op === 'quote_render') {
   const saved = saveRendered(body, out.data);
   if (saved.problems?.length) process.stderr.write(`${saved.problems.map((p) => `ws: 확인 필요: ${p}`).join('\n')}\n`);
   finishWith(saved.project_id ? { ...saved, web_url: page(url, 'projects', saved.project_id) } : saved, saved.problems?.length ? 1 : 0);
+} else if (body.op === 'portfolio_preview') {
+  finishWith(savePreview(body, out.data), 0);
 } else if ((body.op === 'task' || body.op === 'task_edit') && body.remind_at !== undefined && !Object.hasOwn(out.data ?? {}, 'reminder')) {
   // A server from before 할 일 알림 ignores remind_at: the rest was saved, the reminder was not. Said, and exit 1.
   process.stderr.write('ws: 일부만 처리됨: 할 일은 저장됐지만 이 workspace 서버는 알림(--remind-at)을 지원하지 않아 알림은 정해지지 않았습니다. 서버를 업데이트한 뒤 ws edit-task <할 일 번호> --remind-at …으로 다시 정해 주세요.\n');

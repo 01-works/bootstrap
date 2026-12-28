@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1254,6 +1254,34 @@ test('quote: 명령별 요청 본문, 파일·stdin 입력, 프로젝트 링크,
   }
   writeFileSync(file, '{broken');
   assert.match((await runWs(['quote', 'create', '7', file], { home })).stderr, /JSON이 아닙니다/);
+  assert.equal(requests.length, sent);
+});
+
+test('portfolio: 명령별 요청 본문, 사진 올리기와 미리보기 파일, 잘못된 인자는 요청 없이 거절', async (t) => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: req.body?.op === 'portfolio_preview' ? { jpeg: jpeg.toString('base64'), problems: ['넘침'] } : { revision: 4 } }));
+  const home = makeHome(t); setUrl(home, url);
+  const file = join(home, 'e.json'); writeFileSync(file, '[{"op":"remove","at":"about"}]'); const edits = [{ op: 'remove', at: 'about' }];
+  for (const [args, body, input] of [
+    [['get'], { op: 'portfolio_get' }], [['history'], { op: 'portfolio_history' }],
+    [['edit', file, '--revision', '3', '--publish'], { op: 'portfolio_edit', revision: 3, edits, publish: true }],
+    [['edit', '-', '--revision', '3'], { op: 'portfolio_edit', revision: 3, edits }, JSON.stringify(edits)],
+    [['publish', '--revision', '3'], { op: 'portfolio_publish', revision: 3 }],
+    [['undo', '3', '2'], { op: 'portfolio_undo', undo: [3, 2] }],
+  ]) {
+    const r = await runWs(['portfolio', ...args], { home, input });
+    assert.equal(r.code, 0, r.stderr); assert.deepEqual(requests.at(-1).body, body); assert.deepEqual(JSON.parse(r.stdout), { revision: 4 });
+  }
+  const out = join(home, 'p.jpg'); const drawn = await runWs(['portfolio', 'preview', 'p1', '--out', out, '--edits', file], { home });
+  assert.equal(drawn.code, 0, drawn.stderr); assert.deepEqual(requests.at(-1).body, { op: 'portfolio_preview', slide: 'p1', edits }); assert.deepEqual(readFileSync(out), jpeg); assert.deepEqual(JSON.parse(drawn.stdout), { path: out, problems: ['넘침'] });
+  const photo = join(home, 'a.png'); writeFileSync(photo, jpeg);
+  const up = await runWs(['portfolio', 'upload', photo], { home }); assert.equal(up.code, 0, up.stderr); assert.equal(requests.at(-1).headers['content-type'], 'application/octet-stream');
+  const sent = requests.length;
+  const big = join(home, 'big.png'); writeFileSync(big, ''); truncateSync(big, 20 * 1024 * 1024 + 1);
+  const over = await runWs(['portfolio', 'upload', big], { home }); assert.equal(over.code, 1); assert.match(over.stderr, /20MB까지/);
+  for (const args of [['upload', home], [], ['drop'], ['get', 'x'], ['edit', file], ['edit', file, '--revision', 'x'], ['publish'], ['undo'], ['undo', 'x'], ['undo', '3', '--publish'], ['preview', 'p1'], ['preview', 'p1', '--out', out], ['upload'], ['upload', join(home, 'none.png')], ['get', '--publish']]) {
+    const r = await runWs(['portfolio', ...args], { home }); assert.equal(r.code, 1, args.join(' ')); assert.match(r.stderr, /^ws: [^\n]*\n$/, args.join(' '));
+  }
   assert.equal(requests.length, sent);
 });
 
