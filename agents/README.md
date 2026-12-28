@@ -56,16 +56,16 @@ ChatGPT 앱은 `~/.codex/config.toml`에 앱 안의 실행 파일을 쓰는 `nod
    { echo "$HOME/.codex/config.toml"
      find "$HOME/Library/Application Support/orca/codex-accounts" -maxdepth 3 -path '*/home/config.toml' 2>/dev/null
    } | while IFS= read -r f; do
-     grep -qE 'ChatGPT\.app|@openai-bundled"' "$f" || continue
+     grep -qE 'ChatGPT\.app|@openai-bundled' "$f" || continue
      h="${f%/config.toml}"
      [ -e "$f.before-app-removal" ] || cp -p "$f" "$f.before-app-removal" || continue
-     if CODEX_HOME="$h" codex mcp get node_repl </dev/null 2>/dev/null | grep -q 'ChatGPT\.app'; then
+     if CODEX_HOME="$h" codex mcp get node_repl </dev/null 2>/dev/null | grep -qE '^ *command: .*/ChatGPT\.app/'; then
        CODEX_HOME="$h" codex mcp remove node_repl </dev/null
      fi
      for p in browser chrome unified-computer-use computer-use codex-app-tools; do
        CODEX_HOME="$h" codex plugin remove "$p@openai-bundled" </dev/null
      done
-     grep -HnE 'ChatGPT\.app|"(browser|chrome|unified-computer-use|computer-use|codex-app-tools)@openai-bundled"' "$f"
+     grep -HnE 'ChatGPT\.app|(browser|chrome|unified-computer-use|computer-use|codex-app-tools)@openai-bundled' "$f" || echo "정리됨: $f"
    done
    ```
 
