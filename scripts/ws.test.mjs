@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1274,8 +1274,12 @@ test('portfolio: 명령별 요청 본문, 사진 올리기와 미리보기 파�
   }
   const out = join(home, 'p.jpg'); const drawn = await runWs(['portfolio', 'preview', 'p1', '--out', out, '--edits', file], { home });
   assert.equal(drawn.code, 0, drawn.stderr); assert.deepEqual(requests.at(-1).body, { op: 'portfolio_preview', slide: 'p1', edits }); assert.deepEqual(readFileSync(out), jpeg); assert.deepEqual(JSON.parse(drawn.stdout), { path: out, problems: ['넘침'] });
+  const photo = join(home, 'a.png'); writeFileSync(photo, jpeg);
+  const up = await runWs(['portfolio', 'upload', photo], { home }); assert.equal(up.code, 0, up.stderr); assert.equal(requests.at(-1).headers['content-type'], 'application/octet-stream');
   const sent = requests.length;
-  for (const args of [[], ['drop'], ['get', 'x'], ['edit', file], ['edit', file, '--revision', 'x'], ['publish'], ['undo'], ['undo', 'x'], ['preview', 'p1'], ['preview', 'p1', '--out', out], ['upload'], ['upload', join(home, 'none.png')], ['get', '--publish']]) {
+  const big = join(home, 'big.png'); writeFileSync(big, ''); truncateSync(big, 20 * 1024 * 1024 + 1);
+  const over = await runWs(['portfolio', 'upload', big], { home }); assert.equal(over.code, 1); assert.match(over.stderr, /20MB까지/);
+  for (const args of [['upload', home], [], ['drop'], ['get', 'x'], ['edit', file], ['edit', file, '--revision', 'x'], ['publish'], ['undo'], ['undo', 'x'], ['preview', 'p1'], ['preview', 'p1', '--out', out], ['upload'], ['upload', join(home, 'none.png')], ['get', '--publish']]) {
     const r = await runWs(['portfolio', ...args], { home }); assert.equal(r.code, 1, args.join(' ')); assert.match(r.stderr, /^ws: [^\n]*\n$/, args.join(' '));
   }
   assert.equal(requests.length, sent);

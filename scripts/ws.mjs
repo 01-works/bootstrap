@@ -90,6 +90,7 @@ const QUOTE_MOVES = ['sent', 'accepted', 'canceled'];
 const RENDER_TIMEOUT = envMs('WS_RENDER_TIMEOUT_MS', 120_000);
 // 포트폴리오 waits for Chrome too: the public page, or a slide drawn.
 const SLOW_OPS = new Set(['quote_render', 'portfolio_edit', 'portfolio_publish', 'portfolio_undo', 'portfolio_preview', 'portfolio_upload']);
+const PICTURE_MAX = 20 * 1024 * 1024;
 const TASK_STATUSES = ['todo', 'doing', 'done', 'canceled'];
 const TASK_FILTERS = ['open', 'all', ...TASK_STATUSES];
 const URL_MODULE = { project: 'projects', task: 'tasks', contract: 'contracts', notice: 'notices', org: 'orgs' };
@@ -264,7 +265,12 @@ function portfolioRequest(sub, args) {
       return { op, slide: left[0], ...(opts.edits ? { edits: quoteFile(opts.edits, usage) } : {}), out };
     }
     case 'upload':
-      try { return { op, bytes: readFileSync(left[0]) }; } catch (e) { fail(`파일을 읽지 못했습니다: ${left[0]} (${e.code ?? e.message})`); }
+      try {
+        const info = statSync(left[0]); // before reading: a camera original can be far larger than the server takes
+        if (!info.isFile()) fail(`파일이 아닙니다: ${left[0]}`);
+        if (info.size > PICTURE_MAX) fail(`사진은 20MB까지 올릴 수 있습니다: ${left[0]}`);
+        return { op, bytes: readFileSync(left[0]) };
+      } catch (e) { fail(`파일을 읽지 못했습니다: ${left[0]} (${e.code ?? e.message})`); }
     default: return { op };
   }
 }
