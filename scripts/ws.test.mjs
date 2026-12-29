@@ -171,9 +171,9 @@ test('edit-task: --status 요청, 끝이 잘린 내용 거절과 본문 중간 �
   const home = makeHome(t);
   setUrl(home, url);
 
-  const done = await runWs(['edit-task', '8', '--status', 'done'], { home });
+  const done = await runWs(['edit-task', '8', '--status', 'done', '--expect-status', 'todo:null'], { home });
   assert.equal(done.code, 0, done.stderr);
-  assert.deepEqual(requests[0].body, { op: 'task_edit', task_id: '8', status: 'done' });
+  assert.deepEqual(requests[0].body, { op: 'task_edit_checked', task_id: '8', status: 'done', expect_status: 'todo:null' });
   const data = JSON.parse(done.stdout);
   assert.equal(data.status, 'done');
   assert.equal(data.web_url, `${url}/?m=tasks&id=8`);
@@ -209,7 +209,7 @@ test('edit-task: 편집 원문을 그대로 보내고 충돌하면 재조회·�
   assert.match(missing.stderr, /원문 파일/);
   const original = '  첫 줄\r\n마지막 줄  \n';
   writeFileSync(path, original);
-  const noBody = await runWs([...args, '--status', 'done'], { home });
+  const noBody = await runWs([...args, '--status', 'done', '--expect-status', 'todo:null'], { home });
   assert.equal(noBody.code, 1);
   assert.equal(requests.length, 0);
 
@@ -412,6 +412,10 @@ test('잘못된 옵션은 요청하지 않고 종료 코드 1로 거절한다', 
     ['tasks', '--project'],
     ['tasks', 'extra'],
     ['edit-task', '8', '--status', 'closed'],
+    ['edit-task', '8', '--status', 'done'],
+    ['edit-task', '8', '--status', 'done', '--expect-status', ''],
+    ['edit-task', '8', '--title', '제목', '--expect-status', 'doing:null'],
+    ['contracts'], ['contracts', 'all'], ['contracts', 'overdue', 'extra'],
   ];
   for (const args of bad) {
     const got = await runWs(args, { home });
@@ -535,7 +539,7 @@ test('쓰기 명령의 HTTP 응답 시간 초과는 저장 여부 안내, 읽기
     ['note', '1', '메모'],
     ['milestone', '1', '마일스톤', '2026-12-20'],
     ['task', '1', '할 일'],
-    ['edit-task', '9', '--status', 'done'],
+    ['edit-task', '9', '--status', 'done', '--expect-status', 'doing:null'],
     ['comment', '9', '댓글'],
   ];
   for (const args of writes) {
@@ -543,7 +547,7 @@ test('쓰기 명령의 HTTP 응답 시간 초과는 저장 여부 안내, 읽기
     assert.equal(got.code, 1, `${args[0]}: ${got.stderr}`);
     assert.match(got.stderr, /저장됐을 수 있으니 조회 후 재시도/, args[0]);
   }
-  assert.deepEqual(requests.map((r) => r.body.op), ['note', 'milestone', 'task', 'task_edit', 'comment']);
+  assert.deepEqual(requests.map((r) => r.body.op), ['note', 'milestone', 'task', 'task_edit_checked', 'comment']);
 
   const read = await runWs(['search', 'x'], { home, env: { WS_HTTP_TIMEOUT_MS: '120' } });
   assert.equal(read.code, 1, read.stderr);
@@ -1357,4 +1361,37 @@ test('quote render: 서버 PDF를 해시 확인 후 폴더에 저장하고, 있�
   const bad = await runWs(['quote', 'render', '3', '--out', out, '--force'], { home });
   assert.equal(bad.code, 1);
   assert.match(bad.stderr, /온전하지 않습니다/);
+});
+
+test('상태 변경은 조회 시점의 완료 시각까지 보내고 충돌하면 다시 쓰지 않는다', async (t) => {
+  const record = { id: 8, status: 'done', completed_at: '2026-12-01T09:00:00Z' };
+  const { url, requests } = await withServer(t, ({ body }, res) => {
+    if (body.op === 'get') return json(res, { ok: true, data: { kind: 'task', record } });
+    if (body.op === 'tasks') return json(res, { ok: true, data: { tasks: [{ id: 9, status: 'doing', completed_at: null }] } });
+    json(res, { ok: false, message: '다른 곳에서 먼저 바뀌어 저장하지 않았습니다.' });
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const tasks = await runWs(['tasks'], { home });
+  assert.equal(JSON.parse(tasks.stdout).tasks[0].status_value, 'doing:null');
+  const get = await runWs(['get', 'task', '8'], { home });
+  const value = JSON.parse(get.stdout).record.status_value;
+  assert.equal(value, 'done:2026-12-01T09:00:00Z');
+  const edit = await runWs(['edit-task', '8', '--status', 'todo', '--expect-status', value, '--title', '수정'], { home });
+  assert.equal(edit.code, 1);
+  assert.match(edit.stderr, /먼저 바뀌어/);
+  assert.deepEqual(requests.slice(2).map((r) => r.body), [{ op: 'task_edit_checked', task_id: '8', status: 'todo', expect_status: value, title: '수정' }]);
+});
+
+test('contracts: 갱신·연체 필터를 보내고 계약 번호·사유·기한만 출력한다', async (t) => {
+  const { url, requests } = await withServer(t, ({ body }, res) =>
+    json(res, { ok: true, data: [{ contract_id: 1, reason: body.filter, due_date: '2026-12-01' }] }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  for (const filter of ['renewal', 'overdue']) {
+    const got = await runWs(['contracts', filter], { home });
+    assert.equal(got.code, 0, got.stderr);
+    assert.deepEqual(requests.at(-1).body, { op: 'contracts', filter });
+    assert.deepEqual(JSON.parse(got.stdout), [{ contract_id: 1, reason: filter, due_date: '2026-12-01' }]);
+  }
 });

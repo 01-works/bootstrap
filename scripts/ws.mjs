@@ -16,13 +16,15 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws get <kind> <id> [--contacts]              연락처는 org만. kind: project task contract notice org payment milestone
   ws tasks [--due today|week|YYYY-MM-DD] [--project <번호>] [--assignee <이름>] [--status open|all|todo|doing|done|canceled] [--limit <건수>]
                                                할 일 목록(기본 열린 할 일, 50건까지). --due week는 오늘+7일
+  ws contracts renewal|overdue                갱신 판단·연체 수금의 계약 번호, 사유, 기한(계약별 가장 이른 날)
   ws schedule [시작일 [끝일]] [검색어…] [--work] 날짜순 업무 일정(마일스톤·할 일 마감·계약·결제·캘린더 일정). 기본 오늘부터 30일
                                                --work는 Google 캘린더 일정을 빼고 업무 항목만
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
   ws task <프로젝트 번호> "<제목>" [마감일] [--start <날짜>] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>] [--remind-at <시각>]
-  ws edit-task <할 일 번호> [--title <제목>] [--start <날짜>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
+  ws edit-task <할 일 번호> [--title <제목>] [--start <날짜>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled --expect-status <조회한 status_value>] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
                                                제목·시작일과 마감일(""는 지움)·라벨 전체·상태·내용 전체·알림을 새 값으로
+                                               --expect-status: ws get task의 record.status_value 또는 ws tasks에서 읽은 status_value. 충돌하면 전체 변경 취소
                                                --expect-body-file: 편집에 쓴 원문 그대로(끝 개행 포함). 지원 서버는 원문이 달라지면 저장 거절
                                                --remind-at: 이 계정에만 보이는 1회 알림(workspace 화면의 알림, 누르면 할 일로).
                                                "YYYY-MM-DD HH:MM"(한국 시간), YYYY-MM-DD(그날 09:00), due(마감일 09:00),
@@ -81,7 +83,7 @@ const envMs = (name, fallback) => {
 };
 const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
-const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
+const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'task_edit_checked', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
   'portfolio_edit', 'portfolio_publish', 'portfolio_undo']);
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'canceled'];
 // What `ws quote status` may move a quote to: a quote is a draft only when made (create, copy).
@@ -367,6 +369,9 @@ function request(cmd, args) {
     case 'milestone':
       if (args.length !== 3) fail('ws milestone <프로젝트 번호> <이름> <YYYY-MM-DD> (이름에 공백이 있으면 따옴표로)');
       return { op: 'milestone', project_id: args[0], title: args[1], date: args[2] };
+    case 'contracts':
+      if (args.length !== 1 || !['renewal', 'overdue'].includes(args[0])) fail('ws contracts renewal|overdue');
+      return { op: 'contracts', filter: args[0] };
     case 'schedule': {
       // Up to two leading dates, then the query: in `ws schedule 납품 2026-12-18` the date is part of the query.
       args = args.filter((a) => a !== '--work');
@@ -390,12 +395,15 @@ function request(cmd, args) {
       return { op: 'task', project_id: args[0], title: args[1], ...(opts.start ? { start_date: opts.start } : {}), ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(labels ? { labels } : {}), ...(body ? { body } : {}), ...(remind ? { remind_at: remind } : {}) };
     }
     case 'edit-task': {
-      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--start <YYYY-MM-DD 또는 "">] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용 또는 -> [--expect-body-file <원문 파일>]] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
-      const { opts, left } = options(args.slice(1), ['--title', '--start', '--due', '--label', '--status', '--body', '--expect-body-file', '--remind-at'], usage, ['--label']);
+      const usage = 'ws edit-task <할 일 번호> [--title <제목>] [--start <YYYY-MM-DD 또는 "">] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled --expect-status <조회한 status_value>] [--body <내용 또는 -> [--expect-body-file <원문 파일>]] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
+      const { opts, left } = options(args.slice(1), ['--title', '--start', '--due', '--label', '--status', '--expect-status', '--body', '--expect-body-file', '--remind-at'], usage, ['--label']);
       const { title, start, due, label: labels, status } = opts;
       if (start && !DAY.test(start)) fail(usage);
       const remind = opts['remind-at'];
       if (status !== undefined && !TASK_STATUSES.includes(status)) fail(usage);
+      const expectStatus = opts['expect-status'];
+      if (status === undefined && expectStatus !== undefined) fail(usage);
+      if (status && !expectStatus?.trim()) fail('ws get task <번호>의 record.status_value 또는 ws tasks의 status_value를 --expect-status로 함께 보내세요.');
       if (args.length < 1 || left.length || [title, start, due, labels, status, opts.body, remind].every((v) => v === undefined)) fail(usage); // before stdin is read
       const path = opts['expect-body-file'];
       let expected;
@@ -406,7 +414,7 @@ function request(cmd, args) {
       const body = bodyOf(opts.body, usage);
       // A truncated read (`ws get task` from an older server) must not be saved back over the whole body.
       if (body?.trimEnd().endsWith('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
-      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(start !== undefined ? { start_date: start } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
+      return { op: status ? 'task_edit_checked' : 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(start !== undefined ? { start_date: start } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status, expect_status: expectStatus } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
     }
     case 'reminders': {
       const usage = 'ws reminders [--all] [--task <할 일 번호>]';
@@ -470,6 +478,10 @@ function recordLink(baseUrl, kind, record) {
   return undefined;
 }
 function withLink(baseUrl, kind, record) {
+  // Match taskStatusValue on the server, using only the snapshot the caller actually read.
+  if (kind === 'task' && record?.status && Object.hasOwn(record, 'completed_at')) {
+    record = { ...record, status_value: `${record.status}:${record.completed_at}` };
+  }
   const web_url = recordLink(baseUrl, kind, record);
   return web_url ? { ...record, web_url } : record;
 }
@@ -511,7 +523,7 @@ function decorate(baseUrl, body, data, workOnly) {
     if (Array.isArray(tasks)) return replaceField(data, 'tasks', tasks.map((t) => withLink(baseUrl, 'task', t)));
     return data;
   }
-  if (body.op === 'task' || body.op === 'task_edit') return withLink(baseUrl, 'task', data);
+  if (body.op === 'task' || body.op === 'task_edit' || body.op === 'task_edit_checked') return withLink(baseUrl, 'task', data);
   if (body.op === 'reminders') {
     return Array.isArray(data.reminders) ? { ...data, reminders: data.reminders.map((r) => (r?.task_id ? { ...r, web_url: page(baseUrl, 'tasks', r.task_id) } : r)) } : data;
   }
@@ -826,7 +838,7 @@ if (body.op === 'quote_render') {
   finishWith(saved.project_id ? { ...saved, web_url: page(url, 'projects', saved.project_id) } : saved, saved.problems?.length ? 1 : 0);
 } else if (body.op === 'portfolio_preview') {
   finishWith(savePreview(body, out.data), 0);
-} else if ((body.op === 'task' || body.op === 'task_edit') && body.remind_at !== undefined && !Object.hasOwn(out.data ?? {}, 'reminder')) {
+} else if ((body.op === 'task' || body.op === 'task_edit' || body.op === 'task_edit_checked') && body.remind_at !== undefined && !Object.hasOwn(out.data ?? {}, 'reminder')) {
   // A server from before 할 일 알림 ignores remind_at: the rest was saved, the reminder was not. Said, and exit 1.
   process.stderr.write('ws: 일부만 처리됨: 할 일은 저장됐지만 이 workspace 서버는 알림(--remind-at)을 지원하지 않아 알림은 정해지지 않았습니다. 서버를 업데이트한 뒤 ws edit-task <할 일 번호> --remind-at …으로 다시 정해 주세요.\n');
   finishWith(decorate(url, body, out.data, workOnly), 1);
