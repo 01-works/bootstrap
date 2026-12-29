@@ -14,14 +14,19 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws search <검색어…> [--limit <1~30>] [--kinds notice,project,contract,task,org]
                                                종류별 기본 8건. truncated에 표시된 목록은 일부만 반환됨. 결과의 id가 번호
   ws get <kind> <id> [--contacts]              연락처는 org만. kind: project task contract notice org payment milestone
-  ws tasks [--due today|week|YYYY-MM-DD] [--project <번호>] [--assignee <이름>] [--status open|all|todo|doing|done|canceled] [--limit <건수>]
+  ws tasks [--due today|week|YYYY-MM-DD] [--project <번호|none>] [--assignee <이름>] [--status open|all|todo|doing|done|canceled] [--limit <건수>]
                                                할 일 목록(기본 열린 할 일, 50건까지). --due week는 오늘+7일
   ws contracts renewal|overdue                갱신 판단·연체 수금의 계약 번호, 사유, 기한(계약별 가장 이른 날)
   ws schedule [시작일 [끝일]] [검색어…] [--work] 날짜순 업무 일정(마일스톤·할 일 마감·계약·결제·캘린더 일정). 기본 오늘부터 30일
                                                --work는 Google 캘린더 일정을 빼고 업무 항목만
+  ws project "<이름>" [--org <거래처 번호>] [--status proposal|active|hold|done|dropped] [--start <날짜>] [--end <날짜>]
+                                               이름만 주면 거래처 없이 제안 중으로 생성. 같은 이름은 기존 번호를 확인
+  ws edit-project <번호> [--title <이름>] [--org <거래처 번호>] [--status <상태>] [--start <날짜>] [--end <날짜>]
+                                               상태는 project와 같음. 거래처·시작일·종료일은 ""로 지움
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
-  ws task <프로젝트 번호> "<제목>" [마감일] [--start <날짜>] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>] [--remind-at <시각>]
+  ws task <프로젝트 번호|none> "<제목>" [마감일] [--start <날짜>] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>] [--remind-at <시각>]
+                                               ws task none "<제목>"은 프로젝트 없이 생성(마일스톤 불가). ws tasks --project none으로 조회
   ws edit-task <할 일 번호> [--title <제목>] [--start <날짜>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
                                                제목·시작일과 마감일(""는 지움)·라벨 전체·상태·내용 전체·알림을 새 값으로
                                                --status에는 --expect-status 필수: ws get task의 record.status_value 또는 ws tasks에서 읽은 status_value. 충돌하면 전체 변경 취소
@@ -83,7 +88,7 @@ const envMs = (name, fallback) => {
 };
 const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
-const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
+const WRITE_OPS = new Set(['project', 'project_edit', 'note', 'milestone', 'task', 'task_edit', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
   'portfolio_edit', 'portfolio_publish', 'portfolio_undo']);
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'canceled'];
 // What `ws quote status` may move a quote to: a quote is a draft only when made (create, copy).
@@ -125,14 +130,14 @@ const localDay = (offset = 0) => {
 };
 // Options after the positional arguments, one `--name value` pair at a time from the left (so a value may look like
 // an option), and the arguments left over. A named option with no value, or an empty one, is a usage error
-// (`--start ""`, `--due ""` and `--remind-at ""` are allowed: they clear). A name in `many` may repeat and collects a list.
+// (empty dates, reminders and project orgs clear the field). A name in `many` may repeat and collects a list.
 function options(rest, names, usage, many = []) {
   const opts = {}; const left = [];
   for (let i = 0; i < rest.length; i += 1) {
     const name = rest[i];
     if (!names.includes(name)) { left.push(name); continue; }
     const value = rest[i += 1];
-    if (value === undefined || (value === '' && name !== '--start' && name !== '--due' && name !== '--remind-at')) fail(usage);
+    if (value === undefined || (value === '' && !['--start', '--end', '--org', '--due', '--remind-at'].includes(name))) fail(usage);
     if (many.includes(name)) (opts[name.slice(2)] ??= []).push(value);
     else opts[name.slice(2)] = value;
   }
@@ -348,7 +353,7 @@ function request(cmd, args) {
       return { op: 'get', kind: args[0], id: /^\d+$/.test(args[1]) ? Number(args[1]) : args[1], ...(contacts ? { include_contacts: true } : {}) };
     }
     case 'tasks': {
-      const usage = 'ws tasks [--due today|week|YYYY-MM-DD] [--project <번호>] [--assignee <이름>] [--status open|all|todo|doing|done|canceled] [--limit <건수>]';
+      const usage = 'ws tasks [--due today|week|YYYY-MM-DD] [--project <번호|none>] [--assignee <이름>] [--status open|all|todo|doing|done|canceled] [--limit <건수>]';
       const { opts, left } = options(args, ['--due', '--project', '--assignee', '--status', '--limit'], usage);
       if (left.length) fail(usage);
       if (opts.status !== undefined && !TASK_FILTERS.includes(opts.status)) fail(usage);
@@ -381,10 +386,25 @@ function request(cmd, args) {
       const query = args.join(' ');
       return { op: 'schedule', ...(from ? { from } : {}), ...(to ? { to } : {}), ...(query ? { query } : {}) };
     }
+    case 'project':
+    case 'edit-project': {
+      const edit = cmd === 'edit-project';
+      const usage = edit ? 'ws edit-project <번호> [--title <이름>] [--org <번호>] [--status <상태>] [--start <날짜>] [--end <날짜>]'
+        : 'ws project "<이름>" [--org <번호>] [--status <상태>] [--start <날짜>] [--end <날짜>]';
+      const names = ['--org', '--status', '--start', '--end'];
+      if (edit) names.push('--title');
+      const { opts, left } = options(args.slice(1), names, usage);
+      if (left.length || (edit ? !ID.test(args[0]) || !Object.keys(opts).length : !args[0]?.trim() || args[0].startsWith('--'))) fail(usage);
+      if (opts.org && !ID.test(opts.org)) fail(usage);
+      if ([opts.start, opts.end].some(v => v && !DAY.test(v))) fail(usage);
+      return { ...(edit ? { op: 'project_edit', project_id: args[0], title: opts.title } : { op: 'project', title: args[0] }),
+        org_id: opts.org, status: opts.status, start_date: opts.start, end_date: opts.end };
+    }
     case 'task': {
-      const usage = 'ws task <프로젝트 번호> "<제목>" [YYYY-MM-DD] [--start <YYYY-MM-DD>] [--milestone <번호>] [--label <이름>]… [--body <내용 또는 ->] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d>] (제목에 공백이 있으면 따옴표로)';
+      const usage = 'ws task <프로젝트 번호|none> "<제목>" [YYYY-MM-DD] [--start <YYYY-MM-DD>] [--milestone <번호>] [--label <이름>]… [--body <내용 또는 ->] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d>] (제목에 공백이 있으면 따옴표로)';
       const { opts, left } = options(args.slice(2), ['--start', '--milestone', '--label', '--body', '--remind-at'], usage, ['--label']); // after the title, so a title may be anything
       if (opts.start !== undefined && !DAY.test(opts.start)) fail(usage);
+      if (args[0] === 'none' ? opts.milestone !== undefined : !ID.test(args[0])) fail(usage);
       const milestone = opts.milestone;
       const labels = opts.label;
       const body = bodyOf(opts.body, usage);
@@ -523,6 +543,7 @@ function decorate(baseUrl, body, data, workOnly) {
     if (Array.isArray(tasks)) return replaceField(data, 'tasks', tasks.map((t) => withLink(baseUrl, 'task', t)));
     return data;
   }
+  if (body.op === 'project' || body.op === 'project_edit') return withLink(baseUrl, 'project', data);
   if (body.op === 'task' || body.op === 'task_edit') return withLink(baseUrl, 'task', data);
   if (body.op === 'reminders') {
     return Array.isArray(data.reminders) ? { ...data, reminders: data.reminders.map((r) => (r?.task_id ? { ...r, web_url: page(baseUrl, 'tasks', r.task_id) } : r)) } : data;
