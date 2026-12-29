@@ -259,7 +259,7 @@ main() {
     if /usr/bin/python3 -I "$BOOTSTRAP_ROOT/scripts/service-backup.py" --status; then
       rm -f "$STATE/backup-alert"
     elif [[ ! -f "$STATE/backup-alert" || -n "$(find "$STATE/backup-alert" -mmin +1440 2>/dev/null)" ]]; then
-      send_notification '백업 확인 필요' '48시간 안에 성공한 기록이 없는 서비스가 있습니다.'
+      send_notification '백업 확인 필요' '서비스 백업과 저장소 정리·검사 기록을 확인하세요.'
       touch "$STATE/backup-alert"
     fi
   fi

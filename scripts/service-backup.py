@@ -50,9 +50,11 @@ def source(spec):
         raise ValueError()
     if "latest" in spec:
         item = regular(max(root.glob(spec["latest"]), key=lambda p: p.stat().st_mtime))
-        if time.time() - item.stat().st_mtime > 36 * 3600:
+        at = item.stat().st_mtime
+        now = time.time()
+        if not -60 <= now - at <= 36 * 3600:
             raise ValueError()
-        return item
+        return item, min(at, now)
     if "daily" in spec:
         root /= time.strftime(spec["daily"])
         data = root / spec["data"]
@@ -66,7 +68,7 @@ def source(spec):
             regular(root / spec["usage"])
     if not any(root.iterdir()):
         raise ValueError()
-    return root
+    return root, None
 
 
 def unpack(stream, root):
@@ -166,12 +168,24 @@ def run(cfg):
     tags = cfg["sources"]
     if not tags or not all(re.fullmatch("[a-z0-9-]+", tag) for tag in tags):
         raise ValueError()
+    checked = STATE / ".checked"
+    started = STATE / ".started"
+    prune_failed = STATE / ".prune-failed"
+    check_failed = STATE / ".check-failed"
     if sys.argv[1:] == ["--status"]:
-        return int(any(not (STATE / tag).exists() or
-                       time.time() - (STATE / tag).stat().st_mtime > 48 * 3600 for tag in tags))
+        now = time.time()
+        if prune_failed.exists() or check_failed.exists():
+            return 1
+        if any(not (STATE / tag).is_file() or now - (STATE / tag).stat().st_mtime > 48 * 3600
+               for tag in tags):
+            return 1
+        if not checked.is_file():
+            return int(started.exists())  # Allow upgrades until the first backup attempt.
+        return int(now - checked.stat().st_mtime > 14 * 86400)
     cleanup_failed = False
     try:
         clean_pulls()
+        started.touch()
     except Exception as exc:
         log("repository", "cleanup", exc)
         cleanup_failed = True
@@ -185,7 +199,6 @@ def run(cfg):
             continue
         step = "source"
         try:
-            at = None
             args = ("backup", "--tag", tag, "--group-by", "tags")
             if "ssh" in spec:
                 with tempfile.TemporaryDirectory(prefix="pull-", dir=STATE) as tmp:
@@ -197,7 +210,7 @@ def run(cfg):
                     step = "backup"
                     restic(*args, str(root))
             else:
-                path = source(spec)
+                path, at = source(spec)
                 step = "backup"
                 restic(*args, str(path))
             step = "forget"
@@ -215,15 +228,18 @@ def run(cfg):
             failed = True
     try:
         restic("prune")
+        prune_failed.unlink(missing_ok=True)
     except Exception as exc:
+        prune_failed.touch()
         log("repository", "prune", exc)
         failed = True
-    checked = STATE / ".checked"
-    if not checked.exists() or time.time() - checked.stat().st_mtime >= 7 * 86400:
+    if check_failed.exists() or not checked.exists() or time.time() - checked.stat().st_mtime >= 7 * 86400:
         try:
             restic("check", "--read-data")
             checked.touch()
+            check_failed.unlink(missing_ok=True)
         except Exception as exc:
+            check_failed.touch()
             log("repository", "check", exc)
             failed = True
     return int(failed)

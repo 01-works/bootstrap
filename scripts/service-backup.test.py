@@ -48,11 +48,85 @@ class BackupTest(unittest.TestCase):
             self.assertEqual([c.args[0] for c in restic.call_args_list],
                              ["unlock", "backup", "forget", "backup", "forget", "prune"])
             with patch("sys.argv", ["backup", "--status"]):
+                self.assertEqual(backup.run(cfg), 1)
+            restic.side_effect = None
+            self.assertEqual(backup.run(cfg), 0)
+            with patch("sys.argv", ["backup", "--status"]):
                 self.assertEqual(backup.run(cfg), 0)
                 old = time.time() - 49 * 3600
                 os.utime(root / "first", (old, old))
                 self.assertEqual(backup.run(cfg), 1)
 
+    def test_check_status_and_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(backup, "mount") as mount, \
+                patch.object(backup, "restic") as restic, patch.object(backup, "STATE", Path(tmp)), \
+                patch.object(backup, "log"), patch("sys.argv", ["backup", "--locked"]):
+            state = Path(tmp)
+            cfg = dict(sources={"local": {"path": tmp}})
+            (state / "local").touch()
+            checked = state / ".checked"
+            now = int(time.time())
+
+            def status():
+                with patch("sys.argv", ["backup", "--status"]), patch.object(time, "time", return_value=now):
+                    return backup.run(cfg)
+
+            self.assertEqual(status(), 0)  # Upgrade before the first scheduled run.
+            mount.assert_not_called()
+            restic.assert_not_called()
+            mount.side_effect = OSError
+            with self.assertRaises(OSError):
+                backup.run(cfg)
+            self.assertEqual(status(), 1)
+            mount.side_effect = None
+            checked.touch()
+            for days, expected in [(15, 1), (14, 0), (8, 0)]:
+                at = now - days * 86400
+                os.utime(checked, (at, at))
+                self.assertEqual(status(), expected)
+
+            def fail_check(command, *args):
+                if command == "check":
+                    raise OSError()
+
+            restic.side_effect = fail_check
+            self.assertEqual(backup.run(cfg), 1)
+            self.assertEqual(status(), 1)
+            self.assertEqual(checked.stat().st_mtime, at)
+            restic.side_effect = None
+            self.assertEqual(backup.run(cfg), 0)
+            self.assertEqual(status(), 0)
+            checked.unlink()
+            self.assertEqual(status(), 1)
+
+    def test_latest_uses_selected_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(backup, "mount"), \
+                patch.object(backup, "restic") as restic, patch.object(backup, "STATE", Path(tmp)):
+            item = Path(tmp) / "sample.db"
+            item.write_bytes(b"data")
+            source = dict(path=tmp, latest="*.db")
+            cfg = dict(sources={"local": source})
+            now = int(time.time())
+            os.utime(item, (now + 60, now + 60))
+            with patch.object(time, "time", return_value=now):
+                self.assertEqual(backup.source(source), (item, now))
+            for at in (now - 37 * 3600, now + 120):
+                os.utime(item, (at, at))
+                with self.assertRaises(ValueError):
+                    backup.source(source)
+
+            at = now - 30 * 3600
+            os.utime(item, (at, at))
+
+            def replace_source(command, *args):
+                if command == "backup":
+                    item.touch()
+
+            restic.side_effect = replace_source
+            self.assertEqual(backup.run(cfg), 0)
+            self.assertEqual((Path(tmp) / "local").stat().st_mtime, at)
+            with patch("sys.argv", ["backup", "--status"]), patch.object(time, "time", return_value=at + 49 * 3600):
+                self.assertEqual(backup.run(cfg), 1)
 
     def test_cleanup_failure_still_backs_up_local_sources(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(backup, "mount"), \
