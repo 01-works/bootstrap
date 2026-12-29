@@ -75,11 +75,17 @@ Brewfile의 [restic](https://restic.readthedocs.io/)으로 여러 원본을 전�
    /usr/bin/python3 -I scripts/service-backup.py --status && echo 정상  # 첫 시험 복원과 평문 삭제는 아래 ‘새 기기에서 복구’ 절을 따른다.
    ```
 
-4. 복원까지 확인한 다음 로그인 뒤 하루 한 번 실행할 작업을 별도로 등록한다. 절대 경로의 스크립트, Homebrew를 포함한 PATH, 내장 디스크의 로그 경로를 지정한다. 재부팅 후 무인 실행과 분리 시 실패 알림을 확인한다. 자동 갱신 작업도 동작해야 48시간이 넘은 서비스를 감지한다.
+4. 복원까지 확인한 다음 로그인 뒤 하루 한 번 실행할 작업을 별도로 등록한다. 절대 경로의 스크립트, Homebrew를 포함한 PATH, 내장 디스크의 로그 경로를 지정한다. 재부팅 후 무인 실행과 분리 시 실패 알림을 확인한다. 백업 상태 알림을 받으려면 자동 갱신 작업도 켜 둔다.
 
-`lockf`로 중복 실행을 막고 기본 `restic unlock`으로 오래된 잠금만 정리한다. 서비스별 백업이 성공해야 해당 태그의 `forget --keep-daily 7 --keep-weekly 4`를 실행한다. 전체 작업 뒤 `prune`은 한 번만 실행하고, 실패해도 각 백업의 성공 시각은 유지한다. 일간·주간이 겹치므로 합계가 11개보다 적을 수 있다. 첫 실행과 마지막 검사 성공 7일 뒤 전체 `check --read-data`를 한다. 실패한 단계와 코드는 stderr에 남고 마지막에 실패를 알린다. 성공 시각은 `~/.local/state/bootstrap/service-backup/`의 태그별 파일 수정 시각이다. `--status`는 백업 디스크에 접근하지 않는다.
+`lockf`로 중복 실행을 막고 기본 `restic unlock`으로 오래된 잠금만 정리한다. 서비스별 백업이 성공해야 해당 태그의 `forget --keep-daily 7 --keep-weekly 4`를 실행한다. 전체 작업 뒤 `prune`은 한 번만 실행하고, 실패해도 각 백업의 성공 시각은 유지한다. 일간·주간이 겹치므로 합계가 11개보다 적을 수 있다. 첫 실행과 마지막 검사 성공 7일 뒤 전체 `check --read-data`를 한다. 실패한 단계와 코드는 stderr에 남고 마지막에 실패를 알린다. `~/.local/state/bootstrap/service-backup/`의 태그별 파일 수정 시각으로 백업 성공 시각을 기록한다. `latest`는 원본 파일의 수정 시각을 쓴다. 원본이 36시간보다 오래됐거나 현재보다 60초 넘게 앞서면 거부하고, 60초 이내로 앞서면 현재 시각을 쓴다.
 
-백업 성공 기록이 48시간 넘게 없으면 자동 갱신 작업이 복구될 때까지 하루마다 알린다. 백업 종료 코드 3은 일부 파일을 읽지 못했다는 뜻이다. 불완전한 스냅샷도 보존 개수에 포함될 수 있으므로 원인을 해결하고 백업을 다시 실행한 뒤 복원할 날짜를 확인한다. `check` 실패 시 [restic 공식 복구 절차](https://restic.readthedocs.io/en/stable/077_troubleshooting.html)를 따른다.
+`--status`는 백업 디스크에 접근하지 않고 다음 중 하나라도 해당하면 실패한다. 자동 갱신 작업은 문제가 해소될 때까지 하루마다 알린다.
+
+- 서비스별 백업 성공 기록이 없거나 48시간이 넘었다(`latest`는 원본 시각 기준).
+- 저장소 정리(`prune`)나 검사(`check`)가 실패했다. 각 단계의 실패 기록은 해당 단계가 성공해야 지워진다.
+- 마지막 검사 성공 후 14일이 넘었다. 검사 기록이 없으면 업데이트 후 첫 백업 시도 전까지만 유예한다.
+
+백업 종료 코드 3은 일부 파일을 읽지 못했다는 뜻이다. 불완전한 스냅샷도 보존 개수에 포함될 수 있으므로 원인을 해결하고 백업을 다시 실행한 뒤 복원할 날짜를 확인한다. `check` 실패 시 [restic 공식 복구 절차](https://restic.readthedocs.io/en/stable/077_troubleshooting.html)를 따른다.
 
 ### 원격 완료본 받기 (선택)
 
@@ -110,7 +116,7 @@ restic -r "$repo" --insecure-no-password restore SNAPSHOT_ID --target "$target" 
 
 명령과 옵션은 `sites --help`, 선언·SDK·재촬영의 상세 절차는 01 Sites 저장소의 최신 CLI 문서에서 확인한다.
 
-- [ ] **공통 모듈** — 공통 꾸러미의 `packages/service-kit/README.md`를 먼저 읽고 이미 있는 모듈은 재사용한다.
+- [ ] **공통 모듈** — 비공개 workspace 저장소의 `packages/service-kit/README.md`를 먼저 읽고 이미 있는 모듈은 재사용한다.
 - [ ] **등록과 선언** — `sites orgs`와 `sites`로 소속 조직과 기존 프로젝트를 찾는다. 프로젝트가 없으면 `sites project create <조직ID> <이름> --login <이메일>`로 주소 없이도 시작한다. 조직도 새로 만들 때만 `sites org create <이름> --login <이메일>`을 먼저 쓴다. 프로젝트 관리자가 핵심 화면·상태·흐름을 `sites declaration <프로젝트ID> --set new < sites.json`으로 처음 저장한다. 기존 선언은 `sites declaration <프로젝트>`로 읽고 반환된 기준값으로 갱신한다.
 - [ ] **UI 설계** — 내부 서비스는 신규·기존 모두 Astryx 공식 페이지 템플릿에서 가까운 흐름을 골라 Neutral 테마와 기본 컴포넌트를 직접 쓴다. 공개 홈페이지와 게임·3D 화면, 소유자가 정한 예외는 제외한다. 목록 순서 변경은 드래그를 기본으로 하고 위·아래 단추를 따로 두지 않으며, 끌기 손잡이는 키보드로도 조작할 수 있어야 한다.
 - [ ] **화면 검수** — [브라우저 확인과 리뷰](agents/skills/yw-model-routing/SKILL.md)를 거치고 사용자가 확인할 화면은 `sites candidate add`로 올린다. `sites feedback`으로 미해결 의견을 확인하고 수정·검증 뒤 `sites reply`와 `sites resolve`로 처리한다.
