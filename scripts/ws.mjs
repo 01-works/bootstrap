@@ -22,9 +22,9 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
   ws task <프로젝트 번호> "<제목>" [마감일] [--start <날짜>] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>] [--remind-at <시각>]
-  ws edit-task <할 일 번호> [--title <제목>] [--start <날짜>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled --expect-status <조회한 status_value>] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
+  ws edit-task <할 일 번호> [--title <제목>] [--start <날짜>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
                                                제목·시작일과 마감일(""는 지움)·라벨 전체·상태·내용 전체·알림을 새 값으로
-                                               --expect-status: ws get task의 record.status_value 또는 ws tasks에서 읽은 status_value. 충돌하면 전체 변경 취소
+                                               --status에는 --expect-status 필수: ws get task의 record.status_value 또는 ws tasks에서 읽은 status_value. 충돌하면 전체 변경 취소
                                                --expect-body-file: 편집에 쓴 원문 그대로(끝 개행 포함). 지원 서버는 원문이 달라지면 저장 거절
                                                --remind-at: 이 계정에만 보이는 1회 알림(workspace 화면의 알림, 누르면 할 일로).
                                                "YYYY-MM-DD HH:MM"(한국 시간), YYYY-MM-DD(그날 09:00), due(마감일 09:00),
@@ -83,7 +83,7 @@ const envMs = (name, fallback) => {
 };
 const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
-const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'task_edit_checked', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
+const WRITE_OPS = new Set(['note', 'milestone', 'task', 'task_edit', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
   'portfolio_edit', 'portfolio_publish', 'portfolio_undo']);
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'canceled'];
 // What `ws quote status` may move a quote to: a quote is a draft only when made (create, copy).
@@ -414,7 +414,7 @@ function request(cmd, args) {
       const body = bodyOf(opts.body, usage);
       // A truncated read (`ws get task` from an older server) must not be saved back over the whole body.
       if (body?.trimEnd().endsWith('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
-      return { op: status ? 'task_edit_checked' : 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(start !== undefined ? { start_date: start } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status, expect_status: expectStatus } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
+      return { op: 'task_edit', task_id: args[0], ...(title ? { title } : {}), ...(start !== undefined ? { start_date: start } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status, expect_status: expectStatus } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
     }
     case 'reminders': {
       const usage = 'ws reminders [--all] [--task <할 일 번호>]';
@@ -523,7 +523,7 @@ function decorate(baseUrl, body, data, workOnly) {
     if (Array.isArray(tasks)) return replaceField(data, 'tasks', tasks.map((t) => withLink(baseUrl, 'task', t)));
     return data;
   }
-  if (body.op === 'task' || body.op === 'task_edit' || body.op === 'task_edit_checked') return withLink(baseUrl, 'task', data);
+  if (body.op === 'task' || body.op === 'task_edit') return withLink(baseUrl, 'task', data);
   if (body.op === 'reminders') {
     return Array.isArray(data.reminders) ? { ...data, reminders: data.reminders.map((r) => (r?.task_id ? { ...r, web_url: page(baseUrl, 'tasks', r.task_id) } : r)) } : data;
   }
@@ -804,6 +804,8 @@ let res; let text;
 try {
   // `out` is where this computer keeps the picture; the server does not hear of it. A picture goes up as its bytes.
   const { out: _out, bytes, ...sent } = body;
+  // An older server must reject the entire edit instead of silently ignoring expect_status.
+  if (sent.op === 'task_edit' && sent.expect_status !== undefined) sent.op = 'task_edit_checked';
   res = await fetch(`${url}/api/cli${bytes ? '/portfolio-image' : ''}`, {
     method: bytes ? 'PUT' : 'POST', redirect: 'manual',
     headers: { 'cf-access-token': token(url, childEnv), 'content-type': bytes ? 'application/octet-stream' : 'application/json', 'x-workspace-cli': '1' },
@@ -838,7 +840,7 @@ if (body.op === 'quote_render') {
   finishWith(saved.project_id ? { ...saved, web_url: page(url, 'projects', saved.project_id) } : saved, saved.problems?.length ? 1 : 0);
 } else if (body.op === 'portfolio_preview') {
   finishWith(savePreview(body, out.data), 0);
-} else if ((body.op === 'task' || body.op === 'task_edit' || body.op === 'task_edit_checked') && body.remind_at !== undefined && !Object.hasOwn(out.data ?? {}, 'reminder')) {
+} else if ((body.op === 'task' || body.op === 'task_edit') && body.remind_at !== undefined && !Object.hasOwn(out.data ?? {}, 'reminder')) {
   // A server from before 할 일 알림 ignores remind_at: the rest was saved, the reminder was not. Said, and exit 1.
   process.stderr.write('ws: 일부만 처리됨: 할 일은 저장됐지만 이 workspace 서버는 알림(--remind-at)을 지원하지 않아 알림은 정해지지 않았습니다. 서버를 업데이트한 뒤 ws edit-task <할 일 번호> --remind-at …으로 다시 정해 주세요.\n');
   finishWith(decorate(url, body, out.data, workOnly), 1);
