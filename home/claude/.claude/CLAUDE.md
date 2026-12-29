@@ -35,7 +35,7 @@ guide=$(realpath ~/.claude/CLAUDE.md) &&
 | 01 Works | 회사 소개·포트폴리오 | 공개 웹은 로그인 없이 열람. 운영 웹 안내는 `01-office/01.works` 저장소 `production/works-web` 브랜치의 `apps/web/README.md` |
 | 하우스 영원, 01.haus | 문화 공간 프로그램·일정 | 공개 웹은 로그인 없이 열람. 회원은 이메일·비밀번호로 로그인. 웹 안내는 `01-office/01.haus` 저장소의 `apps/web/README.md` |
 | Soil | 협동 게임·맵 제작 | `01-works/soil`의 `map-editor/docs/OPERATIONS.md`에 안내된 공개 게임은 로그인 없이 플레이. 에디터는 Cloudflare Access로 접속 |
-| 게임 사전 | 게임 장르 사전과 내 라이브러리 | 사전은 공개. 기존 주소의 ‘내 라이브러리’는 새 주소로 안내한다. 라이브러리는 이메일을 인증한 01sw 운영자 전용. `01-works/playground`의 `game-genre-research-web` 브랜치 `genre-atlas/README.md`의 자체 로그인 안내는 이전 방식이다 |
+| 게임 사전 | 게임 장르 사전과 내 라이브러리 | 사전은 공개. 기존 주소의 ‘내 라이브러리’는 새 주소로 안내한다. 라이브러리는 이메일을 인증한 01sw 운영자 전용. 운영 안내는 `01-works/playground`의 `game-genre-research-web` 브랜치 `genre-atlas/README.md` 참고 |
 
 - 그냥 "workspace"는 Orca workspace다. 메모·할 일·일정 이야기면 ws로 본다. 갈리면 묻는다.
 - review는 "review에 올려·review에서 확인해"처럼 장소로 쓰면 위 표의 결정·화면 확인 장소이고, "review해·리뷰해"처럼 동사로 쓰면 코드 리뷰다. 갈리면 묻는다.
