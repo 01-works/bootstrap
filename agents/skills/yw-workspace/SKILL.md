@@ -18,7 +18,7 @@ description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·�
    - 프로젝트 없이 남기기로 한 할 일은 `ws task none "<제목>"`으로 만들고 `ws tasks --project none`으로 찾는다. 관리자만 볼 수 있고 마일스톤을 붙일 수 없다.
    - 한 일·결정: `ws note <번호> <내용>` (메모 끝에 오늘 날짜 줄)
    - 마일스톤 변경은 `ws get milestone <번호>`로 먼저 읽는다. 날짜는 `ws edit-milestone <번호> --date <새 날짜> --expect <record.date>`, 완료는 `--done-on <완료일> --expect <record.done_on>`을 쓴다. 미완료인 원래 값과 완료 취소할 새 값은 `none`이다. 충돌하면 다시 읽고 판단한다. Google 일정 내보내기가 켜져 있으면 Google 일정도 바뀔 수 있다.
-   - 담당 지정은 `ws edit-task <번호> --assignee "<이름>"`으로 한다. 활성 계정이고 해당 할 일을 볼 수 있는 한 사람의 등록 이름을 쓴다. 후보만 나오면 임의로 고르지 않는다. 배정 시 담당자 화면에 알림이 뜰 수 있다.
+   - 담당 지정은 `ws edit-task <번호> --assignee "<이름>" --expect-assignee "<원래 담당>"`으로 한다. 판단할 때 읽은 `ws get task`의 `record.assignee` 또는 `ws tasks`의 `assignee`를 여러 이름과 공백까지 그대로 보낸다. null이면 `--expect-assignee ""`를 쓴다. 기존 담당 전체를 교체하므로 충돌하면 다시 읽고 변경 의도를 확인한다. 활성 계정이고 해당 할 일을 볼 수 있는 한 사람의 등록 이름을 쓴다. 후보만 나오면 임의로 고르지 않는다. 배정 시 담당자 화면에 알림이 뜰 수 있다.
    - 날짜가 정해진 목표(납품·보고·공개): `ws milestone <번호> "<이름>" <YYYY-MM-DD>`. 해야 할 일은 마일스톤으로 만들지 않는다.
    - 해야 할 일: `ws task <번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]…`. 마감일이 있으면 캘린더·오늘에도 나온다. 특정 마일스톤을 위한 일이면 그 마일스톤 번호(`ws get project`의 milestones)를 붙인다. 배경·초안·체크리스트 같은 설명은 `--body -`로 stdin에서 넣는다. heredoc은 `<<'EOF'`처럼 구분자를 따옴표로 감싸 백틱·`$`가 셸에서 바뀌지 않게 한다.
    - 갱신 판단이 필요한 계약은 `ws contracts renewal`, 연체 수금은 `ws contracts overdue`로 조회한다. 계약별 번호·사유·가장 이른 기한만 나온다.

@@ -1443,9 +1443,10 @@ test('담당 한 명 지정과 마일스톤 날짜·완료·완료 취소에 원
     assert.equal(result.code, 0, result.stderr);
     return requests.at(-1).body;
   };
-  assert.deepEqual(await edit('edit-task', '7', '--assignee', '담당 가'), { op: 'task_assign', task_id: '7', assignee: '담당 가' });
-  assert.deepEqual(await edit('edit-task', '7', '--assignee', '담당 나', '--status', 'doing', '--expect-status', 'todo:null'),
-    { op: 'task_assign', task_id: '7', assignee: '담당 나', status: 'doing', expect_status: 'todo:null' });
+  assert.deepEqual(await edit('edit-task', '7', '--assignee', '담당 가', '--expect-assignee', ''),
+    { op: 'task_assign', task_id: '7', assignee: '담당 가', expect_assignee: '' });
+  assert.deepEqual(await edit('edit-task', '7', '--assignee', '담당 나', '--expect-assignee', '가,  나', '--status', 'doing', '--expect-status', 'todo:null'),
+    { op: 'task_assign', task_id: '7', assignee: '담당 나', expect_assignee: '가,  나', status: 'doing', expect_status: 'todo:null' });
   const base = { op: 'milestone_edit', milestone_id: '7' };
   assert.deepEqual(await edit('edit-milestone', '7', '--date', '2027-02-01', '--expect', '2027-01-31'),
     { ...base, field: 'date', value: '2027-02-01', expect: '2027-01-31' });
@@ -1454,7 +1455,10 @@ test('담당 한 명 지정과 마일스톤 날짜·완료·완료 취소에 원
   assert.deepEqual(await edit('edit-milestone', '7', '--done-on', 'none', '--expect', '2020-01-01'),
     { ...base, field: 'done_on', value: '', expect: '2020-01-01' });
   for (const args of [
-    ['edit-task', '7', '--assignee', '가', '--assignee', '나'],
+    ['edit-task', '7', '--assignee', '가', '--assignee', '나', '--expect-assignee', ''],
+    ['edit-task', '7', '--assignee', '가'],
+    ['edit-task', '7', '--title', '수정', '--expect-assignee', '가'],
+    ['edit-task', '7', '--assignee', '가', '--expect-assignee', '', '--expect-assignee', '나'],
     ['edit-task', '7', '--assignee', ' '],
     ['edit-milestone', '7', '--date', '2027-01-01'],
     ['edit-milestone', '7', '--date', 'none', '--expect', '2027-01-01'],

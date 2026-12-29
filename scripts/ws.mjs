@@ -31,9 +31,10 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
   ws milestone <프로젝트 번호> "<이름>" <YYYY-MM-DD>
   ws task <프로젝트 번호|none> "<제목>" [마감일] [--start <날짜>] [--milestone <마일스톤 번호>] [--label <이름>]… [--body <내용>] [--remind-at <시각>]
                                                ws task none "<제목>"은 프로젝트 없이 생성(마일스톤 불가). ws tasks --project none으로 조회
-  ws edit-task <할 일 번호> [--assignee <이름>] [--title <제목>] [--start <날짜>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
+  ws edit-task <할 일 번호> [--assignee <이름> --expect-assignee <원래 담당>] [--title <제목>] [--start <날짜>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body <내용> [--expect-body-file <원문 파일>]] [--remind-at <시각>]
                                                제목·시작일과 마감일(""는 지움)·라벨 전체·상태·내용 전체·알림을 새 값으로
                                                --assignee: 이 할 일을 볼 수 있는 활성 계정 한 명의 정확한 이름. 배정 시 화면 알림 가능.
+                                               --expect-assignee: ws get task의 record.assignee 또는 ws tasks의 assignee 전체. null이면 "". 충돌 시 전체 편집 취소.
                                                --status에는 --expect-status 필수: ws get task의 record.status_value 또는 ws tasks에서 읽은 status_value. 충돌하면 전체 변경 취소
                                                --expect-body-file: 편집에 쓴 원문 그대로(끝 개행 포함). 지원 서버는 원문이 달라지면 저장 거절
                                                --remind-at: 이 계정에만 보이는 1회 알림(workspace 화면의 알림, 누르면 할 일로).
@@ -142,7 +143,7 @@ function options(rest, names, usage, many = []) {
     const name = rest[i];
     if (!names.includes(name)) { left.push(name); continue; }
     const value = rest[i += 1];
-    if (value === undefined || (value === '' && !['--start', '--end', '--org', '--due', '--remind-at'].includes(name))) fail(usage);
+    if (value === undefined || (value === '' && !['--start', '--end', '--org', '--due', '--remind-at', '--expect-assignee'].includes(name))) fail(usage);
     if (many.includes(name)) (opts[name.slice(2)] ??= []).push(value);
     else opts[name.slice(2)] = value;
   }
@@ -430,10 +431,14 @@ function request(cmd, args) {
       return { op: 'task', project_id: args[0], title: args[1], ...(opts.start ? { start_date: opts.start } : {}), ...(args[2] ? { due_date: args[2] } : {}), ...(milestone ? { milestone_id: milestone } : {}), ...(labels ? { labels } : {}), ...(body ? { body } : {}), ...(remind ? { remind_at: remind } : {}) };
     }
     case 'edit-task': {
-      const usage = 'ws edit-task <할 일 번호> [--assignee <이름>] [--title <제목>] [--start <YYYY-MM-DD 또는 "">] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled --expect-status <조회한 status_value>] [--body <내용 또는 -> [--expect-body-file <원문 파일>]] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
-      const { opts, left } = options(args.slice(1), ['--assignee', '--title', '--start', '--due', '--label', '--status', '--expect-status', '--body', '--expect-body-file', '--remind-at'], usage, ['--label', '--assignee']);
+      const usage = 'ws edit-task <할 일 번호> [--assignee <이름> --expect-assignee <원래 담당>] [--title <제목>] [--start <YYYY-MM-DD 또는 "">] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled --expect-status <조회한 status_value>] [--body <내용 또는 -> [--expect-body-file <원문 파일>]] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
+      const { opts, left } = options(args.slice(1), ['--assignee', '--expect-assignee', '--title', '--start', '--due', '--label', '--status', '--expect-status', '--body', '--expect-body-file', '--remind-at'], usage, ['--label', '--assignee', '--expect-assignee']);
       const assignee = opts.assignee?.[0]?.trim();
       if (opts.assignee && (opts.assignee.length !== 1 || !assignee)) fail(usage);
+      const expectedAssignees = opts['expect-assignee'];
+      if (assignee ? expectedAssignees?.length !== 1 : expectedAssignees !== undefined) {
+        fail('담당 지정에는 --assignee와 --expect-assignee를 함께 쓰세요. ws get task의 record.assignee 전체를 보내고 null이면 ""를 쓰세요.');
+      }
       const { title, start, due, label: labels, status } = opts;
       if (start && !DAY.test(start)) fail(usage);
       const remind = opts['remind-at'];
@@ -451,7 +456,7 @@ function request(cmd, args) {
       const body = bodyOf(opts.body, usage);
       // A truncated read (`ws get task` from an older server) must not be saved back over the whole body.
       if (body?.trimEnd().endsWith('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
-      return { op: 'task_edit', task_id: args[0], ...(assignee ? { assignee } : {}), ...(title ? { title } : {}), ...(start !== undefined ? { start_date: start } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status, expect_status: expectStatus } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
+      return { op: 'task_edit', task_id: args[0], ...(assignee ? { assignee, expect_assignee: expectedAssignees[0] } : {}), ...(title ? { title } : {}), ...(start !== undefined ? { start_date: start } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status, expect_status: expectStatus } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
     }
     case 'reminders': {
       const usage = 'ws reminders [--all] [--task <할 일 번호>]';
