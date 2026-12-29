@@ -1,6 +1,6 @@
 ---
 name: yw-workspace
-description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·공고·거래처와 일정을 찾거나, 프로젝트에 진행 메모·마일스톤·할 일을 남기거나 회사 포트폴리오를 고칠 때 `ws` CLI로 처리한다. 사용자가 workspace에 기록·메모·마일스톤·할 일을 남기거나 workspace의 프로젝트 내용·다가오는 일정이나 AI API 키 크레딧(잔액·사용량)을 확인해 달라고 하거나, 큰 파일을 workspace에 연결된 Drive 계정의 폴더로 올려 달라고 할 때 쓴다. Orca workspace 작업에는 쓰지 않는다.
+description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·공고·거래처와 일정을 찾거나 프로젝트를 만들고 고치거나, 프로젝트에 진행 메모·마일스톤·할 일을 남기거나 회사 포트폴리오를 고칠 때 `ws` CLI로 처리한다. 사용자가 workspace에 기록·메모·마일스톤·할 일을 남기거나 workspace의 프로젝트 내용·다가오는 일정이나 AI API 키 크레딧(잔액·사용량)을 확인해 달라고 하거나, 큰 파일을 workspace에 연결된 Drive 계정의 폴더로 올려 달라고 할 때 쓴다. Orca workspace 작업에는 쓰지 않는다.
 ---
 
 # YW Workspace
@@ -14,10 +14,15 @@ description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·�
 1. `ws search <검색어>`로 프로젝트 번호(`id`)를 찾고, 여럿이면 제목이 맞는 것을 고른다.
 2. `ws get project <번호>`로 메모·마일스톤·할 일을 확인한다. 할 일만 찾을 때는 `ws tasks --due today`(오늘까지), `ws tasks --due week`(오늘+7일까지), `--project <번호>`·`--assignee <이름>`·`--status open|all|todo|doing|done|canceled`·`--limit <건수>`로 거른다.
 3. 남긴다.
+   - 사용자가 프로젝트 생성을 요청했고 같은 이름이 없으면 `ws project "<이름>"`으로 만든다. 거래처 없이 만들 수 있다. 수정은 `ws edit-project <번호> --title "<이름>"`을 쓴다. 두 명령 모두 `--org <거래처 번호>`, `--status proposal|active|hold|done|dropped`, `--start <날짜>`, `--end <날짜>`를 받는다.
+   - 프로젝트 없이 남기기로 한 할 일은 `ws task none "<제목>"`으로 만들고 `ws tasks --project none`으로 찾는다. 관리자만 볼 수 있고 마일스톤을 붙일 수 없다.
    - 한 일·결정: `ws note <번호> <내용>` (메모 끝에 오늘 날짜 줄)
+   - 마일스톤 변경은 `ws get milestone <번호>`로 먼저 읽는다. 날짜는 `ws edit-milestone <번호> --date <새 날짜> --expect <record.date>`, 완료는 `--done-on <완료일> --expect <record.done_on>`을 쓴다. 미완료인 원래 값과 완료 취소할 새 값은 `none`이다. 충돌하면 다시 읽고 판단한다. Google 일정 내보내기가 켜져 있으면 Google 일정도 바뀔 수 있다.
+   - 담당 지정은 `ws edit-task <번호> --assignee "<이름>" --expect-assignee "<원래 담당>"`으로 한다. 판단할 때 읽은 `ws get task`의 `record.assignee` 또는 `ws tasks`의 `assignee`를 여러 이름과 공백까지 그대로 보낸다. null이면 `--expect-assignee ""`를 쓴다. 기존 담당 전체를 교체하므로 충돌하면 다시 읽고 변경 의도를 확인한다. 활성 계정이고 해당 할 일을 볼 수 있는 한 사람의 등록 이름을 쓴다. 후보만 나오면 임의로 고르지 않는다. 배정 시 담당자 화면에 알림이 뜰 수 있다.
    - 날짜가 정해진 목표(납품·보고·공개): `ws milestone <번호> "<이름>" <YYYY-MM-DD>`. 해야 할 일은 마일스톤으로 만들지 않는다.
    - 해야 할 일: `ws task <번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]…`. 마감일이 있으면 캘린더·오늘에도 나온다. 특정 마일스톤을 위한 일이면 그 마일스톤 번호(`ws get project`의 milestones)를 붙인다. 배경·초안·체크리스트 같은 설명은 `--body -`로 stdin에서 넣는다. heredoc은 `<<'EOF'`처럼 구분자를 따옴표로 감싸 백틱·`$`가 셸에서 바뀌지 않게 한다.
-   - 만든 할 일 고치기: `ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body - --expect-body-file 원문.txt]`. `--label`과 `--body`는 전체를 바꾸므로 `ws get task <번호>`로 지금 라벨·내용을 읽고 고친 전체를 넣는다(바꾸지 않은 부분도 줄이지 말고 그대로). 상태 변경은 `--status`를 쓴다(별도 `ws done` 같은 명령은 없다). 같은 할 일을 새로 만들지 않는다.
+   - 갱신 판단이 필요한 계약은 `ws contracts renewal`, 연체 수금은 `ws contracts overdue`로 조회한다. 계약별 번호·사유·가장 이른 기한만 나온다.
+   - 만든 할 일 고치기: `ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled --expect-status <status_value>] [--body - --expect-body-file 원문.txt]`. `--label`과 `--body`는 전체를 바꾸므로 `ws get task <번호>`로 지금 라벨·내용을 읽고 고친 전체를 넣는다(바꾸지 않은 부분도 줄이지 말고 그대로). 상태를 바꿀 때는 판단에 쓴 `ws get task`의 `record.status_value`나 `ws tasks`의 `status_value`를 `--expect-status`로 함께 보낸다. 충돌하면 전체 변경이 취소되므로 다시 읽고 변경이 여전히 필요한지 확인한다. 같은 할 일을 새로 만들지 않는다.
    - 본문은 편집 전에 `ws get task <번호> | jq -ej '.untrusted_text.body // ""' > 원문.txt`로 개행까지 그대로 받아 별도 사본을 고친다. `ws edit-task <번호> --body - --expect-body-file 원문.txt < 수정본.txt`로 저장한다. 저장 직전에 원문 파일을 갱신하지 않는다. 충돌하면 최신 본문과 변경점을 대조해 다시 편집한다.
    - 마감과 별개로 정한 시각에 연락·확인해야 하는 할 일: `ws task … --remind-at "YYYY-MM-DD HH:MM"`(한국 시간) 또는 `ws edit-task <번호> --remind-at …`. `due`(마감일 09:00)·`due-1d`(하루 전 09:00)도 되고 `""`·`none`은 해제다. 할 일당 1회, 이 CLI 계정에게만 workspace 화면 알림으로 온다(슬랙·메일 아님). 확인은 `ws reminders`. 사용자가 시각을 말하지 않았으면 정하지 않는다.
    - 진행 기록·수정 메모처럼 쌓이는 것: 내용에 덧붙이지 말고 `ws comment <할 일 번호> <내용 또는 ->`. 여러 줄이나 특수문자는 `-`와 `<<'EOF'`로.
@@ -33,4 +38,4 @@ description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·�
 
 - 큰 파일(촬영 원본 등)을 workspace에 연결된 Drive 계정으로 올릴 때는 `ws drive-upload --account <Drive 계정 이메일> --to "<내 드라이브 최상위부터의 폴더 경로>" <파일 또는 폴더…>`를 쓴다. 계정은 사용자가 말한 것만 적고 짐작하지 않는다. 먼저 `--dry-run`으로 계정 일치·폴더(비공개 여부)·남은 용량·같은 이름 파일을 확인해 보고하고, 문제가 없을 때 실제로 올린다. 끊기면 같은 명령을 다시 실행하면 이어 올리고 이미 올라간 파일은 건너뛴다. 공유된 폴더, 내용이 다른 같은 이름 파일, 용량 부족은 서버가 거절하니 우회하지 말고 사용자에게 알린다.
 - 종료 코드 2는 사람이 브라우저로 로그인해야 한다는 뜻이다. 다시 시도하거나 우회하지 말고 사용자에게 `ws login <workspace 주소>` 실행을 부탁한다.
-- `ws`로 하는 쓰기는 메모 한 줄·마일스톤·할 일 추가, 할 일의 제목·마감일·라벨·내용·상태 바꾸기, 댓글과 Drive 비공개 폴더로의 파일 올리기뿐이다. 라벨 지우기와 삭제는 workspace 화면에서 하도록 안내한다.
+- `ws`로 하는 쓰기는 프로젝트 생성·기본 정보 수정, 메모 한 줄·마일스톤·할 일 추가, 마일스톤 날짜·완료 변경, 할 일의 제목·마감일·라벨·내용·상태·담당 바꾸기, 댓글과 Drive 비공개 폴더로의 파일 올리기뿐이다. 라벨 지우기와 삭제는 workspace 화면에서 하도록 안내한다.
