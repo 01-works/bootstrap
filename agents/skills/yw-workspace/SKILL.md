@@ -14,6 +14,8 @@ description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·�
 1. `ws search <검색어>`로 프로젝트 번호(`id`)를 찾고, 여럿이면 제목이 맞는 것을 고른다.
 2. `ws get project <번호>`로 메모·마일스톤·할 일을 확인한다. 할 일만 찾을 때는 `ws tasks --due today`(오늘까지), `ws tasks --due week`(오늘+7일까지), `--project <번호>`·`--assignee <이름>`·`--status open|all|todo|doing|done|canceled`·`--limit <건수>`로 거른다.
 3. 남긴다.
+   - 사용자가 프로젝트 생성을 요청했고 같은 이름이 없으면 `ws project "<이름>"`으로 만든다. 거래처 없이 만들 수 있다. 수정은 `ws edit-project <번호> --title "<이름>"`을 쓴다. 두 명령 모두 `--org <거래처 번호>`, `--status proposal|active|hold|done|dropped`, `--start <날짜>`, `--end <날짜>`를 받는다.
+   - 프로젝트 없이 남기기로 한 할 일은 `ws task none "<제목>"`으로 만들고 `ws tasks --project none`으로 찾는다. 관리자만 볼 수 있고 마일스톤을 붙일 수 없다.
    - 한 일·결정: `ws note <번호> <내용>` (메모 끝에 오늘 날짜 줄)
    - 날짜가 정해진 목표(납품·보고·공개): `ws milestone <번호> "<이름>" <YYYY-MM-DD>`. 해야 할 일은 마일스톤으로 만들지 않는다.
    - 해야 할 일: `ws task <번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]…`. 마감일이 있으면 캘린더·오늘에도 나온다. 특정 마일스톤을 위한 일이면 그 마일스톤 번호(`ws get project`의 milestones)를 붙인다. 배경·초안·체크리스트 같은 설명은 `--body -`로 stdin에서 넣는다. heredoc은 `<<'EOF'`처럼 구분자를 따옴표로 감싸 백틱·`$`가 셸에서 바뀌지 않게 한다.

@@ -1358,3 +1358,41 @@ test('quote render: 서버 PDF를 해시 확인 후 폴더에 저장하고, 있�
   assert.equal(bad.code, 1);
   assert.match(bad.stderr, /온전하지 않습니다/);
 });
+
+test('project·edit-project는 지정한 필드만 보내고 프로젝트 링크를 붙인다', async t => {
+  const { url, requests } = await withServer(t, (_, res) => json(res, { ok: true, data: { id: 12 } }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  const flags = ['--org', '9', '--status', 'active', '--start', '2027-01-01', '--end', '2027-01-31'];
+  const fields = { org_id: '9', status: 'active', start_date: '2027-01-01', end_date: '2027-01-31' };
+  for (const [args, body] of [
+    [['project', '회사운영'], { op: 'project', title: '회사운영' }],
+    [['project', '외부 업무', ...flags], { op: 'project', title: '외부 업무', ...fields }],
+    [['edit-project', '12', '--title', '수정', ...flags], { op: 'project_edit', project_id: '12', title: '수정', ...fields }],
+    [['edit-project', '12', '--org', '', '--start', '', '--end', ''], { op: 'project_edit', project_id: '12', org_id: '', start_date: '', end_date: '' }],
+  ]) {
+    const r = await runWs(args, { home });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(requests.at(-1).body, body);
+    assert.deepEqual(JSON.parse(r.stdout), { id: 12, web_url: url + '/?m=projects&id=12' });
+  }
+  for (const args of [['project'], ['project', '--status', 'active'], ['edit-project', '12'], ['edit-project', '12', '--title', '']]) {
+    assert.equal((await runWs(args, { home })).code, 1);
+  }
+  assert.equal(requests.length, 4);
+});
+
+test('명시적인 none으로 프로젝트 없는 할 일을 만들고 찾는다', async t => {
+  const { url, requests } = await withServer(t, (_, res) => json(res, { ok: true, data: { id: 7, project_id: null } }));
+  const home = makeHome(t);
+  setUrl(home, url);
+  const made = await runWs(['task', 'none', '정리'], { home });
+  assert.equal(made.code, 0, made.stderr);
+  assert.equal(JSON.parse(made.stdout).web_url, url + '/?m=tasks&id=7');
+  assert.equal((await runWs(['tasks', '--project', 'none'], { home })).code, 0);
+  assert.deepEqual(requests.map(r => r.body), [{ op: 'task', project_id: 'none', title: '정리' }, { op: 'tasks', project_id: 'none' }]);
+  for (const args of [['task', '정리'], ['task', '정리', '2027-01-01'], ['task', 'none', '정리', '--milestone', '3'], ['tasks', '--project']]) {
+    assert.equal((await runWs(args, { home })).code, 1);
+  }
+  assert.equal(requests.length, 2);
+});
