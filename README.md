@@ -110,6 +110,7 @@ restic -r "$repo" --insecure-no-password restore SNAPSHOT_ID --target "$target" 
 
 명령과 옵션은 `sites --help`, 선언·SDK·재촬영의 상세 절차는 01 Sites 저장소의 최신 CLI 문서에서 확인한다.
 
+- [ ] **공통 모듈** — 공통 꾸러미의 `packages/service-kit/README.md`를 먼저 읽고 이미 있는 모듈은 재사용한다.
 - [ ] **등록과 선언** — `sites orgs`와 `sites`로 소속 조직과 기존 프로젝트를 찾는다. 프로젝트가 없으면 `sites project create <조직ID> <이름> --login <이메일>`로 주소 없이도 시작한다. 조직도 새로 만들 때만 `sites org create <이름> --login <이메일>`을 먼저 쓴다. 프로젝트 관리자가 핵심 화면·상태·흐름을 `sites declaration <프로젝트ID> --set new < sites.json`으로 처음 저장한다. 기존 선언은 `sites declaration <프로젝트>`로 읽고 반환된 기준값으로 갱신한다.
 - [ ] **UI 설계** — 내부 서비스는 신규·기존 모두 Astryx 공식 페이지 템플릿에서 가까운 흐름을 골라 Neutral 테마와 기본 컴포넌트를 직접 쓴다. 공개 홈페이지와 게임·3D 화면, 소유자가 정한 예외는 제외한다. 목록 순서 변경은 드래그를 기본으로 하고 위·아래 단추를 따로 두지 않으며, 끌기 손잡이는 키보드로도 조작할 수 있어야 한다.
 - [ ] **화면 검수** — [브라우저 확인과 리뷰](agents/skills/yw-model-routing/SKILL.md)를 거치고 사용자가 확인할 화면은 `sites candidate add`로 올린다. `sites feedback`으로 미해결 의견을 확인하고 수정·검증 뒤 `sites reply`와 `sites resolve`로 처리한다.
