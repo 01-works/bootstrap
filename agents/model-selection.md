@@ -80,10 +80,10 @@ Opus의 WebDev Arena 순위와 자체 비교 결과는 5.5 기준이다. 5.6으�
 | Frontend Builder | Claude Opus 5.6 | WebDev Arena 디자인 부문 1위(2026-11-11 기준) | Arena는 사용자 투표라 실제 화면은 브라우저로 검증한다 |
 | Explorer | Antigravity의 Claude Opus 5.5 | 읽기 전용 탐색을 분리한다. Antigravity 금지 저장소는 처음부터 Astra가 맡는다 | 탐색 품질은 따로 재지 않았다 |
 | Logic Reviewer | GPT-6.3 Astra | 2026-12-22 소유자 결정으로 구현 모델과 관계없이 1차 리뷰를 맡는다 | 구현과 리뷰에 같은 모델을 쓰면 맹점이 겹칠 수 있다. 세션 배정은 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 따른다 |
-| Architect / Deep Review | Claude Opus 5.6 | 주요 설계 결정과 심층 리뷰를 맡는다. Opus는 자체 비교에서 근거를 따져 후보를 걸러 냈다 | 설계 품질과 확정 정밀도는 재지 않았다. 대체 시 돈·권한·보안 및 Antigravity 금지 저장소는 Astra, 비민감 심층 리뷰는 Antigravity의 Opus 5.5가 맡는다 |
+| Architect / Deep Review | Claude Opus 5.6 | 주요 설계 결정과 심층 리뷰를 맡는다. Opus는 자체 비교에서 근거를 따져 후보를 걸러 냈다 | 설계 품질과 확정 정밀도는 재지 않았다. 대체 시 돈·권한·보안 및 Antigravity 금지 저장소는 Astra, Antigravity 금지 저장소가 아닌 곳의 비민감 설계 판단·심층 리뷰는 Antigravity의 Opus 5.5가 맡는다 |
 | Policy Reviewer | GPT-6.3 Astra | Fable을 기본·자동 대체 배정에서 제외해 Astra가 정책 리뷰를 맡는다 | 기존 비교에서 Fable의 작업당 비용이 약 6배였다. `fableWeekly`와 공용 `weekly`의 한도 공유 여부를 확인할 때까지 수동으로만 선택한다 |
-| Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | 결과는 후보로만 쓴다 |
-| Gemini Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다 | 심각도를 높게 잡고 기존 결정을 새 발견처럼 내는 경향이 있다 |
+| Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | 결과는 후보로만 쓴다. 선택적 스캔만 생략할 수 있다 |
+| Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다. 큰 변경은 Neon을 쓸 수 없어도 허용된 모델로 별도 세션에서 교차검증한다 | 심각도를 높게 잡고 기존 결정을 새 발견처럼 내는 경향이 있다 |
 
 ## 쓰지 않는 모델·용도
 
