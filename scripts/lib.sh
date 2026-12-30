@@ -233,6 +233,7 @@ power_label() {
 # 전원 설정이 맞는지. 노트북은 충전 중에만 잠자기 안 함, 늘 켜두는 기기는
 # 잠자기 끔, 화면은 DISPLAY_SLEEP_MINUTES 뒤 끔, 네트워크로 깨우기 켬, 정전 후 전원이 돌아오면 자동으로 켜기.
 # 배터리가 있는 하드웨어는 정전 후 자동 켜기(autorestart)가 없고 네트워크로 깨우기는 충전 중에만 되므로 그만큼만 본다.
+# 네트워크로 깨우기 항목이 아예 없으면 지원하지 않는 기기로 보고 통과한다(적용해도 생기지 않아 영원히 실패한다).
 power_ok() {
   if is_laptop; then
     [[ "$(pmset -g custom | awk '/^AC Power:/ {ac = 1; next} /^[^ ]/ {ac = 0} ac && $1 == "sleep" {print $2; exit}')" == 0 ]]
@@ -241,10 +242,9 @@ power_ok() {
   if has_battery; then
     pmset -g custom | awk -v display="$DISPLAY_SLEEP_MINUTES" '
       /^[^ ]/ { ac = /^AC Power:/; battery = /^Battery Power:/; next }
-      $1 == "sleep" { if (ac) ac_ok = 1; if (battery) battery_ok = 1; if ($2 != 0) bad = 1 }
-      $1 == "displaysleep" && $2 != display { bad = 1 }
+      $1 == "sleep" || $1 == "displaysleep" { ac_n += ac; battery_n += battery; if ($2 != ($1 == "sleep" ? 0 : display)) bad = 1 }
       $1 == "womp" && ac && $2 != 1 { bad = 1 }
-      END { exit bad || !ac_ok || !battery_ok }'
+      END { exit bad || ac_n != 2 || battery_n != 2 }'
     return
   fi
   local s

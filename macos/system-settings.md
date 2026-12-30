@@ -59,10 +59,10 @@
 
 ## 늘 켜두는 노트북
 
-서버처럼 늘 켜두는 노트북은 그 기기에서 파일 하나로 지정한다(`XDG_CONFIG_HOME`을 쓰면 그 아래 `bootstrap/always-on`). 지정하지 않은 노트북은 그대로 노트북 기준(FileVault 켬)을 따른다.
+서버처럼 늘 켜두는 노트북은 그 기기에서 파일 하나로 지정한다. 지정하지 않은 노트북은 그대로 노트북 기준(FileVault 켬)을 따른다.
 
 ```sh
-mkdir -p ~/.config/bootstrap && touch ~/.config/bootstrap/always-on
+config="${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap" && mkdir -p "$config" && touch "$config/always-on"
 sudo fdesetup disable        # FileVault가 켜져 있으면. fdesetup status가 "FileVault is Off."가 될 때까지 기다린다
 ./bootstrap.sh --only power,browser,orca,auth
 ./bootstrap.sh doctor

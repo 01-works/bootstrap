@@ -218,6 +218,8 @@ sharing_enabled() { return 0; }
   assert.equal(run({ settings: good, alwaysOn: true, xdg: true }), '--desktop ok', 'XDG_CONFIG_HOME의 파일');
   assert.equal(run({ settings: custom(awake, { ...awake, womp: 0 }), alwaysOn: true }), '--desktop bad');
   assert.equal(run({ settings: custom(awake, { ...awake, displaysleep: 5, womp: 1 }), alwaysOn: true }), '--desktop bad');
+  assert.equal(run({ settings: custom({ sleep: 0 }, { ...awake, womp: 1 }), alwaysOn: true }), '--desktop bad', '화면 잠자기 항목이 없으면 통과하지 않는다');
+  assert.equal(run({ settings: custom(awake, awake), alwaysOn: true }), '--desktop ok', 'womp를 지원하지 않는 기기');
   assert.equal(run({ settings: '', alwaysOn: true }), '--desktop bad', '설정을 읽지 못하면 통과하지 않는다');
   assert.equal(run({ settings: desktop, battery: false }), '--desktop ok');
   assert.equal(run({ settings: desktop.replace(/ autorestart.*\n/, ''), battery: false }), '--desktop bad', '데스크톱은 autorestart가 필요하다');
