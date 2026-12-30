@@ -204,9 +204,15 @@ contains() {
 # fnm 기본 Node 주 버전. runtimes 단계와 doctor가 쓴다.
 NODE_VERSION=24
 
-# 배터리가 있으면 노트북으로 본다. power 단계와 doctor가 쓴다.
-is_laptop() {
+# 배터리가 있는 하드웨어인지. 지원하는 전원 설정이 갈리는 곳에만 쓴다.
+has_battery() {
   [[ "$(pmset -g batt)" == *InternalBattery* ]]
+}
+
+# 노트북으로 쓰는 기기인지(용도). 배터리가 있어도 늘 켜두는 기기로 지정했으면(always-on 파일) 데스크톱과 같은 기준을 쓴다
+# (macos/system-settings.md#늘-켜두는-노트북).
+is_laptop() {
+  has_battery && [[ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/bootstrap/always-on" ]]
 }
 
 # 자동 시작 스크립트(launch-agents.mjs)에 넘길 기기 종류. 노트북은 필요할 때, 늘 켜두는 기기는 로그인할 때 시작한다.
@@ -214,14 +220,31 @@ device_flag() {
   if is_laptop; then printf '%s' --laptop; else printf '%s' --desktop; fi
 }
 
-# 데스크톱이 가만히 있을 때 화면을 끄는 시간(분). 컴퓨터는 계속 깨어 있다. 화면 보호기는 쓰지 않는다 (macos 단계).
+# 늘 켜두는 기기가 가만히 있을 때 화면을 끄는 시간(분). 컴퓨터는 계속 깨어 있다. 화면 보호기는 쓰지 않는다 (macos 단계).
 DISPLAY_SLEEP_MINUTES=10
 
-# 전원 설정이 맞는지. 노트북은 충전 중에만 잠자기 안 함, 데스크톱은 늘 켜두기
-# (잠자기 끔, 화면은 DISPLAY_SLEEP_MINUTES 뒤 끔, 네트워크로 깨우기 켬, 정전 후 전원이 돌아오면 자동으로 켜기).
+# 이 기기에 맞는 전원 설정을 한 줄로 (power 단계와 doctor의 표시).
+power_label() {
+  if is_laptop; then printf '충전 중에는 잠자기 안 함 (노트북)'
+  elif has_battery; then printf '잠자기 꺼짐(배터리 포함), 화면 %s분 뒤 끔, 네트워크로 깨우기' "$DISPLAY_SLEEP_MINUTES"
+  else printf '잠자기 꺼짐, 화면 %s분 뒤 끔, 네트워크로 깨우기·정전 후 자동 켜기' "$DISPLAY_SLEEP_MINUTES"; fi
+}
+
+# 전원 설정이 맞는지. 노트북은 충전 중에만 잠자기 안 함, 늘 켜두는 기기는
+# 잠자기 끔, 화면은 DISPLAY_SLEEP_MINUTES 뒤 끔, 네트워크로 깨우기 켬, 정전 후 전원이 돌아오면 자동으로 켜기.
+# 배터리가 있는 하드웨어는 정전 후 자동 켜기(autorestart)가 없고 네트워크로 깨우기는 충전 중에만 되므로 그만큼만 본다.
 power_ok() {
   if is_laptop; then
     [[ "$(pmset -g custom | awk '/^AC Power:/ {ac = 1; next} /^[^ ]/ {ac = 0} ac && $1 == "sleep" {print $2; exit}')" == 0 ]]
+    return
+  fi
+  if has_battery; then
+    pmset -g custom | awk -v display="$DISPLAY_SLEEP_MINUTES" '
+      /^[^ ]/ { ac = /^AC Power:/; battery = /^Battery Power:/; next }
+      $1 == "sleep" { if (ac) ac_ok = 1; if (battery) battery_ok = 1; if ($2 != 0) bad = 1 }
+      $1 == "displaysleep" && $2 != display { bad = 1 }
+      $1 == "womp" && ac && $2 != 1 { bad = 1 }
+      END { exit bad || !ac_ok || !battery_ok }'
     return
   fi
   local s

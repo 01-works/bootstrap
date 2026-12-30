@@ -17,7 +17,7 @@
 
 에이전트를 돌릴 기기는 Remote Orca Server로 둔다. 클라이언트(사람이 보는 기기)를 꺼도 서버의 에이전트는 계속 돈다. 원격 서버 기능은 베타다.
 
-`orca` 단계(`./bootstrap.sh --only orca`, `scripts/steps/64-orca.sh`·`scripts/orca-serve.mjs`)가 늘 켜두는 기기(데스크톱, 전용 `verifier` 포함)에서 아래 1~2단계를 자동으로 맞춘다. Tailscale에 아직 로그인하지 않았으면 수동 작업 대기로 남기고, Tailscale 로그인 후 `./bootstrap.sh --only orca`(또는 `./bootstrap.sh update`)를 실행하면 등록된다. 이미 같은 Tailscale 주소와 `ORCA_TELEMETRY_DISABLED=1`로 등록돼 있으면 실행 중인 세션을 끊지 않도록 재시작하지 않고, `ProcessType`이 없거나 다르면 plist만 고쳐 다음 로그인(서비스 로드)부터 적용한다. `doctor`는 주소와 통계 차단만 확인한다. 노트북은 클라이언트로 쓰므로 등록하지 않는다.
+`orca` 단계(`./bootstrap.sh --only orca`, `scripts/steps/64-orca.sh`·`scripts/orca-serve.mjs`)가 늘 켜두는 기기(데스크톱, [지정한 노트북](../macos/system-settings.md#늘-켜두는-노트북), 전용 `verifier` 포함)에서 아래 1~2단계를 자동으로 맞춘다. Tailscale에 아직 로그인하지 않았으면 수동 작업 대기로 남기고, Tailscale 로그인 후 `./bootstrap.sh --only orca`(또는 `./bootstrap.sh update`)를 실행하면 등록된다. 이미 같은 Tailscale 주소와 `ORCA_TELEMETRY_DISABLED=1`로 등록돼 있으면 실행 중인 세션을 끊지 않도록 재시작하지 않고, `ProcessType`이 없거나 다르면 plist만 고쳐 다음 로그인(서비스 로드)부터 적용한다. `doctor`는 주소와 통계 차단만 확인한다. 그 밖의 노트북은 클라이언트로 쓰므로 등록하지 않고, 손으로 등록한 서비스의 `ProcessType`도 맞추지 않는다.
 
 수동으로 실행하거나 다시 등록할 때의 명령:
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 사용자 스킬 연결, 고정 커밋 외부 스킬(security-audit) 설치, Orca orchestration 스킬 설치와 Orca 설정 (agents/orca.md).
-# Homebrew 밖에서 설치한 Orca 앱의 CLI를 연결하고, 늘 켜두는 기기(데스크톱)는 Remote Orca Server를 Tailscale 주소로 등록하며 사용 통계 전송을 끈다.
+# Homebrew 밖에서 설치한 Orca 앱의 CLI를 연결하고, 늘 켜두는 기기(데스크톱·지정한 노트북)는 Remote Orca Server를 Tailscale 주소로 등록하며 사용 통계 전송을 끈다.
 set -euo pipefail
 source "$BOOTSTRAP_ROOT/scripts/lib.sh"
 
