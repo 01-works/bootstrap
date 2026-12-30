@@ -43,7 +43,7 @@ Orca 워커의 역할별 모델을 고른 근거다(예전 Paseo 프로필도 �
 
 ## 고정 배정 (2026-12-20)
 
-소유자 결정으로 소진 속도에 따른 조건부 배정을 없애고 역할별 고정 배정으로 바꿨으며(조건부 표현이 판단을 흐렸고, 소유자 판단으로 Codex Pro 5계정의 여유가 크다), Builder·Explorer와 에셋 생성(이미지·3D 모델·도트 픽셀)은 GPT-6.3 Astra로 둔다. Orca 워커 배정에 적용했다.
+소유자 결정으로 소진 속도에 따른 조건부 배정을 없애고 역할별 고정 배정으로 바꿨으며(조건부 표현이 판단을 흐렸고, 소유자 판단으로 Codex Pro 5계정의 여유가 크다), 당시 Builder·Explorer와 에셋 생성(이미지·3D 모델·도트 픽셀)을 GPT-6.3 Astra에 맡겼다.
 
 ## Builder 사용량 이동 (2026-12-15)
 
@@ -62,6 +62,12 @@ Orca 워커의 역할별 모델을 고른 근거다(예전 Paseo 프로필도 �
 
 소유자 결정으로 Gemini 4 Neon을 Builder 병행(긴 문맥 구현)과 읽기 전용 탐색(Explorer)으로 넓혔다가, 2026-12-20 [고정 배정](#고정-배정-2026-12-20)으로 대체했다.
 
+## 탐색과 세션 운영
+
+Antigravity 구독은 2계정이다. 긴 로그와 넓은 탐색을 Antigravity의 Opus 5.5에 맡기고 코디네이터는 결론만 받는다. 권한 확인을 생략하고 macOS에서 [읽기 격리 self-test](security-audit.md)를 통과하지 못해 모든 Antigravity 모델을 읽기 전용으로 제한한다. 비밀값·인증·고객 자료가 있는 저장소에서는 대체로도 쓰지 않는다.
+
+프롬프트 캐시 적중률(97%)을 유지하기 위해 세션 안에서 모델과 노력을 고정한다. 같은 PR·역할의 짧은 후속 작업은 [세션 운영 기준](skills/yw-model-routing/SKILL.md#기본-워크플로우)에 따라 이어 간다.
+
 ## 역할별 근거
 
 Opus의 WebDev Arena 순위와 자체 비교 결과는 5.5 기준이다. 5.6으로 배정을 갱신하면서 성능은 다시 측정하지 않았다.
@@ -69,24 +75,26 @@ Opus의 WebDev Arena 순위와 자체 비교 결과는 5.5 기준이다. 5.6으�
 | 프로필 / 역할 | 모델 | 근거 | 약점과 대응 |
 |---|---|---|---|
 | Advanced Builder | Claude Opus 5.6 | 2026-12-20 [고정 배정](#고정-배정-2026-12-20). 고난도 구현, 설계 판단이 필요한 구현과 돈·권한·보안을 맡는다(2026-12-14부터 Opus, 그 전에는 GPT-6.2 Sol) | 12월 14일 배정 결정 당시 구현 능력은 자체 비교로 재지 않았다. Claude 구독 한도를 나눠 쓴다 |
-| Builder | GPT-6.3 Astra (대체: DeepSeek V4.1 Flash) | 2026-12-20 [고정 배정](#고정-배정-2026-12-20). 일반 구현·리뷰 반영·CI·후속 회차·에셋 생성을 맡는다. [고정 세트 비교](#고정-세트-비교-2026-12-20) 구현 2/2(표본 2건뿐이다) | DeepSeek은 2026-11-23 비교에서 코드를 잘못 읽은 적이 있다 |
+| 단순 Builder | GPT-6.3 Astra (low) | 단순 구현에만 Pi의 Astra와 DeepSeek V4.1 Flash를 차례로 대체 후보에 둔다 | DeepSeek은 2026-11-23 비교에서 코드를 잘못 읽은 적이 있다 |
+| 일반 Builder | GPT-6.3 Astra | 2026-12-20 [고정 배정](#고정-배정-2026-12-20). 일반 구현·리뷰 반영·CI·후속 회차·에셋 생성을 맡는다. [고정 세트 비교](#고정-세트-비교-2026-12-20) 구현 2/2(표본 2건뿐이다) | 한도·용량 오류 시 기다린다 |
 | Frontend Builder | Claude Opus 5.6 | WebDev Arena 디자인 부문 1위(2026-11-11 기준) | Arena는 사용자 투표라 실제 화면은 브라우저로 검증한다 |
-| Explorer | GPT-6.3 Astra | 2026-12-18 Advanced Builder에서 분리해 Neon에 두었다가 2026-12-20 소유자 결정으로 옮겼다. Gemini는 구독 1계정이라 용량이 작고, [고정 세트 비교](#고정-세트-비교-2026-12-20)에서 결함 찾기는 사람 채점 전 잠정값으로 5건 중 Astra 1 대 Neon 0, 구현은 2/2 동률이었으며 실행 시간도 Astra가 짧았다(표본이 작다) | 탐색 품질은 따로 재지 않았다 |
+| Explorer | Antigravity의 Claude Opus 5.5 | 읽기 전용 탐색을 분리한다. Antigravity 금지 저장소는 처음부터 Astra가 맡는다 | 탐색 품질은 따로 재지 않았다 |
 | Logic Reviewer | GPT-6.3 Astra | 2026-12-22 소유자 결정으로 구현 모델과 관계없이 1차 리뷰를 맡는다 | 구현과 리뷰에 같은 모델을 쓰면 맹점이 겹칠 수 있다. 세션 배정은 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 따른다 |
-| Architect / Deep Review | Claude Opus 5.6 | 주요 설계 결정과 심층 리뷰를 맡는다. Opus는 자체 비교에서 근거를 따져 후보를 걸러 냈다 | 설계 품질과 확정 정밀도는 재지 않았다 |
-| Policy Reviewer | GPT-6.3 Astra | Fable을 기본·자동 대체 배정에서 제외해 Astra가 정책 리뷰를 맡는다 | 기존 비교에서 Fable의 작업당 비용이 약 6배였다. 수동 선택은 가능하다 |
-| Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | 구독 1계정이라 용량이 작다. 결과는 후보로만 쓴다 |
-| Gemini Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다 | 구독 1계정이라 용량이 작다. 심각도를 높게 잡고 기존 결정을 새 발견처럼 내는 경향이 있다 |
+| Architect / Deep Review | Claude Opus 5.6 | 주요 설계 결정과 심층 리뷰를 맡는다. Opus는 자체 비교에서 근거를 따져 후보를 걸러 냈다 | 설계 품질과 확정 정밀도는 재지 않았다. 대체 시 돈·권한·보안 및 Antigravity 금지 저장소는 Astra, Antigravity 금지 저장소가 아닌 곳의 비민감 설계 판단·심층 리뷰는 Antigravity의 Opus 5.5가 맡는다 |
+| Policy Reviewer | GPT-6.3 Astra | Fable을 기본·자동 대체 배정에서 제외해 Astra가 정책 리뷰를 맡는다 | 기존 비교에서 Fable의 작업당 비용이 약 6배였다. `fableWeekly`와 공용 `weekly`의 한도 공유 여부를 확인할 때까지 수동으로만 선택한다 |
+| Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | 결과는 후보로만 쓴다. 선택적 스캔만 생략할 수 있다 |
+| Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다. 큰 변경은 Neon을 쓸 수 없어도 허용된 모델로 별도 세션에서 교차검증한다 | 심각도를 높게 잡고 기존 결정을 새 발견처럼 내는 경향이 있다 |
 
 ## 쓰지 않는 모델·용도
 
 - **DeepSeek V4.1 Flash의 결함 찾기**(이전 Scan Reviewer): 가장 적게 찾고 코드를 잘못 읽었다.
-- **DeepSeek V4.1 Flash의 읽기 전용 잡무**(이전 Helper): 로그 분석·중복 정리·코드 지도 시험에서는 Sol과 비슷했지만(로그 5/5 대 5/5, 묶기 20묶음 중 18 대 19), 사용자 결정으로 프로필을 없앴다(2026-12-13). 이런 탐색은 Explorer(2026-12-20부터 GPT-6.3 Astra, medium)가 맡는다.
+- **DeepSeek V4.1 Flash의 읽기 전용 잡무**(이전 Helper): 로그 분석·중복 정리·코드 지도 시험에서는 Sol과 비슷했지만(로그 5/5 대 5/5, 묶기 20묶음 중 18 대 19), 사용자 결정으로 프로필을 없앴다(2026-12-13). 이런 탐색은 Explorer가 맡는다.
 - **Kimi K3.1 Pro**(이전 Bug Hunter): bootstrap 2/13으로 가장 적게 찾아 역할을 없앴다. 넓게 찾는 역할은 Neon이 맡는다.
 - **Gemini 4 Argon**(2026-11-21~23 Scan Reviewer): 찾은 수는 상위권이지만 이 계정에서 7케이스 만에 주간 한도가 차, 여러 세션을 동시에 돌리는 스캔에는 맞지 않는다고 봤다.
 
 ## 다시 볼 조건
 
+- Antigravity의 3p 한도가 빨리 차면 Explorer 기본 모델을 `claude-sonnet-5-5` 또는 Codex의 `gpt-6.3-astra`로 조정할 수 있다. 현재 자동 대체 순서는 [역할표](skills/yw-model-routing/SKILL.md)를 따른다.
 - 모델 품질이나 한도 때문에 선택을 다시 보거나 새 모델이 나오면 [고정 모델 비교 세트](model-eval.md)로 새 모델과 기준 모델 하나만 돌린다.
 - Scan Reviewer·Cross-check가 Gemini 한도 오류로 자주 막히면 스캔 모델을 다시 비교한다.
 
