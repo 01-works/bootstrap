@@ -72,7 +72,7 @@ sudo fdesetup disable        # FileVault가 켜져 있으면. fdesetup status가
 - FileVault를 끄면 분실·도난 때 디스크의 자료와 로그인 정보가 노출될 수 있다. 들고 다니는 노트북은 지정하지 않는다.
 - 덮개를 닫으면 이 설정과 관계없이 잠든다. 열어 두거나, 충전기와 외장 디스플레이를 연결하고 닫는다.
 - 배터리가 완전히 방전되어 꺼지면 스스로 켜지지 않을 수 있으니 충전기를 꽂아 둔다.
-- 지정을 풀 때는 파일을 지우고 FileVault를 다시 켠다. 배터리 잠자기(`sudo pmset -b sleep 1`)와 등록된 Remote Orca Server는 자동으로 되돌리지 않는다.
+- 지정을 풀 때는 파일을 지우고 FileVault를 다시 켠다. 원격 로그인과 화면 공유가 더 필요 없으면 시스템 설정 > 일반 > 공유에서 끈다. 배터리 잠자기(`sudo pmset -b sleep 1`)와 등록된 Remote Orca Server는 자동으로 되돌리지 않는다.
 
 ## 세 손가락 드래그
 
