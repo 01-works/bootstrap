@@ -1,4 +1,4 @@
-// 늘 켜두는 기기(데스크톱)의 Remote Orca Server 서비스(com.stablyai.orca.serve)를 Tailscale IPv4로 자동 등록하고
+// 늘 켜두는 기기(데스크톱·지정한 노트북)의 Remote Orca Server 서비스(com.stablyai.orca.serve)를 Tailscale IPv4로 자동 등록하고
 // 사용 통계 전송(ORCA_TELEMETRY_DISABLED=1)을 끈다 (agents/orca.md).
 // 노트북은 클라이언트로 쓰므로 등록하지 않는다. 이미 같은 Tailscale 주소와 텔레메트리 차단으로 등록돼 있으면
 // 실행 중인 세션을 끊지 않고 다음 로드에 쓸 ProcessType만 맞춘다. IP 주소는 출력·기록에 남기지 않는다.

@@ -183,6 +183,56 @@ sudo() { printf 'sudo %s\\n' "$*" >> "$BOOTSTRAP_ROOT/calls"; }
 });
 
 
+test('always-on으로 지정한 노트북만 데스크톱 기준을 쓰고, 배터리 하드웨어에 없는 autorestart는 적용·검사하지 않는다', t => {
+  const section = (name, values) => `${name}:\n${Object.entries(values).map(([key, value]) => ` ${key.padEnd(20)} ${value}\n`).join('')}`;
+  const awake = { sleep: 0, displaysleep: 10 };
+  const custom = (battery, ac) => section('Battery Power', battery) + section('AC Power', ac);
+  const good = custom({ ...awake, womp: 0 }, { ...awake, womp: 1 });
+  const desktop = section('AC Power', { ...awake, womp: 1, autorestart: 1 });
+  const run = ({ battery = true, alwaysOn = false, xdg = false, settings, step = false }) => {
+    const root = mkdtempSync(join(tmpdir(), 'bootstrap-always-on-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const config = join(root, xdg ? 'xdg' : '.config');
+    mkdirSync(join(config, 'bootstrap'), { recursive: true });
+    if (alwaysOn) writeFileSync(join(config, 'bootstrap/always-on'), '');
+    writeFileSync(join(root, 'custom'), settings);
+    const mocks = `
+pmset() { if [[ "$2" == batt ]]; then echo '${battery ? '-InternalBattery-0 (id=1) 100%; charged' : "Now drawing from 'AC Power'"}'; else cat "$HOME/custom"; fi; }
+sharing_enabled() { return 0; }
+`;
+    // 단계는 lib.sh를 다시 읽으므로 대역을 덧붙인 사본을 쓴다.
+    mkdirSync(join(root, 'scripts'));
+    writeFileSync(join(root, 'scripts/lib.sh'), readFileSync(join(repo, 'scripts/lib.sh'), 'utf8') + mocks);
+    const body = step ? `source ${quote(join(repo, 'scripts/steps/35-power.sh'))}`
+      : `source "$BOOTSTRAP_ROOT/scripts/lib.sh"; device_flag; if power_ok; then echo ' ok'; else echo ' bad'; fi`;
+    const result = spawnSync('/bin/bash', ['-c', body], {
+      env: { ...process.env, HOME: root, XDG_CONFIG_HOME: xdg ? config : '', BOOTSTRAP_ROOT: root, DRY_RUN: '1', BOOTSTRAP_UNATTENDED: '0' }, encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const sleepy = custom({ sleep: 1, displaysleep: 2 }, { ...awake, womp: 1 });
+  assert.equal(run({ settings: sleepy }), '--laptop ok', '지정하지 않은 노트북은 배터리 설정을 보지 않는다');
+  assert.equal(run({ settings: sleepy, alwaysOn: true }), '--desktop bad', '배터리에서 잠들면 안 된다');
+  assert.equal(run({ settings: good, alwaysOn: true }), '--desktop ok');
+  assert.equal(run({ settings: good, alwaysOn: true, xdg: true }), '--desktop ok', 'XDG_CONFIG_HOME의 파일');
+  assert.equal(run({ settings: custom(awake, { ...awake, womp: 0 }), alwaysOn: true }), '--desktop bad');
+  assert.equal(run({ settings: custom(awake, { ...awake, displaysleep: 5, womp: 1 }), alwaysOn: true }), '--desktop bad');
+  assert.equal(run({ settings: custom({ sleep: 0 }, { ...awake, womp: 1 }), alwaysOn: true }), '--desktop bad', '화면 잠자기 항목이 없으면 통과하지 않는다');
+  assert.equal(run({ settings: custom(awake, awake), alwaysOn: true }), '--desktop ok', 'womp를 지원하지 않는 기기');
+  assert.equal(run({ settings: '', alwaysOn: true }), '--desktop bad', '설정을 읽지 못하면 통과하지 않는다');
+  assert.equal(run({ settings: desktop, battery: false }), '--desktop ok');
+  assert.equal(run({ settings: desktop.replace(/ autorestart.*\n/, ''), battery: false }), '--desktop bad', '데스크톱은 autorestart가 필요하다');
+
+  const laptopStep = run({ settings: custom({ sleep: 1 }, { sleep: 1 }), step: true });
+  assert.match(laptopStep, /sudo pmset -c sleep 0$/m);
+  assert.doesNotMatch(laptopStep, /원격 로그인/);
+  const alwaysOnStep = run({ settings: sleepy, alwaysOn: true, step: true });
+  assert.match(alwaysOnStep, /sudo pmset -a sleep 0 displaysleep 10 womp 1$/m);
+  assert.match(alwaysOnStep, /원격 로그인/);
+  assert.match(run({ settings: '', battery: false, step: true }), /sudo pmset -a sleep 0 displaysleep 10 womp 1 autorestart 1$/m);
+});
+
 test('Cloudflare CLI는 cloudflare 명령으로 확인하고 동명 cf를 설치로 오인하지 않는다', t => {
   const base = `
 fake="$BOOTSTRAP_ROOT/fake-bin"

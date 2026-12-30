@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 직접 입력이 필요한 인증: GitHub 로그인, 데스크톱 자동 로그인, 남은 로그인 안내. 그래서 설치 단계 중 마지막이다 (뒤의 autoupdate·roles는 등록·설정만 한다).
+# 직접 입력이 필요한 인증: GitHub 로그인, 늘 켜두는 기기의 자동 로그인, 남은 로그인 안내. 그래서 설치 단계 중 마지막이다 (뒤의 autoupdate·roles는 등록·설정만 한다).
 # SSH 키는 만들지 않는다. git은 https를 쓰고, 다른 기기로 SSH 접속할 때만 필요하다 (development/git.md).
 set -euo pipefail
 source "$BOOTSTRAP_ROOT/scripts/lib.sh"
@@ -23,7 +23,7 @@ elif [[ "$pending" != 2 ]]; then
   ok "git 자격 증명을 gh로 설정"
 fi
 
-# 데스크톱: 정전 뒤에도 혼자 로그인까지 되도록 자동 로그인을 켠다 (macos/system-settings.md#원격-접속).
+# 늘 켜두는 기기(데스크톱·지정한 노트북): 정전 뒤에도 혼자 로그인까지 되도록 자동 로그인을 켠다 (macos/system-settings.md#원격-접속).
 # 자동 로그인은 FileVault가 꺼져 있어야 켤 수 있다. FileVault를 끄는 것은 직접 한다(복호화가 끝날 때까지 시간이 걸릴 수 있다, fdesetup status로 확인).
 if ! is_laptop; then
   if ! filevault_off; then
@@ -43,7 +43,7 @@ fi
 # 직접 해야 하는 로그인을 마지막에 한 번에 보여 준다.
 printf '\n    남은 로그인:\n'
 printf '      %s\n' \
-  'orca            계정마다 orca account add --agent claude|codex (데스크톱은 Tailscale 로그인 후 ./bootstrap.sh --only orca → orca pair)' \
+  'orca            계정마다 orca account add --agent claude|codex (늘 켜두는 기기는 Tailscale 로그인 후 ./bootstrap.sh --only orca → orca pair)' \
   'infisical       infisical login (비밀값·API 키 조회)' \
   'claude          터미널에서 처음 실행하면 로그인 안내' \
   'codex           터미널에서 처음 실행하면 "Sign in with ChatGPT"' \

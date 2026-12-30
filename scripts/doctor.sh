@@ -174,12 +174,12 @@ else
 fi
 
 step "전원"
-if is_laptop; then label="충전 중에는 잠자기 안 함 (노트북)"; else label="잠자기 꺼짐, 화면 ${DISPLAY_SLEEP_MINUTES}분 뒤 끔, 네트워크로 깨우기·정전 후 자동 켜기"; fi
+label="$(power_label)"
 if power_ok; then pass "$label"; else miss "전원 설정이 다름: $label (./bootstrap.sh --only power)"; fi
 if is_laptop; then
   if filevault_off; then wait_for_user 'FileVault 꺼짐 → 노트북은 시스템 설정 > 개인정보 보호 및 보안 > FileVault에서 켜기'; else pass 'FileVault 켬'; fi
 else
-  if filevault_off; then pass 'FileVault 끔 (무인 재시동용)'; else wait_for_user 'FileVault 켜짐 → 데스크톱은 sudo fdesetup disable 후 ./bootstrap.sh --only auth'; fi
+  if filevault_off; then pass 'FileVault 끔 (무인 재시동용)'; else wait_for_user 'FileVault 켜짐 → 늘 켜두는 기기는 sudo fdesetup disable 후 ./bootstrap.sh --only auth'; fi
   if autologin_on; then pass "자동 로그인 ($(id -un))"; else wait_for_user '자동 로그인 꺼짐 → ./bootstrap.sh --only auth'; fi
 fi
 
@@ -189,7 +189,7 @@ if ! is_laptop; then
     if sharing_enabled "${svc%%:*}"; then pass "${svc#*:}"; else wait_for_user "${svc#*:} 꺼짐 → 시스템 설정 > 일반 > 공유에서 켜기"; fi
   done
 fi
-# 노트북은 로그인만 되어 있으면 된다(앱은 쓸 때 켠다). 데스크톱은 재시동 뒤에도 밖에서 붙도록
+# 노트북은 로그인만 되어 있으면 된다(앱은 쓸 때 켠다). 늘 켜두는 기기는 재시동 뒤에도 밖에서 붙도록
 # 로그인과 함께 떠서 연결되어 있고 키가 만료되지 않아야 한다.
 read -r ts_state ts_expiry <<<"$(tailscale_status)"
 if is_laptop; then
