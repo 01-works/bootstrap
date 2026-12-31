@@ -264,8 +264,8 @@ test('edit-task: 편집 원문을 그대로 보내고 충돌하면 재조회·�
 
   const plain = await runWs(['edit-task', '8', '--body', '수정'], { home });
   assert.equal(plain.code, 1, plain.stderr);
-  assert.match(plain.stderr, /ws get task 8 > 원본.json/);
-  assert.match(plain.stderr, /ws edit-task 8 --body 수정 --expect-file 원본.json/);
+  assert.match(plain.stderr, /ws get task 8 > 조회본.json/);
+  assert.match(plain.stderr, /ws edit-task 8 --body 수정 --expect-file 조회본.json/);
   assert.equal(requests.length, 2);
 });
 
@@ -1536,14 +1536,15 @@ test('원본 파일·비교값이 없거나 대상이 다르면 인증 전에 �
   ]) {
     const r = await runWs(['edit-' + kind, '8', flag, value], { home });
     assert.equal(r.code, 1);
-    assert.ok(r.stderr.includes(`ws get ${kind} 8 > 원본.json`), r.stderr);
+    assert.match(r.stderr, /^ws: 처음 읽은 파일이 있으면 --expect-file .*다시 실행하세요\. 파일이 없을 때만 새로 읽으세요\./);
+    assert.ok(r.stderr.includes(`ws get ${kind} 8 > 조회본.json`), r.stderr);
     assert.ok(r.stderr.includes(`ws edit-${kind} 8 ${flag} `), r.stderr);
-    assert.match(r.stderr, / --expect-file 원본.json/);
+    assert.ok(r.stderr.trimEnd().endsWith(' --expect-file 조회본.json' + (flag === '--body' ? ' < 수정본.txt' : '')), r.stderr);
   }
   const mixed = await runWs(['edit-task', '8', '--title', "a'b $x", '--due', '', '--remind-at', 'due'], { home });
   assert.equal(mixed.code, 1);
   assert.match(mixed.stderr, /ws reminders --task 8 --all/);
-  assert.ok(mixed.stderr.includes("ws edit-task 8 --title 'a'\\''b $x' --due '' --remind-at due --expect-file 원본.json --expect-remind-at"), mixed.stderr);
+  assert.ok(mixed.stderr.includes("ws edit-task 8 --title 'a'\\''b $x' --due '' --remind-at due --expect-file 조회본.json --expect-remind-at"), mixed.stderr);
   const reminder = await runWs(['edit-task', '8', '--expect-file', file, '--remind-at', 'none'], { home });
   assert.equal(reminder.code, 1);
   assert.match(reminder.stderr, /--expect-remind-at/);

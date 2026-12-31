@@ -350,11 +350,13 @@ function editExpectations(kind, args, opts) {
   const reminder = opts['remind-at'] !== undefined && !opts['expect-remind-at'];
   if (missing || reminder) {
     const quote = v => /^[\p{L}\p{N}._:/-]+$/u.test(v) ? v : `'${v.replaceAll("'", "'\\''")}'`;
-    const steps = ['편집 원본이 필요합니다.'];
-    if (missing) steps.push(`ws get ${kind} ${id} > 원본.json`);
+    const steps = [missing
+      ? '처음 읽은 파일이 있으면 --expect-file <파일>을 붙여 다시 실행하세요. 파일이 없을 때만 새로 읽으세요.'
+      : '편집 원본이 필요합니다.'];
+    if (missing) steps.push(`ws get ${kind} ${id} > 조회본.json`);
     if (reminder) steps.push(`remind_at=$(ws reminders --task ${id} --all | jq -er '.reminders | if . == [] then "none" else .[0].remind_at end') && echo "$remind_at"`);
     steps.push('원본과 수정 내용을 대조한 뒤 실행하세요.',
-      `ws edit-${kind} ${args.map(quote).join(' ')}${missing ? ' --expect-file 원본.json' : ''}${reminder ? ' --expect-remind-at "$remind_at"' : ''}`);
+      `ws edit-${kind} ${args.map(quote).join(' ')}${missing ? ' --expect-file 조회본.json' : ''}${reminder ? ' --expect-remind-at "$remind_at"' : ''}${opts.body === '-' ? ' < 수정본.txt' : ''}`);
     fail(steps.join('\n'));
   }
   let data;
