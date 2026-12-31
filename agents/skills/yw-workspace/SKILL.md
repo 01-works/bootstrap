@@ -13,7 +13,7 @@ description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·�
 
 1. `ws search <검색어>`로 프로젝트 번호(`id`)를 찾고, 여럿이면 제목이 맞는 것을 고른다.
 2. `ws get project <번호>`로 메모·마일스톤·할 일을 확인한다. 할 일만 찾을 때는 `ws tasks --due today`(오늘까지), `ws tasks --due week`(오늘+7일까지), `--project <번호>`·`--assignee <이름>`·`--status open|all|todo|doing|done|canceled`·`--limit <건수>`로 거른다.
-3. 편집할 때는 처음부터 `ws get <종류> <번호> > 원본.json`으로 임시 폴더에 저장해 읽고 `edit-task`·`edit-project`·`edit-milestone`에 `--expect-file 원본.json`을 붙인다. 항목별 원문 옵션이 우선한다. 파일을 생략하면 CLI가 직접 조회하므로 그 전에 생긴 변경을 놓칠 수 있다. 충돌하면 다시 읽고 판단한다. 이전 서버라면 ws 화면에서 고친다.
+3. 할 일과 프로젝트는 처음부터 `ws get <종류> <번호> > 원본.json`으로 임시 폴더에 저장해 읽고 `edit-task`·`edit-project`에 `--expect-file 원본.json`을 붙인다. 항목별 원문 옵션이 우선한다. 파일을 생략하면 CLI가 직접 조회하므로 그 전에 생긴 변경을 놓칠 수 있다. 충돌하면 다시 읽고 판단한다. 이전 서버라면 ws 화면에서 고친다.
    - 사용자가 프로젝트 생성을 요청했고 같은 이름이 없으면 `ws project "<이름>"`으로 만든다. 거래처 없이 만들 수 있다. 수정은 `ws edit-project <번호> --title "<이름>"`을 쓴다. 두 명령 모두 `--org <거래처 번호>`, `--status proposal|active|hold|done|dropped`, `--start <날짜>`, `--end <날짜>`를 받는다.
    - 프로젝트 없이 남기기로 한 할 일은 `ws task none "<제목>"`으로 만들고 `ws tasks --project none`으로 찾는다. 관리자만 볼 수 있고 마일스톤을 붙일 수 없다.
    - 한 일·결정: `ws note <번호> <내용>` (메모 끝에 오늘 날짜 줄)

@@ -21,7 +21,7 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
                                                --work는 Google 캘린더 일정을 빼고 업무 항목만
   ws project "<이름>" [--org <거래처 번호>] [--status proposal|active|hold|done|dropped] [--start <날짜>] [--end <날짜>]
                                                이름만 주면 거래처 없이 제안 중으로 생성. 같은 이름은 기존 번호를 확인
-  edit-project·edit-milestone·edit-task 공통: --expect-file <처음 읽은 ws get 결과 JSON 파일>
+  edit-project·edit-task 공통: --expect-file <처음 읽은 ws get 결과 JSON 파일>
                                                항목별 원문 옵션을 우선하고, 파일이 없으면 빠진 값은 편집 직전에 조회
   ws edit-project <번호> [--title <이름>] [--org <거래처 번호>] [--status <상태>] [--start <날짜>] [--end <날짜>]
                                                상태는 project와 같음. 거래처·시작일·종료일은 ""로 지움
@@ -97,8 +97,8 @@ const envMs = (name, fallback) => {
 };
 const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
-const EDIT_OPS = new Map([['task_edit', 'task_edit_fields'], ['project_edit', 'project_edit_checked'], ['milestone_edit', 'milestone_edit_checked']]);
-const WRITE_OPS = new Set([...EDIT_OPS.keys(), 'project', 'note', 'milestone', 'task', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
+const EDIT_OPS = new Map([['task_edit', 'task_edit_fields'], ['project_edit', 'project_edit_checked']]);
+const WRITE_OPS = new Set([...EDIT_OPS.keys(), 'project', 'note', 'milestone', 'milestone_edit', 'task', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
   'portfolio_edit', 'portfolio_publish', 'portfolio_undo']);
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'canceled'];
 // What `ws quote status` may move a quote to: a quote is a draft only when made (create, copy).
@@ -383,12 +383,12 @@ function request(cmd, args) {
       return { op: 'note', project_id: args[0], text: args.slice(1).join(' ') };
     case 'edit-milestone': {
       const usage = 'ws edit-milestone <번호> (--date <YYYY-MM-DD> | --done-on <YYYY-MM-DD|none>) --expect <원래 날짜|none>';
-      const { opts, left } = options(args.slice(1), ['--date', '--done-on', '--expect', '--expect-file'], usage);
+      const { opts, left } = options(args.slice(1), ['--date', '--done-on', '--expect'], usage);
       const done = opts['done-on'] !== undefined;
       const value = done ? opts['done-on'] : opts.date;
       const valid = (v) => DAY.test(v) || (done && v === 'none');
-      if (args.length !== (opts['expect-file'] ? 7 : 5) || left.length || !/^[1-9]\d*$/.test(args[0]) || !valid(value) || !valid(opts.expect)) fail(usage);
-      return { op: 'milestone_edit', expectFile: opts['expect-file'], milestone_id: args[0], field: done ? 'done_on' : 'date',
+      if (args.length !== 5 || left.length || !/^[1-9]\d*$/.test(args[0]) || !valid(value) || !valid(opts.expect)) fail(usage);
+      return { op: 'milestone_edit', milestone_id: args[0], field: done ? 'done_on' : 'date',
         value: value === 'none' ? '' : value, expect: opts.expect === 'none' ? '' : opts.expect };
     }
     case 'milestone':
@@ -917,12 +917,8 @@ async function checkEdit(body, file) {
   const last = kind === 'task' ? 'due_date' : 'end_date';
   const dates = body.start_date !== undefined || body[last] !== undefined;
   const needBody = body.replace_body !== undefined && body.expect_body === undefined;
-  if (file || kind !== 'task' || dates || needBody || body.title !== undefined || body.labels) {
+  if (file || kind === 'project' || dates || needBody || body.title !== undefined || body.labels) {
     const { record, text } = await originalRecord(kind, id, file);
-    if (kind === 'milestone') {
-      if (!Number.isSafeInteger(record.rev) || record.rev < 0) fail('마일스톤 판 번호가 없습니다. ws 화면에서 고쳐 주세요.');
-      body.expect_rev = record.rev;
-    }
     if (body.title !== undefined) {
       if (typeof record.title !== 'string') fail('원래 제목을 읽지 못했습니다.');
       body.expect_title = record.title;

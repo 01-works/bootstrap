@@ -1452,8 +1452,7 @@ test('명시적인 none으로 프로젝트 없는 할 일을 만들고 찾는다
 });
 
 test('담당 한 명 지정과 마일스톤 날짜·완료·완료 취소에 원래 값을 보낸다', async (t) => {
-  const { url, requests } = await withServer(t, ({ body }, res) => json(res, { ok: true, data: body.op === 'get'
-    ? { kind: 'milestone', record: { id: 7, rev: 12 } } : { id: 7, project_id: 4 } }));
+  const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: { id: 7, project_id: 4 } }));
   const home = makeHome(t);
   setUrl(home, url);
   const edit = async (...args) => {
@@ -1465,12 +1464,12 @@ test('담당 한 명 지정과 마일스톤 날짜·완료·완료 취소에 원
     { op: 'task_edit_fields', task_id: '7', assignee: '담당 가', expect_assignee: '' });
   assert.deepEqual(await edit('edit-task', '7', '--assignee', '담당 나', '--expect-assignee', '가,  나', '--status', 'doing', '--expect-status', 'todo:null'),
     { op: 'task_edit_fields', task_id: '7', assignee: '담당 나', expect_assignee: '가,  나', status: 'doing', expect_status: 'todo:null' });
-  const base = { op: 'milestone_edit_checked', milestone_id: '7', expect_rev: 12 };
-  assert.deepEqual(await edit('edit-milestone', '7', '--date', '2027-02-01', '--expect', '2027-01-31'),
+  const base = { op: 'milestone_edit', milestone_id: '987654321012' };
+  assert.deepEqual(await edit('edit-milestone', '987654321012', '--date', '2027-02-01', '--expect', '2027-01-31'),
     { ...base, field: 'date', value: '2027-02-01', expect: '2027-01-31' });
-  assert.deepEqual(await edit('edit-milestone', '7', '--done-on', '2020-01-01', '--expect', 'none'),
+  assert.deepEqual(await edit('edit-milestone', '987654321012', '--done-on', '2020-01-01', '--expect', 'none'),
     { ...base, field: 'done_on', value: '2020-01-01', expect: '' });
-  assert.deepEqual(await edit('edit-milestone', '7', '--done-on', 'none', '--expect', '2020-01-01'),
+  assert.deepEqual(await edit('edit-milestone', '987654321012', '--done-on', 'none', '--expect', '2020-01-01'),
     { ...base, field: 'done_on', value: '', expect: '2020-01-01' });
   for (const args of [
     ['edit-task', '7', '--assignee', '가', '--assignee', '나', '--expect-assignee', ''],
@@ -1482,24 +1481,24 @@ test('담당 한 명 지정과 마일스톤 날짜·완료·완료 취소에 원
     ['edit-milestone', '7', '--date', 'none', '--expect', '2027-01-01'],
     ['edit-milestone', '7', '--date', '2027-01-01', '--done-on', 'none', '--expect', 'none'],
   ]) assert.equal((await runWs(args, { home })).code, 1);
-  assert.equal(requests.length, 8);
+  assert.equal(requests.length, 5);
 });
 
 test('edit-task는 바꾸는 항목만 비교하고 원래 라벨 순서와 공백, 날짜 쌍, 빈 알림을 보낸다', async t => {
-  const record = { id: 8, title: ' 제목 ', labels: ['나', '  가 '], start_date: '2027-01-01' };
+  const record = { id: 987654321012, title: ' 제목 ', labels: ['Web', '  가 ', 'api'], start_date: '2027-01-01' };
   const { url, requests } = await withServer(t, ({ body }, res) => {
     if (body.op === 'get') return json(res, { ok: true, data: { kind: 'task', record } });
     if (body.op === 'reminders') return json(res, { ok: true, data: { reminders: [] } });
-    json(res, { ok: true, data: { id: 8, reminder: null } });
+    json(res, { ok: true, data: { id: 987654321012, reminder: null } });
   });
   const home = makeHome(t);
   setUrl(home, url);
-  const r = await runWs(['edit-task', '8', '--label', '가', '--title', '수정', '--due', '', '--remind-at', 'none'], { home });
+  const r = await runWs(['edit-task', '987654321012', '--label', '가', '--title', '수정', '--due', '', '--remind-at', 'none'], { home });
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(requests.map(r => r.body), [
-    { op: 'get', kind: 'task', id: 8 },
-    { op: 'reminders', task_id: '8', all: true },
-    { op: 'task_edit_fields', task_id: '8', labels: ['가'], expect_labels: record.labels, title: '수정', expect_title: record.title,
+    { op: 'get', kind: 'task', id: 987654321012 },
+    { op: 'reminders', task_id: '987654321012', all: true },
+    { op: 'task_edit_fields', task_id: '987654321012', labels: ['가'], expect_labels: record.labels, title: '수정', expect_title: record.title,
       due_date: '', expect_start_date: record.start_date, expect_due_date: null, remind_at: 'none', expect_remind_at: null },
   ]);
 });
@@ -1518,25 +1517,23 @@ test('판단에 쓴 get 결과와 명시한 원문이 있으면 다시 읽지 �
   for (const [kind, fields, args, expected] of [
     ['task', { title: '이전' }, ['--title', '수정', '--label', '가', '--body', '수정', '--expect-body-file', original,
       '--remind-at', 'none', '--expect-remind-at', reminder, '--status', 'doing', '--expect-status', 'todo:null'],
-    { op: 'task_edit_fields', task_id: '8', title: '수정', expect_title: '이전', labels: ['가'], expect_labels: [],
+    { op: 'task_edit_fields', task_id: '987654321012', title: '수정', expect_title: '이전', labels: ['가'], expect_labels: [],
       replace_body: '수정', expect_body: '원문\n', remind_at: 'none', expect_remind_at: reminder, status: 'doing', expect_status: 'todo:null' }],
-    ['project', { org_id: 4, end_date: '2027-01-02' }, ['--org', '', '--end', ''],
-    { op: 'project_edit_checked', project_id: '8', org_id: '', expect_org_id: 4, end_date: '', expect_end_date: '2027-01-02', expect_start_date: null }],
-    ['milestone', { done_on: null, rev: 0 }, ['--done-on', '2027-02-01', '--expect', 'none'],
-    { op: 'milestone_edit_checked', milestone_id: '8', field: 'done_on', value: '2027-02-01', expect: '', expect_rev: 0 }],
+    ['project', { org_id: 123456789012, end_date: '2027-01-02' }, ['--org', '', '--end', ''],
+    { op: 'project_edit_checked', project_id: '987654321012', org_id: '', expect_org_id: 123456789012, end_date: '', expect_end_date: '2027-01-02', expect_start_date: null }],
   ]) {
-    writeFileSync(file, JSON.stringify({ kind, record: { id: 8, ...fields }, untrusted_text: { body: '사본' } }));
-    const r = await runWs(['edit-' + kind, '8', ...args, '--expect-file', file], { home });
+    writeFileSync(file, JSON.stringify({ kind, record: { id: 987654321012, ...fields }, untrusted_text: { body: '사본' } }));
+    const r = await runWs(['edit-' + kind, '987654321012', ...args, '--expect-file', file], { home });
     assert.equal(r.code, 1);
     assert.match(r.stderr, /다른 곳에서 바뀌었습니다/);
     assert.deepEqual(requests.at(-1).body, expected);
   }
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 2);
 });
 
 test('원본 파일이나 조회 결과가 맞지 않으면 쓰지 않는다', async t => {
-  const { url, requests } = await withServer(t, ({ body }, res) =>
-    json(res, { ok: true, data: { kind: body.kind, record: { id: 8, rev: '1' }, reminders: [{ task_id: 9, remind_at: '다른 알림' }] } }));
+  const { url, requests } = await withServer(t, (_, res) =>
+    json(res, { ok: true, data: { reminders: [{ task_id: 9, remind_at: '다른 알림' }] } }));
   const home = makeHome(t);
   setUrl(home, url);
   const file = join(home, 'get.json');
@@ -1546,15 +1543,14 @@ test('원본 파일이나 조회 결과가 맞지 않으면 쓰지 않는다', a
     ['edit-project', '8', '--title', 'x', '--expect-file', file],
     ['edit-project', '8', '--expect-file', file],
     ['edit-task', '8', '--title', 'x', '--expect-remind-at', 'none'],
-    ['edit-milestone', '8', '--done-on', '2027-02-01', '--expect', 'none'],
     ['edit-task', '8', '--remind-at', 'none'],
   ]) assert.equal((await runWs(args, { home })).code, 1);
-  assert.deepEqual(requests.map(r => r.body.op), ['get', 'reminders']);
+  assert.deepEqual(requests.map(r => r.body.op), ['reminders']);
 });
 
 test('이전 서버의 op 목록이 오면 ws 화면을 안내하고 이전 명령으로 재시도하지 않는다', async t => {
   const { url, requests } = await withServer(t, ({ body }, res) => {
-    if (body.op === 'get') return json(res, { ok: true, data: { kind: body.kind, record: { id: 8, rev: 1, title: '처음' } } });
+    if (body.op === 'get') return json(res, { ok: true, data: { kind: body.kind, record: { id: 8, title: '처음' } } });
     res.writeHead(422);
     res.end(JSON.stringify({ ok: false, message: 'op는 search, get, project_edit, task_edit, milestone_edit 중 하나입니다.' }));
   });
@@ -1563,11 +1559,10 @@ test('이전 서버의 op 목록이 오면 ws 화면을 안내하고 이전 명�
   for (const args of [
     ['edit-task', '8', '--title', '새 제목'],
     ['edit-project', '8', '--title', '새 제목'],
-    ['edit-milestone', '8', '--done-on', '2027-02-01', '--expect', 'none'],
   ]) {
     const r = await runWs(args, { home });
     assert.equal(r.code, 1);
     assert.match(r.stderr, /이전 버전.*ws 화면/);
   }
-  assert.deepEqual(requests.map(r => r.body.op), ['get', 'task_edit_fields', 'get', 'project_edit_checked', 'get', 'milestone_edit_checked']);
+  assert.deepEqual(requests.map(r => r.body.op), ['get', 'task_edit_fields', 'get', 'project_edit_checked']);
 });
