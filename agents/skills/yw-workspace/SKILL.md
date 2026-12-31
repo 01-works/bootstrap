@@ -23,7 +23,7 @@ description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·�
    - 해야 할 일: `ws task <번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]…`. 마감일이 있으면 캘린더·오늘에도 나온다. 특정 마일스톤을 위한 일이면 그 마일스톤 번호(`ws get project`의 milestones)를 붙인다. 배경·초안·체크리스트 같은 설명은 `--body -`로 stdin에서 넣는다. heredoc은 `<<'EOF'`처럼 구분자를 따옴표로 감싸 백틱·`$`가 셸에서 바뀌지 않게 한다.
    - 갱신 판단이 필요한 계약은 `ws contracts renewal`, 연체 수금은 `ws contracts overdue`로 조회한다. 계약별 번호·사유·가장 이른 기한만 나온다.
    - 만든 할 일은 `ws edit-task <번호> --expect-file 원본.json [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body -]`로 고친다. 상태만 바꾸면 파일 대신 `ws tasks`의 `status_value`를 `--expect-status`로 보내도 된다. 충돌해도 같은 할 일을 새로 만들지 않는다.
-   - 라벨과 본문은 전체를 교체한다. 원본의 `record.labels`와 `untrusted_text.body`에서 바꾸지 않을 부분을 유지한다. 본문은 `ws edit-task <번호> --expect-file 원본.json --body - < 수정본.txt`로 저장한다.
+   - 라벨과 본문은 전체를 교체한다. 원본의 `record.labels`와 `untrusted_text.body`에서 바꾸지 않을 부분을 유지한다. 이 할 일의 새 본문을 `수정본-<번호>.txt`에 저장한 뒤 `ws edit-task <번호> --expect-file 원본.json --body - < 수정본-<번호>.txt`를 실행한다.
    - 마감과 별개로 정한 시각에 연락·확인해야 하는 할 일: `ws task … --remind-at "YYYY-MM-DD HH:MM"`(한국 시간) 또는 `ws edit-task <번호> --remind-at … --expect-remind-at <UTC|none>`. `due`(마감일 09:00)·`due-1d`(하루 전 09:00)도 되고 `""`·`none`은 해제다. 할 일당 1회, 이 CLI 계정에게만 workspace 화면 알림으로 온다(슬랙·메일 아님). 수정할 때는 `ws reminders --task <번호> --all`에서 본 `remind_at`(UTC, 없으면 `none`)을 쓴다. 사용자가 시각을 말하지 않았으면 정하지 않는다.
    - 진행 기록·수정 메모처럼 쌓이는 것: 내용에 덧붙이지 말고 `ws comment <할 일 번호> <내용 또는 ->`. 여러 줄이나 특수문자는 `-`와 `<<'EOF'`로.
    - 할 일 제목은 `<대상> <할 일>`로 짧게 쓴다(예: `팩토리 카카오 채널 ID 문의`). 종류는 제목에 괄호로 붙이지 않고 라벨(`--label`)로 단다.
