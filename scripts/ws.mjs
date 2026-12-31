@@ -99,7 +99,7 @@ const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
 const EDIT_OPS = new Map([['task_edit', 'task_edit_fields'], ['project_edit', 'project_edit_checked']]);
 const WRITE_OPS = new Set([...EDIT_OPS.keys(), 'project', 'note', 'milestone', 'milestone_edit', 'task', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
-  'portfolio_edit', 'portfolio_publish', 'portfolio_undo']);
+  'portfolio_edit', 'portfolio_publish', 'portfolio_undo', 'portfolio_upload']);
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'canceled'];
 // What `ws quote status` may move a quote to: a quote is a draft only when made (create, copy).
 const QUOTE_MOVES = ['sent', 'accepted', 'canceled'];
@@ -579,7 +579,7 @@ function token(url, env) {
   if (r.error) fail(`cloudflared를 실행하지 못했습니다(${r.error.code ?? r.error.message}).`);
   const t = r.status === 0 ? r.stdout.trim() : '';
   if (!t) fail(LOGIN, 2);
-  if (/[^\x21-\x7e]/.test(t)) fail('로그인 토큰 형식이 잘못되었습니다. ws login <workspace 주소>로 다시 로그인하세요.');
+  if (/[^\x21-\x7e]/.test(t)) fail('로그인 토큰 형식이 잘못되었습니다. ws login <workspace 주소>로 다시 로그인하세요.', 2);
   return t;
 }
 
@@ -667,6 +667,13 @@ function decorate(baseUrl, body, data, workOnly) {
 
 const isTimeout = (e) => e?.name === 'TimeoutError'
   || [e?.code, e?.cause?.code].some((c) => c === 'UND_ERR_CONNECT_TIMEOUT' || c === 'UND_ERR_HEADERS_TIMEOUT' || c === 'UND_ERR_BODY_TIMEOUT');
+const CHECK_SAVE = '저장됐을 수 있으니 조회 후 재시도하세요.';
+function connectionError(e) {
+  // Fetch messages can include the token. Keep only a machine-readable cause code.
+  const code = e.cause?.code;
+  const suffix = typeof code === 'string' && /^[A-Z0-9_]+$/.test(code) ? `(${code})` : '';
+  return isTimeout(e) ? `응답 시간이 초과되었습니다${suffix}` : `workspace에 연결하지 못했습니다${suffix}. 네트워크와 서버 주소를 확인하세요`;
+}
 
 // ---- drive-upload ----------------------------------------------------------------------------------------------
 // The server (workspace docs/workspace/drive.md §7.1) checks the account, the private folder, the quota and duplicates,
@@ -772,7 +779,7 @@ async function driveRequest(url, tok, body, chunk) {
     if (res.status === 401 || (res.status >= 300 && res.status < 400)) fail(LOGIN, 2);
     text = await res.text();
   } catch (e) {
-    return { retry: true, message: isTimeout(e) ? '응답 시간 초과' : 'workspace 연결 실패. 네트워크와 서버 주소를 확인하세요' };
+    return { retry: true, message: connectionError(e), checkSave: body.create !== false };
   }
   let out;
   try { out = JSON.parse(text); } catch { /* proxy error page */ }
@@ -789,8 +796,8 @@ async function driveRequest(url, tok, body, chunk) {
   fail(message);
 }
 
-async function waitForRetry(failures, message) {
-  if (failures > RETRIES) fail(`${message}. 같은 명령을 다시 실행하면 이어 올립니다.`);
+async function waitForRetry(failures, message, checkSave = false) {
+  if (failures > RETRIES) fail(`${message}. ${checkSave ? CHECK_SAVE + ' ' : ''}같은 명령을 다시 실행하면 이어 올립니다.`);
   note(`${message} — 잠시 뒤 이어 올립니다(${failures}/${RETRIES}).`);
   await sleep(RETRY_MS * failures);
 }
@@ -798,7 +805,7 @@ async function waitForRetry(failures, message) {
 async function drivePlan(url, tok, target, files) {
   for (let failures = 0; ; failures++) {
     const r = await driveRequest(url, tok, { op: 'drive_plan', ...target, files });
-    if (r.retry) { await waitForRetry(failures + 1, r.message); continue; }
+    if (r.retry) { await waitForRetry(failures + 1, r.message, r.checkSave); continue; }
     const rows = r.data.files;
     const expected = new Set(files.map((f) => f.name));
     if (!Array.isArray(rows) || rows.length !== files.length
@@ -826,7 +833,7 @@ async function uploadOne(url, tok, target, f) {
   try {
     for (;;) {
       const s = await driveRequest(url, tok, start);
-      if (s.retry) { await waitForRetry(++failures, `${f.name}: ${s.message}`); continue; }
+      if (s.retry) { await waitForRetry(++failures, `${f.name}: ${s.message}`, s.checkSave); continue; }
       let d = s.data;
       while (d.status === 'upload') {
         if (!Number.isSafeInteger(d.offset) || d.offset < 0 || d.offset >= f.size
@@ -843,7 +850,7 @@ async function uploadOne(url, tok, target, f) {
         const r = await driveRequest(url, tok, bytes, d);
         if (r.retry) {
           if (r.offset === undefined || r.offset <= furthest) {
-            await waitForRetry(++failures, `${f.name}: ${r.message}`);
+            await waitForRetry(++failures, `${f.name}: ${r.message}`, r.checkSave);
           }
           if (r.offset === undefined) break;
           d.offset = r.offset;
@@ -933,13 +940,7 @@ try {
   if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
   text = await res.text();
 } catch (e) {
-  if (isTimeout(e)) {
-    if (WRITE_OPS.has(body.op)) fail('응답이 시간 초과되었습니다. 저장됐을 수 있으니 조회 후 재시도하세요.');
-    fail('응답 시간이 초과되었습니다.');
-  }
-  // Never print fetch errors: they can include the token.
-  if (body.op === 'credits_sync') fail('연결하지 못했습니다. 저장됐을 수 있습니다.');
-  fail('workspace에 연결하지 못했습니다. 네트워크와 서버 주소를 확인하세요.');
+  fail(`${connectionError(e)}.${WRITE_OPS.has(body.op) ? ' ' + CHECK_SAVE : ''}`);
 }
 let out;
 if (body.op === 'credits_sync') {

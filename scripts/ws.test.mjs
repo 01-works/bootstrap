@@ -623,23 +623,57 @@ test('줄바꿈이 섞인 로그인 토큰은 조회·저장·Drive 모두 요�
   const dir = mediaDir(home, { 'a.jpg': 'ok' });
   for (const args of [['tasks'], ['note', '1', '메모'], [...driveArgs, dir]]) {
     const r = await runWs(args, { home, env: { WS_DRIVE_RETRY_MS: '1' } });
-    assert.equal(r.code, 1);
+    assert.equal(r.code, 2);
     assert.doesNotMatch(r.stdout + r.stderr, /private|TypeError/);
     assert.match(r.stderr, /토큰.*ws login/);
   }
   assert.equal(requests.length, 0);
 });
 
-test('일반 요청과 Drive는 fetch 예외를 그대로 출력하지 않는다', async t => {
+test('일반 요청과 Drive는 fetch 예외에서 원인 코드만 표시한다', async t => {
   const home = makeHome(t);
   setUrl(home, 'private invalid url');
   const dir = mediaDir(home, { 'a.jpg': 'ok' });
-  for (const args of [['tasks'], [...driveArgs, dir]]) {
+  for (const [args, write] of [[['tasks'], false], [[...driveArgs, '--dry-run', dir], false], [[...driveArgs, dir], true]]) {
     const r = await runWs(args, { home, env: { WS_DRIVE_RETRY_MS: '1' } });
     assert.equal(r.code, 1);
-    assert.doesNotMatch(r.stderr, /private|ERR_INVALID_URL|TypeError/);
-    assert.match(r.stderr, /네트워크와 서버 주소/);
+    assert.doesNotMatch(r.stderr, /private|TypeError/);
+    assert.match(r.stderr, /\(ERR_INVALID_URL\).*네트워크와 서버 주소/);
+    assert.equal(r.stderr.includes('저장됐을 수 있으니 조회 후 재시도'), write);
   }
+});
+
+test('연결 오류는 대문자·숫자·밑줄로만 된 cause.code를 허용하고 예외 원문을 숨긴다', async t => {
+  const home = makeHome(t);
+  setUrl(home, 'https://workspace.invalid');
+  const preload = join(home, 'fetch.cjs');
+  writeFileSync(preload, `global.fetch = async () => {
+    throw Object.assign(new Error('private'), { code: 'OUTER', cause: { code: process.env.TEST_CODE } });
+  };`);
+  for (const code of ['ENOTFOUND', 'ERR_TLS_CERT_ALTNAME_INVALID', 'TLS_1', 'BAD-CODE', 'BAD\nTOKEN', 'lowercase', '']) {
+    const r = await runWs(['tasks'], { home, env: { NODE_OPTIONS: `--require="${preload}"`, TEST_CODE: code } });
+    assert.equal(r.code, 1);
+    const suffix = ['ENOTFOUND', 'ERR_TLS_CERT_ALTNAME_INVALID', 'TLS_1'].includes(code) ? `(${code})` : '';
+    assert.equal(r.stderr, `ws: workspace에 연결하지 못했습니다${suffix}. 네트워크와 서버 주소를 확인하세요.\n`);
+  }
+});
+
+test('응답 도중 연결이 끊기면 쓰기에만 조회 후 재시도를 안내하고 다시 보내지 않는다', async t => {
+  const { url, requests } = await withServer(t, (_, res) => {
+    res.writeHead(200);
+    res.write('{"ok":', () => res.destroy());
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const file = join(home, 'a.jpg');
+  writeFileSync(file, 'picture');
+  for (const args of [['tasks'], ['note', '1', '메모'], ['edit-task', '8', '--status', 'done', '--expect-status', 'todo:null'], ['portfolio', 'upload', file]]) {
+    const r = await runWs(args, { home });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /\((UND_ERR_SOCKET|ECONNRESET)\)/);
+    assert.equal(r.stderr.includes('저장됐을 수 있으니 조회 후 재시도'), args[0] !== 'tasks');
+  }
+  assert.equal(requests.length, 4);
 });
 
 test('쓰기 명령의 HTTP 응답 시간 초과는 저장 여부 안내, 읽기는 일반 시간 초과', async (t) => {
@@ -905,7 +939,8 @@ test('credits-sync: HTTP 200과 ok:true만 성공이고, 서버 문구를 옮기
     const got = await runWs(['credits-sync'], { home, input });
     assert.equal(got.code, 1, JSON.stringify(reply));
     assert.equal(got.stdout, '');
-    assert.match(got.stderr, /^ws: (크레딧 현황이 저장됐는지 확인하지 못했습니다\(HTTP \d+\)|연결하지 못했습니다\. 저장됐을 수 있습니다)\.\n$/);
+    if (reply) assert.match(got.stderr, /^ws: 크레딧 현황이 저장됐는지 확인하지 못했습니다\(HTTP \d+\)\.\n$/);
+    else assert.match(got.stderr, /^ws: workspace에 연결하지 못했습니다(\([A-Z0-9_]+\))?\. 네트워크와 서버 주소를 확인하세요\. 저장됐을 수 있으니 조회 후 재시도하세요\.\n$/);
     assert.equal(requests.length, before + 1, '한 번만 보낸다');
   }
   for (const status of [302, 401]) {
@@ -921,7 +956,7 @@ test('credits-sync: HTTP 200과 ok:true만 성공이고, 서버 문구를 옮기
 
   writeFileSync(join(home, 'bin/cloudflared'), `#!/bin/sh\nprintf '${leak}\\n${leak}'\n`); // a token fetch refuses and quotes
   const bad = await runWs(['credits-sync'], { home, input });
-  assert.equal(bad.code, 1);
+  assert.equal(bad.code, 2);
   assert.ok(!bad.stderr.includes(leak), bad.stderr);
 });
 
