@@ -21,6 +21,8 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
                                                --work는 Google 캘린더 일정을 빼고 업무 항목만
   ws project "<이름>" [--org <거래처 번호>] [--status proposal|active|hold|done|dropped] [--start <날짜>] [--end <날짜>]
                                                이름만 주면 거래처 없이 제안 중으로 생성. 같은 이름은 기존 번호를 확인
+  edit-project·edit-milestone·edit-task 공통: --expect-file <처음 읽은 ws get 결과 JSON 파일>
+                                               항목별 원문 옵션을 우선하고, 파일이 없으면 빠진 값은 편집 직전에 조회
   ws edit-project <번호> [--title <이름>] [--org <거래처 번호>] [--status <상태>] [--start <날짜>] [--end <날짜>]
                                                상태는 project와 같음. 거래처·시작일·종료일은 ""로 지움
   ws note <프로젝트 번호> <내용…>               프로젝트 메모 끝에 "- YYYY-MM-DD 내용" 한 줄
@@ -36,10 +38,11 @@ const USAGE = `workspace(프로젝트·할 일·계약·공고·거래처)의 �
                                                --assignee: 이 할 일을 볼 수 있는 활성 계정 한 명의 정확한 이름. 배정 시 화면 알림 가능.
                                                --expect-assignee: ws get task의 record.assignee 또는 ws tasks의 assignee 전체. null이면 "". 충돌 시 전체 편집 취소.
                                                --status에는 --expect-status 필수: ws get task의 record.status_value 또는 ws tasks에서 읽은 status_value. 충돌하면 전체 변경 취소
-                                               --expect-body-file: 편집에 쓴 원문 그대로(끝 개행 포함). 지원 서버는 원문이 달라지면 저장 거절
+                                               --expect-body-file: 편집에 쓴 원문 그대로(끝 개행 포함). 원문이 달라지면 저장 거절
                                                --remind-at: 이 계정에만 보이는 1회 알림(workspace 화면의 알림, 누르면 할 일로).
                                                "YYYY-MM-DD HH:MM"(한국 시간), YYYY-MM-DD(그날 09:00), due(마감일 09:00),
                                                due-1d(마감 하루 전 09:00), ""·none(해제). 마감일과 별개, 마감 없어도 됨
+                                               --expect-remind-at: ws reminders --task <번호> --all의 remind_at(UTC), 없으면 none
   ws reminders [--all] [--task <할 일 번호>]    내 할 일 알림(기본 아직 안 온 것, 빠른 순). --all은 지난 것도
   ws comment <할 일 번호> <내용…>               할 일에 댓글(진행 기록·수정 메모)
                                                task·edit-task의 --body와 comment의 -는 stdin에서 읽음(마크다운)
@@ -94,7 +97,8 @@ const envMs = (name, fallback) => {
 };
 const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
-const WRITE_OPS = new Set(['project', 'project_edit', 'note', 'milestone', 'milestone_edit', 'task', 'task_edit', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
+const EDIT_OPS = new Map([['task_edit', 'task_edit_fields'], ['project_edit', 'project_edit_checked'], ['milestone_edit', 'milestone_edit_checked']]);
+const WRITE_OPS = new Set([...EDIT_OPS.keys(), 'project', 'note', 'milestone', 'task', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
   'portfolio_edit', 'portfolio_publish', 'portfolio_undo']);
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'canceled'];
 // What `ws quote status` may move a quote to: a quote is a draft only when made (create, copy).
@@ -379,12 +383,12 @@ function request(cmd, args) {
       return { op: 'note', project_id: args[0], text: args.slice(1).join(' ') };
     case 'edit-milestone': {
       const usage = 'ws edit-milestone <번호> (--date <YYYY-MM-DD> | --done-on <YYYY-MM-DD|none>) --expect <원래 날짜|none>';
-      const { opts, left } = options(args.slice(1), ['--date', '--done-on', '--expect'], usage);
+      const { opts, left } = options(args.slice(1), ['--date', '--done-on', '--expect', '--expect-file'], usage);
       const done = opts['done-on'] !== undefined;
       const value = done ? opts['done-on'] : opts.date;
       const valid = (v) => DAY.test(v) || (done && v === 'none');
-      if (args.length !== 5 || left.length || !/^[1-9]\d*$/.test(args[0]) || !valid(value) || !valid(opts.expect)) fail(usage);
-      return { op: 'milestone_edit', milestone_id: args[0], field: done ? 'done_on' : 'date',
+      if (args.length !== (opts['expect-file'] ? 7 : 5) || left.length || !/^[1-9]\d*$/.test(args[0]) || !valid(value) || !valid(opts.expect)) fail(usage);
+      return { op: 'milestone_edit', expectFile: opts['expect-file'], milestone_id: args[0], field: done ? 'done_on' : 'date',
         value: value === 'none' ? '' : value, expect: opts.expect === 'none' ? '' : opts.expect };
     }
     case 'milestone':
@@ -408,12 +412,12 @@ function request(cmd, args) {
       const usage = edit ? 'ws edit-project <번호> [--title <이름>] [--org <번호>] [--status <상태>] [--start <날짜>] [--end <날짜>]'
         : 'ws project "<이름>" [--org <번호>] [--status <상태>] [--start <날짜>] [--end <날짜>]';
       const names = ['--org', '--status', '--start', '--end'];
-      if (edit) names.push('--title');
+      if (edit) names.push('--title', '--expect-file');
       const { opts, left } = options(args.slice(1), names, usage);
-      if (left.length || (edit ? !ID.test(args[0]) || !Object.keys(opts).length : !args[0]?.trim() || args[0].startsWith('--'))) fail(usage);
+      if (left.length || (edit ? !ID.test(args[0]) || !Object.keys(opts).some(k => k !== 'expect-file') : !args[0]?.trim() || args[0].startsWith('--'))) fail(usage);
       if (opts.org && !ID.test(opts.org)) fail(usage);
       if ([opts.start, opts.end].some(v => v && !DAY.test(v))) fail(usage);
-      return { ...(edit ? { op: 'project_edit', project_id: args[0], title: opts.title } : { op: 'project', title: args[0] }),
+      return { ...(edit ? { op: 'project_edit', expectFile: opts['expect-file'], project_id: args[0], title: opts.title } : { op: 'project', title: args[0] }),
         org_id: opts.org, status: opts.status, start_date: opts.start, end_date: opts.end };
     }
     case 'task': {
@@ -432,7 +436,7 @@ function request(cmd, args) {
     }
     case 'edit-task': {
       const usage = 'ws edit-task <할 일 번호> [--assignee <이름> --expect-assignee <원래 담당>] [--title <제목>] [--start <YYYY-MM-DD 또는 "">] [--due <YYYY-MM-DD 또는 "">] [--label <이름>]… [--status todo|doing|done|canceled --expect-status <조회한 status_value>] [--body <내용 또는 -> [--expect-body-file <원문 파일>]] [--remind-at <"YYYY-MM-DD HH:MM"|due|due-1d|none 또는 "">] (라벨은 전체를 바꿈)';
-      const { opts, left } = options(args.slice(1), ['--assignee', '--expect-assignee', '--title', '--start', '--due', '--label', '--status', '--expect-status', '--body', '--expect-body-file', '--remind-at'], usage, ['--label', '--assignee', '--expect-assignee']);
+      const { opts, left } = options(args.slice(1), ['--assignee', '--expect-assignee', '--title', '--start', '--due', '--label', '--status', '--expect-status', '--body', '--expect-body-file', '--remind-at', '--expect-file', '--expect-remind-at'], usage, ['--label', '--assignee', '--expect-assignee']);
       const assignee = opts.assignee?.[0]?.trim();
       if (opts.assignee && (opts.assignee.length !== 1 || !assignee)) fail(usage);
       const expectedAssignees = opts['expect-assignee'];
@@ -442,11 +446,13 @@ function request(cmd, args) {
       const { title, start, due, label: labels, status } = opts;
       if (start && !DAY.test(start)) fail(usage);
       const remind = opts['remind-at'];
+      const expectReminder = opts['expect-remind-at'];
+      if (expectReminder !== undefined && remind === undefined) fail(usage);
       if (status !== undefined && !TASK_STATUSES.includes(status)) fail(usage);
       const expectStatus = opts['expect-status'];
       if (status === undefined && expectStatus !== undefined) fail(usage);
       if (status && !expectStatus?.trim()) fail('ws get task <번호>의 record.status_value 또는 ws tasks의 status_value를 --expect-status로 함께 보내세요.');
-      if (args.length < 1 || left.length || [assignee, title, start, due, labels, status, opts.body, remind].every((v) => v === undefined)) fail(usage); // before stdin is read
+      if (!ID.test(args[0]) || left.length || [assignee, title, start, due, labels, status, opts.body, remind].every((v) => v === undefined)) fail(usage); // before stdin is read
       const path = opts['expect-body-file'];
       let expected;
       if (path !== undefined) {
@@ -456,7 +462,10 @@ function request(cmd, args) {
       const body = bodyOf(opts.body, usage);
       // A truncated read (`ws get task` from an older server) must not be saved back over the whole body.
       if (body?.trimEnd().endsWith('…(잘림)')) fail('잘린 내용은 저장하지 않습니다(…(잘림)). ws get task <할 일 번호>로 전체 내용을 다시 읽어 고쳐 주세요.');
-      return { op: 'task_edit', task_id: args[0], ...(assignee ? { assignee, expect_assignee: expectedAssignees[0] } : {}), ...(title ? { title } : {}), ...(start !== undefined ? { start_date: start } : {}), ...(due !== undefined ? { due_date: due } : {}), ...(labels ? { labels } : {}), ...(status ? { status, expect_status: expectStatus } : {}), ...(body ? { replace_body: body, expect_body: expected } : {}), ...(remind !== undefined ? { remind_at: remind } : {}) };
+      return { op: 'task_edit', task_id: args[0], expectFile: opts['expect-file'],
+        expect_remind_at: expectReminder === 'none' ? null : expectReminder,
+        title, start_date: start, due_date: due, labels, status, expect_status: expectStatus,
+        assignee, expect_assignee: expectedAssignees?.[0], replace_body: body, expect_body: expected, remind_at: remind };
     }
     case 'reminders': {
       const usage = 'ws reminders [--all] [--task <할 일 번호>]';
@@ -835,60 +844,126 @@ async function driveUpload(args) {
 }
 
 const [cmd, ...rest] = process.argv.slice(2);
-// drive-upload ends the process itself once its result is written; it never reaches the single request below.
+// drive-upload ends the process itself once its result is written; it never reaches the CLI requests below.
 if (cmd === 'drive-upload') { await driveUpload(rest); await new Promise(() => {}); }
 const workOnly = cmd === 'schedule' && rest.includes('--work');
-const body = request(cmd, rest);
+const { expectFile, ...body } = request(cmd, rest);
 const url = base();
 // credits-sync may be run from a shell that holds other tokens: cloudflared gets only what it needs.
 const childEnv = body.op === 'credits_sync'
   ? Object.fromEntries(['HOME', 'PATH', 'USER', 'LOGNAME', 'TMPDIR'].filter((k) => k in process.env).map((k) => [k, process.env[k]]))
   : process.env;
-let res; let text;
-try {
-  // `out` is where this computer keeps the picture; the server does not hear of it. A picture goes up as its bytes.
-  const { out: _out, bytes, ...sent } = body;
-  // An older server must reject the entire edit instead of silently ignoring expect_status.
-  if (sent.op === 'task_edit' && sent.assignee !== undefined) sent.op = 'task_assign';
-  else if (sent.op === 'task_edit' && sent.expect_status !== undefined) sent.op = 'task_edit_checked';
-  res = await fetch(`${url}/api/cli${bytes ? '/portfolio-image' : ''}`, {
-    method: bytes ? 'PUT' : 'POST', redirect: 'manual',
-    headers: { 'cf-access-token': token(url, childEnv), 'content-type': bytes ? 'application/octet-stream' : 'application/json', 'x-workspace-cli': '1' },
-    body: bytes ?? JSON.stringify(body.op === 'quote_render' ? { op: body.op, id: body.id } : sent),
-    signal: AbortSignal.timeout(SLOW_OPS.has(body.op) ? RENDER_TIMEOUT : HTTP_TIMEOUT),
-  });
-  // Access answers an ended session with a redirect to its login page, the app with 401.
-  if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
-  text = await res.text();
-} catch (e) {
-  if (isTimeout(e)) {
-    if (WRITE_OPS.has(body.op)) fail('응답이 시간 초과되었습니다. 저장됐을 수 있으니 조회 후 재시도하세요.');
-    fail('응답 시간이 초과되었습니다.');
+const accessToken = token(url, childEnv);
+
+async function call(body) {
+  let res; let text;
+  try {
+    // `out` is where this computer keeps the picture; the server does not hear of it. A picture goes up as its bytes.
+    const { out: _out, bytes, ...sent } = body;
+    sent.op = EDIT_OPS.get(body.op) ?? body.op;
+    res = await fetch(`${url}/api/cli${bytes ? '/portfolio-image' : ''}`, {
+      method: bytes ? 'PUT' : 'POST', redirect: 'manual',
+      headers: { 'cf-access-token': accessToken, 'content-type': bytes ? 'application/octet-stream' : 'application/json', 'x-workspace-cli': '1' },
+      body: bytes ?? JSON.stringify(body.op === 'quote_render' ? { op: body.op, id: body.id } : sent),
+      signal: AbortSignal.timeout(SLOW_OPS.has(body.op) ? RENDER_TIMEOUT : HTTP_TIMEOUT),
+    });
+    // Access answers an ended session with a redirect to its login page, the app with 401.
+    if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
+    text = await res.text();
+  } catch (e) {
+    if (isTimeout(e)) {
+      if (WRITE_OPS.has(body.op)) fail('응답이 시간 초과되었습니다. 저장됐을 수 있으니 조회 후 재시도하세요.');
+      fail('응답 시간이 초과되었습니다.');
+    }
+    // fetch quotes a malformed token in its message.
+    if (body.op === 'credits_sync') fail('연결하지 못했습니다. 저장됐을 수 있습니다.');
+    fail(`연결하지 못했습니다: ${e.cause?.code ?? e.message}`);
   }
-  // fetch quotes a malformed token in its message.
-  if (body.op === 'credits_sync') fail('연결하지 못했습니다. 저장됐을 수 있습니다.');
-  fail(`연결하지 못했습니다: ${e.cause?.code ?? e.message}`);
+  let out;
+  if (body.op === 'credits_sync') {
+    // Only HTTP 200 with ok:true is a save. Nothing the server wrote is printed, and nothing is sent again.
+    try { out = JSON.parse(text); } catch { /* reported below */ }
+    if (res.status !== 200 || out?.ok !== true) fail(`크레딧 현황이 저장됐는지 확인하지 못했습니다(HTTP ${res.status}).`);
+    process.stdout.write(`${JSON.stringify({ checkedAt: body.snapshot.checkedAt, count: body.snapshot.accounts.length })}\n`);
+    process.exit(0);
+  }
+  try { out = JSON.parse(text); } catch { fail(res.status === 403 ? '이 계정은 workspace 관리자가 아닙니다(403).' : `응답을 읽지 못했습니다(${res.status}).`); }
+  if (!out?.ok) {
+    if (EDIT_OPS.has(body.op) && /^(op는 |unknown op|알 수 없는 op)/i.test(out?.message)) {
+      fail('이전 버전의 ws 서버는 이 편집을 지원하지 않습니다. ws 화면에서 고쳐 주세요.');
+    }
+    fail(out?.message ?? `실패했습니다(${res.status}).`);
+  }
+  return out.data;
 }
-let out;
-if (body.op === 'credits_sync') {
-  // Only HTTP 200 with ok:true is a save. Nothing the server wrote is printed, and nothing is sent again.
-  try { out = JSON.parse(text); } catch { /* reported below */ }
-  if (res.status !== 200 || out?.ok !== true) fail(`크레딧 현황이 저장됐는지 확인하지 못했습니다(HTTP ${res.status}).`);
-  process.stdout.write(`${JSON.stringify({ checkedAt: body.snapshot.checkedAt, count: body.snapshot.accounts.length })}\n`);
-  process.exit(0);
+
+async function originalRecord(kind, id, file) {
+  let data;
+  if (file) {
+    try { data = JSON.parse(readFileSync(file, 'utf8')); }
+    catch { fail('--expect-file에서 ws get 결과를 읽지 못했습니다.'); }
+  } else {
+    data = await call({ op: 'get', kind, id: Number(id) });
+  }
+  const record = fieldOf(data ?? {}, 'record');
+  if (data?.kind !== kind || String(record?.id) !== id) fail(`ws get ${kind} ${id} 결과를 확인해 주세요.`);
+  return { record, text: data.untrusted_text };
 }
-try { out = JSON.parse(text); } catch { fail(res.status === 403 ? '이 계정은 workspace 관리자가 아닙니다(403).' : `응답을 읽지 못했습니다(${res.status}).`); }
-if (!out?.ok) fail(out?.message ?? `실패했습니다(${res.status}).`);
+
+// Use the snapshot that informed the edit. Never refresh a supplied expectation on conflict.
+async function checkEdit(body, file) {
+  const kind = body.op.split('_')[0];
+  const id = body[kind + '_id'];
+  const last = kind === 'task' ? 'due_date' : 'end_date';
+  const dates = body.start_date !== undefined || body[last] !== undefined;
+  const needBody = body.replace_body !== undefined && body.expect_body === undefined;
+  if (file || kind !== 'task' || dates || needBody || body.title !== undefined || body.labels) {
+    const { record, text } = await originalRecord(kind, id, file);
+    if (kind === 'milestone') {
+      if (!Number.isSafeInteger(record.rev) || record.rev < 0) fail('마일스톤 판 번호가 없습니다. ws 화면에서 고쳐 주세요.');
+      body.expect_rev = record.rev;
+    }
+    if (body.title !== undefined) {
+      if (typeof record.title !== 'string') fail('원래 제목을 읽지 못했습니다.');
+      body.expect_title = record.title;
+    }
+    if (dates) {
+      body.expect_start_date = record.start_date ?? null;
+      body['expect_' + last] = record[last] ?? null;
+    }
+    if (body.labels) {
+      if (record.labels != null && !Array.isArray(record.labels)) fail('원래 라벨을 읽지 못했습니다.');
+      body.expect_labels = record.labels ?? [];
+    }
+    if (needBody) body.expect_body = text?.body ?? '';
+    if (body.org_id !== undefined) body.expect_org_id = record.org_id ?? null;
+    if (kind === 'project' && body.status !== undefined) {
+      if (typeof record.status !== 'string') fail('원래 상태를 읽지 못했습니다.');
+      body.expect_status = record.status;
+    }
+  }
+  if (body.remind_at !== undefined && body.expect_remind_at === undefined) {
+    const { reminders } = await call({ op: 'reminders', task_id: id, all: true }) ?? {};
+    if (!Array.isArray(reminders) || reminders.length > 1 ||
+        (reminders.length && (String(reminders[0]?.task_id) !== id || !reminders[0].remind_at))) {
+      fail('내 할 일 알림을 확인하지 못했습니다.');
+    }
+    body.expect_remind_at = reminders[0]?.remind_at ?? null;
+  }
+}
+
+if (EDIT_OPS.has(body.op)) await checkEdit(body, expectFile);
+const data = await call(body);
 if (body.op === 'quote_render') {
-  const saved = saveRendered(body, out.data);
+  const saved = saveRendered(body, data);
   if (saved.problems?.length) process.stderr.write(`${saved.problems.map((p) => `ws: 확인 필요: ${p}`).join('\n')}\n`);
   finishWith(saved.project_id ? { ...saved, web_url: page(url, 'projects', saved.project_id) } : saved, saved.problems?.length ? 1 : 0);
 } else if (body.op === 'portfolio_preview') {
-  finishWith(savePreview(body, out.data), 0);
-} else if ((body.op === 'task' || body.op === 'task_edit') && body.remind_at !== undefined && !Object.hasOwn(out.data ?? {}, 'reminder')) {
+  finishWith(savePreview(body, data), 0);
+} else if ((body.op === 'task' || body.op === 'task_edit') && body.remind_at !== undefined && !Object.hasOwn(data ?? {}, 'reminder')) {
   // A server from before 할 일 알림 ignores remind_at: the rest was saved, the reminder was not. Said, and exit 1.
   process.stderr.write('ws: 일부만 처리됨: 할 일은 저장됐지만 이 workspace 서버는 알림(--remind-at)을 지원하지 않아 알림은 정해지지 않았습니다. 서버를 업데이트한 뒤 ws edit-task <할 일 번호> --remind-at …으로 다시 정해 주세요.\n');
-  finishWith(decorate(url, body, out.data, workOnly), 1);
+  finishWith(decorate(url, body, data, workOnly), 1);
 } else {
-  process.stdout.write(`${JSON.stringify(decorate(url, body, out.data, workOnly), null, process.stdout.isTTY ? 2 : 0)}\n`);
+  process.stdout.write(`${JSON.stringify(decorate(url, body, data, workOnly), null, process.stdout.isTTY ? 2 : 0)}\n`);
 }
