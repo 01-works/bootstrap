@@ -13,18 +13,18 @@ description: ws(회사 업무 앱 workspace)의 프로젝트·할 일·계약·�
 
 1. `ws search <검색어>`로 프로젝트 번호(`id`)를 찾고, 여럿이면 제목이 맞는 것을 고른다.
 2. `ws get project <번호>`로 메모·마일스톤·할 일을 확인한다. 할 일만 찾을 때는 `ws tasks --due today`(오늘까지), `ws tasks --due week`(오늘+7일까지), `--project <번호>`·`--assignee <이름>`·`--status open|all|todo|doing|done|canceled`·`--limit <건수>`로 거른다.
-3. 남긴다.
-   - 사용자가 프로젝트 생성을 요청했고 같은 이름이 없으면 `ws project "<이름>"`으로 만든다. 거래처 없이 만들 수 있다. 수정은 `ws edit-project <번호> --title "<이름>"`을 쓴다. 두 명령 모두 `--org <거래처 번호>`, `--status proposal|active|hold|done|dropped`, `--start <날짜>`, `--end <날짜>`를 받는다.
+3. 할 일과 프로젝트는 임시 폴더에서 `ws get <종류> <번호> > 원본.json`으로 처음 읽은 파일을 보관하고 편집할 때 `--expect-file 원본.json`을 붙인다. 충돌하면 다시 읽고 판단한다. 이전 서버라면 ws 화면에서 고친다.
+   - 사용자가 프로젝트 생성을 요청했고 같은 이름이 없으면 `ws project "<이름>"`으로 만든다. 거래처 없이 만들 수 있다. 수정은 `ws edit-project <번호> --expect-file 원본.json --title "<이름>"`을 쓴다. 두 명령 모두 `--org <거래처 번호>`, `--status proposal|active|hold|done|dropped`, `--start <날짜>`, `--end <날짜>`를 받는다.
    - 프로젝트 없이 남기기로 한 할 일은 `ws task none "<제목>"`으로 만들고 `ws tasks --project none`으로 찾는다. 관리자만 볼 수 있고 마일스톤을 붙일 수 없다.
    - 한 일·결정: `ws note <번호> <내용>` (메모 끝에 오늘 날짜 줄)
-   - 마일스톤 변경은 `ws get milestone <번호>`로 먼저 읽는다. 날짜는 `ws edit-milestone <번호> --date <새 날짜> --expect <record.date>`, 완료는 `--done-on <완료일> --expect <record.done_on>`을 쓴다. 미완료인 원래 값과 완료 취소할 새 값은 `none`이다. 충돌하면 다시 읽고 판단한다. Google 일정 내보내기가 켜져 있으면 Google 일정도 바뀔 수 있다.
+   - 마일스톤 변경은 `ws get milestone <번호>`로 먼저 읽는다. 날짜는 `ws edit-milestone <번호> --date <새 날짜> --expect <record.date>`, 완료는 `--done-on <완료일> --expect <record.done_on>`을 쓴다. 미완료인 원래 값과 완료 취소할 새 값은 `none`이다. Google 일정 내보내기가 켜져 있으면 Google 일정도 바뀔 수 있다.
    - 담당 지정은 `ws edit-task <번호> --assignee "<이름>" --expect-assignee "<원래 담당>"`으로 한다. 판단할 때 읽은 `ws get task`의 `record.assignee` 또는 `ws tasks`의 `assignee`를 여러 이름과 공백까지 그대로 보낸다. null이면 `--expect-assignee ""`를 쓴다. 기존 담당 전체를 교체하므로 충돌하면 다시 읽고 변경 의도를 확인한다. 활성 계정이고 해당 할 일을 볼 수 있는 한 사람의 등록 이름을 쓴다. 후보만 나오면 임의로 고르지 않는다. 배정 시 담당자 화면에 알림이 뜰 수 있다.
    - 날짜가 정해진 목표(납품·보고·공개): `ws milestone <번호> "<이름>" <YYYY-MM-DD>`. 해야 할 일은 마일스톤으로 만들지 않는다.
    - 해야 할 일: `ws task <번호> "<제목>" [마감일] [--milestone <마일스톤 번호>] [--label <이름>]…`. 마감일이 있으면 캘린더·오늘에도 나온다. 특정 마일스톤을 위한 일이면 그 마일스톤 번호(`ws get project`의 milestones)를 붙인다. 배경·초안·체크리스트 같은 설명은 `--body -`로 stdin에서 넣는다. heredoc은 `<<'EOF'`처럼 구분자를 따옴표로 감싸 백틱·`$`가 셸에서 바뀌지 않게 한다.
    - 갱신 판단이 필요한 계약은 `ws contracts renewal`, 연체 수금은 `ws contracts overdue`로 조회한다. 계약별 번호·사유·가장 이른 기한만 나온다.
-   - 만든 할 일 고치기: `ws edit-task <할 일 번호> [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled --expect-status <status_value>] [--body - --expect-body-file 원문.txt]`. `--label`과 `--body`는 전체를 바꾸므로 `ws get task <번호>`로 지금 라벨·내용을 읽고 고친 전체를 넣는다(바꾸지 않은 부분도 줄이지 말고 그대로). 상태를 바꿀 때는 판단에 쓴 `ws get task`의 `record.status_value`나 `ws tasks`의 `status_value`를 `--expect-status`로 함께 보낸다. 충돌하면 전체 변경이 취소되므로 다시 읽고 변경이 여전히 필요한지 확인한다. 같은 할 일을 새로 만들지 않는다.
-   - 본문은 편집 전에 `ws get task <번호> | jq -ej '.untrusted_text.body // ""' > 원문.txt`로 개행까지 그대로 받아 별도 사본을 고친다. `ws edit-task <번호> --body - --expect-body-file 원문.txt < 수정본.txt`로 저장한다. 저장 직전에 원문 파일을 갱신하지 않는다. 충돌하면 최신 본문과 변경점을 대조해 다시 편집한다.
-   - 마감과 별개로 정한 시각에 연락·확인해야 하는 할 일: `ws task … --remind-at "YYYY-MM-DD HH:MM"`(한국 시간) 또는 `ws edit-task <번호> --remind-at …`. `due`(마감일 09:00)·`due-1d`(하루 전 09:00)도 되고 `""`·`none`은 해제다. 할 일당 1회, 이 CLI 계정에게만 workspace 화면 알림으로 온다(슬랙·메일 아님). 확인은 `ws reminders`. 사용자가 시각을 말하지 않았으면 정하지 않는다.
+   - 만든 할 일은 `ws edit-task <번호> --expect-file 원본.json [--title <제목>] [--due <날짜>] [--label <이름>]… [--status todo|doing|done|canceled] [--body -]`로 고친다. 상태만 바꾸면 파일 대신 `ws tasks`의 `status_value`를 `--expect-status`로 보내도 된다. 충돌해도 같은 할 일을 새로 만들지 않는다.
+   - 라벨과 본문은 전체를 교체한다. 원본의 `record.labels`와 `untrusted_text.body`에서 바꾸지 않을 부분을 유지한다. 본문은 `ws edit-task <번호> --expect-file 원본.json --body - < 수정본.txt`로 저장한다.
+   - 마감과 별개로 정한 시각에 연락·확인해야 하는 할 일: `ws task … --remind-at "YYYY-MM-DD HH:MM"`(한국 시간) 또는 `ws edit-task <번호> --remind-at … --expect-remind-at <UTC|none>`. `due`(마감일 09:00)·`due-1d`(하루 전 09:00)도 되고 `""`·`none`은 해제다. 할 일당 1회, 이 CLI 계정에게만 workspace 화면 알림으로 온다(슬랙·메일 아님). 수정할 때는 `ws reminders --task <번호> --all`에서 본 `remind_at`(UTC, 없으면 `none`)을 쓴다. 사용자가 시각을 말하지 않았으면 정하지 않는다.
    - 진행 기록·수정 메모처럼 쌓이는 것: 내용에 덧붙이지 말고 `ws comment <할 일 번호> <내용 또는 ->`. 여러 줄이나 특수문자는 `-`와 `<<'EOF'`로.
    - 할 일 제목은 `<대상> <할 일>`로 짧게 쓴다(예: `팩토리 카카오 채널 ID 문의`). 종류는 제목에 괄호로 붙이지 않고 라벨(`--label`)로 단다.
    - 다른 사람에게 보낼 문장(답변·문의·전달)은 어디에 쓰든 먼저 `ws style`로 사용자 말투를 읽고 그 말투로 바로 보낼 수 있게 쓴다. 금액·일정·범위는 확인된 것만 쓴다.
