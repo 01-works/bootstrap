@@ -265,8 +265,25 @@ test('edit-task: 편집 원문을 그대로 보내고 충돌하면 재조회·�
   const plain = await runWs(['edit-task', '8', '--body', '수정'], { home });
   assert.equal(plain.code, 1, plain.stderr);
   assert.match(plain.stderr, /ws get task 8 > 조회본.json/);
-  assert.match(plain.stderr, /ws edit-task 8 --body 수정 --expect-file 조회본.json/);
+  assert.match(plain.stderr, /ws edit-task 8 --expect-file 조회본\.json --body - < 수정본\.txt/);
   assert.equal(requests.length, 2);
+});
+
+test('편집 안내는 본문을 인용하지 않고 수정본 파일에서 한 번만 읽도록 한다', async t => {
+  const home = makeHome(t);
+  const body = "비공개첫줄 '인용'\n비공개끝줄";
+  for (const [args, flags] of [
+    [['--body', body, '--title', '새 제목'], "--title '새 제목' --expect-file 조회본.json"],
+    [['--title', '--body', '--body', '첫본문', '--body', body], '--title --body --expect-file 조회본.json'],
+    [['--expect-file', '원본.json', '--body', body, '--remind-at', 'due'], '--expect-file 원본.json --remind-at due --expect-remind-at "$remind_at"'],
+    [['--body', '-'], '--expect-file 조회본.json'],
+  ]) {
+    const r = await runWs(['edit-task', '8', ...args], { home, input: body });
+    assert.equal(r.code, 1);
+    assert.equal(r.stdout, '');
+    assert.doesNotMatch(r.stderr, /비공개|첫본문/);
+    assert.equal(r.stderr.trimEnd().split('\n').at(-1), `ws edit-task 8 ${flags} --body - < 수정본.txt`);
+  }
 });
 
 test('schedule --work: Google 캘린더 항목을 빼고 업무 항목에만 web_url을 붙인다', async (t) => {
@@ -1301,6 +1318,23 @@ test('quote: 명령별 요청 본문, 파일·stdin 입력, 프로젝트 링크,
   assert.equal(requests.length, sent);
 });
 
+test('견적·포트폴리오 JSON 오류는 파일이나 표준 입력의 일부도 인용하지 않는다', async t => {
+  const home = makeHome(t);
+  const input = 'private-draft';
+  const file = join(home, 'draft.json');
+  writeFileSync(file, input);
+  for (const args of [
+    ['quote', 'create', '7', file],
+    ['portfolio', 'edit', '-', '--revision', '3'],
+    ['portfolio', 'preview', 'p1', '--edits', '-', '--out', join(home, 'out.jpg')],
+  ]) {
+    const r = await runWs(args, { home, input });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /JSON이 아닙니다/);
+    assert.doesNotMatch(r.stderr, /private/);
+  }
+});
+
 test('portfolio: 명령별 요청 본문, 사진 올리기와 미리보기 파일, 잘못된 인자는 요청 없이 거절', async (t) => {
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
   const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: req.body?.op === 'portfolio_preview' ? { jpeg: jpeg.toString('base64'), problems: ['넘침'] } : { revision: 4 } }));
@@ -1531,7 +1565,7 @@ test('원본 파일·비교값이 없거나 대상이 다르면 인증 전에 �
   ]) assert.equal((await runWs(args, { home })).code, 1);
   for (const [kind, flag, value] of [
     ['task', '--title', '새 제목'], ['task', '--label', '개발'], ['task', '--due', ''], ['task', '--start', ''],
-    ['task', '--body', '-'], ['task', '--status', 'done'], ['task', '--assignee', '담당'],
+    ['task', '--status', 'done'], ['task', '--assignee', '담당'],
     ['project', '--title', '제목'], ['project', '--status', 'hold'], ['project', '--org', ''], ['project', '--end', ''],
   ]) {
     const r = await runWs(['edit-' + kind, '8', flag, value], { home });
@@ -1539,7 +1573,7 @@ test('원본 파일·비교값이 없거나 대상이 다르면 인증 전에 �
     assert.match(r.stderr, /^ws: 처음 읽은 파일이 있으면 --expect-file .*다시 실행하세요\. 파일이 없을 때만 새로 읽으세요\./);
     assert.ok(r.stderr.includes(`ws get ${kind} 8 > 조회본.json`), r.stderr);
     assert.ok(r.stderr.includes(`ws edit-${kind} 8 ${flag} `), r.stderr);
-    assert.ok(r.stderr.trimEnd().endsWith(' --expect-file 조회본.json' + (flag === '--body' ? ' < 수정본.txt' : '')), r.stderr);
+    assert.ok(r.stderr.trimEnd().endsWith(' --expect-file 조회본.json'), r.stderr);
   }
   const mixed = await runWs(['edit-task', '8', '--title', "a'b $x", '--due', '', '--remind-at', 'due'], { home });
   assert.equal(mixed.code, 1);

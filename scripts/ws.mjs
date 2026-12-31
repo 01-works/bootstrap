@@ -200,7 +200,8 @@ function quoteFile(path, usage) {
   if (!path) fail(usage);
   let text;
   try { text = path === '-' ? readFileSync(0, 'utf8') : readFileSync(path, 'utf8'); } catch (e) { fail(`파일을 읽지 못했습니다: ${path} (${e.code ?? e.message})`); }
-  try { return JSON.parse(text); } catch (e) { fail(`JSON이 아닙니다: ${path} (${e.message})`); }
+  // JSON.parse errors can quote the input.
+  try { return JSON.parse(text); } catch { fail(`JSON이 아닙니다: ${path}`); }
 }
 function quoteRequest(sub, args) {
   const usage = {
@@ -355,8 +356,15 @@ function editExpectations(kind, args, opts) {
       : '편집 원본이 필요합니다.'];
     if (missing) steps.push(`ws get ${kind} ${id} > 조회본.json`);
     if (reminder) steps.push(`remind_at=$(ws reminders --task ${id} --all | jq -er '.reminders | if . == [] then "none" else .[0].remind_at end') && echo "$remind_at"`);
-    steps.push('원본과 수정 내용을 대조한 뒤 실행하세요.',
-      `ws edit-${kind} ${args.map(quote).join(' ')}${missing ? ' --expect-file 조회본.json' : ''}${reminder ? ' --expect-remind-at "$remind_at"' : ''}${opts.body === '-' ? ' < 수정본.txt' : ''}`);
+    const retry = [`ws edit-${kind}`, id];
+    // Walk validated option pairs: a value can itself look like a flag. Never echo a body to stderr.
+    for (let i = 1; i < args.length; i += 2) {
+      if (args[i] !== '--body') retry.push(args[i], quote(args[i + 1]));
+    }
+    if (missing) retry.push('--expect-file 조회본.json');
+    if (reminder) retry.push('--expect-remind-at "$remind_at"');
+    if (opts.body !== undefined) retry.push('--body - < 수정본.txt');
+    steps.push('원본과 수정 내용을 대조한 뒤 실행하세요.', retry.join(' '));
     fail(steps.join('\n'));
   }
   let data;
