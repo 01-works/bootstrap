@@ -64,7 +64,7 @@ Orca 워커의 역할별 모델을 고른 근거다(예전 Paseo 프로필도 �
 
 ## 탐색과 세션 운영
 
-Antigravity 구독은 2계정이다. 긴 로그와 넓은 탐색을 Antigravity의 Opus 5.5에 맡기고 코디네이터는 결론만 받는다. 권한 확인을 생략하고 macOS에서 [읽기 격리 self-test](security-audit.md)를 통과하지 못해 모든 Antigravity 모델을 읽기 전용으로 제한한다. 비밀값·인증·고객 자료가 있는 저장소에서는 대체로도 쓰지 않는다.
+Antigravity 구독은 2계정이다. 긴 로그와 넓은 탐색을 Antigravity의 Opus 5.5에 맡기고 코디네이터는 결론만 받는다. 2026-12-31 소유자 결정으로 남는 사용량을 구현과 리뷰에도 쓴다. 다만 권한 확인을 생략하고 macOS에서 [읽기 격리 self-test](security-audit.md)를 통과하지 못해 구현은 [역할표](skills/yw-model-routing/SKILL.md#상황별-선택)의 좁은 범위로 제한하고 push와 PR은 다른 워커가 맡는다. 비밀값·인증·고객 자료가 있는 저장소에서는 대체로도 쓰지 않는다.
 
 프롬프트 캐시 적중률(97%)을 유지하기 위해 세션 안에서 모델과 노력을 고정한다. 같은 PR·역할의 짧은 후속 작업은 [세션 운영 기준](skills/yw-model-routing/SKILL.md#기본-워크플로우)에 따라 이어 간다.
 
@@ -76,14 +76,14 @@ Opus의 WebDev Arena 순위와 자체 비교 결과는 5.5 기준이다. 5.6으�
 |---|---|---|---|
 | Advanced Builder | Claude Opus 5.6 | 2026-12-20 [고정 배정](#고정-배정-2026-12-20). 고난도 구현, 설계 판단이 필요한 구현과 돈·권한·보안을 맡는다(2026-12-14부터 Opus, 그 전에는 GPT-6.2 Sol) | 12월 14일 배정 결정 당시 구현 능력은 자체 비교로 재지 않았다. Claude 구독 한도를 나눠 쓴다 |
 | 단순 Builder | GPT-6.3 Astra (low) | 단순 구현에만 Pi의 Astra와 DeepSeek V4.1 Flash를 차례로 대체 후보에 둔다 | DeepSeek은 2026-11-23 비교에서 코드를 잘못 읽은 적이 있다 |
-| 일반 Builder | GPT-6.3 Astra | 2026-12-20 [고정 배정](#고정-배정-2026-12-20). 일반 구현·리뷰 반영·CI·후속 회차·에셋 생성을 맡는다. [고정 세트 비교](#고정-세트-비교-2026-12-20) 구현 2/2(표본 2건뿐이다) | 한도·용량 오류 시 기다린다 |
-| Frontend Builder | Claude Opus 5.6 | WebDev Arena 디자인 부문 1위(2026-11-11 기준) | Arena는 사용자 투표라 실제 화면은 브라우저로 검증한다 |
+| 일반 Builder | GPT-6.3 Astra | 2026-12-20 [고정 배정](#고정-배정-2026-12-20). 일반 구현·리뷰 반영·CI·후속 회차·에셋 생성을 맡는다. [고정 세트 비교](#고정-세트-비교-2026-12-20) 구현 2/2(표본 2건뿐이다). 선택지인 Antigravity의 Gemini 4 Neon도 같은 세트에서 2/2라 로직 고침과 시험 보강에 쓴다 | 한도·용량 오류 시 기다린다. 두 구현 케이스는 모두 스크립트였고, 문서 작업은 비교 기록이 없다 |
+| Frontend Builder | Claude Opus 5.6 | WebDev Arena 디자인 부문 1위(2026-11-11 기준). 이 순위는 5.5의 것이라 선택지인 Antigravity의 Claude Opus 5.5를 화면 고침에 쓴다 | Arena는 사용자 투표라 실제 화면은 브라우저로 검증한다. Antigravity에서 Opus의 구현은 따로 재지 않았다 |
 | Explorer | Antigravity의 Claude Opus 5.5 | 읽기 전용 탐색을 분리한다. Antigravity 금지 저장소는 처음부터 Astra가 맡는다 | 탐색 품질은 따로 재지 않았다 |
-| Logic Reviewer | GPT-6.3 Astra | 2026-12-22 소유자 결정으로 구현 모델과 관계없이 1차 리뷰를 맡는다 | 구현과 리뷰에 같은 모델을 쓰면 맹점이 겹칠 수 있다. 세션 배정은 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 따른다 |
+| Logic Reviewer | GPT-6.3 Astra | 2026-12-22 소유자 결정으로 구현 모델과 관계없이 1차 리뷰의 기본을 맡는다. 구현과 다른 계열이면 Antigravity의 Opus 5.5(자체 비교 7/23)와 Neon(10/23)도 쓴다 | 구현과 리뷰에 같은 모델을 쓰면 맹점이 겹칠 수 있다. 세션 배정은 [yw-model-routing](skills/yw-model-routing/SKILL.md)을 따른다 |
 | Architect / Deep Review | Claude Opus 5.6 | 주요 설계 결정과 심층 리뷰를 맡는다. Opus는 자체 비교에서 근거를 따져 후보를 걸러 냈다 | 설계 품질과 확정 정밀도는 재지 않았다. 대체 시 돈·권한·보안 및 Antigravity 금지 저장소는 Astra, Antigravity 금지 저장소가 아닌 곳의 비민감 설계 판단·심층 리뷰는 Antigravity의 Opus 5.5가 맡는다 |
 | Policy Reviewer | GPT-6.3 Astra | Fable을 기본·자동 대체 배정에서 제외해 Astra가 정책 리뷰를 맡는다 | 기존 비교에서 Fable의 작업당 비용이 약 6배였다. `fableWeekly`와 공용 `weekly`의 한도 공유 여부를 확인할 때까지 수동으로만 선택한다 |
 | Scan Reviewer | Gemini 4 Neon | 자체 비교 10/23으로 가장 많이 찾음. 구독 쿼터라 추가 비용이 없다 | 결과는 후보로만 쓴다. 선택적 스캔만 생략할 수 있다 |
-| Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다. 큰 변경은 Neon을 쓸 수 없어도 허용된 모델로 별도 세션에서 교차검증한다 | 심각도를 높게 잡고 기존 결정을 새 발견처럼 내는 경향이 있다 |
+| Cross-check | Gemini 4 Neon | Claude·GPT와 다른 계열로 반례와 빠진 맥락을 찾는다. Claude 계열이 아닌 구현에는 자체 비교에서 후보를 걸러 낸 Antigravity의 Opus 5.5도 쓴다. 큰 변경은 Neon을 쓸 수 없어도 허용된 모델로 별도 세션에서 교차검증한다 | 심각도를 높게 잡고 기존 결정을 새 발견처럼 내는 경향이 있다 |
 
 ## 쓰지 않는 모델·용도
 
