@@ -265,8 +265,53 @@ test('edit-task: 편집 원문을 그대로 보내고 충돌하면 재조회·�
   const plain = await runWs(['edit-task', '8', '--body', '수정'], { home });
   assert.equal(plain.code, 1, plain.stderr);
   assert.match(plain.stderr, /ws get task 8 > 조회본.json/);
-  assert.match(plain.stderr, /ws edit-task 8 --body 수정 --expect-file 조회본.json/);
+  assert.match(plain.stderr, /ws edit-task 8 --expect-file 조회본\.json --body - < 수정본-8\.txt/);
   assert.equal(requests.length, 2);
+});
+
+test('편집 안내는 본문을 인용하지 않고 수정본 파일에서 한 번만 읽도록 한다', async t => {
+  const home = makeHome(t);
+  const body = "비공개첫줄 '인용'\n비공개끝줄";
+  for (const [args, flags] of [
+    [['--body', body, '--title', '새 제목'], "--title '새 제목' --expect-file 조회본.json"],
+    [['--title', '--body', '--body', '첫본문', '--body', body], '--title --body --expect-file 조회본.json'],
+    [['--body', body, '--remind-at', 'due'], '--remind-at due --expect-file 조회본.json --expect-remind-at "$remind_at"'],
+    [['--body', '-'], '--expect-file 조회본.json'],
+  ]) {
+    const r = await runWs(['edit-task', '8', ...args], { home, input: body });
+    assert.equal(r.code, 1);
+    assert.equal(r.stdout, '');
+    assert.doesNotMatch(r.stderr, /비공개|첫본문/);
+    assert.match(r.stderr, /이 할 일의 새 본문을 수정본-8\.txt에 저장하세요\.[\s\S]*ws edit-task 8/);
+    assert.equal(r.stderr.trimEnd().split('\n').at(-1), `ws edit-task 8 ${flags} --body - < 수정본-8.txt`);
+  }
+});
+
+test('알림 비교값이 빠져도 해당 할 일 번호로 본문 파일을 안내하고 덮어쓴 경로 인수는 숨긴다', async t => {
+  const home = makeHome(t);
+  const file = originalFile(home, 'task', { id: 987654321012 });
+  const r = await runWs(['edit-task', '987654321012', '--expect-file', '비공개원본', '--expect-file', file, '--body', '비공개', '--remind-at', 'due'], { home });
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.stderr, /비공개|ws get/);
+  assert.ok(r.stderr.includes(file));
+  assert.match(r.stderr, /새 본문을 수정본-987654321012\.txt에 저장하세요\.[\s\S]*--expect-remind-at "\$remind_at" --body - < 수정본-987654321012\.txt\n$/);
+});
+
+test('파일 경로 자리에 넣은 원문은 읽기 오류와 비교값 누락 안내에 나오지 않는다', async t => {
+  const home = makeHome(t);
+  const text = '{"private":"draft"}';
+  for (const args of [
+    ['quote', 'create', '7', text],
+    ['portfolio', 'edit', text, '--revision', '3'],
+    ['edit-task', '8', '--expect-body-file', text, '--body', '수정'],
+    ['edit-task', '8', '--expect-body-file', text, '--body', '수정', '--title', '제목'],
+    ['edit-task', '8', '--expect-file', text, '--remind-at', 'due'],
+  ]) {
+    const r = await runWs(args, { home });
+    assert.equal(r.code, 1);
+    assert.doesNotMatch(r.stderr, /private|draft/);
+    assert.match(r.stderr, /파일 경로/);
+  }
 });
 
 test('schedule --work: Google 캘린더 항목을 빼고 업무 항목에만 web_url을 붙인다', async (t) => {
@@ -570,6 +615,67 @@ test('cloudflared 시간 초과는 종료 코드 1, 로그인 필요는 종료 �
   assert.match(login.stderr, /로그인이 필요합니다/);
 });
 
+test('줄바꿈이 섞인 로그인 토큰은 조회·저장·Drive 모두 요청 전에 원문 없이 거절한다', async t => {
+  const { url, requests } = await withServer(t, (_, res) => res.end());
+  const home = makeHome(t);
+  setUrl(home, url);
+  writeFileSync(join(home, 'bin/cloudflared'), "#!/bin/sh\nprintf 'private-first\\nprivate-last'\n");
+  const dir = mediaDir(home, { 'a.jpg': 'ok' });
+  for (const args of [['tasks'], ['note', '1', '메모'], [...driveArgs, dir]]) {
+    const r = await runWs(args, { home, env: { WS_DRIVE_RETRY_MS: '1' } });
+    assert.equal(r.code, 2);
+    assert.doesNotMatch(r.stdout + r.stderr, /private|TypeError/);
+    assert.match(r.stderr, /토큰.*ws login/);
+  }
+  assert.equal(requests.length, 0);
+});
+
+test('일반 요청과 Drive는 fetch 예외에서 원인 코드만 표시한다', async t => {
+  const home = makeHome(t);
+  setUrl(home, 'private invalid url');
+  const dir = mediaDir(home, { 'a.jpg': 'ok' });
+  for (const [args, write] of [[['tasks'], false], [[...driveArgs, '--dry-run', dir], false], [[...driveArgs, dir], true]]) {
+    const r = await runWs(args, { home, env: { WS_DRIVE_RETRY_MS: '1' } });
+    assert.equal(r.code, 1);
+    assert.doesNotMatch(r.stderr, /private|TypeError/);
+    assert.match(r.stderr, /\(ERR_INVALID_URL\).*네트워크와 서버 주소/);
+    assert.equal(r.stderr.includes('저장됐을 수 있으니 조회 후 재시도'), write);
+  }
+});
+
+test('연결 오류는 대문자·숫자·밑줄로만 된 cause.code를 허용하고 예외 원문을 숨긴다', async t => {
+  const home = makeHome(t);
+  setUrl(home, 'https://workspace.invalid');
+  const preload = join(home, 'fetch.cjs');
+  writeFileSync(preload, `global.fetch = async () => {
+    throw Object.assign(new Error('private'), { code: 'OUTER', cause: { code: process.env.TEST_CODE } });
+  };`);
+  for (const code of ['ENOTFOUND', 'ERR_TLS_CERT_ALTNAME_INVALID', 'TLS_1', 'BAD-CODE', 'BAD\nTOKEN', 'lowercase', '']) {
+    const r = await runWs(['tasks'], { home, env: { NODE_OPTIONS: `--require="${preload}"`, TEST_CODE: code } });
+    assert.equal(r.code, 1);
+    const suffix = ['ENOTFOUND', 'ERR_TLS_CERT_ALTNAME_INVALID', 'TLS_1'].includes(code) ? `(${code})` : '';
+    assert.equal(r.stderr, `ws: workspace에 연결하지 못했습니다${suffix}. 네트워크와 서버 주소를 확인하세요.\n`);
+  }
+});
+
+test('응답 도중 연결이 끊기면 쓰기에만 조회 후 재시도를 안내하고 다시 보내지 않는다', async t => {
+  const { url, requests } = await withServer(t, (_, res) => {
+    res.writeHead(200);
+    res.write('{"ok":', () => res.destroy());
+  });
+  const home = makeHome(t);
+  setUrl(home, url);
+  const file = join(home, 'a.jpg');
+  writeFileSync(file, 'picture');
+  for (const args of [['tasks'], ['note', '1', '메모'], ['edit-task', '8', '--status', 'done', '--expect-status', 'todo:null'], ['portfolio', 'upload', file]]) {
+    const r = await runWs(args, { home });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /\((UND_ERR_SOCKET|ECONNRESET)\)/);
+    assert.equal(r.stderr.includes('저장됐을 수 있으니 조회 후 재시도'), args[0] !== 'tasks');
+  }
+  assert.equal(requests.length, 4);
+});
+
 test('쓰기 명령의 HTTP 응답 시간 초과는 저장 여부 안내, 읽기는 일반 시간 초과', async (t) => {
   const { url, requests } = await withServer(t, () => { /* 응답하지 않고 시간 초과를 기다린다 */ });
   const home = makeHome(t);
@@ -833,7 +939,8 @@ test('credits-sync: HTTP 200과 ok:true만 성공이고, 서버 문구를 옮기
     const got = await runWs(['credits-sync'], { home, input });
     assert.equal(got.code, 1, JSON.stringify(reply));
     assert.equal(got.stdout, '');
-    assert.match(got.stderr, /^ws: (크레딧 현황이 저장됐는지 확인하지 못했습니다\(HTTP \d+\)|연결하지 못했습니다\. 저장됐을 수 있습니다)\.\n$/);
+    if (reply) assert.match(got.stderr, /^ws: 크레딧 현황이 저장됐는지 확인하지 못했습니다\(HTTP \d+\)\.\n$/);
+    else assert.match(got.stderr, /^ws: workspace에 연결하지 못했습니다(\([A-Z0-9_]+\))?\. 네트워크와 서버 주소를 확인하세요\. 저장됐을 수 있으니 조회 후 재시도하세요\.\n$/);
     assert.equal(requests.length, before + 1, '한 번만 보낸다');
   }
   for (const status of [302, 401]) {
@@ -849,7 +956,7 @@ test('credits-sync: HTTP 200과 ok:true만 성공이고, 서버 문구를 옮기
 
   writeFileSync(join(home, 'bin/cloudflared'), `#!/bin/sh\nprintf '${leak}\\n${leak}'\n`); // a token fetch refuses and quotes
   const bad = await runWs(['credits-sync'], { home, input });
-  assert.equal(bad.code, 1);
+  assert.equal(bad.code, 2);
   assert.ok(!bad.stderr.includes(leak), bad.stderr);
 });
 
@@ -1301,6 +1408,41 @@ test('quote: 명령별 요청 본문, 파일·stdin 입력, 프로젝트 링크,
   assert.equal(requests.length, sent);
 });
 
+test('견적·포트폴리오 JSON 오류는 파일이나 표준 입력의 일부도 인용하지 않는다', async t => {
+  const home = makeHome(t);
+  const input = 'private-draft';
+  const file = join(home, 'draft.json');
+  writeFileSync(file, input);
+  for (const args of [
+    ['quote', 'create', '7', file],
+    ['portfolio', 'edit', '-', '--revision', '3'],
+    ['portfolio', 'preview', 'p1', '--edits', '-', '--out', join(home, 'out.jpg')],
+  ]) {
+    const r = await runWs(args, { home, input });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /JSON이 아닙니다/);
+    assert.match(r.stderr, /jq empty <파일>/);
+    assert.doesNotMatch(r.stderr, /private/);
+  }
+});
+
+test('견적·포트폴리오 JSON은 빈 입력과 문법 오류를 구별하고 줄·칸만 표시한다', async t => {
+  const home = makeHome(t);
+  const file = join(home, 'draft.json');
+  const broken = '{\n"private": 1,\n}';
+  let location = /jq empty <파일>/; // Older Node versions omit the line and column.
+  try { JSON.parse(broken); } catch (e) { if (e.message.endsWith('(line 3 column 1)')) location = /3줄 1칸/; }
+  for (const input of ['', ' \n\t', broken]) {
+    writeFileSync(file, input);
+    for (const args of [['quote', 'create', '7', file], ['portfolio', 'edit', '-', '--revision', '3']]) {
+      const r = await runWs(args, { home, input });
+      assert.equal(r.code, 1);
+      assert.doesNotMatch(r.stderr, /private|draft|position|SyntaxError/);
+      assert.match(r.stderr, input.trim() ? location : /비었습니다/);
+    }
+  }
+});
+
 test('portfolio: 명령별 요청 본문, 사진 올리기와 미리보기 파일, 잘못된 인자는 요청 없이 거절', async (t) => {
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
   const { url, requests } = await withServer(t, (req, res) => json(res, { ok: true, data: req.body?.op === 'portfolio_preview' ? { jpeg: jpeg.toString('base64'), problems: ['넘침'] } : { revision: 4 } }));
@@ -1531,7 +1673,7 @@ test('원본 파일·비교값이 없거나 대상이 다르면 인증 전에 �
   ]) assert.equal((await runWs(args, { home })).code, 1);
   for (const [kind, flag, value] of [
     ['task', '--title', '새 제목'], ['task', '--label', '개발'], ['task', '--due', ''], ['task', '--start', ''],
-    ['task', '--body', '-'], ['task', '--status', 'done'], ['task', '--assignee', '담당'],
+    ['task', '--status', 'done'], ['task', '--assignee', '담당'],
     ['project', '--title', '제목'], ['project', '--status', 'hold'], ['project', '--org', ''], ['project', '--end', ''],
   ]) {
     const r = await runWs(['edit-' + kind, '8', flag, value], { home });
@@ -1539,7 +1681,7 @@ test('원본 파일·비교값이 없거나 대상이 다르면 인증 전에 �
     assert.match(r.stderr, /^ws: 처음 읽은 파일이 있으면 --expect-file .*다시 실행하세요\. 파일이 없을 때만 새로 읽으세요\./);
     assert.ok(r.stderr.includes(`ws get ${kind} 8 > 조회본.json`), r.stderr);
     assert.ok(r.stderr.includes(`ws edit-${kind} 8 ${flag} `), r.stderr);
-    assert.ok(r.stderr.trimEnd().endsWith(' --expect-file 조회본.json' + (flag === '--body' ? ' < 수정본.txt' : '')), r.stderr);
+    assert.ok(r.stderr.trimEnd().endsWith(' --expect-file 조회본.json'), r.stderr);
   }
   const mixed = await runWs(['edit-task', '8', '--title', "a'b $x", '--due', '', '--remind-at', 'due'], { home });
   assert.equal(mixed.code, 1);

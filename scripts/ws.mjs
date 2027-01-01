@@ -99,7 +99,7 @@ const TOKEN_TIMEOUT = envMs('WS_CLOUDFLARED_TIMEOUT_MS', 15_000);
 const HTTP_TIMEOUT = envMs('WS_HTTP_TIMEOUT_MS', 30_000);
 const EDIT_OPS = new Map([['task_edit', 'task_edit_fields'], ['project_edit', 'project_edit_checked']]);
 const WRITE_OPS = new Set([...EDIT_OPS.keys(), 'project', 'note', 'milestone', 'milestone_edit', 'task', 'comment', 'credits_sync', 'quote_create', 'quote_edit', 'quote_copy', 'quote_status',
-  'portfolio_edit', 'portfolio_publish', 'portfolio_undo']);
+  'portfolio_edit', 'portfolio_publish', 'portfolio_undo', 'portfolio_upload']);
 const QUOTE_STATUSES = ['draft', 'sent', 'accepted', 'canceled'];
 // What `ws quote status` may move a quote to: a quote is a draft only when made (create, copy).
 const QUOTE_MOVES = ['sent', 'accepted', 'canceled'];
@@ -199,8 +199,14 @@ const ID = /^[1-9]\d{0,11}$/;
 function quoteFile(path, usage) {
   if (!path) fail(usage);
   let text;
-  try { text = path === '-' ? readFileSync(0, 'utf8') : readFileSync(path, 'utf8'); } catch (e) { fail(`파일을 읽지 못했습니다: ${path} (${e.code ?? e.message})`); }
-  try { return JSON.parse(text); } catch (e) { fail(`JSON이 아닙니다: ${path} (${e.message})`); }
+  try { text = readFileSync(path === '-' ? 0 : path, 'utf8'); }
+  catch { fail('JSON 파일을 읽지 못했습니다. 내용은 표준 입력(-)으로 보내거나 파일 경로를 지정하세요.'); }
+  if (!text.trim()) fail('JSON 입력이 비었습니다.');
+  try { return JSON.parse(text); } catch (e) {
+    // Node may quote the input. Keep only a trailing line and column.
+    const at = /\(line (\d+) column (\d+)\)$/.exec(e.message);
+    fail(at ? `JSON이 아닙니다. ${at[1]}줄 ${at[2]}칸을 확인하세요.` : 'JSON이 아닙니다. jq empty <파일>로 오류 위치를 확인하세요.');
+  }
 }
 function quoteRequest(sub, args) {
   const usage = {
@@ -343,6 +349,16 @@ function saveRendered(body, data) {
 function editExpectations(kind, args, opts) {
   const id = args[0];
   const file = opts['expect-file'];
+  // Check paths before including them in a retry command: a caller may have pasted the contents.
+  let data, originalBody;
+  if (file) {
+    try { data = JSON.parse(readFileSync(file, 'utf8')); }
+    catch { fail('--expect-file에서 ws get 결과를 읽지 못했습니다. 결과를 저장한 파일 경로를 지정하세요.'); }
+  }
+  if (opts['expect-body-file']) {
+    try { originalBody = readFileSync(opts['expect-body-file'], 'utf8'); }
+    catch { fail('원문 파일을 읽지 못했습니다. --expect-body-file에 원문을 저장한 파일 경로를 지정하세요.'); }
+  }
   const task = kind === 'task';
   const dates = opts.start !== undefined || opts.due !== undefined || opts.end !== undefined;
   const missing = !file && (!task || opts.title || opts.label || dates ||
@@ -355,14 +371,20 @@ function editExpectations(kind, args, opts) {
       : '편집 원본이 필요합니다.'];
     if (missing) steps.push(`ws get ${kind} ${id} > 조회본.json`);
     if (reminder) steps.push(`remind_at=$(ws reminders --task ${id} --all | jq -er '.reminders | if . == [] then "none" else .[0].remind_at end') && echo "$remind_at"`);
-    steps.push('원본과 수정 내용을 대조한 뒤 실행하세요.',
-      `ws edit-${kind} ${args.map(quote).join(' ')}${missing ? ' --expect-file 조회본.json' : ''}${reminder ? ' --expect-remind-at "$remind_at"' : ''}${opts.body === '-' ? ' < 수정본.txt' : ''}`);
+    const retry = [`ws edit-${kind}`, id];
+    // Walk validated option pairs: a value can itself look like a flag. Never echo a body to stderr.
+    for (let i = 1; i < args.length; i += 2) {
+      if (['--expect-file', '--expect-body-file'].includes(args[i]) && args[i + 1] !== opts[args[i].slice(2)]) continue;
+      if (args[i] !== '--body') retry.push(args[i], quote(args[i + 1]));
+    }
+    if (missing) retry.push('--expect-file 조회본.json');
+    if (reminder) retry.push('--expect-remind-at "$remind_at"');
+    if (opts.body !== undefined) {
+      steps.push(`이 할 일의 새 본문을 수정본-${id}.txt에 저장하세요.`);
+      retry.push(`--body - < 수정본-${id}.txt`);
+    }
+    steps.push('원본과 수정 내용을 대조한 뒤 실행하세요.', retry.join(' '));
     fail(steps.join('\n'));
-  }
-  let data;
-  if (file) {
-    try { data = JSON.parse(readFileSync(file, 'utf8')); }
-    catch { fail('--expect-file에서 ws get 결과를 읽지 못했습니다.'); }
   }
   const record = fieldOf(data ?? {}, 'record');
   if (file && (data?.kind !== kind || String(record?.id) !== id)) fail(`ws get ${kind} ${id} 결과를 확인해 주세요.`);
@@ -386,11 +408,7 @@ function editExpectations(kind, args, opts) {
     expected.expect_labels = record.labels ?? [];
   }
   if (opts.assignee) expected.expect_assignee = opts['expect-assignee']?.[0] ?? record.assignee ?? '';
-  if (opts.body) {
-    const path = opts['expect-body-file'];
-    try { expected.expect_body = path ? readFileSync(path, 'utf8') : data.untrusted_text?.body ?? ''; }
-    catch (e) { fail(`원문 파일을 읽지 못했습니다: ${path} (${e.code ?? e.message})`); }
-  }
+  if (opts.body) expected.expect_body = originalBody ?? data.untrusted_text?.body ?? '';
   return expected;
 }
 
@@ -561,6 +579,7 @@ function token(url, env) {
   if (r.error) fail(`cloudflared를 실행하지 못했습니다(${r.error.code ?? r.error.message}).`);
   const t = r.status === 0 ? r.stdout.trim() : '';
   if (!t) fail(LOGIN, 2);
+  if (/[^\x21-\x7e]/.test(t)) fail('로그인 토큰 형식이 잘못되었습니다. ws login <workspace 주소>로 다시 로그인하세요.', 2);
   return t;
 }
 
@@ -648,6 +667,13 @@ function decorate(baseUrl, body, data, workOnly) {
 
 const isTimeout = (e) => e?.name === 'TimeoutError'
   || [e?.code, e?.cause?.code].some((c) => c === 'UND_ERR_CONNECT_TIMEOUT' || c === 'UND_ERR_HEADERS_TIMEOUT' || c === 'UND_ERR_BODY_TIMEOUT');
+const CHECK_SAVE = '저장됐을 수 있으니 조회 후 재시도하세요.';
+function connectionError(e) {
+  // Fetch messages can include the token. Keep only a machine-readable cause code.
+  const code = e.cause?.code;
+  const suffix = typeof code === 'string' && /^[A-Z0-9_]+$/.test(code) ? `(${code})` : '';
+  return isTimeout(e) ? `응답 시간이 초과되었습니다${suffix}` : `workspace에 연결하지 못했습니다${suffix}. 네트워크와 서버 주소를 확인하세요`;
+}
 
 // ---- drive-upload ----------------------------------------------------------------------------------------------
 // The server (workspace docs/workspace/drive.md §7.1) checks the account, the private folder, the quota and duplicates,
@@ -753,7 +779,7 @@ async function driveRequest(url, tok, body, chunk) {
     if (res.status === 401 || (res.status >= 300 && res.status < 400)) fail(LOGIN, 2);
     text = await res.text();
   } catch (e) {
-    return { retry: true, message: isTimeout(e) ? '응답 시간 초과' : `연결 실패(${e.cause?.code ?? e.message})` };
+    return { retry: true, message: connectionError(e), checkSave: body.create !== false };
   }
   let out;
   try { out = JSON.parse(text); } catch { /* proxy error page */ }
@@ -770,8 +796,8 @@ async function driveRequest(url, tok, body, chunk) {
   fail(message);
 }
 
-async function waitForRetry(failures, message) {
-  if (failures > RETRIES) fail(`${message}. 같은 명령을 다시 실행하면 이어 올립니다.`);
+async function waitForRetry(failures, message, checkSave = false) {
+  if (failures > RETRIES) fail(`${message}. ${checkSave ? CHECK_SAVE + ' ' : ''}같은 명령을 다시 실행하면 이어 올립니다.`);
   note(`${message} — 잠시 뒤 이어 올립니다(${failures}/${RETRIES}).`);
   await sleep(RETRY_MS * failures);
 }
@@ -779,7 +805,7 @@ async function waitForRetry(failures, message) {
 async function drivePlan(url, tok, target, files) {
   for (let failures = 0; ; failures++) {
     const r = await driveRequest(url, tok, { op: 'drive_plan', ...target, files });
-    if (r.retry) { await waitForRetry(failures + 1, r.message); continue; }
+    if (r.retry) { await waitForRetry(failures + 1, r.message, r.checkSave); continue; }
     const rows = r.data.files;
     const expected = new Set(files.map((f) => f.name));
     if (!Array.isArray(rows) || rows.length !== files.length
@@ -807,7 +833,7 @@ async function uploadOne(url, tok, target, f) {
   try {
     for (;;) {
       const s = await driveRequest(url, tok, start);
-      if (s.retry) { await waitForRetry(++failures, `${f.name}: ${s.message}`); continue; }
+      if (s.retry) { await waitForRetry(++failures, `${f.name}: ${s.message}`, s.checkSave); continue; }
       let d = s.data;
       while (d.status === 'upload') {
         if (!Number.isSafeInteger(d.offset) || d.offset < 0 || d.offset >= f.size
@@ -824,7 +850,7 @@ async function uploadOne(url, tok, target, f) {
         const r = await driveRequest(url, tok, bytes, d);
         if (r.retry) {
           if (r.offset === undefined || r.offset <= furthest) {
-            await waitForRetry(++failures, `${f.name}: ${r.message}`);
+            await waitForRetry(++failures, `${f.name}: ${r.message}`, r.checkSave);
           }
           if (r.offset === undefined) break;
           d.offset = r.offset;
@@ -914,13 +940,7 @@ try {
   if ((res.status >= 300 && res.status < 400) || res.status === 401) fail(LOGIN, 2);
   text = await res.text();
 } catch (e) {
-  if (isTimeout(e)) {
-    if (WRITE_OPS.has(body.op)) fail('응답이 시간 초과되었습니다. 저장됐을 수 있으니 조회 후 재시도하세요.');
-    fail('응답 시간이 초과되었습니다.');
-  }
-  // fetch quotes a malformed token in its message.
-  if (body.op === 'credits_sync') fail('연결하지 못했습니다. 저장됐을 수 있습니다.');
-  fail(`연결하지 못했습니다: ${e.cause?.code ?? e.message}`);
+  fail(`${connectionError(e)}.${WRITE_OPS.has(body.op) ? ' ' + CHECK_SAVE : ''}`);
 }
 let out;
 if (body.op === 'credits_sync') {
